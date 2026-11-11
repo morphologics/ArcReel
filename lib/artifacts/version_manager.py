@@ -63,6 +63,9 @@ _LOCKS_BY_VERSIONS_FILE: dict[str, threading.RLock] = {}
 _PREVIOUS_CURRENT_VERSION = "_previous_current_version"
 MANUAL_UPLOAD_VERSION_SOURCE = "manual_upload"
 VERSION_CONTENT_DIGEST = CONTENT_DIGEST
+#: A storyboard image's / video's version record: the shot's editable prompt (``image_prompt`` / ``video_prompt``
+#: as in the script) it was generated from, so making the version current can restore the prompt too.
+SCRIPT_PROMPT_VERSION_FIELD = "script_prompt"
 logger = logging.getLogger(__name__)
 
 
