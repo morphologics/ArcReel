@@ -367,9 +367,8 @@ async def generate_video(
 
     _video_bucket = video_bucket_for_generation_mode(project.get("generation_mode"))
     override = {VIDEO_MODEL_OVERRIDE_KEY: req.video_model} if req.video_model else None
-    await require_video_bucket_capability(project, _video_bucket, override)
     if override is None:
-        # the audio-switch and end-frame checks read the configured model; a chosen model's are checked by the worker
+        await require_video_bucket_capability(project, _video_bucket)
         await require_audio_switch_supported(project, _video_bucket)
         if item.get("end_frame_image"):
             from lib.db import async_session_factory
@@ -388,6 +387,10 @@ async def generate_video(
                 duration = project.get("default_duration")
             if (failure := end_frame_duration_failure(facts, duration)) is not None:
                 raise UnprocessableError(failure.code, **failure.parameters())
+    else:
+        # a chosen model goes through the same gate; the audio-switch and end-frame checks read the configured
+        # model, so a chosen model's are checked by the worker
+        await require_video_bucket_capability(project, _video_bucket, override)
 
     extra_payload: dict[str, object] = {
         "seed": req.seed,
