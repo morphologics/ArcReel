@@ -27,6 +27,7 @@ from lib.billing.metering import Priced, Usage
 from lib.billing.multipliers import get_provider_multiplier
 from lib.config.resolver import (
     ConfigResolver,
+    ProviderModel,
     VideoGenerationType,
     project_image_quality,
     video_bucket_for_generation_mode,
@@ -1021,6 +1022,68 @@ async def estimate_image_batch_cost(
         else:
             _add_cost(total, quote[0] * count, quote[1])
     return BatchCostEstimate(total=total, unpriced_count=unpriced)
+
+
+async def chosen_image_identity(
+    project: dict[str, Any], lane: Literal["t2i", "i2i"], provider: str, model: str, resolver: ConfigResolver
+) -> tuple[ProviderModel, str | None]:
+    """Read an image model chosen for one request ("Generate with …") on this lane, through the same gate as
+    generation: it must resolve to exactly that model (an untrusted provider would fall back to the configured layers)
+    and have the lane's capability. Returns the identity and the model's default resolution; raises ValueError."""
+    from lib.capabilities.kernel import bucket_fit
+    from lib.config.resolver import ImageBucketCapabilityError
+    from lib.video_runtime.image_resolution import ImageRuntime
+
+    payload = {"image_provider": provider, "image_model": model}
+    runtime = ImageRuntime(resolver)
+    resolved, default_resolution = await runtime.read_identity(project, lane, payload=payload)
+    if (resolved.provider_id, resolved.model_id) != (provider, model):
+        raise ValueError("image_model_unavailable")
+    snapshot = await runtime.read_bucket(project, lane, payload=payload)
+    if lane in bucket_fit("image", snapshot):
+        raise ImageBucketCapabilityError(generation_type=lane, provider_id=provider, model_id=model)
+    return resolved, default_resolution
+
+
+async def quote_image_models(
+    project: dict[str, Any],
+    lane: Literal["t2i", "i2i"],
+    models: Sequence[str],
+    *,
+    aspect_ratio: str,
+    reference_count: int,
+    resolver: ConfigResolver,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> dict[str, dict[str, object]]:
+    """Per image model ("provider/model"): the estimated cost of one image of this lane (``cost`` None when
+    unpriced), or ``unavailable`` when the model can't run the lane (the same gate as generation)."""
+    from lib.config.resolver import project_resolution
+
+    quotes: dict[str, dict[str, object]] = {}
+    for pair in dict.fromkeys(models):
+        provider, _, model = pair.partition("/")
+        if not provider or not model:
+            continue
+        try:
+            async with resolver.session() as r:
+                _, default_resolution = await chosen_image_identity(project, lane, provider, model, r)
+            resolution = project_resolution(project, provider, model) or default_resolution
+            async with session_factory() as session:
+                quote = _quote_image(
+                    provider,
+                    model,
+                    await load_custom_price_source(session, provider, model),
+                    multiplier=await get_provider_multiplier(session, provider),
+                    image_size=resolution,
+                    aspect_ratio=aspect_ratio,
+                    reference_count=reference_count if lane == "i2i" else 0,
+                    stored_quality=project_image_quality(project, provider, model),
+                )
+        except (ValueError, SQLAlchemyError) as exc:
+            quotes[pair] = {"unavailable": getattr(exc, "code", None) or "image_model_unavailable"}
+            continue
+        quotes[pair] = {"cost": {"amount": round(quote[0], 6), "currency": quote[1]} if quote else None}
+    return quotes
 
 
 async def _quote_image_lane(
