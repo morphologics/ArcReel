@@ -91,6 +91,11 @@ _REFERENCE_TOTAL_MAX_BYTES_KEY = "reference_total_max_bytes"
 _REFERENCE_SINGLE_MAX_BYTES_KEY = "reference_single_max_bytes"
 
 
+#: Payload key of a video model chosen for one request (``provider/model``); not an execution identity, so the queue
+#: keeps it and every resolution of the task (claim, worker, quote) uses it.
+VIDEO_MODEL_OVERRIDE_KEY = "video_model_override"
+
+
 def _split_pair(raw: object) -> tuple[str, str] | None:
     """解析 ``"<provider>/<model>"`` → (provider, model)；不合法返回 None。
 
@@ -238,6 +243,17 @@ def video_bucket_for_generation_mode(generation_mode: str | None) -> VideoGenera
     if not isinstance(generation_mode, str):
         return _DEFAULT_VIDEO_BUCKET
     return VIDEO_BUCKET_BY_GENERATION_MODE.get(generation_mode, _DEFAULT_VIDEO_BUCKET)
+
+
+def payload_video_model_override(payload: dict | None) -> ProviderModel | None:
+    """A video model chosen for this one request (``VIDEO_MODEL_OVERRIDE_KEY``, ``provider/model``), or None.
+
+    Unlike the pinned bucket keys it is not an execution identity: the queue keeps it, and every read of the task
+    (queue placement, quotes, validation, execution) uses it in place of the configured layers, through the same
+    capability gate.
+    """
+    pair = _split_pair((payload or {}).get(VIDEO_MODEL_OVERRIDE_KEY))
+    return ProviderModel(*pair) if pair else None
 
 
 def payload_video_pinned_pair(

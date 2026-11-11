@@ -24,7 +24,13 @@ from lib.artifacts.artifact_activation import (
 from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.backends.image_errors import ImageCapabilityError
 from lib.catalog.errors import ModelNotInCatalogError
-from lib.config.resolver import ConfigResolver, NoAvailableProviderError, video_bucket_for_generation_mode
+from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
+from lib.config.resolver import (
+    VIDEO_MODEL_OVERRIDE_KEY,
+    ConfigResolver,
+    NoAvailableProviderError,
+    video_bucket_for_generation_mode,
+)
 from lib.generation.asset_admission import AssetTarget, idle_asset_write
 from lib.generation.generation_queue import get_generation_queue
 from lib.generation.generation_queue_client import TaskSpec
@@ -63,6 +69,7 @@ from server.services.admission.image_references import (
     planned_previous_storyboard_id,
     reference_image_limit,
 )
+from server.services.admission.cost_estimation import quote_video_request
 from server.services.admission.reference_admission import require_admitted_storyboard_references
 from server.services.tasks.derivative_sheet_tasks import build_derivative_sheet_instruction
 from server.services.tasks.generation_context import AudioLaneRequest, resolve_generation_context
@@ -103,6 +110,14 @@ class GenerateVideoRequest(BaseModel):
     script_file: str
     duration_seconds: int | None = Field(default=None, gt=0)
     seed: int | None = None
+    # "provider/model" for this request only ("Regenerate with …"); None uses the configured video model
+    video_model: str | None = Field(default=None, pattern=r"^[^/\s]+/\S.*$", max_length=200)
+
+
+class VideoModelQuotesRequest(BaseModel):
+    script_file: str
+    duration_seconds: int = Field(gt=0)
+    models: list[str] = Field(max_length=60)
 
 
 class GenerateTtsRequest(BaseModel):
@@ -270,30 +285,35 @@ async def generate_video(
     project, item = await run_sync_transaction(_sync)
 
     _video_bucket = video_bucket_for_generation_mode(project.get("generation_mode"))
-    await require_video_bucket_capability(project, _video_bucket)
-    await require_audio_switch_supported(project, _video_bucket)
-    if item.get("end_frame_image"):
-        from lib.db import async_session_factory
+    override = {VIDEO_MODEL_OVERRIDE_KEY: req.video_model} if req.video_model else None
+    await require_video_bucket_capability(project, _video_bucket, override)
+    if override is None:
+        # the audio-switch and end-frame checks read the configured model; a chosen model's are checked by the worker
+        await require_audio_switch_supported(project, _video_bucket)
+        if item.get("end_frame_image"):
+            from lib.db import async_session_factory
 
-        facts = await read_video_request_facts(
-            project,
-            route="storyboard",
-            generation_type=_video_bucket,
-            resolver=ConfigResolver(async_session_factory),
-            uses_end_frame=True,
-        )
-        if isinstance(facts, VideoRequestFactsFailure):
-            raise UnprocessableError(facts.code, **facts.parameters())
-        duration = item.get("duration_seconds")
-        if duration is None:
-            duration = project.get("default_duration")
-        if (failure := end_frame_duration_failure(facts, duration)) is not None:
-            raise UnprocessableError(failure.code, **failure.parameters())
+            facts = await read_video_request_facts(
+                project,
+                route="storyboard",
+                generation_type=_video_bucket,
+                resolver=ConfigResolver(async_session_factory),
+                uses_end_frame=True,
+            )
+            if isinstance(facts, VideoRequestFactsFailure):
+                raise UnprocessableError(facts.code, **facts.parameters())
+            duration = item.get("duration_seconds")
+            if duration is None:
+                duration = project.get("default_duration")
+            if (failure := end_frame_duration_failure(facts, duration)) is not None:
+                raise UnprocessableError(failure.code, **failure.parameters())
 
     extra_payload: dict[str, object] = {
         "seed": req.seed,
         "duration_seconds": req.duration_seconds,
     }
+    if override is not None:
+        extra_payload.update(override)
     spec = TaskSpec.from_request(
         task_type="video",
         media_type="video",
@@ -320,6 +340,57 @@ async def generate_video(
         "deduped": result.get("deduped", False),
         "message": _t("video_task_submitted", segment_id=segment_id),
     }
+
+
+@router.post("/projects/{project_name}/generate/video/{segment_id}/model-quotes")
+async def quote_video_models(project_name: str, segment_id: str, req: VideoModelQuotesRequest):
+    """What regenerating this shot's video would cost with each of the given models ("Regenerate with …").
+
+    Per model: the price of a request of ``duration_seconds`` at the project's aspect ratio (None when unpriced),
+    whether the model takes that duration, or the reason it can't run this task; plus the configured model.
+    """
+    from lib.db import async_session_factory
+    from lib.generation.video_request_facts import VideoRequestCostFacts, VideoRequestFacts, snapshot_video_request_facts
+    from lib.video_runtime.resolution import VideoRuntime
+
+    project = await run_sync_transaction(lambda: get_project_manager().load_project(project_name))
+    if is_reference_video_project(project):
+        raise ConflictError("video_route_is_reference_video")
+    bucket = video_bucket_for_generation_mode(project.get("generation_mode"))
+    aspect_ratio = resolve_video_aspect_ratio(project)
+    runtime = VideoRuntime(ConfigResolver(async_session_factory))
+    try:
+        configured = (await runtime.read_bucket(project, bucket)).snapshot
+        current: str | None = f"{configured.provider_id}/{configured.model_id}"
+    except ValueError:  # includes the capability and catalogue errors
+        current = None
+
+    quotes: dict[str, dict[str, object]] = {}
+    for pair in dict.fromkeys(req.models):
+        provider_id, _, model_id = pair.partition("/")
+        if not provider_id or not model_id:
+            continue
+        try:
+            read = await runtime.read_bucket(project, bucket, payload={VIDEO_MODEL_OVERRIDE_KEY: pair})
+        except ValueError as exc:  # the model can't run this task (capability, catalogue, provider gone)
+            quotes[pair] = {"unavailable": getattr(exc, "code", None) or "video_model_unavailable"}
+            continue
+        facts = snapshot_video_request_facts(
+            read.snapshot, project, route="storyboard", generation_type=bucket, requested_audio=read.requested_audio
+        )
+        if not isinstance(facts, VideoRequestFacts):
+            quotes[pair] = {"unavailable": facts.code}
+            continue
+        quote = await quote_video_request(
+            VideoRequestCostFacts(facts, req.duration_seconds, aspect_ratio=aspect_ratio, has_first_frame=True),
+            async_session_factory,
+        )
+        quotes[pair] = {
+            "cost": quote.to_payload() if quote is not None else None,
+            "duration_supported": facts.duration_endpoint_fixed or req.duration_seconds in facts.allowed_durations,
+            "supported_durations": list(facts.allowed_durations),
+        }
+    return {"current": current, "quotes": quotes}
 
 
 async def _require_audio_provider_configured(project: dict) -> str:

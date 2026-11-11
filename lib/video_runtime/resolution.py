@@ -28,6 +28,7 @@ from lib.config.resolver import (
     ProviderModel,
     VideoBucketCapabilityError,
     VideoGenerationType,
+    payload_video_model_override,
     payload_video_pinned_pair,
     reference_limits_from_config,
     video_bucket_capability_missing,
@@ -96,6 +97,11 @@ class VideoRuntime:
             snapshot = await self._read_snapshot(resolver, project=project, bucket=bucket, payload=payload)
             requested_audio = await resolver.video_generate_audio_for_project(project)
         return VideoReadSnapshot(snapshot, requested_audio)
+
+    async def chosen(self, identity: ProviderModel, bucket: VideoGenerationType | None) -> VideoTarget:
+        """A model chosen for one request (payload_video_model_override): read like a configured one, so the bucket's
+        capability gate applies."""
+        return await self._read(identity=self._locked(identity), bucket=bucket)
 
     async def default(self, project: dict | None) -> VideoTarget:
         return await self._read(project=project)
@@ -174,7 +180,8 @@ class VideoRuntime:
                         await _custom_spec(session, selected, fallback=False, bucket=pinned_bucket, submitted=False)
                     ).snapshot
             return _builtin_video_snapshot(selected, submitted=False, bucket=pinned_bucket)[0]
-        selected = await resolver.configured_video_identity(project, bucket)
+        # a model chosen for this request (payload_video_model_override) replaces the configured layers, gate included
+        selected = payload_video_model_override(payload) or await resolver.configured_video_identity(project, bucket)
         if selected is None:
             async with resolver._open_session() as (session, _):
                 return (await _automatic_spec(session, bucket)).snapshot

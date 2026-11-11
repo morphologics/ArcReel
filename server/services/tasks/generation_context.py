@@ -21,6 +21,7 @@ from lib.config.resolver import (
     ImageBucketCapabilityError,
     ProviderModel,
     VideoGenerationType,
+    payload_video_model_override,
     payload_video_pinned_pair,
     project_image_quality,
     project_resolution,
@@ -360,8 +361,12 @@ async def resolve_generation_context(
                 if generation_type is None and video.route is not None:
                     generation_type = video_bucket_for_generation_mode(project.get("generation_mode"))
                 pinned = payload_video_pinned_pair(payload or {}, generation_type)
+                chosen = payload_video_model_override(payload)
                 if pinned:
                     target = await runtime.materialized(ProviderModel(*pinned[1]))
+                elif chosen is not None:
+                    # a model chosen for this request ("Regenerate with …"), through the bucket's capability gate
+                    target = await runtime.chosen(chosen, generation_type)
                 elif generation_type:
                     target = await runtime.bucket(project, generation_type)
                 else:
