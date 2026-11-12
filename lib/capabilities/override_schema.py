@@ -1,3 +1,4 @@
+import re
 from collections.abc import Mapping
 from math import isfinite
 from typing import Any
@@ -21,6 +22,7 @@ _EXPECTED_TYPE_NAMES: Mapping[str, str] = {
     "max_output_tokens": "int > 0",
     "max_reference_images": "int",
     "max_reference_audio_count": "int",
+    "sizes": 'list["<width>x<height>"]（非空）',
 }
 
 
@@ -34,7 +36,8 @@ def expected_type_name(key: str) -> str:
 
 OVERRIDE_KEYS = {
     "text": frozenset({"image_input", "structured_output", "max_output_tokens"}),
-    "image": frozenset({"text_to_image", "image_to_image", "max_reference_images"}),
+    # sizes: a fixed-size model's only accepted sizes (["1408x768", …]); requests take the closest one
+    "image": frozenset({"text_to_image", "image_to_image", "max_reference_images", "sizes"}),
     "video": frozenset(
         {
             "text_to_video",
@@ -65,7 +68,29 @@ def _durations(value: object) -> bool:
     return isinstance(value, (tuple, list)) and all(type(n) is int and n > 0 for n in value)
 
 
+_SIZE_RE = re.compile(r"^\s*(\d+)\s*[xX×]\s*(\d+)\s*$")
+
+
+def parse_size(value: object) -> tuple[int, int] | None:
+    """``"1408x768"`` → ``(1408, 768)``; None when it isn't one."""
+    match = _SIZE_RE.match(value) if isinstance(value, str) else None
+    if match is None:
+        return None
+    width, height = int(match.group(1)), int(match.group(2))
+    return (width, height) if width > 0 and height > 0 else None
+
+
+def sizes_value(value: object) -> tuple[tuple[int, int], ...] | None:
+    """The parsed ``sizes`` override, or None (no list, or nothing usable in it)."""
+    if not isinstance(value, (list, tuple)):
+        return None
+    sizes = tuple(size for size in (parse_size(item) for item in value) if size is not None)
+    return sizes or None
+
+
 def valid_value(key: str, value: Any) -> bool:
+    if key == "sizes":
+        return isinstance(value, (tuple, list)) and bool(value) and all(parse_size(item) is not None for item in value)
     if key == "duration_constraints":
         if not isinstance(value, Mapping) or value.keys() - {
             "by_resolution",

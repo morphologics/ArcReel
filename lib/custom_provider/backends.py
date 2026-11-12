@@ -17,6 +17,7 @@ from arcreel_market_core.video_backend_contract import (
     VideoGenerationRequest,
     VideoGenerationResult,
 )
+from lib.capabilities.override_schema import sizes_value
 from lib.backends.audio_backends.base import (
     AudioBackend,
     AudioCapability,
@@ -100,6 +101,8 @@ class CustomImageBackend:
         backend = copy(self)
         backend._snapshot = snapshot
         backend._quality_options = tuple(snapshot.effective.get("qualities", ()))
+        # a fixed-size model's only accepted sizes (its row's ``sizes`` override), sent with every request
+        backend._sizes = sizes_value(snapshot.effective.get("sizes"))
         return backend
 
     @property
@@ -173,6 +176,8 @@ class CustomImageBackend:
         return None
 
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
+        if getattr(self, "_sizes", None) and request.sizes is None:
+            request = replace(request, sizes=self._sizes)
         result = await self._delegate.generate(request)
         return replace(result, usage=with_image_counts(result.usage, len(request.reference_images)))
 
