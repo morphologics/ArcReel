@@ -550,12 +550,18 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     material_maintenance = start_material_maintenance(
         async_session_factory, layout.projects_dir, layout.deleted_projects_dir, data_root=layout.root
     )
+    # 剪辑视图的流片段提前生成：每分钟扫一遍各时间线，按空闲优先级补齐缺的片段；随应用关停取消
+    from lib.project.project_manager import get_project_manager
+    from server.services.presentation.timeline_stream import start_stream_prebuild, stop_stream_prebuild
+
+    stream_prebuild = start_stream_prebuild(get_project_manager())
     try:
         async with remote_mcp_host.run():
             yield
     finally:
         await material_maintenance.stop()
         await stop_asset_ingest(asset_ingest)
+        await stop_stream_prebuild(stream_prebuild)
         await stop_trash_expiry(trash_expiry)
         await stop_official_sync(catalog_sync)
         await stop_loop_stall_probe(stall_probe)
