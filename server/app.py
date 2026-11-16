@@ -599,8 +599,8 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
 
 
 app = FastAPI(
-    title="视频项目管理 WebUI",
-    description="AI 视频生成工作空间的 Web 管理界面",
+    title="YouReel Studio",
+    description="Web workspace for AI video production",
     version="1.0.0",
     lifespan=lifespan,
     dependencies=[Depends(require_valid_project_name)],
@@ -892,10 +892,10 @@ def start_catalog_sync(
 
 @app.get("/health")
 async def health_check():
-    """健康检查；commit 为镜像构建时注入的 commit sha，源码运行时为 null。"""
+    """Health check; commit is the commit sha injected when the image is built, null when run from source."""
     return {
         "status": "ok",
-        "message": "视频项目管理 WebUI 运行正常",
+        "message": "YouReel Studio is running",
         "commit": os.environ.get("ARCREEL_BUILD_COMMIT") or None,
     }
 
