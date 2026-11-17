@@ -251,6 +251,7 @@ class TestEndpointCatalog:
             "dashscope-tts",
             "dashscope-speech-synthesizer",
             "minimax-tts",
+            "elevenlabs-tts",
             "gemini-tts",
         }
 

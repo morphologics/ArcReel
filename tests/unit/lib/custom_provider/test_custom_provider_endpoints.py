@@ -115,6 +115,7 @@ class TestRegistry:
             "dashscope-tts",
             "dashscope-speech-synthesizer",
             "minimax-tts",
+            "elevenlabs-tts",
             "gemini-tts",
         }
 
@@ -135,6 +136,7 @@ class TestRegistry:
                 "kling",
                 "openrouter",
                 "xai",
+                "elevenlabs",
             }
             assert spec.source == "builtin"
             if spec.kind == "declarative":
@@ -335,6 +337,7 @@ class TestRegistry:
             "dashscope-speech-synthesizer",
             "minimax-tts",
             "gemini-tts",
+            "elevenlabs-tts",
         }
         assert text_keys == {"openai-chat", "openai-responses", "gemini-generate", "anthropic-messages"}
         assert image_keys == {

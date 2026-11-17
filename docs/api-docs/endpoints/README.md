@@ -41,6 +41,7 @@
 - [minimax-image](minimax-image.md)
 - [minimax-s2v-01](minimax-s2v-01.md)
 - [minimax-tts](minimax-tts.md)
+- [elevenlabs-tts](elevenlabs-tts.md)
 - [newapi-video](newapi-video.md)
 - [openai-chat](openai-chat.md)
 - [openai-chat-image](openai-chat-image.md)
