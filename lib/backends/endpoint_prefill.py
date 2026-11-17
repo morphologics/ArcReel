@@ -213,6 +213,9 @@ def infer_endpoint(model_id: str, discovery_format: str, media_type: str | None 
     给了媒体类型时，名字规则推出的端点属于这个媒体类型就用它；否则在这个媒体类型内按名字族选
     （见 :data:`_FAMILY_ENDPOINTS`），选不到时取该媒体类型在当前模型发现协议下的默认端点（docs/adr/0105）。
     """
+    # YouReel: ElevenLabs model ids (eleven_multilingual_v2, eleven_v3 …) and every model of an ElevenLabs provider
+    if discovery_format == "elevenlabs" or model_id.lower().startswith("eleven_"):
+        return "elevenlabs-tts"
     by_name = _infer_endpoint_by_name(model_id, discovery_format)
     if media_type is None or _prefill_media_type(by_name) == media_type:
         return by_name
