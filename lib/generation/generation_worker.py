@@ -58,6 +58,7 @@ from lib.generation.render_lane import RENDER_LANE_CONCURRENCY, RENDER_MEDIA_TYP
 from lib.generation.restart_recovery import InterruptedCallSettler, RestartRecovery
 from lib.generation.task_failure import encode_failure, parse_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
+from lib.generation.task_lifecycle_events import emit_task_lifecycle_events
 from lib.generation.task_ownership import TaskLease, TaskOwnership
 from lib.generation.task_writes import TaskWrites
 from lib.generation.text_progress import TaskProgressTable
@@ -731,6 +732,8 @@ class GenerationWorker:
                             break
 
                     claimed_any = True
+                    # Announced here rather than at claim: a claim put straight back (pool full) never started.
+                    emit_task_lifecycle_events([task])
                     execution = asyncio.create_task(
                         self._process_task(task, claimed_provider_id=provider_id),
                         name=f"generation-{media_type}-{task['task_id']}",
@@ -963,6 +966,7 @@ class GenerationWorker:
                 )
             )
             return
+        emit_task_lifecycle_events([{**task, "status": "queued", "started_at": None, "requeued": True}])
         logger.info(
             "任务 %s 执行 provider 从 %s 变为 %s，已回队等待新槽",
             task_id,

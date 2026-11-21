@@ -30,6 +30,7 @@ from lib.generation.generation_queue import (
 )
 from lib.generation.generation_result import GenerationAction, GenerationProblem
 from lib.i18n import _ as translate_default
+from lib.generation.task_lifecycle_events import batch_submission
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE
 from lib.project.asset_types import ASSET_SPECS
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_id_segments
@@ -735,13 +736,14 @@ async def submit_generation_batch(
         user_id=user_id,
     )
     try:
-        enqueued, failures = await batch_enqueue_only(
-            project_name=project_name,
-            specs=specs,
-            user_id=user_id,
-            batch_id=batch_id,
-            queue=queue,
-        )
+        with batch_submission(batch_id):
+            enqueued, failures = await batch_enqueue_only(
+                project_name=project_name,
+                specs=specs,
+                user_id=user_id,
+                batch_id=batch_id,
+                queue=queue,
+            )
         await save_generation_batch_enqueue_problems(
             queue,
             project_name=project_name,
@@ -750,6 +752,8 @@ async def submit_generation_batch(
             failures=failures,
             user_id=user_id,
         )
+        # Members may have finished (or failed to enqueue) while the rest were being enqueued.
+        await queue.announce_batch_if_done(batch_id)
         return (
             await queue.get_generation_batch(project_name=project_name, batch_id=batch_id, user_id=user_id),
             enqueued,
