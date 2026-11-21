@@ -233,7 +233,7 @@ async def generate_narration_audio(
                 extra_payload={"tts_settings": tts_group_fields(settings)},
                 script_file=script_filename,
                 unit_id=state.unit_id,
-                source=caller.source,
+                source=caller.task_source,
             )
             for state in targets
         ]

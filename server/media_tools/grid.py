@@ -490,7 +490,7 @@ async def _submit(
     caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[GridToolValue]:
-    committed = await run_sync_transaction(_commit_submission, plan, scope.project_name, services, caller.source)
+    committed = await run_sync_transaction(_commit_submission, plan, scope.project_name, services, caller.task_source)
     if isinstance(committed, ToolOutcome):
         return committed
 

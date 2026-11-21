@@ -615,7 +615,7 @@ async def _generate_reference_units(
         spec.payload = {**(spec.payload or {}), "reference_request_options": unit_options.to_payload()}
         spec.advisory_provider_id = admitted[spec.resource_id].advisory_provider_id
         spec.unit_id = spec.resource_id
-        spec.source = call.caller.source
+        spec.source = call.caller.task_source
 
     submitted = await submit_media_generation(
         scope=call.scope,
@@ -1057,7 +1057,7 @@ class _StoryboardBatch:
 
         for spec in specs:
             spec.unit_id = spec.resource_id
-            spec.source = self.call.caller.source
+            spec.source = self.call.caller.task_source
 
         submitted = await submit_media_generation(
             scope=self.call.scope,

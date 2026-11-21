@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy import update
 
+from lib.billing.call_client import call_client_scope
 from lib.billing.ledger import Ledger
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelNotInCatalogError
@@ -848,7 +849,12 @@ class GenerationWorker:
         无论执行器以什么结果返回，任务都以 ``project_deleted_during_task`` 失败。
         """
         task_id = task["task_id"]
-        with claim_task_project(task_id, task.get("project_name")) as claim:
+        # Provider calls made while running the task, including those without the task's id (text calls), are booked to
+        # the client that created the task.
+        with (
+            call_client_scope(task.get("source")),
+            claim_task_project(task_id, task.get("project_name")) as claim,
+        ):
             if task.get("media_type") == "text":
                 lifecycle = TextTaskLifecycle(task, self.queue, self._writes)
                 lifecycle.log("running")

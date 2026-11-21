@@ -45,7 +45,20 @@ def _view_filter(view: UsageView) -> bool:
     return view == "agent"
 
 
-_CALL_STATUS_DESCRIPTION = f"状态 ({'/'.join(CallStatus)})"
+_CALL_STATUS_DESCRIPTION = f"Status ({'/'.join(CallStatus)})"
+_BATCH_DESCRIPTION = "Generation batch id: calls that served one of its member tasks"
+_EPISODE_DESCRIPTION = (
+    "Episode number: calls that served a task on that episode's script (asset sheets and text calls never match)"
+)
+_CLIENT_DESCRIPTION = "Client label (webui, mcp, embedded, or an X-Client value); comma-separated for multiple"
+
+
+# ---------------------------------------------------------------------------
+# Usage record read endpoints; response shapes are declared by Pydantic models.
+# ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# 使用记录读接口；响应形状由 Pydantic 模型声明。
+# ---------------------------------------------------------------------------
 
 
 class EpisodeItemRef(BaseModel):
@@ -98,6 +111,11 @@ class UsageRecord(BaseModel):
     duration_seconds: int | None = None
     aspect_ratio: str | None = None
     session_id: str | None = None
+    # Client label the call was made for (the creating task's source, or the X-Client of the request that made it);
+    # None for records written before it was recorded and for Agent session turns.
+    # 调用所属的客户端标签（创建任务的 source，或发起它的请求的 X-Client）；记录该字段之前写入的记录与 Agent
+    # 会话轮次为 None。
+    client: str | None = None
 
 
 class UsageRecordDetail(UsageRecord):
@@ -152,6 +170,10 @@ async def list_usage_records(
     limit: int = Query(20, ge=1, le=200, description="每页记录数"),
     cursor: str | None = Query(None, description="上一页返回的不透明游标"),
     view: UsageView = Query("generation", description=_VIEW_DESCRIPTION),
+    task_id: str | None = Query(None, description="Generation task id; comma-separated for multiple"),
+    batch_id: str | None = Query(None, description=_BATCH_DESCRIPTION),
+    episode: int | None = Query(None, ge=1, description=_EPISODE_DESCRIPTION),
+    client: str | None = Query(None, description=_CLIENT_DESCRIPTION),
 ) -> UsageRecordPage:
     try:
         decoded = UsageCursor.decode(cursor) if cursor else None
@@ -168,6 +190,10 @@ async def list_usage_records(
                 since=_utc_instant(since),
                 until=_utc_instant(until),
                 agent=_view_filter(view),
+                task_ids=_multi(task_id),
+                batch_id=batch_id or None,
+                episode=episode,
+                clients=_multi(client),
             ),
             statuses=_multi(status),
             segment_ids=_multi(segment_id),
@@ -455,14 +481,18 @@ class UsageSummaryResponse(BaseModel):
 @router.get("/usage/summary", response_model=UsageSummaryResponse)
 async def get_usage_summary(
     locale: Locale,
-    tz: str = Query("UTC", description="IANA 时区名，按此切天"),
-    project_name: str | None = Query(None, description="项目名称（空串筛选端点试跑）"),
-    provider: str | None = Query(None, description="按供应商筛选"),
-    model: str | None = Query(None, description="按模型筛选"),
-    media_type: CallType | None = Query(None, description="媒体类型 (image/video/text/audio)"),
-    since: datetime | None = Query(None, description="起始时刻（含），ISO 8601，无时区按 UTC"),
-    until: datetime | None = Query(None, description="结束时刻（不含），ISO 8601，无时区按 UTC"),
-    view: UsageView = Query("generation", description="决定筛选候选值列哪个视图的项目、供应商与模型；合计不分视图"),
+    tz: str = Query("UTC", description="IANA time zone name used to split days"),
+    project_name: str | None = Query(None, description="Project name (empty string filters endpoint trial runs)"),
+    provider: str | None = Query(None, description="Filter by provider"),
+    model: str | None = Query(None, description="Filter by model"),
+    media_type: CallType | None = Query(None, description="Media type (image/video/text/audio)"),
+    since: datetime | None = Query(None, description="Start time (inclusive), ISO 8601; UTC if no time zone"),
+    until: datetime | None = Query(None, description="End time (exclusive), ISO 8601; UTC if no time zone"),
+    view: UsageView = Query("generation", description="View that supplies the filter options; totals span both"),
+    task_id: str | None = Query(None, description="Generation task id; comma-separated for multiple"),
+    batch_id: str | None = Query(None, description=_BATCH_DESCRIPTION),
+    episode: int | None = Query(None, ge=1, description=_EPISODE_DESCRIPTION),
+    client: str | None = Query(None, description=_CLIENT_DESCRIPTION),
 ) -> dict[str, object]:
     """一次返回总览所需的全部聚合；不传 since / until 即全部时间。
 
@@ -487,6 +517,10 @@ async def get_usage_summary(
         media_types=(media_type,) if media_type else (),
         since=since_utc,
         until=until_utc,
+        task_ids=_multi(task_id),
+        batch_id=batch_id or None,
+        episode=episode,
+        clients=_multi(client),
     )
 
     async with async_session_factory() as session:

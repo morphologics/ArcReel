@@ -76,6 +76,11 @@ MESSAGES = {
     "task_running_not_cancellable": "Задача «{id}» уже запущена, её нельзя отменить; она выполнится до конца, а результат сохранится",
     "task_retry_download_unavailable": "Для задачи «{id}» повторное скачивание сейчас недоступно",
     "task_retry_download_server_stopping": "Сервер останавливается. Повторите скачивание после его перезапуска.",
+    "generation_batch_not_found": "Пакет генерации «{id}» не существует",
+    "client_header_invalid": "Заголовок X-Client должен содержать одно значение из 1–32 символов: a-z, 0-9, «.», «_» или «-»",
+    "task_running_not_cancellable": "Задача «{id}» уже запущена и не может быть отменена; она выполнится до конца, и результат будет сохранён",
+    "task_retry_download_unavailable": "Для задачи «{id}» повтор скачивания недоступен",
+    # Task failure reasons (GenerationWorker stores a code + params; tasks API renders per locale on read)
     "task_fail_provider_unsupported_media": "Провайдер {provider_id} не поддерживает генерацию {media_type}",
     "task_fail_provider_rejected": "Провайдер отклонил этот запрос на генерацию (HTTP {status})",
     "task_fail_dispatch_provider_requeue_failed": "Провайдер задачи изменился с {claimed_provider_id} на {actual_provider_id}, но задачу не удалось вернуть в очередь за новым слотом. Повторите попытку",

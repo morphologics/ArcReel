@@ -73,6 +73,8 @@ MESSAGES = {
     "engine_token_invalid": "Engine token không hợp lệ",
     "task_not_found": "Tác vụ '{id}' không tồn tại",
     "task_lookup_too_many_ids": "Mỗi yêu cầu chỉ được tra cứu tối đa {limit} ID tác vụ",
+    "generation_batch_not_found": "Lô tạo '{id}' không tồn tại",
+    "client_header_invalid": "Header X-Client phải là một giá trị gồm 1–32 ký tự: a-z, 0-9, '.', '_' hoặc '-'",
     "task_running_not_cancellable": "Tác vụ '{id}' đã bắt đầu chạy nên không thể hủy; tác vụ sẽ chạy đến khi hoàn tất và giữ lại kết quả",
     "task_retry_download_unavailable": "Tác vụ '{id}' hiện không thể thử tải lại",
     "task_retry_download_server_stopping": "Máy chủ đang tắt. Hãy thử tải xuống lại sau khi máy chủ khởi động lại.",

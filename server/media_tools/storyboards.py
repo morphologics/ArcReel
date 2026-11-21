@@ -157,7 +157,7 @@ async def generate_storyboards(
 
         plan, resolver = await run_sync_transaction(plan_batch)
         by_id = plan.states
-        specs = plan.task_specs(source=caller.source)
+        specs = plan.task_specs(source=caller.task_source)
 
         submitted = await submit_media_generation(
             scope=scope,

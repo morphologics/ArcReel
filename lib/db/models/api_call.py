@@ -30,6 +30,11 @@ class ApiCall(TimestampMixin, UserOwnedMixin, Base):
     segment_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     task_id: Mapped[str | None] = mapped_column(String, nullable=True)
     purpose: Mapped[str | None] = mapped_column(String, nullable=True)
+    # The client (caller label) this call was made for: the source of the task it serves, else the client of the scope
+    # that made it (lib/billing/call_client.py); NULL for rows written before the column existed and for Agent turns.
+    # 该调用所属的客户端（调用方标签）：服务任务时取任务的 source，否则取发起它的作用域的客户端
+    # （lib/billing/call_client.py）；该列出现之前写入的行与 Agent 轮次为 NULL。
+    client: Mapped[str | None] = mapped_column(String, nullable=True)
     session_id: Mapped[str | None] = mapped_column(String, nullable=True)
     inputs: Mapped[object | None] = mapped_column(JSON, nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

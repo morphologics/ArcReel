@@ -63,6 +63,7 @@ from lib.speech.narration_delivery import canonical_narration_text
 from lib.speech.speech_composition import SpeechMode, admit_script_unit
 from lib.video_runtime.resolution import read_video_request_facts
 from server.auth import CurrentUser
+from server.client_identity import RequestClient
 from server.i18n import Translator
 from server.routers._validators import require_audio_switch_supported, require_video_bucket_capability
 from server.services.admission.image_references import (
@@ -228,6 +229,7 @@ async def generate_storyboard(
     segment_id: str,
     req: GenerateStoryboardRequest,
     user: CurrentUser,
+    client: RequestClient,
     _t: Translator,
 ):
     """
@@ -308,7 +310,7 @@ async def generate_storyboard(
         resource_id=spec.resource_id,
         script_file=spec.script_file,
         payload=spec.payload,
-        source="webui",
+        source=client,
         user_id=user.id,
     )
 
@@ -358,6 +360,7 @@ async def generate_video(
     segment_id: str,
     req: GenerateVideoRequest,
     user: CurrentUser,
+    client: RequestClient,
     _t: Translator,
 ):
     """
@@ -455,7 +458,7 @@ async def generate_video(
         resource_id=spec.resource_id,
         script_file=spec.script_file,
         payload=spec.payload,
-        source="webui",
+        source=client,
         user_id=user.id,
     )
 
@@ -557,6 +560,7 @@ async def _enqueue_tts_segment(
     script_file: str,
     user_id: str,
     settings: TtsSynthesisSettings,
+    client: str,
 ) -> dict:
     spec = TaskSpec.from_request(
         task_type="tts",
@@ -574,7 +578,7 @@ async def _enqueue_tts_segment(
         resource_id=spec.resource_id,
         script_file=spec.script_file,
         payload=spec.payload,
-        source="webui",
+        source=client,
         user_id=user_id,
         provider_id=settings.provider_id,
     )
@@ -586,6 +590,7 @@ async def generate_tts(
     segment_id: str,
     req: GenerateTtsRequest,
     user: CurrentUser,
+    client: RequestClient,
     _t: Translator,
 ):
     """显式提交一个 narrator-owned unit 的旁白配音任务。"""
@@ -620,6 +625,7 @@ async def generate_tts(
         script_file=req.script_file,
         user_id=user.id,
         settings=settings,
+        client=client,
     )
 
     return {
@@ -635,6 +641,7 @@ async def generate_tts_batch(
     project_name: str,
     req: GenerateTtsRequest,
     user: CurrentUser,
+    client: RequestClient,
     _t: Translator,
 ):
     """批量提交旁白配音任务：只入队缺少 narration_audio 的 narrator-owned 单元。"""
@@ -684,6 +691,7 @@ async def generate_tts_batch(
             script_file=req.script_file,
             user_id=user.id,
             settings=settings,
+            client=client,
         )
         task_ids.append(result["task_id"])
         task_ids_by_segment[seg_id] = result["task_id"]
@@ -736,6 +744,7 @@ async def generate_character_voice_sample(
     name: str,
     req: GenerateVoiceSampleRequest,
     user: CurrentUser,
+    client: RequestClient,
     _t: Translator,
 ):
     """提交角色 TTS 试听样本生成任务：文本/音色显式传入，不落回全局旁白配置。
@@ -772,7 +781,7 @@ async def generate_character_voice_sample(
         resource_id=char_name,
         prompt=text,
         extra_payload={"voice": voice},
-        source="webui",
+        source=client,
     )
     queue = get_generation_queue()
     result = await queue.enqueue_task(
@@ -781,7 +790,7 @@ async def generate_character_voice_sample(
         media_type=spec.media_type,
         resource_id=spec.resource_id,
         payload=spec.payload,
-        source="webui",
+        source=client,
         user_id=user.id,
         provider_id=provider_id,
     )
@@ -904,6 +913,7 @@ async def _enqueue_asset_generation(
     project_name: str,
     resource_name: str,
     user_id: str,
+    client: str,
     _t: Translator,
     image_model: str | None = None,
 ) -> dict:
@@ -954,7 +964,7 @@ async def _enqueue_asset_generation(
         media_type=task_spec.media_type,
         resource_id=task_spec.resource_id,
         payload=task_spec.payload,
-        source="webui",
+        source=client,
         user_id=user_id,
     )
 
@@ -971,6 +981,7 @@ async def generate_character(
     project_name: str,
     char_name: str,
     user: CurrentUser,
+    client: RequestClient,
     _t: Translator,
     req: GenerateAssetRequest | None = None,
 ):
@@ -980,6 +991,7 @@ async def generate_character(
         project_name=project_name,
         resource_name=char_name,
         user_id=user.id,
+        client=client,
         _t=_t,
         image_model=req.image_model if req else None,
     )
@@ -991,6 +1003,7 @@ async def generate_character_derivative(
     char_name: str,
     derivative_name: str,
     user: CurrentUser,
+    client: RequestClient,
     _t: Translator,
     req: GenerateAssetRequest | None = None,
 ):
@@ -1032,7 +1045,7 @@ async def generate_character_derivative(
         media_type=spec.media_type,
         resource_id=spec.resource_id,
         payload=spec.payload,
-        source="webui",
+        source=client,
         user_id=user.id,
         provider_id=provider_id,
     )
@@ -1049,6 +1062,7 @@ async def generate_scene(
     project_name: str,
     scene_name: str,
     user: CurrentUser,
+    client: RequestClient,
     _t: Translator,
     req: GenerateAssetRequest | None = None,
 ):
@@ -1058,6 +1072,7 @@ async def generate_scene(
         project_name=project_name,
         resource_name=scene_name,
         user_id=user.id,
+        client=client,
         _t=_t,
         image_model=req.image_model if req else None,
     )
@@ -1068,6 +1083,7 @@ async def generate_prop(
     project_name: str,
     prop_name: str,
     user: CurrentUser,
+    client: RequestClient,
     _t: Translator,
     req: GenerateAssetRequest | None = None,
 ):
@@ -1077,6 +1093,7 @@ async def generate_prop(
         project_name=project_name,
         resource_name=prop_name,
         user_id=user.id,
+        client=client,
         _t=_t,
         image_model=req.image_model if req else None,
     )
@@ -1087,6 +1104,7 @@ async def generate_product(
     project_name: str,
     product_name: str,
     user: CurrentUser,
+    client: RequestClient,
     _t: Translator,
     req: GenerateAssetRequest | None = None,
 ):
@@ -1096,6 +1114,7 @@ async def generate_product(
         project_name=project_name,
         resource_name=product_name,
         user_id=user.id,
+        client=client,
         _t=_t,
         image_model=req.image_model if req else None,
     )
@@ -1188,6 +1207,7 @@ async def edit_image(
     project_name: str,
     req: EditImageRequest,
     user: CurrentUser,
+    client: RequestClient,
     _t: Translator,
 ):
     """提交图片指令式编辑任务到队列，立即返回 task_id。
@@ -1255,7 +1275,7 @@ async def edit_image(
         script_file=spec.script_file,
         resource_type=req.resource_type,
         payload=spec.payload,
-        source="webui",
+        source=client,
         user_id=user.id,
         provider_id=provider_id,
     )
