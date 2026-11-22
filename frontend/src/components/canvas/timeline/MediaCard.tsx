@@ -150,13 +150,14 @@ export function MediaCard({
     assetPath ? s.getAssetFingerprint(assetPath) : null,
   );
   const playbackStart = usePlaybackStart("videos", segmentId);
-  // The original image is only for fullscreen preview; in the card, pick from the 640 / 1280 thumbnail steps by media column width; the media column is at most about 720px wide.
-  // 原图只给全屏预览；卡片里按媒体栏宽度从 640 / 1280 两档缩略图中取，媒体栏最宽约 720px。
+  // The original image is only for fullscreen preview. YouReel (owner 2026-11-22: "the storyboard image preview is
+  // using 1280px wide images. Reduce to 640px"): the card always shows the 640px copy (it picked 1280 on wide or sharp
+  // screens; the media column is at most about 720px wide).
+  // 原图只给全屏预览。YouReel（所有者 2026-11-22：分镜图预览用了 1280px 宽的图，改为 640px）：卡片一律用 640px 副本
+  // （此前宽屏或高清屏会取 1280；媒体栏最宽约 720px）。
   const assetUrl = assetPath ? API.getFileUrl(projectName, assetPath, assetFp) : null;
-  const storyboardSrcSet =
-    assetPath && kind === "storyboard"
-      ? `${API.getFileUrl(projectName, assetPath, assetFp, { width: 640 })} 640w, ${API.getFileUrl(projectName, assetPath, assetFp, { width: 1280 })} 1280w`
-      : undefined;
+  const storyboardCardUrl =
+    assetPath && kind === "storyboard" ? API.getFileUrl(projectName, assetPath, assetFp, { width: 640 }) : null;
 
   const Icon = kind === "storyboard" ? ImageIcon : Film;
   const otherTitle = kind === "storyboard" ? t("media_video_title") : t("media_storyboard_title");
@@ -459,9 +460,7 @@ export function MediaCard({
             <PreviewableImageFrame src={assetUrl} alt={`${itemLabel} ${title}`} corner={previewCorner}>
               <AspectFrame ratio={aspectRatio}>
                 <img
-                  src={assetUrl}
-                  srcSet={storyboardSrcSet}
-                  sizes="(min-width: 1280px) 720px, 640px"
+                  src={storyboardCardUrl ?? assetUrl}
                   alt={`${itemLabel} ${title}`}
                   loading="lazy"
                   decoding="async"

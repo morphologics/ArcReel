@@ -27,14 +27,11 @@ describe("MediaCard storyboard image", () => {
     renderCard({ assetPath: "storyboards/E1S01.png" });
 
     const card = screen.getByRole("img", { name: /分镜图$/ });
-    expect(card).toHaveAttribute(
-      "srcset",
-      "/api/v1/files/demo/storyboards/E1S01.png?v=5&w=640 640w, /api/v1/files/demo/storyboards/E1S01.png?v=5&w=1280 1280w",
-    );
-    expect(card).toHaveAttribute("src", "/api/v1/files/demo/storyboards/E1S01.png?v=5");
+    expect(card).toHaveAttribute("src", "/api/v1/files/demo/storyboards/E1S01.png?v=5&w=640");
+    expect(card).not.toHaveAttribute("srcset");
 
     fireEvent.click(screen.getByRole("button", { name: /分镜图」的大图$/ }));
-    const preview = screen.getAllByRole("img", { name: /分镜图$/ }).find((img) => !img.hasAttribute("srcset"));
+    const preview = screen.getAllByRole("img", { name: /分镜图$/ }).find((img) => !img.getAttribute("src")?.includes("&w="));
     expect(preview).toHaveAttribute("src", "/api/v1/files/demo/storyboards/E1S01.png?v=5");
   });
 });
