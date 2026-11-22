@@ -311,8 +311,11 @@ export function ShotStrip({
                 const id = getScriptItemId(seg, contentMode);
                 const active = group.current && index === selectedIndex;
                 const imagePath = seg.generated_assets?.storyboard_image;
+                // YouReel (owner 2026-11-22: "the storyboard strip thumbnails are set to load 320px images. Change to
+                // 160px"): the strip's small thumbnails take the 160px copy
+                // YouReel（所有者 2026-11-22：分镜条缩略图改用 160px 副本，原为 320px）
                 const imageUrl = imagePath
-                  ? API.getFileUrl(projectName, imagePath, fingerprints[imagePath] ?? null, { width: 320 })
+                  ? API.getFileUrl(projectName, imagePath, fingerprints[imagePath] ?? null, { width: 160 })
                   : null;
                 const text = shotText(seg, contentMode);
                 const outOfCut = group.current && cut !== null && !cut.clipsByShot.has(id);
