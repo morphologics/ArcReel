@@ -415,6 +415,19 @@ class VersionManager:
 
             return {"current_version": resource_data.get("current_version", 0), "versions": versions}
 
+    def current_versions(self) -> dict[str, dict[str, int]]:
+        """Every resource's current version, from one read of versions.json: ``{resource_type: {resource_id: n}}``.
+
+        YouReel (owner 2026-11-22): a caller that needs many resources (an episode's shots) reads the file once instead
+        of once per resource (``get_current_version`` loads and parses the whole file each time, under the lock).
+        YouReel（所有者 2026-11-22）：需要很多资源的调用方（一集的全部镜头）只读一次文件，而不是每个资源读一次
+        （``get_current_version`` 每次都在锁内加载并解析整个文件）。
+        """
+        with self._lock:
+            data = self._load_versions()
+        return {rt: {rid: int(info.get("current_version", 0) or 0) for rid, info in (entries or {}).items()}
+                for rt, entries in data.items() if isinstance(entries, dict)}
+
     def get_current_version(self, resource_type: str, resource_id: str) -> int:
         """
         Get the current version number
