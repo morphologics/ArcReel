@@ -363,7 +363,7 @@ class TrialRunManager:
                     continue
                 _remove_tree(entry)
             except OSError:
-                logger.warning("测试连接结果目录清理失败：%s", entry.name, exc_info=True)
+                logger.warning("Failed to clean up the connection test result directory: %s", entry.name, exc_info=True)
                 continue
             removed += 1
         return removed
@@ -813,7 +813,7 @@ class TrialRunManager:
                     # ``asyncio.wait`` 不把任务自己的异常抛给关停方，关停方自己被取消时照常传出去。
                     await asyncio.wait([task])
             except Exception:
-                logger.warning("关停时结算测试连接失败：%s", run_id, exc_info=True)
+                logger.warning("Failed to settle the connection test on shutdown: %s", run_id, exc_info=True)
 
     def _release(self, run_id: str) -> Path | None:
         """Release the user's concurrency slot and hand back the temporary materials directory for the caller to delete -- materials are discarded after use, not left on disk.
@@ -854,7 +854,7 @@ def _settle_files(result_file: Path, payload: str, staging: Path | None) -> None
     try:
         result_file.write_text(payload, encoding="utf-8")
     except OSError:
-        logger.warning("测试连接结果写盘失败 run_id=%s", result_file.parent.name, exc_info=True)
+        logger.warning("Failed to write the connection test result run_id=%s", result_file.parent.name, exc_info=True)
     if staging is not None:
         _remove_tree(staging)
 
@@ -1113,7 +1113,7 @@ def _stage_reports(definition: Mapping[str, Any] | None, capture: _ResponseCaptu
         try:
             reports[stage] = stage_report_payload(check_response(definition, stage, body))
         except Exception:
-            logger.debug("测试连接的 %s 节提取报告生成失败", stage, exc_info=True)
+            logger.debug("Connection test: failed to build the %s extraction report", stage, exc_info=True)
     return reports
 
 

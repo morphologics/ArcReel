@@ -274,7 +274,10 @@ async def reference_projection_for_queued_task(
             options=ReferenceRequestOptions(),
         )
     except Exception:
-        logger.debug("reference_video 当前请求投影失败，限流路由回退代表桶", exc_info=True)
+        logger.debug(
+            "reference_video request projection failed, rate-limit routing falls back to the representative bucket",
+            exc_info=True,
+        )
         return None
 
 
@@ -390,7 +393,7 @@ async def _derive_execution_model_for_enqueue(
             generation_type = "i2i" if task_type in I2I_ONLY_TASK_TYPES else "t2i"
             resolved = await resolver.resolve_image_backend(project, payload or {}, generation_type=generation_type)
     except Exception:
-        logger.debug("入队时派生执行身份失败，留 NULL 由 worker 兜底", exc_info=True)
+        logger.debug("failed to derive the execution identity at enqueue, leaving NULL for the worker to fill in", exc_info=True)
         return None
     if not resolved.provider_id:
         return None
@@ -490,7 +493,7 @@ class GenerationQueue:
             async with self._session_factory() as session:
                 progress = await TaskRepository(session).batch_progress_for_tasks(task_ids)
         except Exception:
-            logger.warning("读取批次进度失败，跳过 batch_done count=%d", len(task_ids), exc_info=True)
+            logger.warning("failed to read batch progress, skipping batch_done count=%d", len(task_ids), exc_info=True)
             return {}
         return batch_done_changes(progress)
 
@@ -613,9 +616,9 @@ class GenerationQueue:
         # current TTS evidence and other mutable generation intent are re-read by the worker.
         result.pop("_existing_payload", None)
         if not result.get("deduped"):
-            logger.info("任务入队 task_id=%s type=%s", result["task_id"], task_type)
+            logger.info("task queued task_id=%s type=%s", result["task_id"], task_type)
         else:
-            logger.debug("任务去重 task_id=%s", result["task_id"])
+            logger.debug("task deduplicated task_id=%s", result["task_id"])
         return result
 
     async def _take_request_snapshot(
@@ -659,7 +662,7 @@ class GenerationQueue:
             )
         except Exception:
             logger.warning(
-                "取请求快照失败，任务不带快照入队 project=%s type=%s resource=%s",
+                "failed to take the request snapshot, queuing the task without one project=%s type=%s resource=%s",
                 project_name,
                 task_type,
                 resource_id,
@@ -716,7 +719,7 @@ class GenerationQueue:
             async with self._session_factory() as session:
                 progress = await TaskRepository(session).batch_progress([batch_id])
         except Exception:
-            logger.warning("读取批次进度失败，跳过 batch_done batch_id=%s", batch_id, exc_info=True)
+            logger.warning("failed to read batch progress, skipping batch_done batch_id=%s", batch_id, exc_info=True)
             return
         emit_task_terminal_events([], batch_done_changes(progress))
 
@@ -877,14 +880,14 @@ class GenerationQueue:
         async with self._task_repo() as repo:
             task = await repo.claim_next(media_type, pool_full_providers=pool_full_providers)
         if task:
-            logger.debug("任务被领取 task_id=%s", task["task_id"])
+            logger.debug("task claimed task_id=%s", task["task_id"])
         return task
 
     async def requeue_running_tasks(self, *, limit: int = 1000) -> int:
         async with self._task_repo() as repo:
             recovered = await repo.requeue_running(limit=limit)
         if recovered > 0:
-            logger.warning("回收 %d 个 running 任务", recovered)
+            logger.warning("recovered %d running tasks", recovered)
         return recovered
 
     async def list_orphan_tasks_on_start(self) -> list[dict[str, Any]]:
@@ -917,9 +920,9 @@ class GenerationQueue:
         async with self._task_repo() as repo:
             affected = await repo.mark_succeeded(task_id, result)
         if affected > 0:
-            logger.info("任务成功 task_id=%s", task_id)
+            logger.info("task succeeded task_id=%s", task_id)
         else:
-            logger.info("mark_succeeded 0 rows task_id=%s (任务已不在 running)", task_id)
+            logger.info("mark_succeeded 0 rows task_id=%s (task no longer running)", task_id)
         return affected
 
     async def mark_task_failed(self, task_id: str, error_message: str) -> int:
@@ -929,9 +932,9 @@ class GenerationQueue:
         async with self._task_repo() as repo:
             affected = await repo.mark_failed(task_id, error_message)
         if affected > 0:
-            logger.warning("任务失败 task_id=%s error=%s", task_id, error_message[:200])
+            logger.warning("task failed task_id=%s error=%s", task_id, error_message[:200])
         else:
-            logger.info("mark_failed 0 rows task_id=%s (任务已不在 running)", task_id)
+            logger.info("mark_failed 0 rows task_id=%s (task no longer running)", task_id)
         return affected
 
     async def mark_task_interrupted(self, task_id: str) -> int:
@@ -948,7 +951,7 @@ class GenerationQueue:
         async with self._task_repo() as repo:
             result = await repo.cancel_task(task_id)
         if result["cancelled"]:
-            logger.info("任务取消 task_id=%s cancelled=%d", task_id, len(result["cancelled"]))
+            logger.info("task cancelled task_id=%s cancelled=%d", task_id, len(result["cancelled"]))
         return result
 
     async def get_cancel_preview(self, task_id: str) -> dict[str, Any]:
@@ -962,7 +965,7 @@ class GenerationQueue:
         async with self._task_repo() as repo:
             result = await repo.cancel_all_queued(project_name, exclude_media_types=(RENDER_MEDIA_TYPE,))
         if result["cancelled_count"] > 0:
-            logger.info("批量取消 project=%s 共取消 %d 个", project_name, result["cancelled_count"])
+            logger.info("batch cancel project=%s cancelled %d in total", project_name, result["cancelled_count"])
         return result
 
     async def get_cancel_all_preview(self, project_name: str) -> int:

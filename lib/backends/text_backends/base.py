@@ -52,8 +52,8 @@ def warn_if_truncated(
         return False
     if finish_reason in truncation_values:
         _logger.warning(
-            "%s/%s 输出被截断（finish_reason=%s, output_tokens=%s）：已达模型输出上限。"
-            "考虑切换到更大输出上限的模型，或减少请求规模。",
+            "%s/%s output truncated (finish_reason=%s, output_tokens=%s): the model output limit was reached. "
+            "Consider switching to a model with a larger output limit, or reducing the request size.",
             provider,
             model,
             finish_reason,
@@ -627,7 +627,7 @@ def summarize_validation_error(exc: ValidationError) -> str:
         ".".join(str(part) for part in err.get("loc", ())) or "<root>" for err in exc.errors(include_input=False)[:5]
     ]
     suffix = "…" if exc.error_count() > 5 else ""
-    return f"{exc.error_count()} 处字段不符（{', '.join(locs)}{suffix}）"
+    return f"{exc.error_count()} field(s) do not match ({', '.join(locs)}{suffix})"
 
 
 def structured_fallback_reason(text: str, response_schema: dict | type | None, *, strict: bool = True) -> str | None:
@@ -744,7 +744,7 @@ async def prompt_json_fallback(
             return billed
         feedback = f"\n\n上次输出不符合要求（{last_reason}），请严格按上述 JSON Schema 重新输出纯 JSON。"
         _logger.warning(
-            "prompt 注入降级输出校验未通过（%s），带反馈重试；模型原始输出：%s",
+            "prompt-injection fallback output failed validation (%s), retrying with feedback; raw model output: %s",
             last_reason,
             truncate_for_log(text),
         )
@@ -774,7 +774,7 @@ def _validate_fallback_text(text: str, schema_model: type | None) -> tuple[str |
             return None, summarize_validation_error(exc)
     if is_valid_json(text):
         return text, ""
-    return None, "输出不是合法 JSON"
+    return None, "output is not valid JSON"
 
 
 class TextBackend(Protocol):

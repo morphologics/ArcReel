@@ -78,7 +78,7 @@ async def _run[T](name: str, _t: Translator, action: Callable[[ProjectManager], 
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 

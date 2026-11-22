@@ -201,7 +201,7 @@ def _make_agent_startup_error(
         sdk_stderr=sdk_stderr,
     )
     logger.error(
-        "Agent 启动失败 project_name=%s session_id=%s failure_observation=%s",
+        "Agent startup failed project_name=%s session_id=%s failure_observation=%s",
         project_name,
         session_id,
         failure_observation_json(failure),
@@ -890,7 +890,7 @@ class SessionManager:
                     self.max_turns = int(raw)
                     return
         except Exception:
-            logger.warning("从 DB 加载 assistant 配置失败，回退到环境变量", exc_info=True)
+            logger.warning("failed to load assistant config from DB, falling back to environment variables", exc_info=True)
         # Fallback to env var
         self._load_config()
 
@@ -1050,7 +1050,7 @@ class SessionManager:
                 error = task.exception()
                 if error is not None:
                     logger.warning(
-                        "session actor 异常退出 session_id=%s: %s",
+                        "session actor exited abnormally session_id=%s: %s",
                         managed.session_id,
                         redact_diagnostic_text(error),
                     )
@@ -1176,7 +1176,7 @@ class SessionManager:
                 await asyncio.wait_for(managed.send_disconnect(), timeout=self._session_actor_shutdown_timeout)
             except TimeoutError:
                 logger.warning(
-                    "send_disconnect on error path 超时，走 cancel 兜底 session_id=%s",
+                    "send_disconnect on error path timed out, falling back to cancel session_id=%s",
                     temp_id,
                 )
                 await managed.actor.cancel_and_wait()
@@ -1255,9 +1255,9 @@ class SessionManager:
                     # 必须先走下方统一清理，再包装为结构化 AgentStartupError。
                     startup_exception = exc
             if actor_task is not None and actor_task.done():
-                logger.error("session actor 提前退出，未获得 sdk_session_id temp_id=%s", temp_id)
+                logger.error("session actor exited early without obtaining sdk_session_id temp_id=%s", temp_id)
             else:
-                logger.error("等待 sdk_session_id 超时 temp_id=%s", temp_id)
+                logger.error("timed out waiting for sdk_session_id temp_id=%s", temp_id)
             managed.cancel_pending_questions("session creation timed out")
             sdk_stderr = startup_stderr.render()
             await _cleanup_on_error()
@@ -1268,7 +1268,7 @@ class SessionManager:
                     session_id=None,
                     sdk_stderr=sdk_stderr,
                 ) from startup_exception
-            raise TimeoutError("SDK 会话创建超时")
+            raise TimeoutError("SDK session creation timed out")
 
         startup_stderr.stop()
 
@@ -1303,8 +1303,10 @@ class SessionManager:
             try:
                 await self.meta_store.update_status(sdk_id, "error")
             except Exception:
-                logger.exception("持久化 error 状态失败 session_id=%s", sdk_id)
-            raise RuntimeError("新会话首条用户消息写入事件日志失败") from managed.initial_user_entry_error
+                logger.exception("failed to persist error status session_id=%s", sdk_id)
+            raise RuntimeError(
+                "failed to write the new session's first user message to the event log"
+            ) from managed.initial_user_entry_error
 
         return sdk_id
 
@@ -1361,7 +1363,7 @@ class SessionManager:
                 if not managed._inbox_warned and depth >= _INBOX_BACKLOG_WARN_THRESHOLD:
                     managed._inbox_warned = True
                     logger.warning(
-                        "inbox backlog 过深 session_id=%s depth=%d (async post-processing 跟不上)",
+                        "inbox backlog too deep session_id=%s depth=%d (async post-processing cannot keep up)",
                         managed.session_id,
                         depth,
                     )
@@ -1375,7 +1377,7 @@ class SessionManager:
                         await self._on_sdk_session_id_received(managed, None, msg_dict)
                     except Exception:
                         logger.exception(
-                            "sdk_session_id 处理失败 session_id=%s",
+                            "sdk_session_id handling failed session_id=%s",
                             managed.session_id,
                         )
                 if is_main_turn_activity(msg_dict):
@@ -1407,7 +1409,7 @@ class SessionManager:
                         # finalize 失败意味着 status/interrupt_requested/cleanup 可能部分未完成；
                         # 走终态兜底而非继续循环——继续会让下一轮看到不一致的残留状态。
                         logger.exception(
-                            "_finalize_turn 失败，走 error 终态兜底 session_id=%s",
+                            "_finalize_turn failed, falling back to error terminal state session_id=%s",
                             managed.session_id,
                         )
                         # The inbox stops here; later frames are no longer processed / inbox 就此停止，之后的帧不再处理
@@ -1426,12 +1428,12 @@ class SessionManager:
                     )
                 except Exception:
                     logger.exception(
-                        "_mark_session_terminal 在 cancel 路径失败 session_id=%s",
+                        "_mark_session_terminal failed on the cancel path session_id=%s",
                         managed.session_id,
                     )
             raise
         except Exception:
-            logger.exception("_process_inbox 异常 session_id=%s", managed.session_id)
+            logger.exception("_process_inbox error session_id=%s", managed.session_id)
             managed._inbox_stopped = True
             try:
                 await self._mark_session_terminal(managed, "error", "session error")
@@ -1749,7 +1751,7 @@ class SessionManager:
                 _user_message_frame(queued.content, cli_uuid, priority=priority), sdk_session_id=session_id
             )
         except Exception as exc:
-            logger.error("会话消息处理失败: %s", redact_diagnostic_text(exc))
+            logger.error("session message handling failed: %s", redact_diagnostic_text(exc))
             on_failure(queued)
             if turn_in_progress:
                 # If the meta write fails, the message was not sent to the CLI and the turn in progress is settled as
@@ -1769,7 +1771,7 @@ class SessionManager:
             try:
                 await self.meta_store.update_status(session_id, "error")
             except Exception:
-                logger.exception("持久化 error 状态失败 session_id=%s", session_id)
+                logger.exception("failed to persist error status session_id=%s", session_id)
             # Subscribers may already have switched to running along with the queued message, and no turn will report
             # idle again, so the terminal state must be broadcast explicitly
             # 订阅者可能已随排队消息切到 running，没有轮次会再报 idle，终态须显式广播
@@ -1859,7 +1861,7 @@ class SessionManager:
             await self._redeliver_in_inbox(managed, queued, lifecycle.command_uuid)
             return
         logger.warning(
-            "排队消息未被 CLI 处理 session_id=%s state=%s message_id=%s",
+            "queued message was not handled by the CLI session_id=%s state=%s message_id=%s",
             managed.session_id,
             lifecycle.state,
             queued.id,
@@ -2122,7 +2124,7 @@ class SessionManager:
         try:
             await managed.send_interrupt()
         except Exception:
-            logger.exception("发送 interrupt 命令失败 session_id=%s", session_id)
+            logger.exception("failed to send interrupt command session_id=%s", session_id)
             managed.status = "error"
             return managed.status
 
@@ -2185,7 +2187,7 @@ class SessionManager:
         if Path(str(reported)).resolve(strict=False) == expected.resolve(strict=False):
             return
         logger.error(
-            "auto memory 目录与装配预期不符，项目记忆笔记将落到别处",
+            "auto memory directory does not match the assembled expectation; project memory notes will land elsewhere",
             extra={
                 "session_id": managed.session_id,
                 "project_name": managed.project_name,
@@ -2222,7 +2224,7 @@ class SessionManager:
             # terminal state written when leaving running.
             # 运行在 inbox 里：异常会让 inbox 退出、actor 却还活着，会话再也没人收尾。
             # 内存状态已切换，持久化由离开 running 时写入终态补上。
-            logger.exception("持久化自主轮次 running 状态失败 session_id=%s", managed.session_id)
+            logger.exception("failed to persist running status of autonomous turn session_id=%s", managed.session_id)
         # The resident entry stream pushes running immediately based on this: the panel does not stay on the old
         # terminal state before this turn's visible output
         # 常驻的 entry 流据此立即推 running：这一轮可见输出之前，面板不停在旧终态
@@ -2233,7 +2235,7 @@ class SessionManager:
         try:
             listener(managed.project_name, managed.session_id)
         except Exception:
-            logger.exception("自主轮次通知失败 session_id=%s", managed.session_id)
+            logger.exception("autonomous turn notification failed session_id=%s", managed.session_id)
 
     async def _finalize_turn(self, managed: ManagedSession, result_msg: dict[str, Any]) -> None:
         """Close a turn on its result: record this turn's outcome and usage, without switching the session status.
@@ -2273,7 +2275,7 @@ class SessionManager:
         try:
             await self._record_assistant_usage(managed, result_msg, outcome)
         except Exception:
-            logger.exception("记录 assistant usage 失败 session_id=%s", managed.session_id)
+            logger.exception("failed to record assistant usage session_id=%s", managed.session_id)
         managed.turn_usage_recorded = True
         managed.interrupt_requested = False
 
@@ -2381,7 +2383,7 @@ class SessionManager:
             try:
                 await managed.entry_pipeline.append_interrupt()
             except Exception:
-                logger.exception("中断条目写入事件日志失败 session_id=%s", managed.resolved_sdk_id)
+                logger.exception("failed to write interrupt entry to the event log session_id=%s", managed.resolved_sdk_id)
 
         # Broadcast terminal status so SSE subscribers unblock immediately
         # instead of waiting for the heartbeat timeout.
@@ -2450,13 +2452,13 @@ class SessionManager:
                 )
             except TimeoutError:
                 logger.warning(
-                    "actor disconnect 超时，走 cancel 兜底 session_id=%s",
+                    "actor disconnect timed out, falling back to cancel session_id=%s",
                     session_id,
                 )
                 await managed.actor.cancel_and_wait()
                 managed.status = "interrupted"
             except Exception:
-                logger.exception("actor 关停异常 session_id=%s", session_id)
+                logger.exception("actor shutdown error session_id=%s", session_id)
                 managed.status = "error"
 
             # Drain the inbox processor
@@ -2471,7 +2473,7 @@ class SessionManager:
                         await managed._process_task
                 except BaseException:
                     logger.exception(
-                        "_process_inbox 退出异常 session_id=%s",
+                        "_process_inbox exit error session_id=%s",
                         session_id,
                     )
 
@@ -2513,7 +2515,7 @@ class SessionManager:
                 val = await svc.get_setting("agent_session_cleanup_delay_seconds", "300")
             return max(int(val), 10)
         except Exception:
-            logger.warning("读取 cleanup delay 配置失败，使用默认值", exc_info=True)
+            logger.warning("failed to read cleanup delay config, using default", exc_info=True)
             return 300
 
     async def _get_max_concurrent(self) -> int:
@@ -2526,7 +2528,7 @@ class SessionManager:
                 val = await svc.get_setting("agent_max_concurrent_sessions", "5")
             return max(int(val), 1)
         except Exception:
-            logger.warning("读取 max_concurrent 配置失败，使用默认值", exc_info=True)
+            logger.warning("failed to read max_concurrent config, using default", exc_info=True)
             return 5
 
     async def _ensure_capacity(self) -> None:
@@ -2551,7 +2553,7 @@ class SessionManager:
         if evictable:
             victim = evictable[0]
             logger.info(
-                "并发上限，淘汰 session_id=%s (status=%s)",
+                "concurrency limit reached, evicting session_id=%s (status=%s)",
                 victim.session_id,
                 victim.status,
             )
@@ -2559,15 +2561,19 @@ class SessionManager:
                 await self._evict_one(victim)
             except Exception as exc:
                 logger.error(
-                    "淘汰会话失败，无法释放并发槽位 session_id=%s",
+                    "failed to evict session, cannot free a concurrency slot session_id=%s",
                     victim.session_id,
                     exc_info=True,
                 )
-                raise SessionCapacityError("存在未能关闭的空闲会话，当前无法释放并发槽位，请稍后重试") from exc
+                raise SessionCapacityError(
+                    "an idle session could not be closed, so no concurrency slot can be freed right now; please try again later"
+                ) from exc
             return
 
         # All sessions are running -> refuse / 所有会话都在 running → 拒绝
-        raise SessionCapacityError(f"当前有{len(active)}个正在进行的会话，已达到最大上限，请稍后重试")
+        raise SessionCapacityError(
+            f"There are {len(active)} sessions in progress, the maximum has been reached; please try again later"
+        )
 
     _PATROL_INTERVAL = 300  # 5 minutes / 5 分钟
 
@@ -2582,14 +2588,14 @@ class SessionManager:
                 continue
             activity_age = now - (managed.last_activity or 0)
             if activity_age > cleanup_delay * 2:
-                logger.info("巡检兜底清理会话 session_id=%s status=%s", sid, managed.status)
+                logger.info("patrol fallback cleanup of session session_id=%s status=%s", sid, managed.status)
                 try:
                     m = self.sessions.get(sid)
                     if m is not None:
                         await self._evict_one(m)
                 except Exception:
                     logger.warning(
-                        "巡检兜底清理失败 session_id=%s",
+                        "patrol fallback cleanup failed session_id=%s",
                         sid,
                         exc_info=True,
                     )
@@ -2603,7 +2609,7 @@ class SessionManager:
             try:
                 await self._patrol_once()
             except Exception:
-                logger.warning("巡检循环异常", exc_info=True)
+                logger.warning("patrol loop error", exc_info=True)
 
     def start_patrol(self) -> None:
         """Start the background sweep task (should be called at app startup).
@@ -2713,13 +2719,13 @@ class SessionManager:
             # Whitelist fallback: deny any tool that was not pre-approved
             # by allowed_tools or settings.json allow rules.
             reason = getattr(_context, "decision_reason", None)  # SDK 0.1.74+
-            reason_line = f"上游决策原因: {reason}\n" if reason else ""
+            reason_line = f"upstream decision reason: {reason}\n" if reason else ""
             hint = (
-                f"未授权的工具调用: {tool_name}"
+                f"unauthorized tool call: {tool_name}"
                 f"({json.dumps(input_data, ensure_ascii=False)[:200]})\n"
                 f"{reason_line}"
-                "请检查工具名是否正确，以及 file_path / 命令是否触发了 "
-                "settings.json 的 deny 规则或 PreToolUse hook（跨项目/cwd 外写/代码扩展名）。"
+                "Check that the tool name is correct and whether the file_path / command triggered a "
+                "settings.json deny rule or PreToolUse hook (cross-project / write outside cwd / code extension)."
             )
             return PermissionResultDeny(message=hint)
 
@@ -2782,7 +2788,7 @@ class SessionManager:
                     # 不静默吞掉：记录异常供 send_new_session 醒来后显式回报
                     # 失败（清理会话 + 状态回写 error + 向调用方抛出）。
                     managed.initial_user_entry_error = exc
-                    logger.exception("新会话用户条目写入事件日志失败 session_id=%s", sdk_id)
+                    logger.exception("failed to write the new session's user entry to the event log session_id=%s", sdk_id)
             # Key swap: replace temp_id with real sdk_id in sessions dict
             # BEFORE signaling the event. This prevents _finalize_turn from
             # using the stale temp_id if it runs before send_new_session
@@ -2877,14 +2883,14 @@ class SessionManager:
         """Resolve AskUserQuestion answers for a running session."""
         managed = self.sessions.get(session_id)
         if managed is None:
-            raise ValueError("会话未运行或无待回答问题")
+            raise ValueError("session is not running or has no pending question")
         # A question arrives through the SDK's control request and may come before the actor reads the frame where the
         # CLI reports running
         # 提问经 SDK 的控制请求到达，可能先于 actor 读到 CLI 报告 running 的那一帧
         if managed.status != "running" and question_id not in managed.pending_questions:
-            raise ValueError("会话未运行或无待回答问题")
+            raise ValueError("session is not running or has no pending question")
         if not managed.resolve_pending_question(question_id, answers):
-            raise ValueError("未找到待回答的问题")
+            raise ValueError("pending question not found")
 
     def _session_channel(self, session_id: str) -> SseChannel:
         """Get the session's broadcast channel, registering a new one if there is none.

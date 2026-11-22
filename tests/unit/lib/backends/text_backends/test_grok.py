@@ -210,7 +210,7 @@ class TestGenerate:
 
         assert result.text == "partial"
         assert result.truncated is True
-        assert any("被截断" in r.message for r in caplog.records)
+        assert any("output truncated" in r.message for r in caplog.records)
 
     @pytest.mark.parametrize("finish_reason", ["REASON_MAX_LEN", "REASON_MAX_CONTEXT"])
     async def test_sdk_truncation_reasons_count_as_truncated(self, backend, finish_reason):

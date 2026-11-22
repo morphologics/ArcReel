@@ -81,10 +81,14 @@ class EpisodePlanningRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     instructions: Annotated[str, Field(max_length=MAX_INSTRUCTIONS_LEN)] | None = Field(
-        default=None, description="附加指令原文；空白视同未传"
+        default=None, description="Raw extra instructions; blank counts as not given"
     )
     gap: PlanningGap | None = Field(
-        default=None, description="只规划以这一点为终点的那段未切分原文；缺省时从规划起点规划到整本源文结尾"
+        default=None,
+        description=(
+            "Plan only the unsplit source text ending at this point; "
+            "by default plan from the planning start to the end of the whole source"
+        ),
     )
 
 
@@ -169,9 +173,9 @@ class EpisodeReplanRequest(BaseModel):
     #: Which episode to replan from (episode ID). / 从哪一集开始重新规划（集 ID）。
     episode: Annotated[int, Field(gt=0)]
     instructions: Annotated[str, Field(max_length=MAX_INSTRUCTIONS_LEN)] | None = Field(
-        default=None, description="附加指令原文；空白视同未传"
+        default=None, description="Raw extra instructions; blank counts as not given"
     )
-    dry_run: bool = Field(default=False, description="只返回重新规划的范围，不发起")
+    dry_run: bool = Field(default=False, description="Only return the replanning range, do not start it")
 
 
 @router.post("/projects/{project_name}/episode-replan", dependencies=[Depends(require_project_migration_ok)])
@@ -269,7 +273,7 @@ async def _run_replan[T](name: str, user_id: str, _t: Translator, action: Callab
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 

@@ -249,7 +249,7 @@ class Ledger:
         try:
             self._publish_change(project_name, changes)
         except Exception:
-            logger.exception("发送记账结算项目事件失败 project=%s count=%d", project_name, len(changes))
+            logger.exception("Failed to send the billing settlement project event project=%s count=%d", project_name, len(changes))
 
     def _emit_recorded(self, project_name: str, call_id: int, status: CallStatus) -> None:
         """Push one ``usage_record / recorded`` after settlement is persisted; not sent during the pending stage.
@@ -547,7 +547,7 @@ class Ledger:
             failure = classify_call_failure(exc)
             await self._settle(self._write_failed(call_id, failure))
         except Exception:
-            logger.exception("ledger 失败分支记账写入自身失败 call_id=%s（原异常照常重抛）", call_id)
+            logger.exception("ledger failure-branch billing write itself failed call_id=%s (the original exception is re-raised as usual)", call_id)
             return False
         return True
 
@@ -576,7 +576,7 @@ class Ledger:
         try:
             await self._settle(self._write_cancelled(call_id))
         except Exception:
-            logger.exception("ledger 取消分支记账写入自身失败 call_id=%s（取消照常重抛）", call_id)
+            logger.exception("ledger cancel-branch billing write itself failed call_id=%s (the cancellation is re-raised as usual)", call_id)
             return False
         return True
 

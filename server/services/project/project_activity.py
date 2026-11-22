@@ -97,7 +97,7 @@ def _latest_content_mtime(project_dir: Path) -> float | None:
         try:
             entries = list(os.scandir(directory))
         except OSError as exc:
-            logger.debug("读取项目目录失败 dir=%s err=%s", directory, exc)
+            logger.debug("Failed to read project directory dir=%s err=%s", directory, exc)
             continue
         for entry in entries:
             if not _counts_as_content(entry.name, is_root=is_root):

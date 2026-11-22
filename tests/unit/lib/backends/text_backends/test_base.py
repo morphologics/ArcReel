@@ -520,7 +520,7 @@ class TestWarnIfTruncated:
             result = warn_if_truncated("length", provider="ark", model="doubao", output_tokens=8192)
 
         assert result is True
-        assert any("被截断" in r.message and "length" in r.message for r in caplog.records)
+        assert any("output truncated" in r.message and "length" in r.message for r in caplog.records)
 
     def test_max_tokens_variant_triggers_warning(self, caplog):
         import logging
@@ -576,7 +576,7 @@ class TestCheckTruncation:
         with caplog.at_level(logging.WARNING, logger="lib.backends.text_backends.base"):
             check_truncation("length", provider="ark", model="doubao", structured=False)
 
-        assert any("被截断" in r.message for r in caplog.records)
+        assert any("output truncated" in r.message for r in caplog.records)
 
     def test_no_truncation_structured_does_not_raise(self):
         from lib.backends.text_backends.base import check_truncation

@@ -587,7 +587,7 @@ async def test_promote_draft_reports_promotion_not_split(fake_ctx: ToolHarness, 
     out = await promote_reference_draft(fake_ctx)
 
     assert out.problem is None, out
-    assert "晋升" in said(out)
+    assert "promoted" in said(out)
 
 
 def _rv_scenes(fake_ctx: ToolHarness, scenes: dict[str, Any]) -> None:
@@ -665,7 +665,7 @@ async def test_promote_receipt_names_units_without_scene_reference(fake_ctx: Too
     assert out.problem is None, out
     assert not rv_quarantine_path(fake_ctx).exists()
     text = draft_of(out)["message"]
-    assert "降级提示" in text
+    assert "Degradation notes" in text
     assert "未引用场景" in text
     # The receipt locates by the numbers issued on persist (the fixture script already used number 1)
     # 回执按落盘时发出的编号定位（夹具剧本已用过 1 号）
@@ -1231,8 +1231,8 @@ async def test_promote_drama_script_plan_returns_a_receipt_with_statistics(fake_
 
     assert out.problem is None, out
     message = draft_of(out)["message"]
-    assert "规范化剧本晋升" in message
-    assert "1 个分镜" in message
+    assert "Normalized script promoted" in message
+    assert "1 shots" in message
 
 
 async def test_promote_drama_script_plan_reports_schema_breach_without_writing(fake_ctx: ToolHarness) -> None:
@@ -1716,9 +1716,9 @@ async def test_promote_narration_script_plan_returns_a_receipt_with_statistics(f
 
     assert out.problem is None, out
     message = draft_of(out)["message"]
-    assert "旁白/解说分镜晋升" in message
-    assert "1 个分镜" in message
-    assert "segment_break 标记" in message
+    assert "Narration shots promoted" in message
+    assert "1 shots" in message
+    assert "segment_break markers" in message
 
 
 async def test_promote_narration_script_plan_keeps_segment_ids_past_99(fake_ctx: ToolHarness) -> None:

@@ -69,10 +69,16 @@ async def load_user_entries(session: AsyncSession) -> UserEntries:
         try:
             entry = parse_entry(row.entry)
         except CatalogFormatError as exc:
-            logger.warning("用户修改的条目 %s/%s（%s）无法读入，已跳过：%s", row.maker, row.name, row.media_type, exc)
+            logger.warning(
+                "User-modified entry %s/%s (%s) could not be read, skipped: %s",
+                row.maker, row.name, row.media_type, exc,
+            )
             continue
         if (entry.maker, entry.name, entry.media_type) != (row.maker, row.name, row.media_type):
-            logger.warning("用户修改的条目 %s/%s（%s）与所在行的身份不符，已跳过", row.maker, row.name, row.media_type)
+            logger.warning(
+                "User-modified entry %s/%s (%s) does not match the identity of its row, skipped",
+                row.maker, row.name, row.media_type,
+            )
             continue
         entries.append(entry)
         if row.user_created:

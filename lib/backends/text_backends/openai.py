@@ -110,7 +110,10 @@ class OpenAITextBackend:
         # 带图请求要读本地图片编码 data URI，放线程里构建，避免阻塞事件循环
         messages = await asyncio.to_thread(_build_messages, request)
         if request.response_schema and TextCapability.STRUCTURED_OUTPUT not in self._capabilities:
-            logger.info("%s/%s 未声明原生结构化输出，直接走 Instructor", self._provider_name, self._model)
+            logger.info(
+                "%s/%s declares no native structured output, going straight to Instructor",
+                self._provider_name, self._model,
+            )
             return await _instructor_fallback(
                 self._client,
                 self._model,
@@ -137,7 +140,7 @@ class OpenAITextBackend:
             fallback_reason = structured_fallback_reason(native.text, request.response_schema)
             if fallback_reason:
                 logger.warning(
-                    "原生 response_format %s，降级到带校验的 Instructor 路径；模型原始输出：%s",
+                    "Native response_format %s, falling back to the validated Instructor path; raw model output: %s",
                     fallback_reason,
                     truncate_for_log(native.text),
                 )
@@ -187,13 +190,13 @@ class OpenAITextBackend:
                 },
             }
 
-        logger.info("调用 %s 文本 SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
+        logger.info("Calling %s text SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
         try:
             response = await self._client.chat.completions.create(**kwargs)
         except Exception as exc:
             if request.response_schema and _is_schema_error(exc):
                 logger.warning(
-                    "原生 response_format 失败 (%s)，降级到 Instructor 路径",
+                    "Native response_format failed (%s), falling back to the Instructor path",
                     exc,
                 )
                 return None
@@ -210,7 +213,7 @@ class OpenAITextBackend:
         text = strip_leading_think_block(raw_text)
         if text != raw_text:
             logger.info(
-                "%s/%s 输出开头带思考块，已剥离（%d 字符）",
+                "%s/%s output starts with a thinking block, stripped (%d characters)",
                 self._provider_name,
                 self._model,
                 len(raw_text) - len(text),

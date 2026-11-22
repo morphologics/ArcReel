@@ -531,7 +531,7 @@ class ScriptReviewService:
             # returned to the caller; user-facing messages must not carry internal paths.
             # meta.source 缺失等草稿被改坏的情形：把重算失败本身报成一条整集层面的违约。异常文本含
             # draft.path，只记日志、不回传给调用方——面向用户的 message 不能带内部路径。
-            logger.warning("草稿重算失败 project=%s episode=%s：%s", project_name, episode, exc)
+            logger.warning("draft recalculation failed project=%s episode=%s: %s", project_name, episode, exc)
             view["violations"] = [
                 _unreadable_violation("The draft's generation context is missing or corrupted, so it cannot be revalidated")
             ]

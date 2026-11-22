@@ -154,7 +154,7 @@ async def persist_provider_job_id(
     """
     try:
         await _persist_with_retry(task_id, job_id, endpoint, base_url)
-        logger.info("provider_job_id 已持久化 task_id=%s provider=%s job_id=%s", task_id, provider, job_id)
+        logger.info("provider_job_id persisted task_id=%s provider=%s job_id=%s", task_id, provider, job_id)
     except Exception as exc:
         logger.error(
             "provider_job_id_persist_failed task_id=%s provider=%s job_id=%s error=%s",
@@ -427,7 +427,7 @@ async def submit_post(
     if request is not None:
         await notify_provider_response(request, "submit", _response_body_or_text(resp))
     if resp.status_code >= 400:
-        logger.warning("%s create 返回 %s: %s", provider, resp.status_code, redact_provider_text(resp.text)[:500])
+        logger.warning("%s create returned %s: %s", provider, resp.status_code, redact_provider_text(resp.text)[:500])
         try:
             resp.raise_for_status()
         except httpx.HTTPStatusError as exc:
@@ -592,7 +592,7 @@ async def poll_with_retry[T](
             if not predicate(e):
                 raise
             consecutive_failures += 1
-            logger.warning("%s轮询异常（将重试）: %s - %s", prefix, type(e).__name__, str(e)[:200])
+            logger.warning("%spoll error (will retry): %s - %s", prefix, type(e).__name__, str(e)[:200])
             if consecutive_failures >= VIDEO_POLL_MAX_CONSECUTIVE_FAILURES:
                 raise RuntimeError(
                     f"{prefix}polling failed {VIDEO_POLL_MAX_CONSECUTIVE_FAILURES} times in a row, last error: {e}"
@@ -1275,7 +1275,7 @@ async def notify_provider_response_to(
     try:
         await sink(stage, sanitize_diagnostic_payload(body, redact_text=redact_provider_text))
     except Exception:
-        logger.warning("供应商响应留痕写入失败 task_id=%s", label, exc_info=True)
+        logger.warning("failed to write provider response trace task_id=%s", label, exc_info=True)
 
 
 def recording_poll[T](

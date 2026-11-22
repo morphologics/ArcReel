@@ -374,7 +374,11 @@ class DataValidator:
             # Tolerate and let through, only leaving a debugging trail: can't tell an existing legacy value from a hand-edit typo,
             # so don't use it to judge the project corrupt
             # 容忍放行、只留排查线索：分不清是存量遗留值还是手编拼写错误，不拿它判项目损坏
-            logger.debug("%s: ledger_status 取值 %r 不在当前状态集内，按无状态处理", prefix, ledger_status)
+            logger.debug(
+                "%s: ledger_status value %r is not in the current status set, treating it as no status",
+                prefix,
+                ledger_status,
+            )
 
         source_origin = episode.get(SOURCE_ORIGIN_FIELD)
         if source_origin is not None and source_origin not in SOURCE_ORIGINS:

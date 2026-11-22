@@ -127,7 +127,9 @@ def read_project_state(pm: ProjectManager, project_name: str) -> ProjectState:
             try:
                 scripts[script_path.name] = pm.load_script_readonly(project_name, script_path.name)
             except Exception:
-                logger.warning("跳过无法解析的剧本快照 project=%s file=%s", project_name, script_path.name)
+                logger.warning(
+                    "Skipping unparseable script snapshot project=%s file=%s", project_name, script_path.name
+                )
     return ProjectState(project=project, scripts=scripts, drafts=_read_draft_digests(project_path))
 
 
@@ -314,7 +316,7 @@ class ProjectEventService:
         sse = SseChannel(
             overflow=DropSubscriber(
                 on_removed=lambda count: logger.warning(
-                    "项目事件订阅队列溢出，移除 %s 个订阅者 project=%s",
+                    "Project event subscription queue overflowed, removed %s subscribers project=%s",
                     count,
                     project_name,
                 ),
@@ -553,7 +555,7 @@ class ProjectEventService:
         channel.pending_sources.add(source)
         channel.scan_now.set()
         logger.debug(
-            "项目变更 hint project=%s source=%s paths=%s",
+            "Project change hint project=%s source=%s paths=%s",
             project_name,
             source,
             changed_paths,
@@ -621,7 +623,7 @@ class ProjectEventService:
                     return
                 except Exception:
                     channel.pending_sources |= covered_sources
-                    logger.exception("构建显式项目事件快照失败 project=%s", project_name)
+                    logger.exception("Failed to build explicit project event snapshot project=%s", project_name)
                     return
 
                 # The following runs on the event loop thread and is thread-safe / 以下在事件循环线程中执行，线程安全
@@ -784,7 +786,7 @@ class ProjectEventService:
             return
         self._channels.pop(project_name, None)
         channel.sse.broadcast((PROJECT_DELETED_EVENT, {"project_name": project_name}))
-        logger.info("项目已被删除，终止事件流 project=%s", project_name)
+        logger.info("Project was deleted, ending the event stream project=%s", project_name)
         task = channel.task
         if task is not None and task is not asyncio.current_task():
             task.cancel()
@@ -852,7 +854,7 @@ class ProjectEventService:
                     ):
                         return
                 except Exception:
-                    logger.exception("项目事件扫描失败 project=%s", project_name)
+                    logger.exception("Project event scan failed project=%s", project_name)
                 finally:
                     channel.ready_event.set()
 

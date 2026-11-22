@@ -2075,7 +2075,9 @@ class ProjectArchiveService:
         unknown = [key for key in payload if key not in VersionManager.RESOURCE_TYPES]
         for key in unknown:
             records = sum(len(history) for _, history in self._iter_version_histories(payload.pop(key)))
-            logger.info("导入包的版本历史含未知资源类型桶 %r（%d 条版本记录），已剔除", key, records)
+            logger.info(
+                "Import package history has unknown resource type bucket %r (%d version records); removed", key, records
+            )
 
         errors: list[ValidationMessage] = []
         for resource_type, bucket in payload.items():
@@ -2193,7 +2195,7 @@ class ProjectArchiveService:
     def _load_json_file(self, path: Path) -> dict[str, Any] | None:
         real = self._resolve_json_path(path)
         if real is None:
-            logger.warning("路径越界，拒绝读取: %s", path)
+            logger.warning("Path is out of bounds, refusing to read: %s", path)
             return None
         try:
             return load_json(real)

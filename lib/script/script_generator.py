@@ -184,7 +184,8 @@ _DRAMA_DEFAULT_DURATION = DramaSceneContent.model_fields["duration_seconds"].def
 #: Dry-run answer when there are no entries to author this time: a real run would not call the text model, so there is no prompt to preview.
 #: dry-run 在本次没有条目要编写时的回答：此时真实运行不会调用文本模型，也就没有 prompt 可预览。
 _NO_ENTRY_TO_AUTHOR_NOTE = (
-    "本次没有要编写的条目：运行时不会调用文本模型；要覆盖已有视觉层，请用 entry_ids 点名条目并传 rewrite=true。"
+    "No entries to write this time: the text model is not called. To overwrite existing visual layers, "
+    "name the entries with entry_ids and pass rewrite=true."
 )
 
 #: What ad reference-to-video unit text lets through: these speaker-attribution problems are carried by the needs_replan flag and don't block persistence.
@@ -727,7 +728,7 @@ class ScriptGenerator:
             skipped_entry_ids[:] = targets.selection.skipped
         output_path = self.project_path / "scripts" / filename
         if not targets.entries:
-            logger.info("第 %d 集没有待编写条目，未调用文本模型", episode)
+            logger.info("Episode %d has no entries to write, text model not called", episode)
             return output_path
 
         if targets.kind == "video_units":
@@ -752,7 +753,7 @@ class ScriptGenerator:
             for scene in targets.entries:
                 require_script_unit_admitted("scenes", scene, ignore_marker=True)
         logger.info(
-            "正在为第 %d 集编写提示词（%s，%d/%d 个条目）...",
+            "Writing prompts for episode %d (%s, %d/%d entries)...",
             episode,
             targets.kind,
             len(targets.entries),
@@ -775,7 +776,7 @@ class ScriptGenerator:
             expected_fingerprint=formal_baseline,
         )
         self._quality_probe(script_data, episode)
-        logger.info("剧本已保存至 %s", saved_path)
+        logger.info("Script saved to %s", saved_path)
         return saved_path
 
     async def _build_visual_prompt(
@@ -1039,7 +1040,8 @@ class ScriptGenerator:
         entry_ids = tuple(str(item[id_field]) for item in script_data[items_key])
         removed = tuple(entry_id for entry_id in previous_ids if entry_id not in entry_ids)
         logger.info(
-            "第 %d 集已在内容确认时按脚本规划整份转为正式剧本（%d 条，移出旧条目 %d 条）",
+            "Episode %d converted in full from the script plan to the formal script on content confirmation "
+            "(%d entries, %d old entries removed)",
             episode,
             len(entry_ids),
             len(removed),
@@ -1157,7 +1159,7 @@ class ScriptGenerator:
                 formal_script_filename, self.project_path, self.project_json, episode
             )
             formal_baseline = previous.fingerprint
-        logger.info("正在生成第 %d 集剧本...", episode)
+        logger.info("Generating script for episode %d...", episode)
         result = await self._generate_text(
             TextGenerationRequest(
                 prompt=prompt,
@@ -1211,7 +1213,7 @@ class ScriptGenerator:
         if registered_assets is not None:
             registered_assets[:] = new_assets.registered()
         self._quality_probe(script_data, episode)
-        logger.info("剧本已保存至 %s", output_path)
+        logger.info("Script saved to %s", output_path)
         return output_path
 
     def _settle_ad_new_assets(
@@ -2160,7 +2162,7 @@ class ScriptGenerator:
                 code="draft_revision_conflict",
             )
         max_refs = self._resolve_max_refs(facts)
-        logger.info("正在为第 %d 集编写提示词（video_units，%d/%d 个单元）...", episode, len(units), len(targets.items))
+        logger.info("Writing prompts for episode %d (video_units, %d/%d units)...", episode, len(units), len(targets.items))
         result = await self._generate_text(
             TextGenerationRequest(
                 prompt=self._build_reference_prompt_authoring_prompt(episode, targets, facts, instructions),
@@ -2213,7 +2215,7 @@ class ScriptGenerator:
                 )
             ) from exc
         self._quality_probe(script_data, episode)
-        logger.info("剧本已保存至 %s", output_path)
+        logger.info("Script saved to %s", output_path)
         return output_path
 
     def _parse_unit_texts(self, response_text: str, episode: int) -> ReferencePromptAuthoringFlatScript:
@@ -2319,7 +2321,7 @@ class ScriptGenerator:
         与 ad 整份生成同口径不落待修复草稿，违约直接报错。
         """
         logger.info(
-            "正在为第 %d 集编写提示词（ad video_units，%d/%d 个单元）...",
+            "Writing prompts for episode %d (ad video_units, %d/%d units)...",
             episode,
             len(targets.entries),
             len(targets.items),
@@ -2363,7 +2365,7 @@ class ScriptGenerator:
             expected_fingerprint=formal_baseline,
         )
         self._quality_probe(script_data, episode)
-        logger.info("剧本已保存至 %s", output_path)
+        logger.info("Script saved to %s", output_path)
         return output_path
 
     def _ad_prompt_common(self, episode: int, instructions: str | None) -> dict[str, Any]:
@@ -2748,7 +2750,7 @@ class ScriptGenerator:
         try:
             parsed = schema.model_validate(data).model_dump()
         except ValidationError as e:
-            logger.warning("数据验证警告: %s", e)
+            logger.warning("Data validation warning: %s", e)
             # Return the raw data, allowing partial schema non-conformance / 返回原始数据，允许部分不符合 schema
             return data
         # The script model doesn't take this episode's new assets; they come back with the output and are taken and resolved by the caller.
@@ -2946,7 +2948,8 @@ class ScriptGenerator:
                     )
                 if s.get("duration_seconds") != target_duration:
                     logger.warning(
-                        "unit %s 时长与 script_plan 确认值不一致（LLM 输出 %s，已按 script_plan 确认值 %s 覆盖）",
+                        "unit %s duration differs from the confirmed script_plan value "
+                        "(LLM output %s, overwritten with the confirmed value %s)",
                         s[id_field],
                         s.get("duration_seconds"),
                         target_duration,

@@ -308,7 +308,7 @@ class TestCapabilityAwareStructured:
             result = await backend_no_structured.generate(TextGenerationRequest(prompt="hi"))
 
         assert result.truncated is True
-        assert any("被截断" in r.message for r in caplog.records)
+        assert any("output truncated" in r.message for r in caplog.records)
 
     async def test_native_structured_truncation_raises_and_skips_instructor_fallback(
         self, backend_with_structured, sync_to_thread

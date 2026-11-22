@@ -63,12 +63,12 @@ def _make_client() -> TestClient:
 
     @app.get("/script-edit-error")
     async def _script_edit_error():
-        raise ScriptEditError("segments 必须是列表，当前为 NoneType")
+        raise ScriptEditError("segments must be a list, got NoneType")
 
     @app.get("/script-edit-error-keyed")
     async def _script_edit_error_keyed():
         raise ScriptEditError(
-            "segments 必须是列表，当前为 NoneType",
+            "segments must be a list, got NoneType",
             key="script_edit_items_not_list",
             kind="segments",
             type_name="NoneType",

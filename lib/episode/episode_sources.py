@@ -262,7 +262,7 @@ def _read_text_or_none(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
-        logger.warning("源文件读取失败，按缺失处理：%s: %s", path, exc)
+        logger.warning("failed to read source file, treating it as missing: %s: %s", path, exc)
         return None
 
 

@@ -346,7 +346,7 @@ async def revalidate_reference_script_plan_draft(
     flat_units: list[dict[str, Any]] = []
     new_assets: list[dict[str, Any]] = []
     if not isinstance(raw_units, list) or not raw_units:
-        logger.debug("草稿 content.units 形状非法: %s", type(raw_units).__name__)
+        logger.debug("draft content.units has an invalid shape: %s", type(raw_units).__name__)
         violations = [
             DraftViolation(
                 "draft content.units must be a non-empty array of unit objects",
@@ -1136,7 +1136,7 @@ async def revalidate_narration_script_plan_draft(
     # 空数组）与逐分镜的字段违约走同一条报告路径：两者都是 Agent 编辑草稿时会犯的错。
     raw_segments = draft.content.get("segments")
     if not isinstance(raw_segments, list) or not raw_segments:
-        logger.debug("草稿 content.segments 形状非法: %s", type(raw_segments).__name__)
+        logger.debug("draft content.segments has an invalid shape: %s", type(raw_segments).__name__)
         violation = DraftViolation(
             "draft content.segments must be a non-empty array of segment objects", code="schema_invalid"
         )
@@ -1826,7 +1826,7 @@ class DraftWorkflow:
                         _prompt_authoring_lock_held=True,
                         **promote_kwargs,
                     )
-                    message = f"✅ 提示词编写晋升（正式剧本）已保存: {_project_relative(result_path, project_path)}"
+                    message = f"✅ Prompt authoring promoted (final script) and saved: {_project_relative(result_path, project_path)}"
             except (DraftWorkflowError, ModelNotInCatalogError):
                 # ModelNotInCatalogError is re-raised as-is: the caller uses it to give "choose another model"
                 # guidance

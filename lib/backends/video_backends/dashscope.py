@@ -100,7 +100,7 @@ def _read_image_or_none(path: Path) -> str | None:
     try:
         return image_to_data_uri(path)
     except OSError as exc:
-        logger.warning("DashScope 图片读取失败: %s (%s)", path, exc)
+        logger.warning("DashScope failed to read image: %s (%s)", path, exc)
         return None
 
 
@@ -121,7 +121,7 @@ def _read_reference_audio_or_none(path: Path) -> str | None:
     try:
         return file_to_data_uri(path, mime)
     except OSError as exc:
-        logger.warning("DashScope 参考音频读取失败: %s (%s)", path, exc)
+        logger.warning("DashScope failed to read reference audio: %s (%s)", path, exc)
         return None
 
 
@@ -730,14 +730,14 @@ class DashScopeVideoBackend(ProviderJobIdPersistenceMixin):
         # 组装 payload 要读首帧 / 参考图 / 音频并编码，放线程里跑，避免阻塞事件循环
         payload = await asyncio.to_thread(self._build_payload, request)
         logger.info(
-            "调用 %s 视频 API model=%s body=%s",
+            "Calling %s video API model=%s body=%s",
             self.name,
             self._model,
             format_kwargs_for_log(safe_body_for_log(payload)),
         )
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
             task_id = await self._create_task(client, payload, request)
-            logger.info("DashScope 视频任务已创建: task_id=%s model=%s", task_id, self._model)
+            logger.info("DashScope video task created: task_id=%s model=%s", task_id, self._model)
             # Also write back the actually used submit domain (wan3.0 uses a separate maas domain, and both vary with user config):
             # resume replays the original domain from it, otherwise after a config change polling would hit a host that cannot find the task.
             # 一并写回实际提交域名（wan3.0 走独立 maas 域名，且两者都随用户配置可变）：
@@ -1114,7 +1114,7 @@ class DashScopeVideoBackend(ProviderJobIdPersistenceMixin):
             retry_if=should_retry_poll,
             label="DashScope",
             on_progress=lambda v, elapsed: logger.info(
-                "DashScope 视频生成中... status=%s elapsed=%ds",
+                "DashScope video generating... status=%s elapsed=%ds",
                 (v.get("output") or {}).get("task_status"),
                 int(elapsed),
             ),
@@ -1130,7 +1130,7 @@ class DashScopeVideoBackend(ProviderJobIdPersistenceMixin):
 
         video_url = extract_video_url(final)
         await self._download_with_retry(video_url, request.output_path)
-        logger.info("DashScope 视频下载完成: %s", request.output_path)
+        logger.info("DashScope video download complete: %s", request.output_path)
 
         # usage.duration is the real billed duration (wan2.7-r2v includes input video duration); falls back to the request duration when missing
         # usage.duration 是真实计费时长（wan2.7-r2v 含输入视频时长），缺失回落请求时长

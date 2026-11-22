@@ -126,22 +126,25 @@ def merge_repair(content: dict[str, Any], scope: RepairScope, response: object) 
     回复不是约定的形状时抛 ``ValueError``。
     """
     if not isinstance(response, dict):
-        raise ValueError("模型回复不是 JSON 对象")
+        raise ValueError("The model reply is not a JSON object")
     reply = cast(dict[str, Any], response)
     items = reply.get(scope.root)
     if scope.indices is None:
         if not isinstance(items, list) or not items:
-            raise ValueError(f"模型回复缺少非空的 {scope.root} 数组")
+            raise ValueError(f"The model reply is missing a non-empty {scope.root} array")
         # Take only the top-level fields and entry arrays the original draft already has; fields the model invents do
         # not enter the draft.
         # 只取原草稿已有的顶层字段与条目数组，模型自造的字段不进草稿。
         return {**content, **{key: value for key, value in reply.items() if key in content or key == scope.root}}
     if not isinstance(items, list) or len(cast(list[Any], items)) != len(scope.indices):
-        raise ValueError(f"模型回复的 {scope.root} 条目数与待修复条目数（{len(scope.indices)}）不符")
+        raise ValueError(
+            f"The number of {scope.root} entries in the model reply does not match "
+            f"the number of entries to repair ({len(scope.indices)})"
+        )
     merged = copy.deepcopy(content)
     for index, item in zip(scope.indices, cast(list[Any], items), strict=True):
         if not isinstance(item, dict):
-            raise ValueError(f"模型回复的 {scope.root} 条目不是 JSON 对象")
+            raise ValueError(f"A {scope.root} entry in the model reply is not a JSON object")
         merged[scope.root][index] = item
     return merged
 
@@ -215,10 +218,10 @@ class DraftRepair:
         draft, unreadable = await asyncio.to_thread(_read_draft)
         if draft is None:
             detail = "is not a valid JSON envelope" if unreadable else "does not exist"
-            raise DraftWorkflowError("draft_not_found", f"集（id={episode}）{doc_type} draft {detail}")
+            raise DraftWorkflowError("draft_not_found", f"Episode (id={episode}) {doc_type} draft {detail}")
         if draft_owner(draft) == DRAFT_OWNER_AGENT:
             raise DraftWorkflowError(
-                "draft_agent_owned", f"集（id={episode}）{doc_type} draft is being edited by the agent"
+                "draft_agent_owned", f"Episode (id={episode}) {doc_type} draft is being edited by the agent"
             )
         actual_revision = draft_revision(draft)
         if unprefixed(base_revision) != unprefixed(actual_revision):
@@ -252,7 +255,7 @@ class DraftRepair:
             # 引用的模型已不在供应商清单中是可重选的配置问题：原样抛出，由调用方带「去配置供应商」呈现
             raise
         except Exception as exc:
-            raise DraftWorkflowError("draft_repair_failed", f"AI 修复未完成：{exc}") from exc
+            raise DraftWorkflowError("draft_repair_failed", f"AI repair did not complete: {exc}") from exc
         return await self.workflow.save(episode, doc_type, content, base_revision)
 
     async def _repaired_content(
@@ -303,7 +306,7 @@ class DraftRepair:
         except ModelNotInCatalogError:
             raise
         except ValueError as exc:
-            raise DraftWorkflowError("draft_repair_failed", f"草稿无法重新校验：{exc}") from exc
+            raise DraftWorkflowError("draft_repair_failed", f"The draft could not be revalidated: {exc}") from exc
         return violation_entries(revalidation.violations)
 
     async def _source_text(self, episode: int, kind: str, draft: QuarantinedDraft) -> str | None:
@@ -317,5 +320,5 @@ class DraftRepair:
                 lambda: load_novel_source(self.ctx.project_path, draft.meta.get("source"), episode=episode)
             )
         except ValueError as exc:
-            logger.info("AI 修复不附带源文 episode=%s：%s", episode, exc)
+            logger.info("AI repair proceeds without the source text episode=%s: %s", episode, exc)
             return None

@@ -987,7 +987,7 @@ class TestPersistJobIdRetry:
             await persist_provider_job_id("task-1", "job-1", provider="openai")
 
         assert attempts == 3
-        assert any("provider_job_id 已持久化" in r.message for r in caplog.records)
+        assert any("provider_job_id persisted" in r.message for r in caplog.records)
 
     async def test_terminal_failure_logs_structured(self, caplog):
         """All retries fail -> logger.error records the three keys task_id / provider / job_id + re-raise.

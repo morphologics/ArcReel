@@ -124,7 +124,10 @@ def custom_video_usage(
         try:
             return metering(model, request, result)
         except (ValueError, KeyError):
-            logger.debug("调用通道不认得模型 %s 的计量，改按通用口径上报", model, exc_info=True)
+            logger.debug(
+                "The call channel does not know the metering of model %s, reporting with the generic basis",
+                model, exc_info=True,
+            )
     return generic_video_usage(request, result)
 
 
@@ -140,7 +143,10 @@ def custom_image_estimate(metering_backend: object | None, facts: ImageRequestFa
         try:
             estimated = estimate(facts)
         except (ValueError, KeyError):
-            logger.debug("调用通道不认得模型 %s 的预估用量，改按通用口径", facts.model, exc_info=True)
+            logger.debug(
+                "The call channel does not know the estimated usage of model %s, using the generic basis",
+                facts.model, exc_info=True,
+            )
         else:
             usage = estimated if isinstance(estimated, Usage) else None
     return with_image_counts(usage, facts.reference_count)
@@ -185,7 +191,10 @@ class CustomPriceSource:
                     endpoint_spec=spec,
                 )
             except ValueError:
-                logger.debug("自定义模型 %s 的视频能力判定不出，预估按不带能力计量", model, exc_info=True)
+                logger.debug(
+                    "Could not determine the video capabilities of custom model %s, estimating without capabilities",
+                    model, exc_info=True,
+                )
             else:
                 request = replace(request, video_capabilities=caps)
         return custom_video_usage(video_metering_for(spec.metering_backend, spec.definition), model, request)
@@ -226,5 +235,8 @@ async def load_custom_price_source(session: AsyncSession, provider_id: str, mode
         try:
             spec = await resolve_endpoint_spec(pricing.endpoint, CustomEndpointRepository(session).get)
         except ValueError:
-            logger.debug("自定义模型 %s/%s 的端点解析不出，计量按通用口径", provider_id, model_id, exc_info=True)
+            logger.debug(
+                "Could not resolve the endpoint of custom model %s/%s, metering with the generic basis",
+                provider_id, model_id, exc_info=True,
+            )
     return CustomPriceSource(pricing, spec)

@@ -233,10 +233,10 @@ def restore_structural(project_dir: Path, record: TrashRecord) -> RestoreResult:
                 # An object that exists only in the structure has nothing to add back after degradation, and consuming the record
                 # would lose it: keep the record so it can be retried later.
                 # 只存在于结构里的对象降级后什么都加回不了，消耗记录就丢了它：记录保留，之后可以重试。
-                logger.warning("删除记录 %s 无法按原结构恢复，记录保留", record.id, exc_info=True)
+                logger.warning("Deletion record %s cannot be restored with its original structure, keeping the record", record.id, exc_info=True)
                 raise ConflictError("trash_restore_unsupported") from exc
             # The failure reason goes to the log; the creator sees the degraded result. / 失败原因记在日志里；创作者看到的是降级结果。
-            logger.warning("删除记录 %s 无法按原结构恢复，降级为只恢复文件", record.id, exc_info=True)
+            logger.warning("Deletion record %s cannot be restored with its original structure, falling back to restoring files only", record.id, exc_info=True)
             return _restore_files_only(project_dir, record, staged)
         landing = Landing(project_dir)
         with restoration.locks(), project_metadata_lock(project_dir):

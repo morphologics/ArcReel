@@ -241,13 +241,15 @@ class NewAssetResolution:
             key = resolve_asset_key(characters, base) if isinstance(characters, dict) else None
             entry = characters.get(key) if isinstance(characters, dict) and key is not None else None
             if not isinstance(entry, dict):
-                raise ValueError(f"衍生「{derivative}」的本体角色「{base}」不存在")
+                raise ValueError(f"base character \"{base}\" of derivative \"{derivative}\" does not exist")
             table = ensure_derivative_table(entry)
             existing = find_derivative_name(table, derivative)
             if existing is None:
                 table[derivative] = {"description": description, ASSET_SPECS["character"].sheet_field: ""}
             elif asset_name_comparison_key(existing) != asset_name_comparison_key(derivative):
-                raise ValueError(f"衍生名「{derivative}」与「{base}」已有的衍生「{existing}」重名")
+                raise ValueError(
+                    f"derivative name \"{derivative}\" clashes with the existing derivative \"{existing}\" of \"{base}\""
+                )
 
 
 def _remap_mention(outcome: _Outcome | None, speaker: bool) -> str | None:

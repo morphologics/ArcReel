@@ -107,7 +107,7 @@ class _FakePM:
         (self.base / "retired-model").mkdir(parents=True, exist_ok=True)
         # Soft degradation path when overview generation fails after upload: the project exists but generate_overview raises
         # an exception carrying a path
-        # 上传后概览生成失败的软降级路径：项目存在，但 generate_overview 抛带路径异常
+        # Post-upload overview generation failed的软降级路径：项目存在，但 generate_overview 抛带路径异常
         (self.base / "leaky").mkdir(parents=True, exist_ok=True)
         (self.base / "retired-upload").mkdir(parents=True, exist_ok=True)
 

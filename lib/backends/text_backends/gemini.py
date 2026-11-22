@@ -184,7 +184,7 @@ class GeminiTextBackend:
                 location="global",
                 credentials=credentials,
             )
-            logger.info("GeminiTextBackend: 使用 Vertex AI 后端（凭证: %s）", credentials_file.name)
+            logger.info("GeminiTextBackend: using the Vertex AI backend (credentials: %s)", credentials_file.name)
         else:
             if not api_key:
                 raise ValueError("Gemini API Key not provided (an API Key is required for AI Studio mode).")
@@ -193,9 +193,9 @@ class GeminiTextBackend:
                 api_key=api_key, http_options=gemini_http_options(effective_base_url, transport_layer)
             )
             if base_url:
-                logger.info("GeminiTextBackend: 使用 AI Studio 后端（Base URL: %s）", base_url)
+                logger.info("GeminiTextBackend: using the AI Studio backend (Base URL: %s)", base_url)
             else:
-                logger.info("GeminiTextBackend: 使用 AI Studio 后端")
+                logger.info("GeminiTextBackend: using the AI Studio backend")
 
     @property
     def name(self) -> str:
@@ -273,7 +273,7 @@ class GeminiTextBackend:
             fallback_reason = structured_fallback_reason(native.text, request.response_schema, strict=False)
             if fallback_reason:
                 logger.warning(
-                    "原生 response_schema %s，降级到 prompt 注入路径；模型原始输出：%s",
+                    "Native response_schema %s, falling back to the prompt-injection path; raw model output: %s",
                     fallback_reason,
                     truncate_for_log(native.text),
                 )
@@ -320,7 +320,7 @@ class GeminiTextBackend:
         contents = self._build_contents(request)
 
         logger.info(
-            "调用 %s 文本 SDK payload=%s",
+            "Calling %s text SDK payload=%s",
             self.name,
             format_kwargs_for_log({"model": self._model, "contents": contents, "config": config or None}),
         )

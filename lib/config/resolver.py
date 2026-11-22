@@ -1495,7 +1495,7 @@ class ConfigResolver:
             caps = await self.video_capabilities_for_model(provider_id, model_id, project)
         except Exception as exc:
             logger.info(
-                "视频能力解析失败（%s/%s），计价 generate_audio 降级到 provider 级规则与请求值：%s",
+                "video capability resolution failed (%s/%s), generate_audio pricing falls back to provider-level rules and the request value: %s",
                 provider_id,
                 model_id,
                 exc,
@@ -1972,7 +1972,7 @@ class ConfigResolver:
                 return selected
 
         logger.warning(
-            "自定义模型 %s/%s 已不存在 / 已禁用 / 媒体类型不符（期望 video），身份解析回退到默认模型",
+            "custom model %s/%s no longer exists / is disabled / has the wrong media type (expected video), identity resolution falls back to the default model",
             selected.provider_id,
             selected.model_id,
         )

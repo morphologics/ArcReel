@@ -169,7 +169,7 @@ async def restore_typed_media_resource(
         # Bad requests such as an invalid project name / out-of-bounds resource_id / missing complete provenance
         # description: str(e) may contain paths, so it only goes to the log
         # 非法项目名 / 越界 resource_id / 缺完整取证描述等坏请求，str(e) 可能含路径只进日志
-        logger.warning("版本还原请求非法: %s", e)
+        logger.warning("Invalid version restore request: %s", e)
         raise BadRequestError("request_invalid") from e
 
 

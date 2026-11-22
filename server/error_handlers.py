@@ -455,7 +455,7 @@ def register_error_handlers(
     async def _handle_file_not_found(request: Request, exc: FileNotFoundError) -> JSONResponse:
         # Do not return str(exc): exception messages from load_script etc. contain absolute server paths, log only
         # 不回传 str(exc)：load_script 等异常消息含服务器绝对路径，只进日志
-        logger.warning("资源不存在: %s %s (%s)", request.method, request.url.path, exc)
+        logger.warning("resource not found: %s %s (%s)", request.method, request.url.path, exc)
         _t = get_translator(request)
         return JSONResponse(status_code=404, content=error_body(_t("resource_not_found"), "resource_not_found"))
 

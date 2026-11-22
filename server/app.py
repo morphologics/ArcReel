@@ -331,9 +331,9 @@ def check_sandbox_available(
             )
         return True
     logger.warning(
-        "SANDBOX_UNSUPPORTED on %s — server 启动 sandbox=disabled，Bash 工具回退到代码白名单"
-        "（python .claude/skills/.../scripts/*.py / ffmpeg / ffprobe）。"
-        "生产部署推荐 macOS / Linux / Docker；Windows 用户建议使用 WSL2。",
+        "SANDBOX_UNSUPPORTED on %s — server starts with sandbox=disabled, the Bash tool falls back to the code "
+        "whitelist (python .claude/skills/.../scripts/*.py / ffmpeg / ffprobe). "
+        "macOS / Linux / Docker is recommended for production; Windows users should use WSL2.",
         system,
     )
     return False
@@ -396,10 +396,10 @@ def _log_profile_sync_outcome(stats: dict, *, log: logging.Logger = logger) -> N
     类型相等）仅统计真正的整数计数。
     """
     if stats.get("aborted"):
-        log.warning("agent_runtime profile 物化已中止: %s", stats)
+        log.warning("agent_runtime profile materialization aborted: %s", stats)
         return
     if any(type(v) is int and v > 0 for v in stats.values()):
-        log.info("agent_runtime profile 物化完成: %s", stats)
+        log.info("agent_runtime profile materialization complete: %s", stats)
 
 
 async def _migrate_source_encoding_on_startup(
@@ -493,7 +493,7 @@ async def lifespan(app: FastAPI):
     failed_total = sum(len(s.get("failed") or []) for s in source_migration_summary.values())
     if migrated_total or failed_total:
         logger.info(
-            "源文件编码迁移完成：migrated=%d failed=%d projects=%d",
+            "Source file encoding migration complete: migrated=%d failed=%d projects=%d",
             migrated_total,
             failed_total,
             len(source_migration_summary),
@@ -535,7 +535,7 @@ async def lifespan(app: FastAPI):
             store_enabled=session_store_enabled(),
         )
     except Exception:
-        logger.exception("会话存储键对齐失败（不阻塞启动）")
+        logger.exception("Session store key alignment failed (does not block startup)")
 
     # Migrate any pre-existing local SDK jsonl transcripts into the DbSessionStore.
     # Runs once (marker-gated); failures are non-fatal and logged.
@@ -635,17 +635,17 @@ async def lifespan(app: FastAPI):
     await assistant.assistant_service.startup(in_docker=is_docker, sandbox_enabled=sandbox_enabled)
     assistant.assistant_service.session_manager.start_patrol()
 
-    logger.info("启动 GenerationWorker...")
+    logger.info("Starting GenerationWorker...")
     worker = create_generation_worker()
     app.state.generation_worker = worker
     await worker.start()
-    logger.info("GenerationWorker 已启动")
+    logger.info("GenerationWorker started")
 
-    logger.info("启动 ProjectEventService...")
+    logger.info("Starting ProjectEventService...")
     project_event_service = ProjectEventService(PROJECT_ROOT, data_root=layout.root)
     app.state.project_event_service = project_event_service
     await project_event_service.start()
-    logger.info("ProjectEventService 已启动")
+    logger.info("ProjectEventService started")
     assistant.assistant_service.session_manager.set_autonomous_turn_listener(
         project_event_service.publish_assistant_session_resumed
     )
@@ -692,17 +692,17 @@ async def lifespan(app: FastAPI):
     assistant.assistant_service.session_manager.set_autonomous_turn_listener(None)
     project_event_service = getattr(app.state, "project_event_service", None)
     if project_event_service:
-        logger.info("正在停止 ProjectEventService...")
+        logger.info("Stopping ProjectEventService...")
         await project_event_service.shutdown()
-        logger.info("ProjectEventService 已停止")
+        logger.info("ProjectEventService stopped")
     worker = getattr(app.state, "generation_worker", None)
     if worker:
-        logger.info("正在停止 GenerationWorker...")
+        logger.info("Stopping GenerationWorker...")
         # Shutdown does not cancel running tasks: worker.stop() waits for running tasks to finish before leaving the
         # main loop.
         # 关停不取消在跑任务：worker.stop() 等在跑任务跑完再退出主循环。
         await worker.stop()
-        logger.info("GenerationWorker 已停止")
+        logger.info("GenerationWorker stopped")
     # Test-connection runs cannot resume: dying with the event loop would leave the ledger's pending rows forever, so
     # settle them via the cancel path before shutdown.
     # 测试连接的 run 不可续跑：随事件循环消亡会把账本 pending 行永远留下，关停前按取消路径结算。
@@ -1235,7 +1235,7 @@ if (frontend_dist_dir / "index.html").is_file():
 
     app.frontend("/", directory=frontend_dist_dir, fallback="index.html")
 else:
-    logger.warning("frontend/dist/index.html 不存在，跳过前端页面挂载（API 不受影响）")
+    logger.warning("frontend/dist/index.html does not exist, skipping the frontend mount (the API is unaffected)")
 
 
 def _main_uvicorn_args(platform_name: str = sys.platform) -> tuple[str | FastAPI, dict[str, Any]]:

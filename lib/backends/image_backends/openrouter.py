@@ -402,7 +402,7 @@ class OpenRouterImageBackend:
 
         body = await self._submit(payload)
         await self._persist_image(body, request.output_path)
-        logger.info("OpenRouter 图片生成完成: %s", request.output_path)
+        logger.info("OpenRouter image generated: %s", request.output_path)
         return ImageGenerationResult(
             image_path=request.output_path,
             provider=PROVIDER_OPENROUTER,
@@ -481,7 +481,7 @@ class OpenRouterImageBackend:
                 items = (resp.json() or {}).get("data") or []
         except Exception:
             logger.warning(
-                "OpenRouter 模型目录查询失败，%ds 内按未收录处理: model=%s",
+                "OpenRouter model catalog lookup failed, treating the model as unlisted for %ds: model=%s",
                 int(_MODEL_PARAMS_FAILURE_TTL_SECONDS),
                 self._model,
                 exc_info=True,
@@ -517,7 +517,7 @@ class OpenRouterImageBackend:
             try:
                 encoded.append({"type": "image_url", "image_url": {"url": image_to_base64_data_uri(path)}})
             except OSError as exc:
-                logger.warning("OpenRouter 参考图读取失败: %s (%s)", path, exc)
+                logger.warning("OpenRouter failed to read reference image: %s (%s)", path, exc)
                 unreadable.append(path.name or f"#{idx}")
         if unreadable:
             raise ImageCapabilityError(
@@ -541,7 +541,7 @@ class OpenRouterImageBackend:
         >=400 抛 HTTPStatusError 交 should_retry_submit 按状态码分流。
         """
         log_view = {**payload, "prompt": payload.get("prompt", "")[:80]}
-        logger.info("调用 %s 图片 API kwargs=%s", self.name, format_kwargs_for_log(log_view))
+        logger.info("Calling %s image API kwargs=%s", self.name, format_kwargs_for_log(log_view))
         async with artifact_http_client(timeout=_HTTP_TIMEOUT, transport_layer=self._transport_layer) as client:
             resp = await submit_post(
                 lambda: client.post(
@@ -595,5 +595,5 @@ class OpenRouterImageBackend:
             # unconvertible provider output just written to the staging path
             output_path.unlink(missing_ok=True)  # hard-delete: temp -- 刚写入暂存路径、无法转换的供应商输出
             raise ImageOutputFormatError(model=self._model, media_type=media_type or "unknown") from None
-        logger.info("OpenRouter 返回 %s，已转为 PNG: %s", media_type or "非 PNG 图片", output_path)
+        logger.info("OpenRouter returned %s, converted to PNG: %s", media_type or "a non-PNG image", output_path)
         output_path.write_bytes(png)

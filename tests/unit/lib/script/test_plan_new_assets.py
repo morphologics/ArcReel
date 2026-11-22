@@ -97,7 +97,7 @@ def test_writing_a_derivative_rejects_a_case_variant_registered_after_resolution
     resolution = resolve_new_assets({"characters": {"Alice": {"description": "主角"}}}, [_derivative("Coat")])
     project = {"characters": {"Alice": {"description": "主角", "derivatives": {"coat": {"description": "大衣"}}}}}
 
-    with pytest.raises(ValueError, match="重名"):
+    with pytest.raises(ValueError, match="clashes with the existing derivative"):
         resolution.apply_to_project(project)
 
     assert list(project["characters"]["Alice"]["derivatives"]) == ["coat"]

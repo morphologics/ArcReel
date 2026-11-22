@@ -136,7 +136,7 @@ class MiniMaxAudioBackend:
         # The provider has billed and returned; the disk write must not be interrupted by cancellation, and the result becomes an artifact as usual
         # 供应商已计费返回，写盘不可被取消打断，结果照常成为产物
         await run_noninterruptible_sync(request.output_path.write_bytes, audio)
-        logger.info("MiniMax 语音合成完成: %s", request.output_path)
+        logger.info("MiniMax speech synthesis complete: %s", request.output_path)
         return AudioSynthesisResult(
             provider=self._provider_name,
             model=self._model,
@@ -158,7 +158,7 @@ class MiniMaxAudioBackend:
             "audio_setting": {"format": _format_for(request.output_path)},
         }
         logger.info(
-            "调用 %s 语音合成 API model=%s voice=%s format=%s chars=%d",
+            "Calling %s speech synthesis API model=%s voice=%s format=%s chars=%d",
             self.name,
             self._model,
             request.voice,

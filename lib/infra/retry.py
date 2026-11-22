@@ -223,8 +223,8 @@ async def retry_async[T](
             if is_last or isinstance(exc, NonRetryableError) or not predicate(exc):
                 raise
             wait_time = _compute_wait(attempt, backoff_seconds, jitter=jitter)
-            logger.warning("API 调用异常: %s - %s", type(exc).__name__, str(exc)[:200])
-            logger.warning("重试 %d/%d, %.1f 秒后...", attempt + 1, max_attempts - 1, wait_time)
+            logger.warning("API call error: %s - %s", type(exc).__name__, str(exc)[:200])
+            logger.warning("Retry %d/%d in %.1f seconds...", attempt + 1, max_attempts - 1, wait_time)
             await active_clock.sleep(wait_time)
 
     raise RuntimeError(f"retry_async: max_attempts={max_attempts}; no attempt was made")

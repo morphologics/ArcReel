@@ -201,7 +201,7 @@ class TestPatchField:
         # ambiguity.
         # 三类 id 字段（segment/scene/unit）均不可直改：id 由 insert/split 派生，agent 改 id
         # 会让其他依赖 id 定位的 helper 回写到错误分镜，或产生重复 id 歧义。
-        with pytest.raises(ScriptEditError, match="不可改分镜 id"):
+        with pytest.raises(ScriptEditError, match="cannot change the shot id field"):
             patch_field(_narration(), "E1S01", id_field, "X")
 
     def test_patch_end_frame_image_rejected(self):
@@ -210,14 +210,14 @@ class TestPatchField:
         # bypassing the snapshot copy and reintroducing dangling references and out-of-bounds paths.
         # 尾帧字段只由尾帧设置/清除端点写入：patch 放行等于让 agent 原样写任意字符串，
         # 绕过快照复制并重新引入悬空引用与越界路径。
-        with pytest.raises(ScriptEditError, match="不可改 end_frame_image"):
+        with pytest.raises(ScriptEditError, match="cannot change end_frame_image"):
             patch_field(_narration(), "E1S01", "end_frame_image", "../../../etc/passwd")
 
     def test_patch_pending_authoring_rejected(self):
         # Pending authoring is only set by new entries and cleared by prompt authoring; letting patch through
         # would let the Agent hand-edit this statement.
         # 待编写只由新增条目置位、提示词编写清除；patch 放行会让 Agent 手改这条陈述。
-        with pytest.raises(ScriptEditError, match="不可改 pending_authoring"):
+        with pytest.raises(ScriptEditError, match="cannot change pending_authoring"):
             patch_field(_narration(), "E1S01", "pending_authoring", False)
 
     @pytest.mark.parametrize("field", ["image_prompt", "video_prompt"])
@@ -227,9 +227,9 @@ class TestPatchField:
         # patch is the only way to clear an existing prompt, so it must be refused here.
         # None 是提示词的「待生成」态，只由脚本规划机械转换写入；剧本模型接受 None 之后，
         # patch 是把已有提示词清空的唯一入口，须在这里拒绝。
-        with pytest.raises(ScriptEditError, match="清成 null"):
+        with pytest.raises(ScriptEditError, match="to null"):
             patch_field(_narration(), "E1S01", field, None)
-        with pytest.raises(ScriptEditError, match="清成 null"):
+        with pytest.raises(ScriptEditError, match="to null"):
             patch_field(_drama(), "E1S01", field, None)
 
     def test_patch_does_not_touch_generated_assets(self):

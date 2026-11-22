@@ -430,7 +430,7 @@ def delete_episode(
     except _StaleConfirmation as exc:
         return EpisodeDeletionConfirmationRequired(impact=exc.impact)
     result_impact: EpisodeDeletionImpact = committed["impact"]
-    logger.info("已删除集：项目 %s，集 ID %s，%s", project_name, episode, result_impact.to_dict())
+    logger.info("Deleted episode: project %s, episode ID %s, %s", project_name, episode, result_impact.to_dict())
     return EpisodeDeletionResult(impact=result_impact)
 
 

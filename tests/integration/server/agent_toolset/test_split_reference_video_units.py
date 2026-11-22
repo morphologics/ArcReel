@@ -650,7 +650,7 @@ async def test_split_reference_video_units_surfaces_tolerated_voice_warnings(
     assert out.problem is None, out
     assert rv_script_plan_path(fake_ctx).exists()
     text = said(out)
-    assert "降级提示" in text
+    assert "Degradation notes" in text
     assert "未设置参考音频" in text
 
 
@@ -723,7 +723,7 @@ async def test_split_reference_video_units_reports_soft_violations_alongside_the
     assert out.problem is not None
     text = said(out)
     assert "unregistered asset names" in text
-    assert "降级提示" in text
+    assert "Degradation notes" in text
     assert "未引用场景" in text
     assert "unit E1U02：" in text
     assert not rv_script_plan_path(fake_ctx).exists()

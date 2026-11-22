@@ -225,7 +225,7 @@ class ComfyuiExecution:
         if artifact is None:
             raise ComfyuiError(OUTPUT_TYPE_MISMATCH, filename=filename_of(artifacts[0]), media_type=self._media_type)
         if len(artifacts) > 1:
-            logger.warning("ComfyUI 产物共 %d 个，取: %s", len(artifacts), filename_of(artifact))
+            logger.warning("ComfyUI produced %d artifacts, taking: %s", len(artifacts), filename_of(artifact))
         return PickedArtifact(artifact=artifact, count=len(artifacts))
 
     async def _verify_container(self, output_path: Path, picked: PickedArtifact) -> None:
@@ -302,7 +302,7 @@ class ComfyuiExecution:
         try:
             return await self._client.queue_snapshot(http)
         except httpx.HTTPError:
-            logger.info("ComfyUI 队列读取失败，本轮不判丢失", exc_info=True)
+            logger.info("Failed to read the ComfyUI queue, not marking anything lost this round", exc_info=True)
             return None
 
     # ------------------------------------------------------------------ Stopping the remote side
@@ -349,7 +349,7 @@ class ComfyuiExecution:
                     # 自己这一笔时发出去，停掉的是别人的活。
                     await self._client.interrupt(http)
         except Exception:
-            logger.warning("ComfyUI 远端叫停失败 prompt_id=%s", prompt_id, exc_info=True)
+            logger.warning("Failed to stop the remote ComfyUI job prompt_id=%s", prompt_id, exc_info=True)
 
     async def _server_version(self, http: httpx.AsyncClient) -> str | None:
         try:
@@ -357,7 +357,7 @@ class ComfyuiExecution:
         except Exception:
             # Failing to read the version is not a failure: old versions and some proxies don't return this field anyway, and the old-version path stops it just as well.
             # 版本读不到不是失败：老版本与部分代理本就不回这一字段，走低版本那条路一样能停下来。
-            logger.info("ComfyUI 版本读取失败，按低版本路径叫停", exc_info=True)
+            logger.info("Failed to read the ComfyUI version, stopping via the old-version path", exc_info=True)
             return None
 
 

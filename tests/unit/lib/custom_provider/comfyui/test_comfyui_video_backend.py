@@ -802,7 +802,7 @@ class TestMultipleArtifacts:
                 result = await _backend().generate(_request(tmp_path))
 
         assert only_request(view).url.params["filename"] == "final_00001.mp4"
-        assert "共 2 个" in caplog.text
+        assert "produced 2 artifacts" in caplog.text
         # The log is only seen by ops; this one has to reach the task result so the user knows they got one of
         # several.
         # 日志只有运维看得到；这一条要一路走到任务结果上，用户才知道自己拿到的是其中一个。

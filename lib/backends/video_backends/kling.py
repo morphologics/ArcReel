@@ -329,7 +329,7 @@ class KlingVideoBackend(KlingBackendBase, ProviderJobIdPersistenceMixin):
     ``ProviderJobIdPersistenceMixin`` 收口。本类只填视频侧差异：子路径派生、能力位查表、resume 与下载。
     """
 
-    _media_label = "视频"
+    _media_label = "video"
 
     def __init__(
         self,
@@ -723,12 +723,12 @@ class KlingVideoBackend(KlingBackendBase, ProviderJobIdPersistenceMixin):
         # 组装 payload 要读首帧 / 尾帧 / 参考图并编码，放线程里跑，避免阻塞事件循环
         subpath, payload = await asyncio.to_thread(self._build_payload, request)
         generate_audio = self._effective_audio(request, subpath=subpath)
-        logger.info("调用 Kling 视频 API payload=%s", self._safe_log_view(subpath, payload))
+        logger.info("Calling Kling video API payload=%s", self._safe_log_view(subpath, payload))
         # Task creation, polling and artifact download share the outbound destination gate: base_url is user-configured and likewise treated as an untrusted target.
         # 建任务与轮询与产物下载共用出站目的地闸：base_url 由用户配置，同按不可信目标处理。
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
             task_id = await self._submit_task(client, f"videos/{subpath}", payload, request)
-            logger.info("Kling 视频任务已创建: task_id=%s model=%s", task_id, self._model)
+            logger.info("Kling video task created: task_id=%s model=%s", task_id, self._model)
             # Persist "subpath:task_id:audio flag" rather than a bare task_id: resume uses it to restore the query endpoint
             # and the audio decision made at submit (see _encode_job_id). Also write back the domain actually requested this time:
             # resume replays it, otherwise a mid-flight base_url change would query the old task on the new domain.
@@ -802,7 +802,7 @@ class KlingVideoBackend(KlingBackendBase, ProviderJobIdPersistenceMixin):
 
         download_url = extract_kling_video_url(final)
         await self._download_with_retry(download_url, request.output_path)
-        logger.info("Kling 视频下载完成: %s", request.output_path)
+        logger.info("Kling video download complete: %s", request.output_path)
 
         return VideoGenerationResult(
             video_path=request.output_path,

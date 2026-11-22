@@ -87,7 +87,10 @@ async def extract_video_thumbnail(
     try:
         ffmpeg = ffmpeg_executable()
     except FfmpegUnavailableError as exc:
-        logger.info("随包 ffmpeg 不可用，跳过缩略图提取（前端将原生取首帧）：%s", exc)
+        logger.info(
+            "bundled ffmpeg unavailable, skipping thumbnail extraction (the front end grabs the first frame): %s",
+            exc,
+        )
         return None
 
     await asyncio.to_thread(thumbnail_path.parent.mkdir, parents=True, exist_ok=True)
@@ -112,7 +115,7 @@ async def extract_video_thumbnail(
         )
         return thumbnail_path if written else None
     except Exception:
-        logger.warning("提取视频缩略图失败: %s", video_path, exc_info=True)
+        logger.warning("failed to extract video thumbnail: %s", video_path, exc_info=True)
         return None
 
 
@@ -168,7 +171,7 @@ async def _probe_frame_count(
             spawn=spawn,
         )
     except SubprocessDeadlineExceeded:
-        logger.warning("解码计帧超时: %s", video_path)
+        logger.warning("frame-count decode timed out: %s", video_path)
         return None
     except (FileNotFoundError, OSError):
         return None
@@ -294,7 +297,7 @@ async def extract_video_last_frame(
     try:
         ffmpeg = ffmpeg_executable()
     except FfmpegUnavailableError as exc:
-        logger.info("随包 ffmpeg 不可用，跳过尾帧提取：%s", exc)
+        logger.info("bundled ffmpeg unavailable, skipping last-frame extraction: %s", exc)
         return None
 
     await asyncio.to_thread(output_path.parent.mkdir, parents=True, exist_ok=True)
@@ -321,7 +324,7 @@ async def extract_video_last_frame(
 
         return output_path
     except Exception:
-        logger.warning("提取视频尾帧失败: %s", video_path, exc_info=True)
+        logger.warning("failed to extract video last frame: %s", video_path, exc_info=True)
         return None
 
 
@@ -356,7 +359,7 @@ async def extract_video_frame_before(
     try:
         ffmpeg = ffmpeg_executable()
     except FfmpegUnavailableError as exc:
-        logger.info("随包 ffmpeg 不可用，跳过出点帧提取：%s", exc)
+        logger.info("bundled ffmpeg unavailable, skipping out-point frame extraction: %s", exc)
         return None
 
     await asyncio.to_thread(output_path.parent.mkdir, parents=True, exist_ok=True)
@@ -385,5 +388,5 @@ async def extract_video_frame_before(
         )
         return output_path if written else None
     except Exception:
-        logger.warning("提取视频出点帧失败: %s", video_path, exc_info=True)
+        logger.warning("failed to extract video out-point frame: %s", video_path, exc_info=True)
         return None

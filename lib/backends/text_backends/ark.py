@@ -96,7 +96,7 @@ class ArkTextBackend:
         """A single chat.completions call: logging, sending, parsing and truncation handling, with transient error retries.
 
         单次 chat.completions 调用：日志、发请求、解析与截断处理，瞬态错误重试。"""
-        logger.info("调用 %s 文本 SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
+        logger.info("Calling %s text SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
         response = await asyncio.to_thread(
             self._client.chat.completions.create,
             **kwargs,
@@ -140,7 +140,9 @@ class ArkTextBackend:
                 # 必然再截断的请求毫无意义，直接冒泡让调用方感知并换模型/调小规模。
                 raise
             except Exception as exc:
-                logger.warning("原生 response_format 调用或解析失败 (%s)，降级到 Instructor/json_object 路径", exc)
+                logger.warning(
+                    "Native response_format call or parse failed (%s), falling back to the Instructor/json_object path", exc
+                )
                 return await self._structured_fallback(request, messages)
 
             # Re-validation on the success path: after HTTP 200 check that the response really satisfies the schema; on violation
@@ -155,7 +157,7 @@ class ArkTextBackend:
                 from lib.backends.text_backends.base import truncate_for_log
 
                 logger.warning(
-                    "原生 response_format %s，降级到带校验的 Instructor 路径；模型原始输出：%s",
+                    "Native response_format %s, falling back to the validated Instructor path; raw model output: %s",
                     fallback_reason,
                     truncate_for_log(native.text),
                 )

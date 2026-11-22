@@ -902,7 +902,7 @@ async def finalize_reference_video_unit(
         try:
             history = versions.get_versions("reference_videos", resource_id) or {}
         except Exception:
-            logger.warning("读取版本记录取入库时间失败 resource_id=%s", resource_id, exc_info=True)
+            logger.warning("Failed to read the version record for the ingest time resource_id=%s", resource_id, exc_info=True)
             return None
         records = history.get("versions") or []
         if not records:

@@ -584,7 +584,7 @@ async def import_project_archive(
             },
         )
     except Exception:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         return JSONResponse(
             status_code=500,
             content={
@@ -630,7 +630,7 @@ async def create_export_token(
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -685,7 +685,7 @@ async def export_project_archive(
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
     finally:
         if not handed_off:
@@ -750,7 +750,7 @@ async def list_projects(
                             # JSON/schema 解析失败 → 跳过此集，继续预加载其他集；
                             # 非预期异常（RuntimeError/MemoryError 等）让其冒泡到外层 try，走 basic info 兜底行。
                             logger.debug(
-                                "list_projects 预加载剧本失败 project=%s script=%s err=%s",
+                                "list_projects failed to preload script project=%s script=%s err=%s",
                                 name,
                                 script_file,
                                 load_err,
@@ -807,7 +807,7 @@ async def list_projects(
                     )
             except Exception as e:
                 # Return basic info on error / 出错时返回基本信息
-                logger.warning("加载项目 '%s' 元数据失败: %s", name, e)
+                logger.warning("Failed to load metadata for project '%s': %s", name, e)
                 projects.append(
                     {"name": name, "title": "", "style": "", "thumbnail": None, "status": {}, "last_activity_at": None}
                 )
@@ -942,12 +942,12 @@ async def create_project(
     except ValueError as e:
         # Config validation failures for project name / duration / brief etc.; str(e) only goes to the log
         # 项目名 / duration / brief 等配置校验失败，str(e) 只进日志
-        logger.warning("创建项目参数错误: name=%s (%s)", req.name or req.title, e)
+        logger.warning("Invalid project creation parameters: name=%s (%s)", req.name or req.title, e)
         raise BadRequestError("project_config_invalid") from e
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1033,7 +1033,7 @@ async def get_video_capabilities(
         # The raw exception text only goes to the log: str(exc) mixes in English technical details, and inserting it
         # into translated text would leak untranslated raw text into en/vi UIs
         # 异常原文只进日志：str(exc) 混英文技术细节，直接插进翻译文案会让 en/vi 界面混入未译原文
-        logger.warning("项目 '%s' 视频模型能力解析失败: %s", name, exc)
+        logger.warning("Failed to resolve video model capabilities for project '%s': %s", name, exc)
         raise HTTPException(
             status_code=422,
             detail=_t("video_capabilities_unresolved", name=name),
@@ -1140,7 +1140,7 @@ async def get_project(
                         )
                         scripts[key] = script
                     except FileNotFoundError:
-                        logger.debug("剧本文件不存在，跳过: %s/%s", name, script_file)
+                        logger.debug("Script file does not exist, skipping: %s/%s", name, script_file)
 
             # A derivative's "referenced" status is returned on read and not written to disk (see docs/adr/0072): the
             # scripts were already all read above, so the decision is just one more pass over the same data.
@@ -1164,7 +1164,7 @@ async def get_project(
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1187,7 +1187,7 @@ async def get_agent_profile_status(name: str, _t: Translator):
     except ApiError:
         raise
     except Exception as exc:
-        logger.exception("读取项目 Agent profile 状态失败: project=%s", name)
+        logger.exception("Failed to read project Agent profile status: project=%s", name)
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1213,7 +1213,7 @@ async def reset_agent_profile(name: str, _t: Translator):
     except ApiError:
         raise
     except Exception as exc:
-        logger.exception("重置项目 Agent profile 失败: project=%s", name)
+        logger.exception("Failed to reset project Agent profile: project=%s", name)
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1394,7 +1394,7 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1423,7 +1423,7 @@ async def delete_project(name: str, _t: Translator):
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1483,7 +1483,7 @@ async def get_script(name: str, script_file: str, _t: Translator):
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1521,7 +1521,7 @@ async def edit_script_batch(
     except ApiError:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1666,7 +1666,7 @@ async def insert_script_item(
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1732,7 +1732,7 @@ async def remove_script_item(
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1783,7 +1783,7 @@ async def move_script_item(
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1867,7 +1867,7 @@ async def update_scene(
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1981,7 +1981,7 @@ async def update_shot(
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -2095,7 +2095,7 @@ async def update_segment(
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -2172,7 +2172,7 @@ async def update_episode(name: str, episode: int, req: UpdateEpisodeRequest, _t:
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -2208,7 +2208,7 @@ async def update_episode_source(name: str, episode: int, req: UpdateEpisodeSourc
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -2294,7 +2294,7 @@ async def set_project_source(
                 # The text model is no longer in the provider's list: return "choose the model again" guidance rather
                 # than a generic generation failure
                 # 文本模型已不在供应商清单中：回传「重新选择模型」指引，而非笼统的生成失败
-                logger.warning("上传后概览生成失败：模型不在清单中 (%s)", ov_err)
+                logger.warning("Post-upload overview generation failed: model not in the catalog (%s)", ov_err)
                 result["overview"] = None
                 result["overview_error"] = render_message(FAILURE_CODE_KEYS[ov_err.code], ov_err.params, _t, names)
             except Exception as ov_err:
@@ -2303,7 +2303,7 @@ async def set_project_source(
                 # paths, so return translated generic text.
                 # 概览生成是上传的可选后续步骤，失败仅降级回传提示、不影响上传成功。
                 # 裸 str(ov_err) 可能携带服务器路径等内部细节，回传翻译后的通用文案。
-                logger.exception("上传后概览生成失败")
+                logger.exception("Post-upload overview generation failed")
                 result["overview"] = None
                 result["overview_error"] = (
                     _t("overview_ai_response_invalid")
@@ -2315,7 +2315,7 @@ async def set_project_source(
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
     finally:
         if file:
@@ -2342,14 +2342,14 @@ async def generate_overview(name: str, _t: Translator):
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
     def _provider_not_configured(exc: ValueError) -> BadRequestError:
         # Invalid project names were already caught by the pre-check above, so everything here comes from the provider
         # resolution chain (not configured / no usable provider); str(exc) only goes to the log
         # 非法项目名已由上方预校验拦截，此处均来自供应商解析链路（未配置/无可用供应商）；str(exc) 只进日志
-        logger.warning("生成概述配置错误: name=%s (%s)", name, exc)
+        logger.warning("Overview generation configuration error: name=%s (%s)", name, exc)
         return BadRequestError("text_provider_not_configured")
 
     try:
@@ -2375,24 +2375,24 @@ async def generate_overview(name: str, _t: Translator):
         # user
         # 模型输出未通过 schema 校验（后端降级仍失守时的最后防线），
         # 裸 pydantic 错误串含模型原始输出片段，不透传给用户
-        logger.exception("概述生成响应解析失败")
+        logger.exception("Failed to parse the overview generation response")
         raise HTTPException(status_code=400, detail=_t("overview_ai_response_invalid")) from exc
     except TextOutputTruncatedError as exc:
         # Output truncated by the max output length: same problem ticket shape as the other text tasks, so the
         # frontend offers the way out of registering an output length or switching models
         # 输出被最大输出长度截断：与各文本任务同一个问题票形状，前端据此给出登记输出长度或换模型的出路
-        logger.warning("概述生成输出被截断: name=%s (%s)", name, exc)
+        logger.warning("Overview generation output was truncated: name=%s (%s)", name, exc)
         raise UnprocessableError(
             "text_output_truncated", provider_id=exc.provider_id or exc.provider, model=exc.model
         ).with_diagnostic(truncation_problem(exc).model_dump()) from exc
     except EmptySourceError as e:
-        logger.warning("生成概述参数错误: name=%s (%s)", name, e)
+        logger.warning("Invalid overview generation parameters: name=%s (%s)", name, e)
         raise BadRequestError("overview_source_empty") from e
     except json.JSONDecodeError as exc:
         # The provider resolution chain reloads the project internally, so a corrupt project.json must not be
         # misjudged as "no provider configured"
         # 供应商解析链路内部会重新 load_project，project.json 损坏时不能误判为「未配置供应商」
-        logger.exception("生成概述失败：项目数据损坏 name=%s", name)
+        logger.exception("Overview generation failed: project data corrupted name=%s", name)
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
     except (HTTPException, ApiError, ModelNotInCatalogError):
         # ModelNotInCatalogError: the text model referenced by the project is no longer in the provider's list; hand
@@ -2400,7 +2400,7 @@ async def generate_overview(name: str, _t: Translator):
         # ModelNotInCatalogError：项目引用的文本模型已不在供应商清单中，交 app 级 handler 返回要求重新选择模型的 400
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -2439,5 +2439,5 @@ async def update_overview(name: str, req: UpdateOverviewRequest, _t: Translator)
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc

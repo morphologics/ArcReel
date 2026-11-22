@@ -251,7 +251,7 @@ def custom_capability_view(
             try:
                 caps = system_video_capabilities(endpoint=endpoint, model_id=model_id, endpoint_spec=spec)
             except ValueError:
-                logger.warning("无法判定系统能力: endpoint=%r model_id=%r", endpoint, model_id)
+                logger.warning("Cannot determine system capabilities: endpoint=%r model_id=%r", endpoint, model_id)
                 caps = VideoCapabilities()
             base |= _channel_json(caps, audio_signal=False)
         case _:
@@ -294,7 +294,7 @@ def _catalog_model_facts(provider_id: str, model_id: str, model: CatalogModel) -
             try:
                 declared = declared_builtin_video_capabilities(provider_id, model_id)
             except ValueError:
-                logger.warning("无法读取内置视频能力: provider=%r model_id=%r", provider_id, model_id)
+                logger.warning("Cannot read built-in video capabilities: provider=%r model_id=%r", provider_id, model_id)
                 declared = VideoCapabilities()
             return facts | _channel_json(declared, audio_signal=True)
         case _:
@@ -346,7 +346,12 @@ def user_added_runtime_overrides(media_type: str, raw: object | None, *, model_i
             if capability_value_matches(value, CAPABILITY_OVERRIDE_FIELDS[key]):
                 applied[key] = value
             else:
-                logger.warning("忽略 %s 的能力覆盖 %s=%r：值不合法，该维度回到调用通道的声明", model_id, key, value)
+                logger.warning(
+                    "Ignoring %s capability override %s=%r: invalid value, falling back to the channel's declaration",
+                    model_id,
+                    key,
+                    value,
+                )
     return applied
 
 

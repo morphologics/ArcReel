@@ -101,7 +101,7 @@ class KlingImageBackend(KlingBackendBase):
     # Text-to-image and image-to-image (multi-image subjects) use the same endpoint. / 文生图与图生图（多图主体）同一端点。
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
 
-    _media_label = "图像"
+    _media_label = "image"
 
     def __init__(
         self,
@@ -178,7 +178,7 @@ class KlingImageBackend(KlingBackendBase):
             try:
                 encoded.append(image_to_base64(path))
             except OSError as exc:
-                logger.warning("Kling 参考图读取失败: %s (%s)", path, exc)
+                logger.warning("Kling failed to read reference image: %s (%s)", path, exc)
                 unreadable.append(path.name)
         if unreadable:
             # fail-loud: abort if a declared reference image is missing, rather than silently generating a wrong result from a subset and billing as usual.
@@ -188,7 +188,7 @@ class KlingImageBackend(KlingBackendBase):
             )
         if len(encoded) > self._reference_limit:
             logger.warning(
-                "Kling 参考图数量 %d 超过 model=%s 上限 %d，截断",
+                "Kling reference image count %d exceeds the model=%s limit %d, truncating",
                 len(encoded),
                 self._model,
                 self._reference_limit,
@@ -230,10 +230,10 @@ class KlingImageBackend(KlingBackendBase):
 
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         payload = self._build_payload(request)
-        logger.info("调用 Kling 图像 API payload=%s", self._safe_log_view(payload))
+        logger.info("Calling Kling image API payload=%s", self._safe_log_view(payload))
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
             task_id = await self._submit_task(client, _IMAGE_ENDPOINT, payload)
-            logger.info("Kling 图像任务已创建: task_id=%s model=%s", task_id, self._model)
+            logger.info("Kling image task created: task_id=%s model=%s", task_id, self._model)
 
             final = await self._poll_until_terminal(
                 lambda: self._poll_query(client, f"{_IMAGE_ENDPOINT}/{task_id}"),
@@ -245,7 +245,7 @@ class KlingImageBackend(KlingBackendBase):
             download_url = extract_kling_image_urls(final)[0]
 
         await download_image_to_path(download_url, request.output_path)
-        logger.info("Kling 图像下载完成: %s", request.output_path)
+        logger.info("Kling image downloaded: %s", request.output_path)
 
         return ImageGenerationResult(
             image_path=request.output_path,

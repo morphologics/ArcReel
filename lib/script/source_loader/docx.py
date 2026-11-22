@@ -27,9 +27,9 @@ class DocxExtractor:
             text = docx2txt.process(str(path)) or ""
             if text.strip():
                 return ExtractedText(text=text, used_encoding=None, chapter_count=0)
-            logger.warning("docx2txt 返回空文本，回退到 mammoth: %s", path.name)
+            logger.warning("docx2txt returned empty text, falling back to mammoth: %s", path.name)
         except Exception as exc:
-            logger.warning("docx2txt 抽取失败 (%s)，回退到 mammoth: %s", exc, path.name)
+            logger.warning("docx2txt extraction failed (%s), falling back to mammoth: %s", exc, path.name)
 
         try:
             with path.open("rb") as fh:

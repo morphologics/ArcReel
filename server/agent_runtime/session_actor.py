@@ -175,7 +175,7 @@ class SessionActor:
         """Start the actor task; returns only once connect succeeds or fails fast.
 
         启动 actor task；等到 connect 成功或 fail-fast 才返回。"""
-        assert self._task is None, "SessionActor.start() 不可重入调用"
+        assert self._task is None, "SessionActor.start() must not be called re-entrantly"
         self._task = asyncio.create_task(self._run(), name="session-actor")
         started_task = asyncio.create_task(self._started.wait())
         try:

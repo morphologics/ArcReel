@@ -195,7 +195,7 @@ class KlingBackendBase:
             retry_if=should_retry_poll,
             label="Kling",
             on_progress=lambda v, elapsed: logger.info(
-                "Kling %s生成中... status=%s elapsed=%ds",
+                "Kling %s generating... status=%s elapsed=%ds",
                 self._media_label,
                 kling_task_status(v),
                 int(elapsed),

@@ -125,7 +125,7 @@ def _builtin_display_names(locale: str) -> DisplayNames:
 
     目录只决定文案里怎么称呼供应商与模型，加载失败不应改变响应本身。
     """
-    logger.warning("显示名目录加载失败，使用内置名称", exc_info=True)
+    logger.warning("Failed to load the display name catalog, using built-in names", exc_info=True)
     return build_display_names(locale, custom_providers={}, custom_models={})
 
 

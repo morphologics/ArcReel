@@ -428,7 +428,7 @@ class TestMultipleArtifacts:
                 await _backend().generate(_request(tmp_path))
 
         assert only_request(view).url.params["filename"] == "ArcReel_00001_.png"
-        assert "共 2 个" in caplog.text
+        assert "produced 2 artifacts" in caplog.text
 
     async def test_a_temp_preview_beside_the_image_is_not_taken(self, tmp_path: Path):
         """Entries with ``type != "output"`` are intermediate previews; the server may clear them at any

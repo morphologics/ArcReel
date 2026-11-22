@@ -44,7 +44,7 @@ const SortableListContext = createContext<SortableListContextValue | null>(null)
 
 function useListContext(component: string): SortableListContextValue {
   const context = useContext(SortableListContext);
-  if (!context) throw new Error(`${component} 必须放在 SortableList 内`);
+  if (!context) throw new Error(`${component} must be placed inside SortableList`);
   return context;
 }
 
@@ -216,7 +216,7 @@ export function SortableItem({ id, render, ...props }: SortableItemProps) {
 /** Drag handle: an icon button; `label` states which item's order is being changed, e.g. "Reorder 'Official marketplace'". / 拖动把手：图标按钮，`label` 写明调整的是哪一项的顺序，如「调整『官方市场』的顺序」。 */
 export function SortableHandle({ label }: { label: string }) {
   const sortable = useContext(SortableItemContext);
-  if (!sortable) throw new Error("SortableHandle 必须放在 SortableItem 内");
+  if (!sortable) throw new Error("SortableHandle must be placed inside SortableItem");
   const { disabled } = useListContext("SortableHandle");
   const { setActivatorNodeRef, attributes, listeners, isDragging } = sortable;
   return (

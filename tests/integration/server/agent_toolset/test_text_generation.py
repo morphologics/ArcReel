@@ -789,7 +789,7 @@ async def test_generate_episode_script_without_anything_to_write_marks_the_resul
     assert out.value.no_pending_authoring is True
     assert script_path.read_bytes() == original
     assert model.requests == []
-    assert "没有待编写的条目" in out.value.message
+    assert "has no entries waiting to be written" in out.value.message
 
 
 async def test_generate_episode_script_facts_failure_reports_the_real_problem(

@@ -138,10 +138,10 @@ def test_aspect_size_takes_stricter_of_two_clamps():
 def test_aspect_size_extreme_ratio_warns(caplog):
     with caplog.at_level(logging.WARNING):
         aspect_size("21:9", 720, round_to=16, max_ratio=3.0)  # 7:3≈2.33 < 3, no warn. / 7:3≈2.33 < 3，不 warn
-    assert not any("超出后端支持上限" in r.message for r in caplog.records)
+    assert not any("exceeds the backend maximum" in r.message for r in caplog.records)
     with caplog.at_level(logging.WARNING):
         aspect_size("32:9", 720, round_to=16, max_ratio=3.0)  # 32:9≈3.56 > 3, warn. / 32:9≈3.56 > 3，warn
-    assert any("超出后端支持上限" in r.message for r in caplog.records)
+    assert any("exceeds the backend maximum" in r.message for r in caplog.records)
 
 
 # ---------------- resolution_to_short_edge ----------------
@@ -185,7 +185,7 @@ def test_resolution_pure_number():
 def test_resolution_unparseable_falls_back_with_warning(caplog):
     with caplog.at_level(logging.WARNING):
         assert resolution_to_short_edge("garbage", tier_map=IMAGE_TIER_SHORT_EDGE) == 720
-    assert any("无法解析 resolution" in r.message for r in caplog.records)
+    assert any("Could not parse resolution" in r.message for r in caplog.records)
 
 
 @pytest.mark.parametrize(

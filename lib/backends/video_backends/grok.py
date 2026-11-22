@@ -191,10 +191,10 @@ class GrokVideoBackend:
         except (TypeError, ValueError, OverflowError):
             # A parse failure is an expected fallback (SDK fields are untyped); keeping the request duration is enough, no need to raise
             # 解析失败属预期内回落（SDK 字段未类型化），保留请求时长即可，无需上抛
-            logger.debug("Grok 回报的 duration 无法解析: %r，回落请求时长 %s 秒", raw_duration, actual_duration)
+            logger.debug("Cannot parse the duration Grok reported: %r, falling back to the requested %s seconds", raw_duration, actual_duration)
 
         await download_video(video_url, request.output_path, label="Grok")
-        logger.info("Grok 视频下载完成: %s", request.output_path)
+        logger.info("Grok video downloaded: %s", request.output_path)
 
         return VideoGenerationResult(
             video_path=request.output_path,
@@ -249,8 +249,8 @@ class GrokVideoBackend:
         # 存在性检查与读图转 data URI 都是阻塞 I/O，整体卸载到线程
         generate_kwargs.update(await asyncio.to_thread(self._encode_image_inputs, request))
 
-        logger.info("Grok 视频生成开始: model=%s, duration=%ds", self._model, request.duration_seconds)
-        logger.info("调用 %s 视频 SDK kwargs=%s", self.name, format_kwargs_for_log(generate_kwargs))
+        logger.info("Grok video generation started: model=%s, duration=%ds", self._model, request.duration_seconds)
+        logger.info("Calling %s video SDK kwargs=%s", self.name, format_kwargs_for_log(generate_kwargs))
         return await self._client.video.generate(**generate_kwargs)
 
     def _encode_image_inputs(self, request: VideoGenerationRequest) -> dict[str, Any]:

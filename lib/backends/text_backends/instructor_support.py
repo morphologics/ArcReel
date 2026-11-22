@@ -500,7 +500,7 @@ def _handle_mode_failure(
         raise _propagated_cause(exc)
     if failure is _ModeFailure.DOWNGRADE and next_mode is not None:
         logger.warning(
-            "Instructor %s 档 wire 层不兼容（%s），降档到 %s 档；模型原始输出：%s",
+            "Instructor tier %s is wire-level incompatible (%s), downgrading to tier %s; raw model output: %s",
             mode.value,
             exc,
             next_mode.value,
@@ -510,7 +510,8 @@ def _handle_mode_failure(
     # Validation exhausted, or the last tier is still wire-level incompatible: the fallback chain has no weaker tier left.
     # 校验类耗尽，或末档仍是 wire 层不兼容——降级链已无更弱的档可退。
     logger.warning(
-        "Instructor %s 档失败且降级链已走完，判定为结构化输出能力不足；模型原始输出：%s",
+        "Instructor tier %s failed and the fallback chain is exhausted, treating it as insufficient structured "
+        "output capability; raw model output: %s",
         mode.value,
         _raw_output_from_exception(exc),
     )
@@ -568,7 +569,7 @@ def instructor_fallback_sync(
         billed.text = result.text
         return billed
 
-    logger.info("response_schema 为 dict，无法使用 Instructor，回退到 json_object 模式")
+    logger.info("response_schema is a dict, Instructor cannot be used, falling back to json_object mode")
     fb_messages = inject_json_instruction(messages)
     create_kwargs: dict = {
         "model": model,
@@ -650,7 +651,7 @@ async def instructor_fallback_async(
         billed.text = result.text
         return billed
 
-    logger.info("response_schema 为 dict，无法使用 Instructor，回退到 json_object 模式")
+    logger.info("response_schema is a dict, Instructor cannot be used, falling back to json_object mode")
     fb_messages = inject_json_instruction(messages)
     create_kwargs: dict = {
         "model": model,

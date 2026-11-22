@@ -183,10 +183,10 @@ def describe_episode_for_agent(project: Mapping[str, Any], episode_id: int) -> s
 
     position = episode_position(project, episode_id)
     if position is None:
-        return f"集（id={episode_id}）"
+        return f"episode (id={episode_id})"
     title = episode_title(project, episode_id)
-    locator = f"（第 {position} 个，id={episode_id}）"
-    return f"《{title}》{locator}" if title else f"未命名集{locator}"
+    locator = f" (No. {position}, id={episode_id})"
+    return f'episode "{title}"{locator}' if title else f"untitled episode{locator}"
 
 
 def item_id_within_episode(item_id: str) -> str:

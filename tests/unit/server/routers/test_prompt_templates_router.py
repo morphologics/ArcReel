@@ -46,7 +46,7 @@ def templates(tmp_path: Path) -> PromptTemplates:
         "{{ scene }}",
         id="storyboard/image",
         category="storyboard",
-        title="分镜图",
+        title="storyboard image",
         description="分镜画面",
         applies_to={},
         slots={"scene": "画面描述"},
@@ -115,7 +115,7 @@ def test_list_returns_metadata_of_every_template_in_registry_order(templates):
             {
                 "id": "storyboard/image",
                 "category": "storyboard",
-                "title": "分镜图",
+                "title": "storyboard image",
                 "description": "分镜画面",
                 "stage": "storyboard_image",
                 "invoked_by": {"kind": "generation_task", "name": "storyboard"},

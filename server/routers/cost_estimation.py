@@ -62,7 +62,7 @@ async def _estimate(project_name: str, _t: Translator):
                 try:
                     scripts[script_file] = pm.load_script(project_name, script_file)
                 except FileNotFoundError:
-                    logger.debug("剧本文件不存在，跳过: %s/%s", project_name, script_file)
+                    logger.debug("Script file does not exist, skipping: %s/%s", project_name, script_file)
 
         return project_data, scripts, pm.get_project_path(project_name)
 
@@ -82,5 +82,5 @@ async def _estimate(project_name: str, _t: Translator):
             project_name=project_name,
         )
     except Exception as exc:
-        logger.exception("费用估算失败")
+        logger.exception("Cost estimation failed")
         raise HTTPException(status_code=500, detail=_t("cost_estimation_failed")) from exc

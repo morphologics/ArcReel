@@ -378,7 +378,7 @@ class GeminiVideoBackend(ProviderJobIdPersistenceMixin):
 
         # 5. Call the API / 5. 调用 API
         logger.info(
-            "调用 %s 视频 SDK payload=%s",
+            "Calling %s video SDK payload=%s",
             self.name,
             format_kwargs_for_log(
                 {
@@ -392,7 +392,7 @@ class GeminiVideoBackend(ProviderJobIdPersistenceMixin):
         )
         operation = await self._client.aio.models.generate_videos(model=self._video_model, source=source, config=config)
         op_name = getattr(operation, "name", "unknown")
-        logger.info("视频生成已提交, operation=%s", op_name)
+        logger.info("Video generation submitted, operation=%s", op_name)
         return operation
 
     async def _poll_until_done(self, operation: Any, request: VideoGenerationRequest) -> Any:
@@ -400,7 +400,7 @@ class GeminiVideoBackend(ProviderJobIdPersistenceMixin):
 
         轮询任务状态直到完成并返回完成态 operation，瞬态错误仅重试当次轮询请求。"""
         op_name = getattr(operation, "name", "unknown")
-        logger.info("开始轮询 operation=%s ...", op_name)
+        logger.info("Start polling operation=%s ...", op_name)
 
         if not operation.done:
             operation = await poll_with_retry(
@@ -413,11 +413,11 @@ class GeminiVideoBackend(ProviderJobIdPersistenceMixin):
                 label="Gemini",
                 retry_if=_should_retry_gemini_poll,
                 on_progress=lambda op, elapsed: logger.info(
-                    "视频生成中... 已等待 %.0f 秒 (operation=%s)", elapsed, op_name
+                    "Video generating... waited %.0f s (operation=%s)", elapsed, op_name
                 ),
             )
 
-        logger.info("视频生成完成 (operation=%s)", op_name)
+        logger.info("Video generation complete (operation=%s)", op_name)
         return operation
 
     async def _collect_video(self, operation: Any, request: VideoGenerationRequest) -> VideoGenerationResult:
@@ -427,7 +427,7 @@ class GeminiVideoBackend(ProviderJobIdPersistenceMixin):
             error_detail = getattr(operation, "error", None)
             metadata = getattr(operation, "metadata", None)
             logger.error(
-                "视频生成返回空结果: operation=%s, error=%s, metadata=%s",
+                "Video generation returned an empty result: operation=%s, error=%s, metadata=%s",
                 op_name,
                 error_detail,
                 metadata,

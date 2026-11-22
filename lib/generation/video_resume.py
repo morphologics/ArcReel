@@ -86,14 +86,14 @@ async def fail_task_of_deleted_project(queue: GenerationQueue, task: dict[str, A
     执行期间项目被删除的任务以 ``project_deleted_during_task`` 失败，并清掉按旧名补建出的空目录。"""
 
     task_id = task["task_id"]
-    logger.warning("任务 %s 执行期间项目 %s 已删除，放弃落盘", task_id, task.get("project_name"))
+    logger.warning("Task %s: project %s was deleted while the task ran, discarding the output", task_id, task.get("project_name"))
     await asyncio.shield(queue.mark_task_failed(task_id, encode_failure("project_deleted_during_task")))
     try:
         # Getting the project manager itself also touches the file system (first construction creates dirs), so run it all in a worker thread; deleting the dir writes real files.
         # 取项目管理器本身也会碰文件系统（首次构造建目录），整体放进工作线程；删目录是写正式文件。
         await run_sync_transaction(lambda: get_project_manager().remove_project_directory_residue(task["project_name"]))
     except Exception:
-        logger.warning("已删除项目的残余目录清理失败 task_id=%s", task_id, exc_info=True)
+        logger.warning("Failed to clean up leftover directory of deleted project task_id=%s", task_id, exc_info=True)
 
 
 class VideoResumeRunner:
@@ -141,7 +141,7 @@ class VideoResumeRunner:
         """
         project_name = task.get("project_name")
         if isinstance(project_name, str) and is_deleted_project_name(project_name):
-            logger.warning("任务 %s 的项目已删除，不再续跑", task["task_id"])
+            logger.warning("Project of task %s was deleted, not resuming", task["task_id"])
             await asyncio.shield(
                 self._queue.mark_task_failed(task["task_id"], encode_failure("project_deleted_during_task"))
             )
@@ -197,7 +197,7 @@ class VideoResumeRunner:
 
         provider_id = checkpoint.provider_id if checkpoint is not None else await self._provider_projection(task)
         logger.info(
-            "重启自愈处理任务 %s (type=%s, provider=%s, job=%s)",
+            "Restart self-heal handling task %s (type=%s, provider=%s, job=%s)",
             task_id,
             task_type,
             provider_id,
@@ -227,21 +227,21 @@ class VideoResumeRunner:
             await asyncio.shield(self.settle_unresumable_call(task, cancelled=True))
             raise
         except NotImplementedError as exc:
-            logger.warning("resume 不支持 task %s: %s", task_id, exc)
+            logger.warning("resume not supported for task %s: %s", task_id, exc)
             await asyncio.shield(
                 self._queue.mark_task_failed(task_id, encode_failure("resume_unsupported_detail", detail=str(exc)))
             )
             await asyncio.shield(self.settle_unresumable_call(task, failure=exc))
             return
         except ResumeEndpointChangedError as exc:
-            logger.warning("resume endpoint 已变更 task %s: %s", task_id, exc)
+            logger.warning("resume endpoint changed for task %s: %s", task_id, exc)
             await asyncio.shield(
                 self._queue.mark_task_failed(task_id, encode_failure("resume_endpoint_changed_detail", detail=str(exc)))
             )
             await asyncio.shield(self.settle_unresumable_call(task, failure=exc))
             return
         except ResumeExpiredError as exc:
-            logger.warning("resume 已过期 task %s: %s", task_id, exc)
+            logger.warning("resume expired for task %s: %s", task_id, exc)
             await asyncio.shield(
                 self._queue.mark_task_failed(task_id, encode_failure("resume_expired_detail", detail=str(exc)))
             )
@@ -251,7 +251,7 @@ class VideoResumeRunner:
             if claim.revoked:
                 await fail_task_of_deleted_project(self._queue, task)
             else:
-                logger.exception("resume 失败 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
+                logger.exception("resume failed %s (type=%s, provider=%s)", task_id, task_type, provider_id)
                 await asyncio.shield(self._queue.mark_task_failed(task_id, encode_task_failure_message(exc)))
             await asyncio.shield(self.settle_unresumable_call(task, failure=exc))
             return
@@ -264,7 +264,7 @@ class VideoResumeRunner:
         except asyncio.CancelledError:
             await asyncio.shield(self._queue.mark_task_interrupted(task_id))
             raise
-        logger.info("重启自愈完成 %s", task_id)
+        logger.info("Restart self-heal done %s", task_id)
 
     def _ledger(self) -> Ledger:
         """Accounting entry on the resume side: shares the queue's session factory, does not attach the global engine separately.
@@ -318,4 +318,4 @@ class VideoResumeRunner:
             else:
                 await ledger.resume_failed(call_id=call_id, failure=failure)
         except Exception:
-            logger.warning("pending ApiCall 结算失败 task_id=%s call_id=%s", task_id, call_id, exc_info=True)
+            logger.warning("Failed to settle pending ApiCall task_id=%s call_id=%s", task_id, call_id, exc_info=True)

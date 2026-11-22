@@ -87,7 +87,7 @@ class SessionRekey:
                 continue
             if self.target_key in keys or len(sources) > 1:
                 logger.warning(
-                    "会话 %s 在多个存储键下都有记录（%s），保持原样，未改到 %s",
+                    "session %s has records under several storage keys (%s), leaving it as is, not moved to %s",
                     session_id,
                     sorted(keys),
                     self.target_key,
@@ -128,7 +128,7 @@ class SessionRekey:
             try:
                 children = list(source_dir.iterdir())
             except OSError:
-                logger.warning("SDK 会话目录 %s 读取失败", source_dir, exc_info=True)
+                logger.warning("failed to read SDK session directory %s", source_dir, exc_info=True)
                 continue
             for child in children:
                 session_id = child.name.removesuffix(".jsonl")
@@ -139,7 +139,7 @@ class SessionRekey:
         for session_id, entries_by_dir in found.items():
             if len(entries_by_dir) > 1 or _has_local_session(target_dir, session_id):
                 logger.warning(
-                    "会话 %s 的 SDK 本地记录在多个目录下都有（%s），保持原样，未移到 %s",
+                    "session %s has local SDK records in several directories (%s), leaving it as is, not moved to %s",
                     session_id,
                     sorted(str(path) for path in [*entries_by_dir, target_dir]),
                     target_dir,
@@ -151,7 +151,7 @@ class SessionRekey:
                 for entry in entries:
                     entry.rename(target_dir / entry.name)
             except OSError:
-                logger.warning("会话 %s 的 SDK 本地记录移到 %s 失败", session_id, target_dir, exc_info=True)
+                logger.warning("failed to move local SDK records of session %s to %s", session_id, target_dir, exc_info=True)
                 continue
             moved.add(session_id)
         return moved

@@ -2046,7 +2046,7 @@ class TestLoadReferenceScriptPlan:
         with caplog.at_level(logging.WARNING):
             units = sg._load_reference_script_plan(1, [4, 6, 8])
         assert units[0]["duration_seconds"] == 8
-        assert any("时长收编迁移" in r.message for r in caplog.records)
+        assert any("duration consolidation migration" in r.message for r in caplog.records)
 
         on_disk = json.loads(self._script_plan_path(sg, 1).read_text(encoding="utf-8"))
         assert on_disk["units"][0]["duration_seconds"] == 8

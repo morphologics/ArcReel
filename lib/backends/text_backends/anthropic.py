@@ -130,7 +130,7 @@ class AnthropicTextBackend:
             fallback_reason = structured_fallback_reason(native.text, request.response_schema, strict=False)
             if fallback_reason:
                 logger.warning(
-                    "原生 output_config %s，降级到 prompt 注入路径；模型原始输出：%s",
+                    "Native output_config %s; falling back to the prompt injection path; raw model output: %s",
                     fallback_reason,
                     truncate_for_log(native.text),
                 )
@@ -178,13 +178,13 @@ class AnthropicTextBackend:
                 "format": {"type": "json_schema", "schema": transform_schema(resolve_schema(request.response_schema))}
             }
 
-        logger.info("调用 %s 文本 SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
+        logger.info("Calling %s text SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
         try:
             async with self._client.messages.stream(**kwargs) as stream:
                 message = await stream.get_final_message()
         except BadRequestError as exc:
             if request.response_schema:
-                logger.warning("原生 output_config 失败 (%s)，降级到 prompt 注入路径", exc)
+                logger.warning("Native output_config failed (%s); falling back to the prompt injection path", exc)
                 return None
             raise
 

@@ -907,7 +907,7 @@ async def generate_episode_script(
             prompt = await generator.build_prompt(
                 episode, instructions=instructions, entry_ids=request.entry_ids, rewrite=request.rewrite
             )
-            return TextGenerationResult(f"DRY RUN — 以下是将发送给文本模型的 Prompt:\n\n{prompt}")
+            return TextGenerationResult(f"DRY RUN — this is the prompt that would be sent to the text model:\n\n{prompt}")
 
         generator = await ScriptGenerator.create(
             project_path,
@@ -955,27 +955,33 @@ async def generate_episode_script(
     except FileNotFoundError as exc:
         raise TextGenerationError(f"❌ File error: {exc}") from exc
     skipped_note = (
-        f"\n   视觉层已齐、补缺未改动的条目: {'、'.join(skipped)}（要覆盖请传 rewrite=true）" if skipped else ""
+        f"\n   Entries left unchanged (visual layer already complete): {', '.join(skipped)} "
+        f"(pass rewrite=true to overwrite)"
+        if skipped
+        else ""
     )
     if not rewritten and formal_existed and not request.regenerate:
         redo = (
-            "要整份重做请传 regenerate=true" if generator.content_mode == "ad" else "要整集重做请重跑脚本规划并重新确认"
+            "to redo the whole script, pass regenerate=true"
+            if generator.content_mode == "ad"
+            else "to redo the whole episode, rerun script planning and confirm again"
         )
         return TextGenerationResult(
-            f"✅ {describe_episode_for_agent(generator.project_json, episode)} 没有待编写的条目，"
-            f"未调用文本模型，正式脚本未改动: {result_path.relative_to(project_path).as_posix()}{skipped_note}\n"
-            f"   要覆盖已有视觉层请用 entry_ids 点名并传 rewrite=true；{redo}。",
+            f"✅ {describe_episode_for_agent(generator.project_json, episode)} has no entries waiting to be written; "
+            f"the text model was not called and the final script is unchanged: "
+            f"{result_path.relative_to(project_path).as_posix()}{skipped_note}\n"
+            f"   To overwrite an existing visual layer, name it in entry_ids and pass rewrite=true; {redo}.",
             no_pending_authoring=True,
         )
-    rewritten_note = "、".join(rewritten) if rewritten else "整份生成"
+    rewritten_note = ", ".join(rewritten) if rewritten else "whole script generated"
     summary = (
-        f"✅ 剧本生成完成: {result_path.relative_to(project_path).as_posix()}\n"
-        f"   本次编写条目: {rewritten_note}{skipped_note}"
+        f"✅ Script generation complete: {result_path.relative_to(project_path).as_posix()}\n"
+        f"   Entries written this time: {rewritten_note}{skipped_note}"
     )
     if registered:
         labels = {asset_type: spec.label_zh for asset_type, spec in ASSET_SPECS.items()}
-        summary += "\n   本次登记的新资产（待生成）: " + "、".join(
-            f"{labels.get(asset['type'], asset['type'])}「{asset['name']}」" for asset in registered
+        summary += "\n   New assets registered this time (to be generated): " + ", ".join(
+            f"{labels.get(asset['type'], asset['type'])} \"{asset['name']}\"" for asset in registered
         )
     warnings = await asyncio.to_thread(_rewritten_mention_warnings, projects, project_name, result_path, rewritten)
     summary += _unbound_mentions_note(warnings)
@@ -1050,8 +1056,9 @@ async def confirm_script_review(
             f"❌ Could not confirm the script_plan content ({exc.code}): {exc.message or exc.code}"
         ) from exc
     return TextGenerationResult(
-        f"✅ {await _describe(projects, project_name, episode)} 的 script_plan 已确认并整份转为正式脚本，全部分镜待编写，"
-        f"prompt_authoring 视觉生成已放行（status={state['status']}）"
+        f"✅ The script_plan of {await _describe(projects, project_name, episode)} is confirmed and was converted "
+        f"into the final script as a whole; all shots are waiting to be written, "
+        f"prompt_authoring visual generation is now allowed (status={state['status']})"
     )
 
 
@@ -1169,7 +1176,8 @@ async def generate_drama_script_plan(
 
         if request.dry_run:
             return TextGenerationResult(
-                f"DRY RUN — 以下是将发送给文本模型的 Prompt:\n\n{prompt}\n\nPrompt 长度: {len(prompt)} 字符"
+                f"DRY RUN — this is the prompt that would be sent to the text model:\n\n{prompt}\n\n"
+                f"Prompt length: {len(prompt)} characters"
             )
 
         draft_path = quarantine_path(project_path, episode, QUARANTINE_KIND_DRAMA_SCRIPT_PLAN)
@@ -1257,7 +1265,7 @@ async def generate_drama_script_plan(
                 ) from exc
 
         return TextGenerationResult(
-            drama_script_plan_result_text(script_plan_path.relative_to(project_path), raw_scenes, action="生成")
+            drama_script_plan_result_text(script_plan_path.relative_to(project_path), raw_scenes, action="generated")
         )
     except (TextGenerationError, TextOutputTruncatedError, ModelNotInCatalogError):
         raise
@@ -1764,9 +1772,18 @@ def _reference_soft_violation_lines(
 #: Handling note for the soft violation section when promotion is blocked by violations: the draft is still present,
 #: and these hints are not violations to fix.
 #: 晋升被违约挡下时，软违约段的处置说明：草稿仍在场、这些提示不是要修的违约。
-SOFT_VIOLATION_NOTE_QUARANTINED = "非违约、无需为此重改，草稿仍在场"
+SOFT_VIOLATION_NOTE_QUARANTINED = "not violations, no rework needed for these; the draft is still in place"
 #: Handling note for the soft violation section in split / promotion success receipts. / 拆分 / 晋升成功回执里软违约段的处置说明。
-SOFT_VIOLATION_NOTE_COMMITTED = "产物已落盘"
+SOFT_VIOLATION_NOTE_COMMITTED = "the output has been saved"
+
+
+#: English display word for the receipt action; callers may still pass the legacy Chinese words.
+#: 回执动作词的英文显示；调用方仍可能传入旧的中文动作词。
+_ACTION_WORDS_EN = {"生成": "generated", "拆分": "split", "晋升": "promoted"}
+
+
+def _action_en(action: str) -> str:
+    return _ACTION_WORDS_EN.get(action, action)
 
 
 def render_soft_violation_section(soft_violations: list[str], *, note: str) -> str:
@@ -1785,7 +1802,7 @@ def render_soft_violation_section(soft_violations: list[str], *, note: str) -> s
     """
     if not soft_violations:
         return ""
-    return f"\n⚠️ 降级提示（不阻断，{note}）:\n" + "\n".join(f"- {line}" for line in soft_violations)
+    return f"\n⚠️ Degradation notes (non-blocking, {note}):\n" + "\n".join(f"- {line}" for line in soft_violations)
 
 
 def drama_script_plan_result_text(script_plan_path: Path, scenes: list[dict], *, action: str) -> str:
@@ -1796,7 +1813,10 @@ def drama_script_plan_result_text(script_plan_path: Path, scenes: list[dict], *,
     drama script_plan 的落盘回执。``action`` 是「生成」/「晋升」——两条路的统计段同一出口，
     只在动作词上分叉，Agent 因此按同一种格式读产出与晋升两次结果。
     """
-    return f"✅ 规范化剧本{action}（结构化内容）已保存: {script_plan_path}\n📊 生成统计: {len(scenes)} 个分镜"
+    return (
+        f"✅ Normalized script {_action_en(action)} (structured content) and saved: {script_plan_path}\n"
+        f"📊 Stats: {len(scenes)} shots"
+    )
 
 
 def narration_script_plan_result_text(script_plan_path: Path, segments: list[dict], *, action: str) -> str:
@@ -1808,9 +1828,9 @@ def narration_script_plan_result_text(script_plan_path: Path, segments: list[dic
     total_seconds = sum(int(segment.get("duration_seconds") or 0) for segment in segments)
     break_count = sum(1 for segment in segments if segment.get("segment_break"))
     return (
-        f"✅ 旁白/解说分镜{action}（结构化 script_plan）已保存: {script_plan_path}\n"
-        f"📊 生成统计: {len(segments)} 个分镜 / {total_chars} 字，"
-        f"预计总时长 {total_seconds} 秒；segment_break 标记 {break_count} 个"
+        f"✅ Narration shots {_action_en(action)} (structured script_plan) and saved: {script_plan_path}\n"
+        f"📊 Stats: {len(segments)} shots / {total_chars} characters, "
+        f"estimated total duration {total_seconds} s; {break_count} segment_break markers"
     )
 
 
@@ -1839,9 +1859,9 @@ def reference_result_text(script_plan_path: Path, units: list[dict], soft_violat
     total_seconds = sum(int(u.get("duration_seconds") or 0) for u in units)
     max_unit_refs = max(len(extract_mentions(str(u.get("text") or ""))) for u in units)
     text = (
-        f"✅ 视频单元{action}（结构化 script_plan）已保存: {script_plan_path}\n"
-        f"📊 生成统计: {len(units)} 个 unit，总时长 {total_seconds} 秒；"
-        f"单 unit `@` 提及最多 {max_unit_refs} 个"
+        f"✅ Video units {_action_en(action)} (structured script_plan) and saved: {script_plan_path}\n"
+        f"📊 Stats: {len(units)} units, total duration {total_seconds} s; "
+        f"at most {max_unit_refs} `@` mentions in a single unit"
     )
     return text + render_soft_violation_section(soft_violations, note=SOFT_VIOLATION_NOTE_COMMITTED)
 
@@ -2169,7 +2189,8 @@ async def generate_reference_script_plan(
 
         if request.dry_run:
             return TextGenerationResult(
-                f"DRY RUN — 以下是将发送给文本模型的 Prompt:\n\n{prompt}\n\nPrompt 长度: {len(prompt)} 字符"
+                f"DRY RUN — this is the prompt that would be sent to the text model:\n\n{prompt}\n\n"
+                f"Prompt length: {len(prompt)} characters"
             )
 
         draft_path = quarantine_path(project_path, episode, QUARANTINE_KIND_SCRIPT_PLAN)
@@ -2289,7 +2310,7 @@ async def generate_reference_script_plan(
                 script_review.official_reference_script_plan_path(project_path, episode).relative_to(project_path),
                 raw_units,
                 soft_violations,
-                action="拆分",
+                action="split",
             )
         )
     except (TextGenerationError, TextOutputTruncatedError, ModelNotInCatalogError):
@@ -2346,7 +2367,8 @@ async def generate_narration_script_plan(
 
         if request.dry_run:
             return TextGenerationResult(
-                f"DRY RUN — 以下是将发送给文本模型的 Prompt:\n\n{prompt}\n\nPrompt 长度: {len(prompt)} 字符"
+                f"DRY RUN — this is the prompt that would be sent to the text model:\n\n{prompt}\n\n"
+                f"Prompt length: {len(prompt)} characters"
             )
 
         draft_path = quarantine_path(project_path, episode, QUARANTINE_KIND_NARRATION_SCRIPT_PLAN)
@@ -2440,7 +2462,7 @@ async def generate_narration_script_plan(
                 ) from exc
 
         return TextGenerationResult(
-            narration_script_plan_result_text(script_plan_path.relative_to(project_path), raw_segments, action="拆分")
+            narration_script_plan_result_text(script_plan_path.relative_to(project_path), raw_segments, action="split")
         )
     except (TextGenerationError, TextOutputTruncatedError, ModelNotInCatalogError):
         raise

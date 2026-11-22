@@ -115,7 +115,7 @@ async def load_synced_data(session: AsyncSession) -> None:
     try:
         data = await asyncio.to_thread(_parse_stored, row.catalog)
     except ValueError:
-        logger.warning("已存的官方同步数据无法读入，暂用出厂快照", exc_info=True)
+        logger.warning("Stored official sync data cannot be loaded; using the factory snapshot for now", exc_info=True)
         return
     catalog.install_synced_data(data)
 
@@ -181,12 +181,12 @@ async def sync_once(
     except (MarketTransportError, MarketPayloadTooLargeError, ValueError) as exc:
         # CatalogFormatError is a subclass of ValueError: when the whole data can't be parsed, this round is rejected
         # CatalogFormatError 是 ValueError 的子类：整份数据无法解析时拒收这一次
-        logger.info("官方同步检查失败，等下一轮：%s", exc)
+        logger.info("Official sync check failed; waiting for the next round: %s", exc)
         await _record(session_factory, error=str(exc)[:_ERROR_MAX_CHARS] or type(exc).__name__)
         return
     await _record(session_factory, error=None, applied=(data.dataset_version, stored))
     catalog.install_synced_data(data)
-    logger.info("官方同步已应用数据集 %s", data.dataset_version)
+    logger.info("Official sync applied dataset %s", data.dataset_version)
 
 
 async def _sync_loop(
@@ -196,7 +196,7 @@ async def _sync_loop(
         try:
             await sync_once(session_factory, http_client)
         except Exception as exc:
-            logger.warning("官方同步异常，等下一轮", exc_info=True)
+            logger.warning("Official sync raised an exception; waiting for the next round", exc_info=True)
             # Only update in-process status: the exception may come from the database itself. Diagnostics can still see this failure
             # 只更新进程内状态：异常可能就出在数据库上。诊断信息照样能看到这次失败
             _status[0] = replace(_status[0], last_error=(str(exc) or type(exc).__name__)[:_ERROR_MAX_CHARS])

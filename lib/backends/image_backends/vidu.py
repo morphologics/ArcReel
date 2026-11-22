@@ -111,7 +111,9 @@ class ViduImageBackend:
         # viduq1 requires 1-7 images; viduq2 allows 0-7. Truncate to the limit here. / viduq1 必须 1-7 张；viduq2 允许 0-7 张。这里截断到上限。
         refs = list(request.reference_images or [])
         if len(refs) > _MAX_REFERENCE_IMAGES:
-            logger.warning("Vidu 参考图数量 %d 超过上限 %d，截断", len(refs), _MAX_REFERENCE_IMAGES)
+            logger.warning(
+                "Vidu reference image count %d exceeds the limit %d, truncating", len(refs), _MAX_REFERENCE_IMAGES
+            )
             refs = refs[:_MAX_REFERENCE_IMAGES]
 
         prompt = (request.prompt or "")[:_PROMPT_MAX_LEN]
@@ -129,7 +131,7 @@ class ViduImageBackend:
                 body["aspect_ratio"] = request.aspect_ratio
             elif ar_allowed:
                 logger.warning(
-                    "Vidu image aspect_ratio %s 不在 model=%s 白名单 %s，丢弃",
+                    "Vidu image aspect_ratio %s is not in the model=%s whitelist %s, dropping it",
                     request.aspect_ratio,
                     self._model,
                     ar_allowed,
@@ -147,7 +149,7 @@ class ViduImageBackend:
             payload = await self._create_task(client, body)
             task_id = payload["task_id"]
             credits = payload.get("credits")
-            logger.info("Vidu 图片任务已创建: task_id=%s credits=%s", task_id, credits)
+            logger.info("Vidu image task created: task_id=%s credits=%s", task_id, credits)
 
             final = await poll_with_retry(
                 poll_fn=lambda: fetch_vidu_task(client, task_id),
@@ -158,7 +160,7 @@ class ViduImageBackend:
                 retryable_errors=VIDU_RETRYABLE_ERRORS,
                 label="Vidu",
                 on_progress=lambda v, elapsed: logger.info(
-                    "Vidu 图片生成中... state=%s elapsed=%ds", v.get("state"), int(elapsed)
+                    "Vidu image generating... state=%s elapsed=%ds", v.get("state"), int(elapsed)
                 ),
             )
             url = extract_vidu_url(final)
@@ -168,7 +170,7 @@ class ViduImageBackend:
             actual_credits = final_credits if final_credits is not None else credits
 
         await download_image_to_path(url, request.output_path)
-        logger.info("Vidu 图片下载完成: %s", request.output_path)
+        logger.info("Vidu image download complete: %s", request.output_path)
 
         return ImageGenerationResult(
             image_path=request.output_path,
@@ -186,7 +188,7 @@ class ViduImageBackend:
     @with_retry_async(retryable_errors=VIDU_RETRYABLE_ERRORS)
     async def _create_task(self, client, body: dict) -> dict:
         assert_vidu_body_size(body)
-        logger.info("调用 Vidu 图片 API kwargs=%s", format_kwargs_for_log(safe_body_for_log(body)))
+        logger.info("Calling Vidu image API kwargs=%s", format_kwargs_for_log(safe_body_for_log(body)))
         resp = await client.post("/reference2image", json=body)
         if resp.status_code >= 400:
             # redacted_status_error surfaces httpx.HTTPStatusError, keeping .response.status_code so the choke-point layer can
@@ -196,7 +198,7 @@ class ViduImageBackend:
             # 让咽喉层能识别 413 走降档重试；4xx 另带脱敏截断后的拒因摘要，供任务失败信封取用。
             # body 先经脱敏后落日志，保留可诊断性。
             logger.warning(
-                "Vidu 图片接口 /reference2image 返回 %s: %s",
+                "Vidu image endpoint /reference2image returned %s: %s",
                 resp.status_code,
                 redact_provider_text(resp.text)[:500],
             )

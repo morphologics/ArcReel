@@ -87,7 +87,7 @@ def _resolve_openai_params(
     )
     if max(w, h) > _GPT_IMAGE_STABLE_LONG_EDGE:
         logger.warning(
-            "OpenAI image: 尺寸 %dx%d 长边超过稳定区 %d，进入实验性高分辨率区间",
+            "OpenAI image: size %dx%d long edge exceeds the stable range %d, entering the experimental high-resolution range",
             w,
             h,
             _GPT_IMAGE_STABLE_LONG_EDGE,
@@ -266,14 +266,14 @@ class OpenAIImageBackend:
         }
         params = _resolve_openai_params(request.image_size, request.aspect_ratio)
         kwargs.update(params)
-        logger.info("调用 %s 图片 SDK (T2I) kwargs=%s", self.name, format_kwargs_for_log(kwargs))
+        logger.info("calling %s image SDK (T2I) kwargs=%s", self.name, format_kwargs_for_log(kwargs))
         response = await self._client.images.generate(**kwargs)
         return await self._save_and_return(response, request, params)
 
     async def _generate_edit(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         refs = request.reference_images
         if len(refs) > _MAX_REFERENCE_IMAGES:
-            logger.warning("参考图数量 %d 超过上限 %d，截断", len(refs), _MAX_REFERENCE_IMAGES)
+            logger.warning("reference image count %d exceeds the limit %d, truncating", len(refs), _MAX_REFERENCE_IMAGES)
             refs = refs[:_MAX_REFERENCE_IMAGES]
 
         def _read_refs() -> list[tuple[str, bytes, str]]:
@@ -286,7 +286,7 @@ class OpenAIImageBackend:
                 try:
                     data = ref_path.read_bytes()
                 except FileNotFoundError:
-                    logger.warning("参考图不存在，跳过: %s", ref_path)
+                    logger.warning("reference image does not exist, skipping: %s", ref_path)
                     continue
                 files.append((ref_path.name, data, IMAGE_MIME_TYPES.get(ref_path.suffix.lower(), "image/png")))
             return files
@@ -310,7 +310,7 @@ class OpenAIImageBackend:
         params = _resolve_openai_params(request.image_size, request.aspect_ratio)
         edit_kwargs.update(params)
         logger.info(
-            "调用 %s 图片 SDK (I2I) kwargs=%s",
+            "calling %s image SDK (I2I) kwargs=%s",
             self.name,
             format_kwargs_for_log({**edit_kwargs, "image": f"<{len(image_files)} files>"}),
         )
@@ -335,7 +335,7 @@ class OpenAIImageBackend:
                 f"OpenAI image generation response has empty data (model={self._model}); possibly a content safety filter or an upstream service error"
             )
         await save_image_from_response_item(data[0], request.output_path)
-        logger.info("OpenAI 图片生成完成: %s", request.output_path)
+        logger.info("OpenAI image generation done: %s", request.output_path)
 
         img_in = img_out = txt_in = txt_out = None
         usage = getattr(response, "usage", None)
@@ -364,7 +364,7 @@ class OpenAIImageBackend:
                     if img_out is None and txt_out is None:
                         img_in = txt_in = None
             except Exception:
-                logger.warning("OpenAI image usage 解析失败", exc_info=True)
+                logger.warning("failed to parse OpenAI image usage", exc_info=True)
                 img_in = img_out = txt_in = txt_out = None
 
         # With usage, report by token (reference images are already counted in image input tokens, no image count); without

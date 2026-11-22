@@ -23,8 +23,9 @@ from server.tool_runtime import (
 )
 
 _REPAIR_WRITE = Exempt(
-    "修复通道：项目数据升级失败时，只能经受控的元数据写入修好被点名的集 / 文件再重试升级；"
-    "写入经结构校验，不触及剧本正文。"
+    "Repair channel: when the project data upgrade fails, the named episodes / files can only be fixed through "
+    "controlled metadata writes before retrying the upgrade; writes are structure-validated and never touch "
+    "the script body."
 )
 
 PATCH_PROJECT = ToolDeclaration(
@@ -96,7 +97,7 @@ RETRY_PROJECT_MIGRATION = ToolDeclaration(
         "problem，params.details 中含结构化明细（episode / file / violation）。"
     ),
     request_model=NoArguments,
-    migration=Exempt("修复入口本身：重跑升级链正是解除迁移阻断的途径。"),
+    migration=Exempt("The repair entry itself: rerunning the upgrade chain is how the migration block is lifted."),
     domain_key="migration_retry",
     handler=retry_project_migration,
 )

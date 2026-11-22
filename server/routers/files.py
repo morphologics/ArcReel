@@ -694,7 +694,7 @@ async def upload_file(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -767,7 +767,7 @@ async def _clear_reference_image(project_name: str, asset_type: str, name: str, 
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -805,7 +805,7 @@ async def delete_character_reference_audio(project_name: str, name: str, _t: Tra
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1095,7 +1095,7 @@ async def list_project_files(project_name: str, _t: Translator):
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1128,7 +1128,7 @@ async def get_source_file(project_name: str, filename: str, _t: Translator):
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1216,7 +1216,7 @@ async def update_source_file(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1275,7 +1275,7 @@ async def delete_source_file(project_name: str, filename: str, _t: Translator, r
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1504,7 +1504,7 @@ async def update_draft_content(
             try:
                 emit_project_change_batch(project_name, [change])
             except Exception:
-                logger.warning("发送 draft 事件失败 project=%s episode=%s", project_name, episode, exc_info=True)
+                logger.warning("failed to send draft event project=%s episode=%s", project_name, episode, exc_info=True)
 
         return {"success": True, "path": draft_path.relative_to(project_dir).as_posix()}
 
@@ -1706,5 +1706,5 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
     except ModelNotInCatalogError:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc

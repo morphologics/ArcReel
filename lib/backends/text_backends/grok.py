@@ -84,7 +84,7 @@ class GrokTextBackend:
         chat.append(xai_chat.user(request.prompt, *user_parts))
 
         logger.info(
-            "调用 %s 文本 SDK payload=%s",
+            "Calling %s text SDK payload=%s",
             self.name,
             format_kwargs_for_log(
                 {

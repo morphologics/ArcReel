@@ -276,7 +276,8 @@ def _restore_after_persist_failure(
         pass
     except Exception:
         logger.exception(
-            "尾帧快照回滚失败：project=%s script=%s target=%s（原持久化异常见上一条 traceback）",
+            "End-frame snapshot rollback failed: project=%s script=%s target=%s "
+            "(see the previous traceback for the original persistence error)",
             project_name,
             script_file,
             target,

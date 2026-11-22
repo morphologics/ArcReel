@@ -347,8 +347,8 @@ async def test_edit_images_build_specs_warnings(fake_ctx: ToolHarness) -> None:
     # 无 ID 可寻址的条目没有可报告的 unit，只能留在摘要告警里。
     assert isinstance(out.value, dict)
     summary = out.value["summary"]
-    assert "缺少 id 的条目" in summary
-    assert "重复出现" in summary
+    assert "entry without an id" in summary
+    assert "appears more than once" in summary
 
     result = read_generation_result(out)
     assert result.succeeded == ["张三"]

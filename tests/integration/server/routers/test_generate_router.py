@@ -831,7 +831,7 @@ class TestGenerateRouter:
         fake_pm = _FakePM(project_path)
 
         def _raise_dirty(*args, **kwargs):
-            raise ScriptEditError("segments 必须是列表，当前为 NoneType")
+            raise ScriptEditError("segments must be a list, got NoneType")
 
         fake_pm.load_script = _raise_dirty
         fake_queue = _FakeQueue()
@@ -1353,7 +1353,7 @@ class TestReferenceAdmissionAtGenerationEntries:
 
     分镜图与图生视频的提交入口：引用有缺口即拒绝并列名，不建任务、不计费。"""
 
-    @pytest.mark.parametrize("endpoint", ["storyboard", "video"], ids=["分镜图", "图生视频"])
+    @pytest.mark.parametrize("endpoint", ["storyboard", "video"], ids=["storyboard image", "图生视频"])
     def test_unregistered_reference_blocks_and_names_it(self, tmp_path, monkeypatch, endpoint: str):
         project_path = _prepare_files(tmp_path)
         fake_pm = _FakePM(project_path)
@@ -1371,7 +1371,7 @@ class TestReferenceAdmissionAtGenerationEntries:
         assert resp.json()["detail"] == i18n_message("reference_asset_unregistered", missing_text="李四")
         assert fake_queue.calls == []
 
-    @pytest.mark.parametrize("endpoint", ["storyboard", "video"], ids=["分镜图", "图生视频"])
+    @pytest.mark.parametrize("endpoint", ["storyboard", "video"], ids=["storyboard image", "图生视频"])
     def test_deleted_asset_leaves_a_blocking_reference(self, tmp_path, monkeypatch, endpoint: str):
         """A reference left after deleting an asset has the same way out as a name never registered; it is not silently
         dropped.
@@ -1393,7 +1393,7 @@ class TestReferenceAdmissionAtGenerationEntries:
         assert resp.json()["detail"] == i18n_message("reference_asset_unregistered", missing_text="祠堂")
         assert fake_queue.calls == []
 
-    @pytest.mark.parametrize("endpoint", ["storyboard", "video"], ids=["分镜图", "图生视频"])
+    @pytest.mark.parametrize("endpoint", ["storyboard", "video"], ids=["storyboard image", "图生视频"])
     def test_character_without_sheet_blocks_even_with_an_original(self, tmp_path, monkeypatch, endpoint: str):
         """The original image is only an input for generating the sheet; it does not stand in for the sheet to let this
         generation through.

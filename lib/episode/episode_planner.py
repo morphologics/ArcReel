@@ -366,7 +366,7 @@ _PUNCT_FOLD: dict[str, str] = {
 # offsets in the folded string would drift from the NFC source and end = start + len(anchor) would compute a wrong cut. Violations are caught at import time.
 # 折叠值必须是单字符：_fold_for_match 的逐字符 1:1 等长依赖于此。一旦某条映射折成多字符，
 # 折叠串偏移就相对 NFC 原文漂移，end = start + len(anchor) 会算出错误切点。导入期即拦截违例。
-assert all(len(dst) == 1 for dst in _PUNCT_FOLD.values()), "折叠表的值必须是单字符以保证等长映射"
+assert all(len(dst) == 1 for dst in _PUNCT_FOLD.values()), "fold table values must be single characters to keep the mapping length-preserving"
 
 
 def _fold_for_match(text: str) -> str:
@@ -1175,7 +1175,7 @@ class EpisodePlanner:
                     return [], []
                 if max_episodes is not None and len(drafts) > max_episodes:
                     logger.warning(
-                        "规划输出 %d 集超过每批上限 %d，截断保留前 %d 集（其余留给下一批）",
+                        "planning output of %d episodes exceeds the per-batch limit %d, keeping the first %d (the rest go to the next batch)",
                         len(drafts),
                         max_episodes,
                         max_episodes,
@@ -1185,7 +1185,7 @@ class EpisodePlanner:
                 return drafts, ends
             except _DraftRejected as exc:
                 failure = exc.reasons
-                logger.warning("分集规划第 %d/%d 次尝试未通过校验：%s", attempt, self.max_attempts, exc)
+                logger.warning("episode planning attempt %d/%d failed validation: %s", attempt, self.max_attempts, exc)
         raise EpisodePlanningError(
             f"Episode planning failed validation {self.max_attempts} times in a row; "
             f"last reasons: {'; '.join(failure or [])}"
@@ -1199,13 +1199,21 @@ class EpisodePlanner:
         try:
             data = json.loads(text)
         except json.JSONDecodeError as exc:
-            logger.warning("分集规划输出不是合法 JSON（%s）；模型原始输出：%s", exc, truncate_for_log(response_text))
+            logger.warning(
+                "episode planning output is not valid JSON (%s); raw model output: %s",
+                exc,
+                truncate_for_log(response_text),
+            )
             raise _DraftRejected([f"输出不是合法 JSON：{exc}"]) from exc
         try:
             return draft_model.model_validate(data)
         except ValidationError as exc:
             issues = "; ".join(f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()[:5])
-            logger.warning("分集规划输出不符合 schema（%s）；模型原始输出：%s", issues, truncate_for_log(response_text))
+            logger.warning(
+                "episode planning output does not match the schema (%s); raw model output: %s",
+                issues,
+                truncate_for_log(response_text),
+            )
             raise _DraftRejected([f"输出不符合 schema：{issues}"]) from exc
 
     @staticmethod
@@ -1399,7 +1407,7 @@ class EpisodePlanner:
                 # derived file of unsplit source; can be regenerated from the episode ledger
                 remaining.unlink()  # hard-delete: derived -- 未切分原文的派生文件，可由分集账本重新生成
             except OSError as exc:
-                logger.warning("余文文件清理失败（不阻断提交）：%s: %s", remaining, exc)
+                logger.warning("failed to clean up the remaining-text file (does not block the commit): %s: %s", remaining, exc)
 
     def _compute_ledger_stats(self, project: Mapping[str, Any]) -> LedgerStats:
         """Compute the global size distribution from the ledger: cumulative episode count, 5 smallest episodes, median size (for deviation checks).

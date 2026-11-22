@@ -301,7 +301,7 @@ class ViduVideoBackend:
                 request.on_provider_resubmit_unsafe()
             credits = payload.get("credits")
             logger.info(
-                "Vidu 视频任务已创建: endpoint=%s task_id=%s credits=%s model=%s",
+                "Vidu video task created: endpoint=%s task_id=%s credits=%s model=%s",
                 endpoint,
                 task_id,
                 credits,
@@ -316,7 +316,7 @@ class ViduVideoBackend:
                 retryable_errors=VIDU_RETRYABLE_ERRORS,
                 label="Vidu",
                 on_progress=lambda v, elapsed: logger.info(
-                    "Vidu 视频生成中... state=%s elapsed=%ds", v.get("state"), int(elapsed)
+                    "Vidu video generating... state=%s elapsed=%ds", v.get("state"), int(elapsed)
                 ),
             )
             url = extract_vidu_url(final)
@@ -326,7 +326,7 @@ class ViduVideoBackend:
             actual_credits = final_credits if final_credits is not None else credits
 
         await self._download_video(url, request.output_path)
-        logger.info("Vidu 视频下载完成: %s", request.output_path)
+        logger.info("Vidu video download done: %s", request.output_path)
 
         return VideoGenerationResult(
             video_path=request.output_path,
@@ -363,7 +363,9 @@ class ViduVideoBackend:
         # 1) 校验认得的型号 × 端点（提前失败比 400 含义更清晰）；认不得的模型由上游判定
         endpoint_models = _ENDPOINT_MODELS.get(endpoint, frozenset())
         if self._known_model is not None and endpoint_models and self._known_model not in endpoint_models:
-            raise RuntimeError(f"Vidu model {self._model} does not support the {endpoint} endpoint; supported models: {sorted(endpoint_models)}")
+            raise RuntimeError(
+                f"Vidu model {self._model} does not support the {endpoint} endpoint; supported models: {sorted(endpoint_models)}"
+            )
 
         # 2) Take the nearest duration within the legal set / 2) duration 在合法集合内取最近值
         duration = _coerce_duration(self._known_model or self._model, endpoint, request.duration_seconds)
@@ -475,7 +477,7 @@ class ViduVideoBackend:
     ) -> dict:
         assert_vidu_body_size(body)
         logger.info(
-            "调用 Vidu 视频 API endpoint=%s kwargs=%s",
+            "calling Vidu video API endpoint=%s kwargs=%s",
             endpoint,
             format_kwargs_for_log(safe_body_for_log(body)),
         )
@@ -543,7 +545,7 @@ def _coerce_duration(model: str, endpoint: str, requested: int | None) -> int:
         return int(requested)
     nearest = min(allowed, key=lambda v: abs(v - requested))
     logger.warning(
-        "Vidu duration %s 不在 model=%s endpoint=%s 合法集合 %s，使用最近值 %s",
+        "Vidu duration %s is not in the valid set for model=%s endpoint=%s %s, using the nearest value %s",
         requested,
         model,
         endpoint,

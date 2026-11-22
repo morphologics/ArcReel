@@ -278,7 +278,9 @@ class ModelInput(BaseModel):
             return None
         kept = _narrow_to_allowlist(value)
         if dropped := sorted(value.keys() - kept.keys()):
-            logger.warning("能力覆盖含未开放键，保存时已剔除: %s", ", ".join(dropped))
+            logger.warning(
+                "Capability overrides contained keys that are not open; removed on save: %s", ", ".join(dropped)
+            )
         return kept or None
 
     def to_db_dict(self, endpoint_spec: EndpointSpec) -> dict:
@@ -548,7 +550,7 @@ def _system_capabilities_for(
         caps = asdict(system_video_capabilities(endpoint=endpoint, model_id=model_id, endpoint_spec=endpoint_spec))
         return {k: v for k, v in caps.items() if k not in _AUDIO_TRACK_FIELDS}
     except ValueError:
-        logger.warning("无法判定系统能力: endpoint=%r model_id=%r", endpoint, model_id)
+        logger.warning("Cannot determine system capabilities: endpoint=%r model_id=%r", endpoint, model_id)
         return None
 
 
@@ -658,7 +660,9 @@ async def _read_endpoint_specs(
         except ValueError:
             if on_unknown is not None:
                 on_unknown(endpoint)
-            logger.warning("无法解析模型 endpoint，按存量脏配置回显: endpoint=%r", endpoint)
+            logger.warning(
+                "Cannot resolve the model endpoint; echoing it back as legacy dirty config: endpoint=%r", endpoint
+            )
     return specs
 
 
@@ -771,7 +775,7 @@ def _mutate_all_projects(mutate: Callable[[dict], None]) -> None:
         try:
             pm.update_project(proj_name, mutate)
         except Exception:
-            logger.warning("同步项目 %s 的模型引用失败，已跳过", proj_name, exc_info=True)
+            logger.warning("Failed to sync model references for project %s; skipped", proj_name, exc_info=True)
 
 
 def _cleanup_project_refs(prefix: str, setting_keys: tuple[str, ...], model_ids: set[str] | None = None) -> None:
@@ -1612,7 +1616,9 @@ async def list_endpoint_catalog(
         try:
             specs.append(endpoint_spec_from_row(row))
         except (KeyError, TypeError, ValueError):
-            logger.warning("自定义调用端点定义无法构造 spec，已跳过: id=%s", row.id, exc_info=True)
+            logger.warning(
+                "Cannot build a spec from the custom endpoint definition; skipped: id=%s", row.id, exc_info=True
+            )
     return EndpointCatalogResponse(
         endpoints=[EndpointDescriptor(**endpoint_spec_to_dict(spec)) for spec in specs],
     )
@@ -1974,7 +1980,7 @@ async def _run_discover(
         err_msg = str(exc)
         if len(err_msg) > 200:
             err_msg = err_msg[:200] + "..."
-        logger.warning("模型发现失败: %s", err_msg)
+        logger.warning("Model discovery failed: %s", err_msg)
         raise HTTPException(status_code=502, detail=_t("discovery_failed", err_msg=err_msg)) from exc
 
 
@@ -2026,7 +2032,7 @@ async def _run_connectivity_check(
         err_msg = str(exc)
         if len(err_msg) > 200:
             err_msg = err_msg[:200] + "..."
-        logger.warning("连通性检查失败 [%s]: %s", discovery_format, err_msg)
+        logger.warning("Connectivity check failed [%s]: %s", discovery_format, err_msg)
         return ConnectivityCheckResponse(
             success=False,
             message=_t("connectivity_check_failed", err_msg=err_msg),

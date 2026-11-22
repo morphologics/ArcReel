@@ -412,7 +412,7 @@ async def _custom_items(session: AsyncSession, provider_id: str, db_id: int) -> 
             # The calling endpoint has been deleted: this row cannot be called and cannot be grouped, so it does not
             # appear in the list; fix it through the custom provider form.
             # 调用端点已被删除：这一行调用不了，也无从归组，不在列表里出现；修复经自定义供应商表单。
-            logger.warning("自定义供应商 %s 的模型 %s 的调用端点 %s 不存在", provider_id, row.model_id, row.endpoint)
+            logger.warning("Custom provider %s, model %s: endpoint %s does not exist", provider_id, row.model_id, row.endpoint)
             continue
         if media_type in MEDIA_TYPES:
             items.append(_custom_item(row, cast("MediaType", media_type), provider_multiplier))
@@ -624,7 +624,7 @@ async def discover_provider_models(
         err_msg = str(exc) or type(exc).__name__
         if len(err_msg) > 200:
             err_msg = err_msg[:200] + "..."
-        logger.warning("获取模型失败 [%s]: %s", provider_id, err_msg)
+        logger.warning("Failed to fetch models [%s]: %s", provider_id, err_msg)
         raise HTTPException(status_code=502, detail=_t("discovery_failed", err_msg=err_msg)) from exc
     return DiscoverProviderModelsResponse(
         models=[_discovered_builtin_item(m) for m in builtin_discovery.classify_model_ids(provider_id, model_ids)]

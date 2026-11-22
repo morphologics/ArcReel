@@ -1,0 +1,1515 @@
+old	new	times
+\n\nPrompt 长度: 	\n\nPrompt length: 	3
+\n   本次登记的新资产（待生成）: 	\n   New assets registered this time (to be generated): 	1
+\n   本次编写条目: 	\n   Entries written this time: 	1
+\n   要覆盖已有视觉层请用 entry_ids 点名并传 rewrite=true；	\n   To overwrite an existing visual layer, name it in entry_ids and pass rewrite=true; 	1
+\n   视觉层已齐、补缺未改动的条目: 	\n   Entries left unchanged (visual layer already complete): 	1
+\n  ✅ 已创建 project.json	\n  ✅ Created project.json	1
+\n  📖 处理剧本: 	\n  📖 Processing script: 	1
+\n== 类 1：仅断言替身的用例（按文件 Top） ==	\n== Kind 1: cases that only assert on test doubles (top by file) ==	1
+\n== 类 1：被断言的替身主体 Top ==	\n== Kind 1: top asserted test-double subjects ==	1
+\n== 类 2：integration 用例 patch 被测 module 公共入口 Top ==	\n== Kind 2: top public entries of the module under test patched by integration cases ==	1
+\n== 类 2：patch 私有符号 Top ==	\n== Kind 2: top patched private symbols ==	1
+\n== 类 2：动机分档 ==	\n== Kind 2: by motive ==	1
+\n== 类 2：私有符号最集中的生产模块 ==	\n== Kind 2: production modules with the most patched private symbols ==	1
+\n== 类 3：共享设施结构 ==	\n== Kind 3: shared facility structure ==	1
+\n== 类 4：文件形态（后端 + 前端） ==	\n== Kind 4: file shape (backend + frontend) ==	1
+\n== 类 5：重复用例 ==	\n== Kind 5: duplicate cases ==	1
+\n=== 迁移统计 ===	\n=== Migration statistics ===	1
+\n[DRY RUN] 不写入数据库，不重命名旧文件。	\n[DRY RUN] Not writing to the database, not renaming old files.	1
+\n⚠️ 降级提示（不阻断，	\n⚠️ Degradation notes (non-blocking, 	1
+\n✅ 项目 '	\n✅ Project '	1
+\n❌ 请指定项目名称或使用 --all	\n❌ Specify a project name or use --all	1
+\n且命令不得包含 shell 元字符（; & | < > ` $ 或换行）或 .. 路径穿越——复合命令请拆成多次独立调用，脚本路径不要用 .. 逃出目录。\npython 仅允许跑 .claude/skills/<skill>/scripts/<script>.py 入口脚本。\n其他 Bash 命令在 Windows 回退模式下不可用。	\nand the command must not contain shell metacharacters (; & | < > ` $ or newline) or .. path traversal -- split compound commands into separate calls, and do not use .. in script paths to leave the directory.\npython may only run .claude/skills/<skill>/scripts/<script>.py entry scripts.\nOther Bash commands are not available in Windows fallback mode.	1
+\n分集账本已随之更新：\n	\nThe episode ledger was updated accordingly:\n	1
+\n受影响片段 	\nAffected clips 	1
+\n完成：成功 	\nDone: succeeded 	1
+\n当前 Bash 白名单仅允许以下前缀:\n	\nThe current Bash whitelist only allows these prefixes:\n	1
+\n明细已写入 	\nDetails written to 	1
+\n结构文件 	\nStructure files 	1
+\n要执行实际迁移，请移除 --dry-run 参数重新运行	\nTo run the actual migration, run again without --dry-run	1
+"\n请把清单如实告知用户；用户确认后带 revision="""	"\nTell the user this list as is; once they confirm, call again as is with revision="""	1
+\n迁移完成！	\nMigration complete!	1
+\n闸门未通过：	\nGate failed: 	1
+\n📊 生成统计: 	\n📊 Stats: 	3
+      👤 发现角色: 	      👤 Found character: 	1
+      👤 更新角色: 	      👤 Updated character: 	1
+      📺 剧集 	      📺 Episode 	1
+   character_sheet / scene_sheet / prop_sheet 由资产生成流水线回写,不可手动设置。	   character_sheet / scene_sheet / prop_sheet are written back by the asset pipeline, not set by hand.	1
+   ✅ 成功: 	   ✅ Succeeded: 	1
+   ❌ 失败: 	   ❌ Failed: 	1
+   发现 	   Found 	1
+   说明: reference_image 由用户上传/系统管理;	   Note: reference_image is uploaded by the user / managed by the system;	1
+   项目目录: 	   Projects directory: 	1
+   📋 预览模式已启用	   📋 Preview mode enabled	1
+  - 处理项目: 	  - Projects processed: 	1
+  - 无需清理	  - Nothing to clean	1
+  - 清理剧本: 	  - Scripts cleaned: 	1
+  - 清理项目: 	  - Projects cleaned: 	1
+  - 移除: 	  - Removed: 	1
+  - 移除字段: 	  - Fields removed: 	1
+  ℹ️  保留剧本中的 characters 字段以保持向后兼容	  ℹ️  Keeping the characters field in scripts for backward compatibility	1
+  ⚠️  未找到剧本文件	  ⚠️  No script files found	1
+  ❌ 项目不存在: 	  ❌ Project does not exist: 	1
+  尾句：	  Last sentence: 	1
+  已重命名: 	  Renamed: 	1
+  读取旧 API 用量: api_calls=	  Read old API usage: api_calls=	1
+  读取旧任务队列: tasks=	  Read old task queue: tasks=	1
+  读取旧会话记录: sessions=	  Read old session records: sessions=	1
+  跳过（不存在）: 	  Skipped (does not exist): 	3
+  首句：	  First sentence: 	1
+ (有资产图)	 (has asset image)	1
+ / 共 	 / total 	1
+ / 失败 	 / failed 	1
+ | 回退 	 | regressed 	1
+ | 顺手杀死 	 | killed along the way 	1
+ 不一致	the script of 	1
+ 不一致，两处同步升级	 in .pre-commit-config.yaml; upgrade both together	1
+ 不在 video_units 中	 is not in video_units	1
+ 不在集（id=	 is not in the script of episode (id=	1
+ 不在项目里（或文件已不在）	 is not in the project (or its file is gone)	1
+ 不是空目录，也不是基准建的目录，拒绝使用	 is neither empty nor a directory built by the benchmark, refusing to use it	1
+ 不是脚本里的画外音单位，没有旁白可挂	 is not a voice-over unit in the script, so it has no narration to attach	1
+ 不能为空数组：省略该参数表示只补缺失项	 cannot be an empty array: omit the parameter to fill in only the missing items	1
+ 不能为负数	 cannot be negative	1
+ 不能移到自己之后	 cannot be moved after itself	1
+ 不适用广告/短片项目（整集体量按 target_duration 预算规划）	 does not apply to ad/short projects (size is planned from the target_duration budget)	1
+ 与 .pre-commit-config.yaml 的 	 differs from 	1
+ 与剧本所属的集 ID 	 does not match the script's episode ID 	1
+ 与集文件 episode_N.txt 同名，整本源文的文件须改名后上传；逐集原文用 role=episode 上传	 clashes with the episode file name episode_N.txt; rename a whole-source file before uploading, and upload per-episode source text with role=episode	1
+ 个	 segment_break markers	1
+ 个 BGM 片段，总时长 	 BGM clips, total duration 	1
+ 个 PR item，补入 	 PR items, added 	1
+ 个 Status，清除 	 Status values, removed 	1
+ 个 issue	 issues	1
+ 个 item，纠正 	 items, corrected 	1
+ 个 unit 未定价，费用未知，须如实告知用户	 of these units are unpriced, cost unknown, tell the user so	1
+ 个 unit，总时长 	 units, total duration 	1
+ 个 unit：	 unit(s): 	1
+ 个):	):	1
+ 个: 	: 	2
+ 个。	 rebuildable derived episode file(s).	1
+ 个修订，最新修订 	 revisions, latest revision 	1
+ 个关联文件。	 related file(s).	1
+ 个分镜	 shots	1
+ 个分镜 / 	 shots / 	1
+ 个切出集退回未规划，下次规划从整本源文开头读起。	 cut episode(s) returned to unplanned, the next planning reads from the start of the whole source.	1
+ 个切出集退回未规划，接续规划从保留段最后一个切出集的结尾读起。	 on returned to unplanned, continued planning reads from the end of the last kept cut episode.	1
+ 个剪辑片段、	 clips, 	1
+ 个剪辑片段，最近修改 	 clips, last modified 	1
+ 个单元未定价，无法给出合计，须如实告知用户费用未知。	 units are unpriced, so no total can be given; tell the user honestly that the cost is unknown.	1
+ 个场景	 scenes	1
+ 个字符	 characters	2
+ 个字符或 null	 characters or null	1
+ 个文件，命中域：	, matching domains: 	1
+ 个测试文件	 test files	1
+ 个测试文件使用	 test files	1
+ 个测试文件重复定义	 test files	1
+ 个视频单元出 	 contact sheet(s) for 	1
+ 个视频单元每个至少一帧已超出上限，请分批调用	 video units at one frame each already exceed the limit, split them into batches	1
+ 个项目	 projects	1
+ 个，id=	, id=	1
+ 中不存在名为 	No asset named 	1
+ 之一或 null,收到 	 or null, got 	2
+ 之后剪辑时间线已被改到修订 	 the edit timeline was changed up to revision 	1
+ 之后已有他人写入修订 	 someone else wrote revision(s) 	1
+ 仍保留在历史里	, stays in the history	1
+ 件	 blocked	1
+ 件、受阻 	 failed, 	1
+ 件、失败 	 succeeded, 	1
+ 会导致 	 would turn 	1
+ 会波及以下集，尚未写入：\n	 affects the episodes below; nothing has been written yet:\n	1
+ 修订 	 revision 	2
+ 偏移 	 offset 	1
+ 全部通过，用时 	 all passed in 	1
+ 共 	 is 	1
+ 写出 	 from 	1
+ 分镜) → 	 shots) → 	1
+ 发声准入未通过：	 did not pass speech admission: 	1
+ 发声准入未通过；请按 problems 的 action 修复	 did not pass speech admission; fix it per the action in problems	1
+ 变成无效 JSON。错误：	 into invalid JSON. Error: 	1
+ 变成无效 JSON（	 into invalid JSON (	2
+ 在剧本中指向多个条目	 points to more than one entry in the script	1
+ 在剧本中重复出现	 appears more than once in the script	4
+ 处字段不符（	 field(s) do not match (	1
+ 处引用,迁移 	 episode(s), moved 	1
+ 处引用。	 reference(s).	2
+ 处违规	 violations	1
+ 天）	 days)	1
+ 失败: 	 failed: 	3
+ 失败: unit 	 failed: unit 	1
+ 字符	 characters	3
+ 字符，上限 	 chars, max 	1
+ 字节读取上限	-byte read limit	1
+ 字，预计总时长 	 characters, estimated total duration 	1
+ 导致 	 turned 	2
+ 已不存在：	 no longer exists: 	1
+ 已从脚本删除，不能截取	 was deleted from the script and cannot be trimmed	1
+ 已在生成中，本次整批受阻未提交它，它照常跑完；完成后请用户审阅联合图	 is already generating; this blocked batch did not submit it and it will finish as usual; when it is done, ask the user to review the combined image	1
+ 帧（每单元预算 	 frames in total (budget 	1
+ 帧，	 frames per call; 	1
+ 帧，镜头多的单元会超出预算），图片按 image 序号附在后面	 frames per unit; units with many shots exceed the budget), attached below by image number	1
+ 张	 	1
+ 张图，本次请求了 	 images per call, 	1
+ 张宫格: 	 grids: 	1
+ 张联系表，共 	 video unit(s), 	1
+ 张，请分批调用	 were requested; split them into batches	1
+ 必须是 	 must be an integer of 	1
+ 必须是 ID 数组，收到: 	 must be an array of IDs, got: 	1
+ 必须是列表，当前为 	 must be a list, got 	1
+ 必须是正整数或 null,收到 	 must be a positive integer or null, got 	2
+ 改动 	 files changed relative to 	1
+ 数组	 array	1
+ 文件不存在	: file does not exist	1
+ 文件不是有效的 UTF-8 JSON/文本	: file is not valid UTF-8 JSON/text	1
+ 无法构造入队请求: 	: could not build the queue request: 	1
+ 是只读的，不能调用 	 is read-only and cannot call 	1
+ 期间被改动过；请重新读取后再改	) were changed meanwhile; read it again before editing	1
+ 未完成）	 still unfinished)	1
+ 未通过准入。修复后重试即可连同本 unit 一起提交。	 in the same batch failed admission. Fix them and retry to submit this unit along with them.	1
+ 条	 rows	1
+ 条操作（operations[	 (operations[	1
+ 条目不是 JSON 对象	 entry in the model reply is not a JSON object	1
+ 条目数与待修复条目数（	 entries in the model reply does not match the number of entries to repair (	1
+ 条违约待处理	 violation(s) left	1
+ 查找可执行文件：ffmpeg 随包分发、不查 PATH（ADR 0095），调用 ffmpeg 用 lib.infra.ffmpeg 的 ffmpeg_executable()；ffprobe 不随包，媒体探测用 lib.infra.media_probe	: ffmpeg ships with the package and PATH is not searched (ADR 0095). Call ffmpeg via ffmpeg_executable() from lib.infra.ffmpeg; ffprobe is not bundled, use lib.infra.media_probe for media probing	1
+ 校验并晋升回正式文件。	 to validate and promote it back to the final file.	1
+ 格	 cells	1
+ 次	 times	1
+ 没有待编写的条目，未调用文本模型，正式脚本未改动: 	 has no entries waiting to be written; the text model was not called and the final script is unchanged: 	1
+ 混有多个模块的 mutant：	 mixes mutants from several modules: 	1
+ 清成 null；待生成态只由脚本规划机械转换写入，要重写请给出新的提示词	 to null; the to-be-generated state is written only by the mechanical script plan conversion. To rewrite it, give a new prompt	1
+ 版本 	 version 	1
+ 版，时长 	, duration 	2
+ 生成中	 generating	1
+ 生成失败	 generation failed	1
+ 留在这条删除记录里，只能由创作者在回收站下载	 stay in this deletion record; only the creator can download them from the trash	1
+ 的 current 视频版本已切换为 v	 is now v	1
+ 的 script_plan 已确认并整份转为正式脚本，全部分镜待编写，prompt_authoring 视觉生成已放行（status=	 is confirmed and was converted into the final script as a whole; all shots are waiting to be written, prompt_authoring visual generation is now allowed (status=	1
+ 的 video_prompt 无效: 	: invalid video_prompt: 	1
+ 的产物状态不可读，跳过自动重生	 is unreadable, skipping automatic regeneration	1
+ 的内容与最新修订 	 has the same content as the latest revision 	1
+ 的内容取自修订 	 takes its content from revision 	1
+ 的分镜（	 (	1
+ 的剧本为空：	 is empty: 	1
+ 的原文 	: 	1
+ 的成片恒有声，无法关闭音频；请让用户在设置中把音频开关改回开启后重试（当前配置会让声音照常出现，但音色约束被裁掉）	 always has sound, so audio cannot be turned off; ask the user to switch audio back on in settings and retry (the current setting still produces sound, but drops the voice constraints)	1
+ 的改动失败：	: 	1
+ 的版本声明，更新本脚本的匹配规则或补回 pre-commit / workflow 中的声明	; update this script's matching rule or restore the declaration in pre-commit / workflow	1
+ 的衍生）	)	1
+ 的视频输入不可用: 	: video input unavailable: 	1
+ 的资产	 in 	1
+ 相同，无需回滚	, no rollback needed	1
+ 秒	 s	7
+ 秒不在时间线内（时间线共 	 s is outside the timeline (the timeline is 	1
+ 秒折算）	 s episode target duration)	1
+ 秒的整数或 null,收到 	 seconds or null, got 	1
+ 秒超出范围，BGM 	 s are out of range; BGM 	1
+ 秒超出范围，current 视频（版本 	 s are out of range; the current video (version 	1
+ 秒超出范围；合法范围：	 s is out of range; valid range: 	1
+ 秒超出范围；合法范围：0–	 s is out of range; valid range: 0–	1
+ 秒（剪辑时间线 	 s (edit timeline 	1
+ 秒）	 s long)	1
+ 秒）重叠，同一时刻只能有一首 BGM	 s); only one BGM can play at a time	1
+ 秒，容不下两侧转场各占的一半：进出两个转场的时长之和须 ≤ 	 s cannot fit half of each adjacent transition: the incoming and outgoing transitions together must be ≤ 	1
+ 秒，当前为 	 s, currently 	1
+ 秒；issues：	 s; issues: 	2
+ 秒；segment_break 标记 	 s; 	1
+ 秒；单 unit `@` 提及最多 	 s; at most 	1
+ 秒；合法范围：	 s long; valid range: 	2
+ 类型为 	 has type 	1
+ 类型的代码文件。Write/Edit 应用于数据文件 (.json/.md/.txt 等)；代码逻辑请通过现有 skill 脚本完成。	 code files inside the project is not allowed. Write/Edit is for data files (.json/.md/.txt etc.); do code logic through the existing skill scripts.	1
+ 缺类型校验	 has no type check	1
+ 草稿已采用为正式内容	 draft adopted	1
+ 草稿，仍有 	 draft, 	1
+ 行熔断	-line limit per file	1
+ 行，超出单文件 	 lines, over the 	1
+ 资产 	 asset 	2
+ 起的 	 cut episode(s) from 	1
+ 起的切出集退回未规划，播出顺序中它之前的集保留不动	 on return to unplanned, episodes before it in the airing order stay untouched	1
+ 起）	)	1
+ 超出范围；合法范围：0–1	 is out of range; valid range: 0–1	2
+ 还没有产物，已移出账本。	: no artifacts yet, removed from the ledger.	1
+ 还没有可用视频，不能截取	 has no usable video yet and cannot be trimmed	1
+ 重命名为 	 to 	1
+ 集	 in total	1
+ 集共 	 reference(s) across 	1
+ 集（id=	 episode (id=	1
+ 集，共 	 episode(s), 	1
+ 集：	 episode(s):	1
+ 高峰 p95：	 peak p95: 	1
+""" 原样重新调用。"	"""."	1
+# Reference-to-Video SDK 验证报告	# Reference-to-Video SDK verification report	1
+%s '%s' 已存在于 project.json，跳过	%s '%s' already exists in project.json, skipping	1
+%s '%s' 已存在，跳过	%s '%s' already exists, skipping	1
+%s create 返回 %s: %s	%s create returned %s: %s	1
+%s/%s 未声明原生结构化输出，直接走 Instructor	%s/%s declares no native structured output, going straight to Instructor	1
+%s/%s 的合并能力 reference_audio_mode=%s 但 max_reference_audio_count=%d，按不支持参考音频处理	Merged capabilities for %s/%s have reference_audio_mode=%s but max_reference_audio_count=%d; treating reference audio as unsupported	1
+%s/%s 输出开头带思考块，已剥离（%d 字符）	%s/%s output starts with a thinking block, stripped (%d characters)	1
+%s/%s 输出被截断（finish_reason=%s, output_tokens=%s）：已达模型输出上限。考虑切换到更大输出上限的模型，或减少请求规模。	%s/%s output truncated (finish_reason=%s, output_tokens=%s): the model output limit was reached. Consider switching to a model with a larger output limit, or reducing the request size.	1
+%s: ledger_status 取值 %r 不在当前状态集内，按无状态处理	%s: ledger_status value %r is not in the current status set, treating it as no status	1
+%s轮询异常（将重试）: %s - %s	%spoll error (will retry): %s - %s	1
+' 不存在	' does not exist	2
+' 在 edits 中重复出现，仅保留第一条编辑指令	' appears more than once in edits, only the first edit instruction is kept	1
+' 无从生成	' cannot be generated	1
+' 没有可编辑的当前图	' has no current image to edit	1
+' 缺少 description，无法生成资产图	' has no description, cannot generate an asset sheet	1
+' 缺少 project.json	' has no project.json	1
+' 缺少外观变化描述，无法生成资产图	' has no appearance change description, cannot generate an asset sheet	1
+' 缺少编辑指令	' has no edit instruction	1
+' 还没有可用的资产图，衍生 '	' has no usable asset sheet yet, so derivative '	1
+"({""episode_id"": N, ""doc_type"": ""...""}) 读取可编辑草稿，用 mcp__arcreel__patch_draft 提交修改，再用 mcp__arcreel__"	"({""episode_id"": N, ""doc_type"": ""...""}) to read an editable draft, mcp__arcreel__patch_draft to submit changes, then mcp__arcreel__"	1
+)；id 由 insert/split 分配，不允许直接修改	); ids are allocated by insert/split and cannot be changed directly	1
+- 修订 	- Revision 	1
+- 停止写入后的排空时间：	- Drain time after writes stop: 	1
+- 删除可按原文范围重造的集文件：	- Delete episode files rebuildable from the source range: 	1
+- 启动迁移（v17→v18，构建时测）：	- Startup migration (v17→v18, measured at build): 	1
+- 没有原文范围记录的集文件改名留底：	- Rename and keep episode files lacking a source range: 	1
+- 热态打开项目详情读取媒体内容（次数与字节）：	- Media content read when opening project details warm (count and bytes): 	1
+- 轻量请求 	- Light request 	1
+- 高峰期清单锁非阻塞加锁失败（重试）次数：	- Non-blocking manifest lock failures (retries) at peak: 	1
+/` 目录	/` directory	1
+1 条及以上	1 or more	1
+: Status 已是 	: Status is already 	1
+: ignore[<规则>]` 后接 `  # 理由`，写明这里为什么是工具误报	: ignore[<rule>]` with `  # reason`, explaining why this is a tool false positive	1
+: 复用现有产物	: reused existing output	1
+: 已关闭且不在板上，跳过	: closed and not on the board, skipping	1
+: 无 closing reference，跳过	: no closing reference, skipping	1
+:更新 	: updated 	1
+<未解析>	<unresolved>	1
+== 总量 ==	== Totals ==	1
+=== SQLite → ORM 数据迁移 ===\n	=== SQLite → ORM data migration ===\n	1
+AI 修复不附带源文 episode=%s：%s	AI repair proceeds without the source text episode=%s: %s	1
+AI 修复已写回集（id=	AI fix written to episode (id=	1
+AI 修复未完成：	AI repair did not complete: 	1
+API Key expires_at 值格式无法解析，忽略过期检查: %r	Cannot parse the API key expires_at value; skipping the expiry check: %r	1
+API 调用异常: %s - %s	API call error: %s - %s	1
+AUTH_ENABLED=false：全部管理接口无需认证即可访问。该模式仅适用于受独立网络边界保护的本机环境，远程部署请保持认证开启	AUTH_ENABLED=false: all management endpoints are accessible without authentication. This mode is only for local environments protected by a separate network boundary; keep auth on for remote deployments	1
+Agent model_usage 的累计值回落，本轮值按单轮值计 model=%s	Agent model_usage cumulative value dropped, counting this round's value as a single round model=%s	1
+Agent usage 的 %s 为负（%s），按 0 计	Agent usage %s is negative (%s), counting it as 0	1
+Agent 启动失败 project_name=%s session_id=%s failure_observation=%s	Agent startup failed project_name=%s session_id=%s failure_observation=%s	1
+Agent 工具集中存在重名声明	The agent toolset contains duplicate-name declarations	1
+Agent 模型对应不到可计价的条目，费用记为未定价 provider=%s model=%s reason=%s	Agent model maps to no priceable entry, cost recorded as unpriced provider=%s model=%s reason=%s	1
+Agnes 参考图读取失败: %s (%s)	Agnes failed to read reference image: %s (%s)	1
+Agnes 图像响应缺少 url/b64_json: keys=%s data_count=%s	Agnes image response is missing url/b64_json: keys=%s data_count=%s	1
+Agnes 图片生成完成: %s	Agnes image generation complete: %s	1
+Agnes 结果 URL 下载失败，改用响应内 b64_json 落盘	Agnes result URL download failed; saving the b64_json from the response instead	1
+Agnes 视频下载完成: %s	Agnes video download complete: %s	1
+Agnes 视频任务已创建: task_id=%s model=%s	Agnes video task created: task_id=%s model=%s	1
+Agnes 视频生成中... status=%s progress=%s elapsed=%ds	Agnes video generating... status=%s progress=%s elapsed=%ds	1
+Ark 任务已创建: %s	Ark task created: %s	1
+Ark 参考图数量 %d 超过上限 %d，截断	Ark reference image count %d exceeds the limit %d, truncating	1
+Ark 视频生成中... 状态: %s, 已等待 %d 秒	Ark video generating... status: %s, waited %d s	1
+AssetType 须与 ASSET_SPECS 的资产类型逐项一致	AssetType must match the asset types in ASSET_SPECS one for one	1
+BGM 片段不存在（或已在本批前面的操作中删除）	BGM clip does not exist (or was deleted by an earlier operation in this batch)	1
+BGM 音量 	BGM volume 	1
+Case 1: 真 anthropic + 故意错的 key	Case 1: real anthropic + deliberately wrong key	1
+Case 2: 不存在的 host	Case 2: nonexistent host	1
+Case 3: OpenAI 兼容端点（不带 /anthropic 子路径）	Case 3: OpenAI-compatible endpoint (without the /anthropic subpath)	1
+Case 4: 带 query 的地址 → 入口校验拒绝	Case 4: URL with a query -> rejected by entry validation	1
+Chat Completions 出图完成: %s	Chat Completions image output complete: %s	1
+ComfyUI 产物共 %d 个，取: %s	ComfyUI produced %d artifacts, taking: %s	1
+ComfyUI 已提交: %s	ComfyUI submitted: %s	1
+ComfyUI 版本读取失败，按低版本路径叫停	Failed to read the ComfyUI version, stopping via the old-version path	1
+ComfyUI 远端叫停失败 prompt_id=%s	Failed to stop the remote ComfyUI job prompt_id=%s	1
+ComfyUI 队列读取失败，本轮不判丢失	Failed to read the ComfyUI queue, not marking anything lost this round	1
+DRY RUN — 以下是将发送给文本模型的 Prompt:\n\n	DRY RUN — this is the prompt that would be sent to the text model:\n\n	4
+DashScope 参考图数量 %d 超过 model=%s 上限 %d，截断	DashScope reference image count %d exceeds the model=%s limit %d, truncating	1
+DashScope 参考图读取失败: %s (%s)	Failed to read DashScope reference image: %s (%s)	1
+DashScope 参考音频读取失败: %s (%s)	DashScope failed to read reference audio: %s (%s)	1
+DashScope 同步 TTS 不支持语速参数 speed=%s，已忽略	DashScope sync TTS does not support the speed parameter speed=%s, ignored	1
+DashScope 图片生成完成: %s	DashScope image generation complete: %s	1
+DashScope 图片读取失败: %s (%s)	DashScope failed to read image: %s (%s)	1
+DashScope 视频下载完成: %s	DashScope video download complete: %s	1
+DashScope 视频任务已创建: task_id=%s model=%s	DashScope video task created: task_id=%s model=%s	1
+DashScope 视频生成中... status=%s elapsed=%ds	DashScope video generating... status=%s elapsed=%ds	1
+DashScope 语音合成完成: %s	DashScope speech synthesis done: %s	1
+DashScope 音频下载返回 %s: %s	DashScope audio download returned %s: %s	1
+EditableResourceType 须与 EDITABLE_RESOURCE_TYPES 逐项一致	EditableResourceType must match EDITABLE_RESOURCE_TYPES item by item	1
+GH_TOKEN 未设置	GH_TOKEN is not set	1
+Gemini TTS 不支持语速参数 speed=%s，已忽略	Gemini TTS does not support the speed parameter speed=%s, ignored	1
+Gemini 参考图数量 %d 超过上限 %d，截断	Gemini reference image count %d exceeds the limit %d, truncating	1
+Gemini 语音合成完成: %s	Gemini speech synthesis done: %s	1
+GeminiTextBackend: 使用 AI Studio 后端	GeminiTextBackend: using the AI Studio backend	1
+GeminiTextBackend: 使用 AI Studio 后端（Base URL: %s）	GeminiTextBackend: using the AI Studio backend (Base URL: %s)	1
+GeminiTextBackend: 使用 Vertex AI 后端（凭证: %s）	GeminiTextBackend: using the Vertex AI backend (credentials: %s)	1
+GenerationWorker 已停止	GenerationWorker stopped	1
+GenerationWorker 已启动	GenerationWorker started	1
+GraphQL 错误: 	GraphQL error: 	1
+Grok I2I 模式: %d 张参考图	Grok I2I mode: %d reference image(s)	1
+Grok 参考图数量 %d 超过上限 %d，截断	Grok reference image count %d exceeds the limit %d, truncating	1
+Grok 可能不支持 aspect_ratio=%s，将透传给 API	Grok may not support aspect_ratio=%s, passing it through to the API	1
+Grok 回报的 duration 无法解析: %r，回落请求时长 %s 秒	Cannot parse the duration Grok reported: %r, falling back to the requested %s seconds	1
+Grok 图片下载完成: %s	Grok image download complete: %s	1
+Grok 图片生成开始: model=%s	Grok image generation started: model=%s	1
+Grok 视频下载完成: %s	Grok video downloaded: %s	1
+Grok 视频生成开始: model=%s, duration=%ds	Grok video generation started: model=%s, duration=%ds	1
+Instructor %s 档 wire 层不兼容（%s），降档到 %s 档；模型原始输出：%s	Instructor tier %s is wire-level incompatible (%s), downgrading to tier %s; raw model output: %s	1
+Instructor %s 档失败且降级链已走完，判定为结构化输出能力不足；模型原始输出：%s	Instructor tier %s failed and the fallback chain is exhausted, treating it as insufficient structured output capability; raw model output: %s	1
+JSON 校验 hook: tool=%s file=%s result=valid	JSON validation hook: tool=%s file=%s result=valid	1
+JSON 校验 hook: tool=Edit file=%s matched=True old_len=%d new_len=%d simulated_len=%d replace_all=%s	JSON validation hook: tool=Edit file=%s matched=True old_len=%d new_len=%d simulated_len=%d replace_all=%s	1
+JSON 校验 hook: tool=Edit file=%s skip=old_string为空	JSON validation hook: tool=Edit file=%s skip=old_string empty	1
+JSON 校验 hook: tool=Edit file=%s skip=old_string未匹配 old_len=%d new_len=%d file_len=%d	JSON validation hook: tool=Edit file=%s skip=old_string not matched old_len=%d new_len=%d file_len=%d	1
+JSON 校验 hook: tool=Edit file=%s skip=读取失败 error=%s	JSON validation hook: tool=Edit file=%s skip=read failed error=%s	1
+JSON 校验 hook: tool=Write file=%s content_len=%s	JSON validation hook: tool=Write file=%s content_len=%s	1
+Kling %s生成中... status=%s elapsed=%ds	Kling %s generating... status=%s elapsed=%ds	1
+Kling 参考图数量 %d 超过 model=%s 上限 %d，截断	Kling reference image count %d exceeds the model=%s limit %d, truncating	1
+Kling 参考图读取失败: %s (%s)	Kling failed to read reference image: %s (%s)	1
+Kling 图像下载完成: %s	Kling image downloaded: %s	1
+Kling 图像任务已创建: task_id=%s model=%s	Kling image task created: task_id=%s model=%s	1
+Kling 视频下载完成: %s	Kling video download complete: %s	1
+Kling 视频任务已创建: task_id=%s model=%s	Kling video task created: task_id=%s model=%s	1
+MiniMax subject_reference 仅支持 %d 张参考图，截断 %d 张取首张	MiniMax subject_reference supports only %d reference image(s); got %d, keeping the first	1
+MiniMax 参考图读取失败: %s (%s)	MiniMax failed to read reference image: %s (%s)	1
+MiniMax 图像响应缺少 image_urls/image_base64: %s	MiniMax image response is missing image_urls/image_base64: %s	1
+MiniMax 图片生成完成: %s	MiniMax image generated: %s	1
+MiniMax 语音合成完成: %s	MiniMax speech synthesis complete: %s	1
+OpenAI image usage 解析失败	failed to parse OpenAI image usage	1
+OpenAI image: 尺寸 %dx%d 长边超过稳定区 %d，进入实验性高分辨率区间	OpenAI image: size %dx%d long edge exceeds the stable range %d, entering the experimental high-resolution range	1
+OpenAI video: aspect_ratio=%s 无精确 sora 档，吸附到 %s（比例偏差，输出非项目设定比例）	OpenAI video: aspect_ratio=%s has no exact sora option, snapping to %s (ratio differs from the project setting)	1
+OpenAI video: model=%s 无法满足分辨率请求 %s（短边 %d），输出封顶到 %dp 档（清晰度让位比例）	OpenAI video: model=%s cannot meet resolution request %s (short edge %d), output capped at %dp (aspect ratio wins over sharpness)	1
+OpenAI 兼容语音合成完成: %s	OpenAI-compatible speech synthesis done: %s	1
+OpenAI 图片生成完成: %s	OpenAI image generation done: %s	1
+OpenAI 视频下载完成: %s	OpenAI video download done: %s	1
+OpenAI 视频生成中... 状态: %s, 已等待 %d 秒	OpenAI video generating... status: %s, waited %d seconds	1
+OpenAI 视频生成开始: model=%s, seconds=%s	OpenAI video generation started: model=%s, seconds=%s	1
+OpenRouter 参考图读取失败: %s (%s)	OpenRouter failed to read reference image: %s (%s)	1
+OpenRouter 图片生成完成: %s	OpenRouter image generated: %s	1
+OpenRouter 模型目录查询失败，%ds 内按未收录处理: model=%s	OpenRouter model catalog lookup failed, treating the model as unlisted for %ds: model=%s	1
+OpenRouter 返回 %s，已转为 PNG: %s	OpenRouter returned %s, converted to PNG: %s	1
+PostToolUse JSON 备份恢复失败: file=%s error=%s	PostToolUse JSON backup restore failed: file=%s error=%s	1
+PostToolUse JSON 校验 hook 异常	PostToolUse JSON validation hook raised an exception	1
+PostToolUse JSON 校验: tool=%s file=%s result=valid	PostToolUse JSON validation: tool=%s file=%s result=valid	1
+PostToolUse JSON 校验拦截(无备份): file=%s tool=%s error=%s	PostToolUse JSON validation blocked (no backup): file=%s tool=%s error=%s	1
+PostToolUse JSON 校验拦截并恢复: file=%s tool=%s error=%s backup_restored=True	PostToolUse JSON validation blocked and restored: file=%s tool=%s error=%s backup_restored=True	1
+PreToolUse JSON 校验拦截(弯引号): file=%s curly=%s	PreToolUse JSON validation blocked (curly quotes): file=%s curly=%s	1
+PreToolUse JSON 校验拦截: file=%s tool=%s error=%s	PreToolUse JSON validation blocked: file=%s tool=%s error=%s	1
+ProjectEventService 已停止	ProjectEventService stopped	1
+ProjectEventService 已启动	ProjectEventService started	1
+SANDBOX_UNSUPPORTED on %s — server 启动 sandbox=disabled，Bash 工具回退到代码白名单（python .claude/skills/.../scripts/*.py / ffmpeg / ffprobe）。生产部署推荐 macOS / Linux / Docker；Windows 用户建议使用 WSL2。	SANDBOX_UNSUPPORTED on %s — server starts with sandbox=disabled, the Bash tool falls back to the code whitelist (python .claude/skills/.../scripts/*.py / ffmpeg / ffprobe). macOS / Linux / Docker is recommended for production; Windows users should use WSL2.	1
+SDK 会话创建超时	SDK session creation timed out	1
+SDK 会话目录 %s 读取失败	failed to read SDK session directory %s	1
+SUBJECTS 缺少: 	SUBJECTS is missing: 	1
+SessionActor.start() 不可重入调用	SessionActor.start() must not be called re-entrantly	1
+Top N 榜单长度（默认 30）	Length of the top-N ranking (default 30)	1
+Vertex 凭证 %s 的文件找不到，保持记录路径：%s	File of Vertex credential %s not found, keeping the recorded path: %s	1
+Vertex 凭证旧文件删除失败，保留在原位置：%s	Failed to delete old Vertex credential file, left in place: %s	1
+Vidu duration %s 不在 model=%s endpoint=%s 合法集合 %s，使用最近值 %s	Vidu duration %s is not in the valid set for model=%s endpoint=%s %s, using the nearest value %s	1
+Vidu image aspect_ratio %s 不在 model=%s 白名单 %s，丢弃	Vidu image aspect_ratio %s is not in the model=%s whitelist %s, dropping it	1
+Vidu 参考图数量 %d 超过上限 %d，截断	Vidu reference image count %d exceeds the limit %d, truncating	1
+Vidu 图片下载完成: %s	Vidu image download complete: %s	1
+Vidu 图片任务已创建: task_id=%s credits=%s	Vidu image task created: task_id=%s credits=%s	1
+Vidu 图片接口 /reference2image 返回 %s: %s	Vidu image endpoint /reference2image returned %s: %s	1
+Vidu 图片生成中... state=%s elapsed=%ds	Vidu image generating... state=%s elapsed=%ds	1
+Vidu 视频下载完成: %s	Vidu video download done: %s	1
+Vidu 视频任务已创建: endpoint=%s task_id=%s credits=%s model=%s	Vidu video task created: endpoint=%s task_id=%s credits=%s model=%s	1
+Vidu 视频生成中... state=%s elapsed=%ds	Vidu video generating... state=%s elapsed=%ds	1
+Worker 初始容量表: %s	worker initial capacity table: %s	1
+[gate] 另一份闸门正在运行，排队等待 	[gate] Another gate is running, queued waiting for 	1
+[gate] 相对 	[gate] 	1
+[gate] 等待 	[gate] Got the lock after waiting 	1
+_finalize_turn 失败，走 error 终态兜底 session_id=%s	_finalize_turn failed, falling back to error terminal state session_id=%s	1
+_mark_session_terminal 在 cancel 路径失败 session_id=%s	_mark_session_terminal failed on the cancel path session_id=%s	1
+_process_inbox 异常 session_id=%s	_process_inbox error session_id=%s	1
+_process_inbox 退出异常 session_id=%s	_process_inbox exit error session_id=%s	1
+` 不存在，取 	` does not exist; use one of 	1
+` 出现在 	` appears in 	1
+` 参数表中的一行（	` in the same file (	1
+` 只被 	` is used by only 	1
+` 在 	` is defined again in 	1
+` 是 `	` is a private name of `	1
+` 的函数体去掉 docstring 后与同文件 `	` has the same function body (ignoring the docstring) as `	1
+` 的函数体等同于同文件 `	` has the same function body as one row of the parameter table of `	1
+` 的断言全部落在替身调用记录上，改断言真实产出或删除	` only asserts on test-double call records; assert the real output instead, or delete it	1
+` 的私有名：把它在定义处改成公开名 `	`: rename it to the public name `	1
+` 等同	` in the same file	1
+` 零断言，补上要保护的行为断言或删除	` has no assertions; add assertions for the behaviour it should protect, or delete it	1
+`# hard-delete: <类别>` 后接 ` -- 理由`，写明这次删除为什么属于该类别	Follow `# hard-delete: <category>` with ` -- reason`, explaining why this deletion belongs to that category	1
+`# noqa: <规则>` 后接 ` -- 理由`，写明这里为什么是工具误报	Follow `# noqa: <rule>` with ` -- reason`, explaining why this is a tool false positive	1
+`# zizmor: ignore[<规则>]` 后接理由，写明这里为什么是工具误报	Follow `# zizmor: ignore[<rule>]` with a reason, explaining why this is a tool false positive	1
+`@public` 后接理由，写明这个导出为什么要保留	Follow `@public` with a reason, explaining why this export must be kept	1
+`eslint-disable*` 指令的规则名后接 ` -- 理由`，写明这里为什么是工具误报	Follow the rule names of an `eslint-disable*` directive with ` -- reason`, explaining why this is a tool false positive	1
+`hard-delete` 类别 `	`hard-delete` category `	1
+`pending-trash` 已退役：项目数据只能经项目回收站删除（docs/adr/0107），把这处删除改为移入回收站（lib/project/project_trash.py），不要用标注放行	`pending-trash` is retired: project data may only be deleted via the project trash (docs/adr/0107); change this deletion to a move into the trash (lib/project/project_trash.py), do not allow it with a tag	1
+`，同步更新调用点与 tests 里的引用和 patch 目标	` where it is defined, and update the call sites plus the references and patch targets in tests	1
+`，改走显式参数注入的 seam	`; use a seam with explicit parameter injection instead	1
+`，改走真实协作	` of the module under test; use the real collaboration instead	1
+`，补回这两行	`; add these two lines back	1
+actor disconnect 超时，走 cancel 兜底 session_id=%s	actor disconnect timed out, falling back to cancel session_id=%s	1
+actor 关停异常 session_id=%s	actor shutdown error session_id=%s	1
+agent_runtime profile 物化完成: %s	agent_runtime profile materialization complete: %s	1
+agent_runtime profile 物化已中止: %s	agent_runtime profile materialization aborted: %s	1
+all 与 names 互斥，不能同时使用	all and names are mutually exclusive and cannot be used together	1
+aspect_ratio=%s 比例 %.2f 超出后端支持上限 %.2f，可能被 API 拒绝或裁剪	aspect_ratio=%s ratio %.2f exceeds the backend maximum %.2f; the API may reject or crop it	1
+audio_backend 不是可用的 TTS 模型，需为音频供应商下的 provider/model	audio_backend is not an available TTS model; use an audio provider's provider/model	1
+auto memory 目录与装配预期不符，项目记忆笔记将落到别处	auto memory directory does not match the assembled expectation; project memory notes will land elsewhere	1
+brief 仅广告/短片项目（content_mode=ad）可用	brief is only available for ad/short projects (content_mode=ad)	1
+brief 必须是字符串或 null,收到 	brief must be a string or null, got 	1
+camera_motion 枚举漂移无法归一，降级为 %s: %r	camera_motion enum value drifted and cannot be normalized, falling back to %s: %r	1
+cancel_generation_batch 失败: 	cancel_generation_batch failed: 	1
+character_voice_binding 必须是 	character_voice_binding must be one of 	1
+conftest 只放 fixture 与收集期钩子，且 conftest 之间不互相 import；被 import 的 helper 移到 tests/fakes.py、tests/factories.py 或专题共享模块	conftest holds only fixtures and collection-time hooks, and conftests do not import each other; move the imported helper to tests/fakes.py, tests/factories.py or a topic shared module	1
+create_project 失败: 	create_project failed: 	1
+docx2txt 抽取失败 (%s)，回退到 mammoth: %s	docx2txt extraction failed (%s), falling back to mammoth: %s	1
+docx2txt 返回空文本，回退到 mammoth: %s	docx2txt returned empty text, falling back to mammoth: %s	1
+drain 兜底落终态失败 task_id=%s	drain fallback failed to set terminal state task_id=%s	1
+episode_id 不能与 type / names 同时使用	episode_id cannot be used together with type / names	1
+episode_id 不能与 type 同时使用	episode_id cannot be used together with type	1
+episode_id 必须是正整数，收到 	episode_id must be a positive integer, got 	1
+faststart 临时文件清理失败: %s	Failed to clean up the faststart temp file: %s	1
+faststart 重封装产物仍不是 moov 在前，保留原文件: %s	faststart remux output still does not have moov first, keeping the original file: %s	1
+faststart 重封装出错，保留原文件: %s	faststart remux error, keeping the original file: %s	1
+faststart 重封装失败（退出码 %s），保留原文件: %s	faststart remux failed (exit code %s), keeping the original file: %s	1
+filename 与 episode_id 须且只能给一个	Give exactly one of filename and episode_id	1
+filename 必须是 source/ 下的纯文件名	filename must be a bare file name under source/	1
+filename 必须是不含路径的非隐藏文件名	filename must be a non-hidden file name without a path	1
+force=true 只允许用于带显式 ID 的 scene/selected scope	force=true is only allowed for scene/selected scope with explicit IDs	1
+from=script 时必须给出 episode	episode is required when from=script	1
+from=timeline 时必须给出 timeline	timeline is required when from=timeline	1
+from=timeline 时集取自源时间线，省略 episode	with from=timeline the episode comes from the source timeline; omit episode	1
+frontend/dist/index.html 不存在，跳过前端页面挂载（API 不受影响）	frontend/dist/index.html does not exist, skipping the frontend mount (the API is unaffected)	1
+get_episode_script 失败: 	get_episode_script failed: 	1
+get_generation_batch 失败: 	get_generation_batch failed: 	1
+get_project_content 失败: 	get_project_content failed: 	1
+get_prompt_preview 失败: 	get_prompt_preview failed: 	1
+get_video_capabilities 失败: 	get_video_capabilities failed: 	1
+get_workflow_plan 失败: 	get_workflow_plan failed: 	1
+google.genai 未安装，跳过对应可重试错误，沿用基础集合	google.genai is not installed, skipping its retryable errors and keeping the base set	1
+grid %s: frame_chain 中以下分镜在剧本 %s 已不存在,跳过 cell 保存: %s	grid %s: these frame_chain shots no longer exist in script %s, skipping cell save: %s	1
+import 了 	imports 	1
+inbox backlog 过深 session_id=%s depth=%d (async post-processing 跟不上)	inbox backlog too deep session_id=%s depth=%d (async post-processing cannot keep up)	1
+instructions 过长（	instructions too long (	1
+integration 用例 patch 被测 module 的公共入口 `	integration case patches the public entry `	1
+lease 丢失 %.1fs（> %d×ttl=%.1fs），认为另一进程曾持过 lease，重扫 orphan	lease lost for %.1fs (> %d×ttl=%.1fs), assuming another process held the lease, rescanning orphans	1
+ledger 取消分支记账写入自身失败 call_id=%s（取消照常重抛）	ledger cancel-branch billing write itself failed call_id=%s (the cancellation is re-raised as usual)	1
+ledger 失败分支记账写入自身失败 call_id=%s（原异常照常重抛）	ledger failure-branch billing write itself failed call_id=%s (the original exception is re-raised as usual)	1
+list_bgm 列出的 BGM ID	a BGM ID listed by list_bgm	1
+list_projects 失败: 	list_projects failed: 	1
+list_projects 预加载剧本失败 project=%s script=%s err=%s	list_projects failed to preload script project=%s script=%s err=%s	1
+mark_failed 0 rows task_id=%s (任务已不在 running)	mark_failed 0 rows task_id=%s (task no longer running)	1
+mark_succeeded 0 rows task_id=%s (任务已不在 running)	mark_succeeded 0 rows task_id=%s (task no longer running)	1
+names 必须配合 type 使用	names must be used together with type	1
+narration_speed 必须是正的有限数值或 null	narration_speed must be a positive finite number or null	1
+narration_speed 必须是正的有限数值或 null,收到 	narration_speed must be a positive finite number or null, got 	2
+narration_voice 必须是非空字符串或 null,收到 	narration_voice must be a non-empty string or null, got 	1
+operations 至少要有一条操作	operations must contain at least one operation	1
+orphan dispatcher 在 shutdown 等待时异常	orphan dispatcher error while waiting at shutdown	1
+patch 生产代码私有符号 `	patches the production private symbol `	1
+patch 目标 `	patch target `	1
+patch_episode_script 不可把 	patch_episode_script cannot set 	1
+patch_episode_script 不可改 	patch_episode_script cannot change 	1
+patch_episode_script 不可改 end_frame_image；尾帧的设置/清除是独立的显式动作	patch_episode_script cannot change end_frame_image; setting/clearing the end frame is a separate explicit action	1
+patch_episode_script 不可改 generated_assets；资产的生成/重生是独立的显式动作	patch_episode_script cannot change generated_assets; generating/regenerating assets is a separate explicit action	1
+patch_episode_script 不可改分镜 id 字段 (	patch_episode_script cannot change the shot id field (	1
+patch_episode_script 不可直接改重规划标记；修改 unit 规划内容后由系统重算	patch_episode_script cannot change the replan markers directly; the system recomputes them after the unit plan changes	1
+patch_episode_script 失败: 	patch_episode_script failed: 	1
+patch_episode_script 失败: code=	patch_episode_script failed: code=	1
+path 不在业务文件白名单内	path is not in the business file allowlist	2
+path 在安全校验后发生变化	path changed after the safety check	1
+path 必须指向 source/ 下的文本文件	path must point to a text file under source/	1
+path 必须指向无 symlink 的普通文件	path must point to a regular file without symlinks	1
+path 必须指向普通文件	path must point to a regular file	2
+path 必须是项目内业务文件的 POSIX 相对路径	path must be a POSIX relative path to a business file inside the project	1
+pending ApiCall 结算失败 task_id=%s call_id=%s	Failed to settle pending ApiCall task_id=%s call_id=%s	1
+project 必须是项目名字符串	project must be a project name string	1
+project_cwd 解析失败,路径围栏降级为仅 raw base: %s (%s)	Failed to resolve project_cwd, path fence falls back to raw base only: %s (%s)	1
+prompt 注入降级输出校验未通过（%s），带反馈重试；模型原始输出：%s	prompt-injection fallback output failed validation (%s), retrying with feedback; raw model output: %s	1
+provider 解析失败，回退 DEFAULT_PROVIDER 仅供限流路由	provider resolution failed, falling back to DEFAULT_PROVIDER for rate-limit routing only	1
+provider 记录写回失败 task_id=%s provider=%s	failed to write back provider record task_id=%s provider=%s	1
+provider_job_id 已持久化 task_id=%s provider=%s job_id=%s	provider_job_id persisted task_id=%s provider=%s job_id=%s	1
+reference_video 当前请求投影失败，限流路由回退代表桶	reference_video request projection failed, rate-limit routing falls back to the representative bucket	1
+regenerate 整份重做全部条目，不与 entry_ids / rewrite 同用	regenerate redoes every entry and cannot be combined with entry_ids / rewrite	1
+reload_limits 兜底失败	reload_limits fallback failed	1
+replacements 与 text 须且只能给一个	Give exactly one of replacements and text	1
+resource_type=storyboard 时 script_file 必填	script_file is required when resource_type=storyboard	1
+response_schema 为 dict，无法使用 Instructor，回退到 json_object 模式	response_schema is a dict, Instructor cannot be used, falling back to json_object mode	2
+resume dispatch 打断后落终态失败 task_id=%s	failed to set terminal state after resume dispatch was interrupted task_id=%s	1
+resume endpoint 已变更 task %s: %s	resume endpoint changed for task %s: %s	1
+resume 不支持 task %s: %s	resume not supported for task %s: %s	1
+resume 失败 %s (type=%s, provider=%s)	resume failed %s (type=%s, provider=%s)	1
+resume 失败 (video) task_id=%s job_id=%s	resume failed (video) task_id=%s job_id=%s	1
+resume 已过期 task %s: %s	resume expired for task %s: %s	1
+resume 未反查到待结算调用行 task_id=%s job_id=%s	resume found no pending settlement call row task_id=%s job_id=%s	1
+s 后拿到锁	s	1
+s 档位	s option	1
+script 必须是纯文件名	script must be a bare file name	2
+script 必须是纯文件名，禁止路径分隔符: 	script must be a bare file name, path separators are not allowed: 	2
+script 文件名不能为空	script filename cannot be empty	1
+script_plan 草稿 %s 时长收编迁移: %s	script_plan draft %s duration consolidation migration: %s	1
+sdk_session_id 处理失败 session_id=%s	sdk_session_id handling failed session_id=%s	1
+send_disconnect on error path 超时，走 cancel 兜底 session_id=%s	send_disconnect on error path timed out, falling back to cancel session_id=%s	1
+session actor 异常退出 session_id=%s: %s	session actor exited abnormally session_id=%s: %s	1
+session actor 提前退出，未获得 sdk_session_id temp_id=%s	session actor exited early without obtaining sdk_session_id temp_id=%s	1
+settings 字段 	settings field 	1
+shot_type 枚举漂移无法归一，降级为 %s: %r	shot_type enum value drifted and cannot be normalized, falling back to %s: %r	1
+skill %s 各 content_mode 变体的 name 或 user-invocable 不一致，跳过；请保证所有 SKILL.<mode>.md frontmatter 身份一致	skill %s content_mode variants disagree on name or user-invocable, skipping; make the identity in every SKILL.<mode>.md frontmatter match	1
+skill %s 同时存在 common 与 content_mode 变体，跳过	skill %s has both common and content_mode variants, skipping	1
+skill %s 的 content_mode 变体不完整，缺少 %s，跳过	skill %s content_mode variants are incomplete, missing %s, skipping	1
+source 文件必须是文本	source file must be text	1
+source/ 不能是符号链接或目录联接，拒绝处置派生集文件	source/ must not be a symlink or directory junction; refusing to handle derived episode files	1
+source_language 必须是 	source_language must be one of 	1
+split 至少需要 2 个部分	split needs at least 2 parts	1
+split_segment: 锚点 %r generated_assets 形态异常(%s),退化为空 dict	split_segment: anchor %r generated_assets has an unexpected shape (%s), falling back to an empty dict	1
+subagent 子时间线读取失败，跳过合并 session_id=%s	Failed to read subagent sub-timeline, skipping merge session_id=%s	1
+s，将申请 	s, will request 	1
+s；迁移后带内容指纹的视频条目 	s; video entries with a content fingerprint after migration 	1
+target_duration 与 brief 仅广告/短片项目可用	target_duration and brief are only available for ad/short projects	1
+timeline、revision 只用于 from=timeline	timeline and revision are only used with from=timeline	1
+title 必须是非空字符串	title must be a non-empty string	1
+unit %s 时长与 script_plan 确认值不一致（LLM 输出 %s，已按 script_plan 确认值 %s 覆盖）	unit %s duration differs from the confirmed script_plan value (LLM output %s, overwritten with the confirmed value %s)	1
+upload_source 失败: 	upload_source failed: 	1
+upsert_assets: %s '%s' 的字段 %r 不在 Agent 可编辑白名单 %s,已忽略	upsert_assets: %s '%s': field %r is not in the agent-editable allowlist %s, ignored	1
+use_tts 需要 TTS 模型：传 audio_backend（provider/model），或先让用户配置音频供应商	use_tts needs a TTS model: pass audio_backend (provider/model), or have the user set up an audio provider	1
+use_tts 需要非空的 narration_voice	use_tts needs a non-empty narration_voice	1
+user_id 不是单个路径段，用户记忆段省略: %r	user_id is not a single path segment; omitting the user memory section: %r	1
+user_id 不是合法路径段,记忆目录放行被跳过: %r	user_id is not a valid path segment, skipping the memory directory allowance: %r	1
+video_generate_audio 独立解析也失败，%s：%s	Separate resolution of video_generate_audio also failed, %s: %s	1
+video_units 必须是数组，当前为 	video_units must be an array, got 	1
+| 基线 killed 的 mutant | 	| mutants killed in the baseline | 	1
+| 基线存活且未改造的 mutant | 	| mutants surviving in the baseline and not reworked | 	1
+| 层 | 数量 | 结果 |	| Layer | Count | Result |	1
+| 接口 | 重启后首开 | 空闲 p95 | 高峰 p95 | 高峰/空闲 | 同时在算最大份数 | 高峰请求数（放弃/未完成） |	| Endpoint | First open after restart | Idle p95 | Peak p95 | Peak/idle | Max computing at once | Peak requests (abandoned/unfinished) |	1
+| 本次改造针对的 mutant | 	| mutants targeted by this rework | 	1
+ℹ️  以下历史字段已废弃,本次未持久化 → 	ℹ️  These legacy fields are deprecated and were not saved → 	1
+⚠ JSON 损坏已检测但无法恢复：	⚠ JSON corruption detected but could not be restored: 	1
+⚠ JSON 损坏已检测并回滚：	⚠ JSON corruption detected and rolled back: 	1
+⚠️  edits 中存在缺少 id 的条目，跳过	⚠️  edits contains an entry without an id, skipped	1
+⚠️  以下字段不在 Agent 可编辑范围,已忽略 → 	⚠️  These fields are outside what the Agent may edit, ignored → 	1
+⚠️ 改了 prompt 的分镜（	⚠️ Shots whose prompt changed (	1
+⚠️ 改动 	⚠️ Changing 	1
+⚠️ 本次重置波及已有产物的集，尚未执行任何改动。确认后	⚠️ This reset affects episodes that already have artifacts; nothing has been changed yet. After confirmation, 	1
+✅ AI 修复后违约已清零，集（id=	✅ After the AI fix no violations remain; episode (id=	1
+✅ patch_episode_script 已原子提交；revision=	✅ patch_episode_script committed atomically; revision=	1
+✅ 剧本生成完成: 	✅ Script generation complete: 	1
+✅ 已全量重置分集规划：	✅ Fully reset episode planning: 	1
+✅ 已写入 	✅ Wrote 	1
+✅ 已更新分集	✅ Updated episode 	1
+✅ 已规划 	✅ Planned 	1
+✅ 已部分重置分集规划：从 	✅ Partially reset episode planning: 	1
+✅ 提示词编写晋升（正式剧本）已保存: 	✅ Prompt authoring promoted (final script) and saved: 	1
+✅ 数据升级已完成，项目解除阻断。当前制作计划：\n	✅ Data upgrade complete, project unblocked. Current production plan:\n	1
+✅ 旁白/解说分镜	✅ Narration shots 	1
+✅ 规范化剧本	✅ Normalized script 	1
+✅ 视频单元	✅ Video units 	1
+✅ 视频单元 	✅ The current video version of video unit 	1
+❌ 修改集原文失败：	❌ Failed to change the episode source text: 	1
+❌ 分集规划重置失败：	❌ Episode planning reset failed: 	1
+❌ 重新规划未能执行：	❌ Replan could not run: 	1
+❌ 项目数据升级未完成，生成、正式写入与剧本 revision 签发均已关闭。请按 problem 明细修复后调用 retry_project_migration。	❌ The project data upgrade did not complete; generation, final writes and script revision issuing are all closed. Fix it according to the problem details, then call retry_project_migration.	1
+❌ 项目目录不存在: 	❌ Projects directory does not exist: 	1
+、复用 	, 	1
+。下载：	. Download: 	1
+。创作者在 Web 端填写本机剪映草稿目录后下载。	. The creator downloads it in the web app after entering their local Jianying draft directory.	1
+。请检查你的输入内容中是否包含未转义的双引号或其他JSON 语法问题，修正后重试。	. Check your input for unescaped double quotes or other JSON syntax problems, fix them and retry.	1
+。需要改动时把建议写进报告，交给主对话执行。	. If changes are needed, write the suggestion into the report for the main conversation to carry out.	1
+」不存在	""" does not exist"	3
+」与「	""" clashes with the existing derivative """	1
+」修订 	""" revision "	1
+」只差大小写	""""	1
+」在当前原文里	""" "	1
+」已回滚：新修订 	""" rolled back: new revision "	1
+」已有的衍生「	""" of """	1
+」已追加修订 	""" got revision "	1
+」没有修订 	""" has no revision "	2
+」没有版本 v	""" has no version v"	2
+」的剪辑时间线	""""	1
+」的本体角色「	""" of derivative """	1
+」重名	""""	1
+」，剪辑内容与修订不变	"""; clips and revisions are unchanged"	1
+一次最多看 	at most 	2
+上下文档的首档要写 0	the first context tier must start at 0	1
+上传后概览生成失败	Post-upload overview generation failed	1
+上传后概览生成失败：模型不在清单中 (%s)	Post-upload overview generation failed: model not in the catalog (%s)	1
+上游决策原因: 	upstream decision reason: 	1
+下一批规划起点：	Next batch starts at: 	1
+不允许在项目内创建/编辑 	Creating/editing 	1
+不可用	unavailable	1
+不带旁白	without narration	1
+不按名字 	Do not look up the executable by name 	1
+不支持的创作类型: 	Unsupported content mode: 	1
+不是合法的 JSON：	not valid JSON: 	1
+不是最后一个的片段	any clip except the last one	1
+不是目录：	Not a directory: 	1
+不能放到自己之后	cannot be placed after itself	1
+不认识的媒体类型	unknown media type	4
+不认识的字段	unknown field	1
+不认识的币种	unknown currency	1
+不认识的计量项	unknown meter	1
+不认识的选择维度	unknown selection dimension	1
+与 BGM 片段 	overlaps BGM clip 	1
+与 docs/standards/*.md 的 frontmatter 不一致，运行 `uv run python scripts/audit_conventions.py --fix`	Out of sync with the frontmatter of docs/standards/*.md; run `uv run python scripts/audit_conventions.py --fix`	1
+与保留方已有衍生同名、并入已有衍生：	Folded into an existing derivative of the kept asset with the same name: 	1
+与前面的行可能命中同一请求	may match the same request as an earlier row	1
+与当前内容一致	matches the current content	1
+与数据文件的 SHA-256 不一致	does not match the SHA-256 of the data file	1
+与数据文件的数据集版本不一致	does not match the dataset version of the data file	1
+两侧转场时长之和 ≤ 	sum of both transition durations ≤ 	1
+两次视频完成的间隔范围（秒）	Interval range between two video completions (seconds)	1
+个正在进行的会话，已达到最大上限，请稍后重试	 sessions in progress, the maximum has been reached; please try again later	1
+中断条目写入事件日志失败 session_id=%s	failed to write interrupt entry to the event log session_id=%s	1
+为「	" to """	1
+事件循环已停滞至少 %.1f 秒，事件循环线程的调用栈 %s（最近的调用在最后）：\n%s	Event loop stalled for at least %.1f s, event loop thread call stack %s (most recent call last):\n%s	1
+事件日志写入点处理失败 session_id=%s msg_type=%s	Event log write-point handling failed session_id=%s msg_type=%s	1
+仅绑定任务的行	task-bound rows only	1
+仅预览不修改	Preview only, change nothing	1
+从 	cut episodes from 	1
+从 DB 加载 assistant 配置失败，回退到环境变量	failed to load assistant config from DB, falling back to environment variables	1
+从 DB 加载供应商容量表: %s	loaded provider capacity table from DB: %s	1
+从 DB 加载供应商配置失败，保持当前配置	failed to load provider config from DB, keeping current config	1
+仓库根目录（默认当前目录）	Repository root (default: current directory)	1
+以下 unit 将改用不同的视频时长档位，需先向用户确认，本次未入队任何任务：	The following units would use a different video duration option and need user confirmation first; no tasks were queued this time:	1
+价目表至少要有一个计量项；没有价格时省略 price	a price table needs at least one meter; omit price when there is no pricing	1
+任务 %s 执行 provider 从 %s 变为 %s，但回队失败	task %s execution provider changed from %s to %s, but the requeue failed	1
+任务 %s 执行 provider 从 %s 变为 %s，已回队等待新槽	task %s execution provider changed from %s to %s, requeued to wait for a new slot	1
+任务 %s 执行期间项目 %s 已删除，放弃落盘	Task %s: project %s was deleted while the task ran, discarding the output	1
+任务 %s 的项目已删除，不再续跑	Project of task %s was deleted, not resuming	1
+任务入队 task_id=%s type=%s	task queued task_id=%s type=%s	1
+任务去重 task_id=%s	task deduplicated task_id=%s	1
+任务取消 task_id=%s cancelled=%d	task cancelled task_id=%s cancelled=%d	1
+任务失败 %s (type=%s, provider=%s)	task failed %s (type=%s, provider=%s)	1
+任务失败 task_id=%s error=%s	task failed task_id=%s error=%s	1
+任务完成 %s (type=%s, provider=%s)	task done %s (type=%s, provider=%s)	1
+任务成功 task_id=%s	task succeeded task_id=%s	1
+任务被领取 task_id=%s	task claimed task_id=%s	1
+会话 %s 在多个存储键下都有记录（%s），保持原样，未改到 %s	session %s has records under several storage keys (%s), leaving it as is, not moved to %s	2
+会话 %s 的 SDK 本地记录在多个目录下都有（%s），保持原样，未移到 %s	session %s has local SDK records in several directories (%s), leaving it as is, not moved to %s	1
+会话 %s 的 SDK 本地记录移到 %s 失败	failed to move local SDK records of session %s to %s	1
+会话中断请求非法: %s	Invalid session interrupt request: %s	1
+会话发送请求非法: %s	Invalid session send request: %s	1
+会话回答请求非法: %s	Invalid session answer request: %s	1
+会话存储键对齐失败（不阻塞启动）	Session store key alignment failed (does not block startup)	1
+会话存储键对齐：%d 个会话的数据库记录、%d 个会话的本地记录改到 %s 下项目目录的键	session storage key alignment: moved database records of %d sessions and local records of %d sessions to the project directory keys under %s	1
+会话改写请求非法: %s	Invalid session rewrite request: %s	1
+会话未运行或无待回答问题	session is not running or has no pending question	2
+会话消息处理失败: %s	session message handling failed: %s	1
+体量最小的几集：	Smallest episodes: 	1
+余文文件清理失败（不阻断提交）：%s: %s	failed to clean up the remaining-text file (does not block the commit): %s: %s	1
+余文文件清理失败，重置已中止：	failed to clean up the remaining-text file, reset aborted: 	1
+供应商 %s 不支持 %s 生成，任务 %s 标记失败	provider %s does not support %s generation, marking task %s failed	1
+供应商 %s 的 %s 池满，task %s 回队等待下一 cycle	provider %s %s pool full, task %s requeued for the next cycle	1
+供应商 %s 的 %s 配置值为负（%r），按 0 处理（该 lane 关闭）	provider %s config value %s is negative (%r), treating it as 0 (lane closed)	1
+供应商 %s 的 %s 配置值非法（%r），回退默认值 %d	provider %s config value %s is invalid (%r), falling back to default %d	1
+供应商响应留痕写入失败 task_id=%s	failed to write provider response trace task_id=%s	1
+修复入口本身：重跑升级链正是解除迁移阻断的途径。	The repair entry itself: rerunning the upgrade chain is how the migration block is lifted.	1
+修复全部缺口后重试即可一次性提交整批。	Fix all gaps and retry to submit the whole batch at once.	1
+修复通道：项目数据升级失败时，只能经受控的元数据写入修好被点名的集 / 文件再重试升级；写入经结构校验，不触及剧本正文。	Repair channel: when the project data upgrade fails, the named episodes / files can only be fixed through controlled metadata writes before retrying the upgrade; writes are structure-validated and never touch the script body.	1
+修订 	revision 	1
+入出点 	in/out points 	2
+入队时派生执行身份失败，留 NULL 由 worker 兜底	failed to derive the execution identity at enqueue, leaving NULL for the worker to fill in	1
+入队校验未通过：	enqueue validation failed: 	1
+全账本体量中位数：约 	Median size across the ledger: about 	1
+全部切出集退回未规划，接续规划从整本源文开头读起	all cut episodes return to unplanned, continued planning reads from the start of the whole source	1
+全量	fully	1
+全量对账	Full reconciliation	1
+公开符号 `	public symbol `	1
+关停时结算测试连接失败：%s	Failed to settle the connection test on shutdown: %s	1
+关闭未完成分支会话失败 session_id=%s	Failed to close unfinished branch session session_id=%s	1
+其他片段的 ID 或 null	another clip's ID or null	1
+内置供应商 %s 的模型 %s 引用不到条目 %s，已跳过	Built-in provider %s: model %s references missing entry %s, skipped	1
+内置供应商 %s 的模型键 %s 重复，已跳过后一个	Built-in provider %s: duplicate model key %s; skipped the later one	1
+写入图片缩略图缓存失败，回退原图: %s	Failed to write the thumbnail cache; using the original image: %s	1
+出现了 	occurs 	1
+函数	funcs	1
+函数行	lines	1
+分支会话建立失败: %s	Failed to create branch session: %s	1
+分辨率与条目声明的「	"resolution differs only in letter case from the entry's declared """	1
+分辨率未选且 workflow 字面宽高读不出整数，短边取兜底 %d	No resolution chosen and the workflow's literal width/height are not integers, using fallback short edge %d	1
+分镜	Shot	1
+分镜 '	storyboard shot '	1
+分镜图	storyboard image	1
+分镜图生成	Storyboard image generation	1
+分集规划已%s重置：项目 %s，移出 %d 集，转为无原文 %d 集，删除派生文件 %d 个，留底 %d 个	episode plan %s reset: project %s, removed %d episodes, %d episodes left without source text, deleted %d derived files, archived %d	1
+分集规划第 %d/%d 次尝试未通过校验：%s	episode planning attempt %d/%d failed validation: %s	1
+分集规划输出不是合法 JSON（%s）；模型原始输出：%s	episode planning output is not valid JSON (%s); raw model output: %s	1
+分集规划输出不符合 schema（%s）；模型原始输出：%s	episode planning output does not match the schema (%s); raw model output: %s	1
+切分落格失败，分镜图未改动；可在宫格面板重试切分	Split failed, shot images unchanged; you can retry the split in the grid panel	1
+列出全部违规，有违规时退出码 1	List all violations; exit code 1 if there are any	1
+列出各域的触发路径与步骤后退出	List each domain's trigger paths and steps, then exit	1
+创建项目参数错误: name=%s (%s)	Invalid project creation parameters: name=%s (%s)	1
+删除会话事件日志失败 session_id=%s	Failed to delete session event log session_id=%s	1
+删除凭证文件失败: %s	Failed to delete credential file: %s	1
+删除失败注入（设备忙、文件占用、权限）与持锁探针，各用例的失败条件不同	delete failure injection (device busy, file in use, permissions) and lock-held probes; each case has different failure conditions	1
+删除文件要标注类别：在所在语句行尾或上一行写 `# hard-delete: <类别> -- 理由`，类别取 	File deletions must be tagged with a category: write `# hard-delete: <category> -- reason` at the end of the statement line or on the line above, category one of 	1
+删除未完成分支会话事件日志失败 session_id=%s	Failed to delete event log of unfinished branch session session_id=%s	1
+删除本用例——它的输入已被该参数表完全包含	Delete this case: its input is fully covered by that parameter table	1
+删除记录 %s 无法按原结构恢复，记录保留	Deletion record %s cannot be restored with its original structure, keeping the record	1
+删除记录 %s 无法按原结构恢复，降级为只恢复文件	Deletion record %s cannot be restored with its original structure, falling back to restoring files only	1
+判为等价变异体的 mutant 名单，一行一个；被杀死即整轮作废	List of mutants judged equivalent, one per line; if any is killed the whole run is void	1
+前端源码目录，相对 root（默认 frontend/src）；目录不存在时跳过前端段	Frontend source directory relative to root (default frontend/src); the frontend part is skipped if it does not exist	1
+剧本 %s 数据损坏（%s），读取降级为空列表——请人工修复	Script %s is corrupted (%s); reading it as an empty list. Please repair it by hand	1
+剧本 %s 时长收编迁移: %s	Script %s duration migration: %s	1
+剧本不存在: 	Script does not exist: 	1
+剧本已保存至 %s	Script saved to %s	4
+剧本文件不存在，跳过: %s/%s	Script file does not exist, skipping: %s/%s	2
+剧本条目字段非列表，按空快照处理 kind=%s type=%s	Script entry field is not a list, treating it as an empty snapshot kind=%s type=%s	1
+剧本没有可配音的单元	the script has no units to narrate	1
+剪映草稿导出	Jianying draft export	1
+剪映草稿已导出：剪辑时间线 	Jianying draft exported: edit timeline 	1
+剪辑时间线 	Edit timeline 	1
+剪辑时间线「	"Edit timeline """	4
+剪辑时间线显示名须为 1–40 个字符	the edit timeline display name must be 1–40 characters	1
+剪辑片段不存在（或已在本批前面的操作中删除）	edit clip does not exist (or was deleted by an earlier operation in this batch)	1
+剪辑理由超过 	edit reason exceeds 	1
+加载剧本失败 project=%s script=%s err=%s	Failed to load script project=%s script=%s err=%s	1
+加载项目 '%s' 元数据失败: %s	Failed to load metadata for project '%s': %s	1
+单元列表等按集请求使用的集号	Episode number used by per-episode requests such as the unit list	1
+历史消息规范化失败，跳过该条 session_id=%s	Failed to normalize history message, skipping it session_id=%s	1
+原声音量 	source volume 	1
+原生 output_config %s，降级到 prompt 注入路径；模型原始输出：%s	Native output_config %s; falling back to the prompt injection path; raw model output: %s	1
+原生 output_config 失败 (%s)，降级到 prompt 注入路径	Native output_config failed (%s); falling back to the prompt injection path	1
+原生 response_format %s，降级到带校验的 Instructor 路径；模型原始输出：%s	Native response_format %s, falling back to the validated Instructor path; raw model output: %s	2
+原生 response_format 失败 (%s)，降级到 Instructor 路径	Native response_format failed (%s), falling back to the Instructor path	1
+原生 response_format 调用或解析失败 (%s)，降级到 Instructor/json_object 路径	Native response_format call or parse failed (%s), falling back to the Instructor/json_object path	1
+原生 response_schema %s，降级到 prompt 注入路径；模型原始输出：%s	Native response_schema %s, falling back to the prompt-injection path; raw model output: %s	1
+原生 text.format %s，降级到 prompt 注入路径；模型原始输出：%s	native text.format %s, falling back to the prompt injection path; raw model output: %s	1
+原生 text.format 被拒收 (%s)，降级到 prompt 注入路径	native text.format rejected (%s), falling back to the prompt injection path	1
+参数 	parameter 	1
+参考图不存在，跳过: %s	reference image does not exist, skipping: %s	1
+参考图数量 %d 超过上限 %d，截断	reference image count %d exceeds the limit %d, truncating	1
+参考图格子 %d 个、本次 %d 张，但有格子的 consumer 改不动图，改图跳过	%d reference image slots and %d images this time, but a slot's consumer cannot take a changed image, skipping	1
+参考图还原请求非法: %s	invalid reference image restore request: %s	1
+发声准入未通过：	Voice admission failed: 	1
+发送 draft 事件失败 project=%s episode=%s	failed to send draft event project=%s episode=%s	1
+发送 interrupt 命令失败 session_id=%s	failed to send interrupt command session_id=%s	1
+发送任务生命周期事件失败 project=%s count=%d	Failed to send task lifecycle events project=%s count=%d	1
+发送任务终态项目事件失败 project=%s count=%d	Failed to send task terminal-state project events project=%s count=%d	1
+发送生成完成项目事件失败 project=%s task_type=%s resource_id=%s	failed to send generation-done project event project=%s task_type=%s resource_id=%s	1
+发送记账结算项目事件失败 project=%s count=%d	Failed to send the billing settlement project event project=%s count=%d	1
+发送试听样本确认项目事件失败 project=%s character=%s	Failed to send the preview sample confirmation project event project=%s character=%s	1
+取不到 T2I 图像分辨率档，宫格门控按未配置收紧、计价按保底档: %s	cannot get the T2I image resolution option; grid gating treats it as unconfigured, pricing uses the minimum option: %s	1
+取请求快照失败，任务不带快照入队 project=%s type=%s resource=%s	failed to take the request snapshot, queuing the task without one project=%s type=%s resource=%s	1
+受阻	blocked	1
+受阻：	blocked: 	1
+只撤销排队中的任务，不写项目产物；迁移失败时须能止损取消此前提交的批次。	Only withdraws queued tasks and writes no project artifacts; when migration fails, previously submitted batches must still be cancellable to stop losses.	1
+只有一个文件用的移回该文件；模块内部自用的改下划线名；无人使用的删除	Move it back into the file if only one file uses it; give it an underscore name if only its module uses it; delete it if nothing uses it	1
+只落进 `.github/dependabot.yml` 的兜底分组，把它加进语义对应的具名分组	Only lands in the catch-all group of `.github/dependabot.yml`; add it to the matching named group	1
+只规划以这一点为终点的那段未切分原文；缺省时从规划起点规划到整本源文结尾	Plan only the unsplit source text ending at this point; by default plan from the planning start to the end of the whole source	1
+只读取，不写入	Read only, do not write	1
+只读：删除记录在项目私有区，不读写产物清单、不签发写入凭据；迁移失败时仍须可查。	Read-only: deletion records live in the project private area, it does not read or write the artifact manifest or issue write credentials; must stay queryable when migration fails.	1
+只读：批次状态存于任务队列而非项目产物；迁移失败前已提交的批次仍须可查询。	Read-only: batch state lives in the task queue, not in project artifacts; batches submitted before the migration failed must still be queryable.	1
+只读：按路径直取项目文件，不经产物清单，也不签发写入凭据；迁移失败时仍须可读，供诊断与修复。	Read-only: fetches project files directly by path, bypassing the artifact manifest and issuing no write credentials; must stay readable when migration fails, for diagnosis and repair.	1
+只读：查询模型能力与项目偏好，不读写产物清单、不签发写入凭据；迁移失败时仍须可用，供规划修复。	Read-only: queries model capabilities and project preferences, never reads or writes the artifact manifest or issues write credentials; must stay usable when migration fails, to plan the repair.	1
+只返回重新规划的范围，不发起	Only return the replanning range, do not start it	1
+可由账本或其他源数据重新生成的派生文件	derived files that can be regenerated from the ledger or other source data	1
+可重试	can be retried	1
+各计量项的上下文档分界要相同	all meters must use the same context tier boundaries	1
+合并改字段 	merged fields of 	1
+合计	total	1
+同一产物已有一个参数不同的渲染任务在排队或执行，请等它结束后再提交	A render task with different parameters for the same output is already queued or running; wait for it to finish before submitting	1
+同一供应商下 API 模型名与媒体类型重复	duplicate API model name and media type under the same provider	1
+同一实体上提到 conftest；恰好重名的不同实体改用区分性名字	If it is the same thing, move it up to conftest; different things that happen to share a name get distinct names	1
+同一计量项只能出现一次	each meter may appear only once	1
+同步指定 issue	Sync the given issues	1
+同步该 PR closing reference 指向的 issue	Sync the issues this PR's closing references point to	1
+同步项目 %s 的模型引用失败，已跳过	Failed to sync model references for project %s; skipped	1
+名称	Name	1
+含启动前发起的无任务行	including taskless rows started before startup	1
+启动 GenerationWorker...	Starting GenerationWorker...	1
+启动 ProjectEventService...	Starting ProjectEventService...	1
+启动收口 pending 调用行失败	startup wrap-up of pending call rows failed	1
+启动收口：%d 条无存活任务的 pending 调用行已结算（%s）	startup wrap-up: settled %d pending call rows without a live task (%s)	1
+商品	product	2
+商品资产图	product asset	1
+回收 %d 个 running 任务	recovered %d running tasks	1
+回退（基线 killed、本轮存活）	Regressed (killed in baseline, surviving in this run)	1
+回队任务 %s (供应商池已满)	requeued task %s (provider pool full)	1
+回队任务 %s 失败	requeue of task %s failed	1
+回队任务 %s 未命中 running 状态	requeue of task %s did not find it in running state	1
+图像	image	1
+图片无法解码	image cannot be decoded	1
+图片编辑	Image editing	1
+场景	scene	2
+场景资产图	scene asset	1
+基线 killed 变待复核（新进程复核，1 failed 即护栏成立；只有全部通过才是回退）	Killed in baseline, now pending recheck (recheck in a fresh process; 1 failed means the guard holds; only all passing is a regression)	1
+声明式状态不支持：	Status not supported in declarative mode: 	1
+处理项目: 	Processing project: 	1
+多宫格分镜生成	Grid storyboard generation	1
+失去 worker lease (owner=%s)	lost worker lease (owner=%s)	1
+失败 code 未登记进 FAILURE_CODE_KEYS，降级为通用失败原因: code=%s	Failure code not registered in FAILURE_CODE_KEYS, falling back to the generic failure reason: code=%s	1
+失败 params 无法序列化，降级为通用失败原因: code=%s	Failure params could not be serialized, falling back to the generic failure reason: code=%s	1
+失败时撤销未完成的写入	undoing unfinished writes on failure	1
+子代理调用描述读取失败，改用子时间线推断 session_id=%s	Failed to read subagent call description, inferring from the sub-timeline session_id=%s	1
+子智能体 	Subagent 	1
+字段路径不存在: 	Field path does not exist: 	1
+存在未能关闭的空闲会话，当前无法释放并发槽位，请稍后重试	an idle session could not be closed, so no concurrency slot can be freed right now; please try again later	1
+孤儿 audio running → [restart_lost]: %s	orphan audio running → [restart_lost]: %s	1
+孤儿 image running → [restart_lost]: %s	orphan image running → [restart_lost]: %s	1
+孤儿 render running → [restart_lost]: %s	orphan render running → [restart_lost]: %s	1
+孤儿 running 无 job_id → [restart_lost]: %s	orphan running without job_id → [restart_lost]: %s	1
+孤儿 text running → [restart_lost]: %s	orphan text running → [restart_lost]: %s	1
+孤儿 video running (provider=%s 不支持 resume) → [resume_unsupported]: %s	orphan video running (provider=%s does not support resume) → [resume_unsupported]: %s	1
+孤儿后台 dispatcher 完成	orphan background dispatcher finished	1
+孤儿扫到本进程仍 active 的 task %s，跳过避免 self-preemption	orphan scan found task %s still active in this process, skipping to avoid self-preemption	1
+孤儿扫描 fast path 完成：%d 个可 resume video 任务交后台分批 dispatch	orphan scan fast path done: %d resumable video tasks handed to background batch dispatch	1
+孤儿扫描完成，无可 resume 任务	orphan scan done, no resumable tasks	1
+它是最后一个剪辑片段，后面没有下一片段，不能设置转场	it is the last edit clip; there is no next clip, so a transition cannot be set	1
+完成:	 complete:	1
+官方同步已应用数据集 %s	Official sync applied dataset %s	1
+官方同步异常，等下一轮	Official sync raised an exception; waiting for the next round	1
+官方同步检查失败，等下一轮：%s	Official sync check failed; waiting for the next round: %s	1
+定格延长 	hold extension 	1
+实际迁移	actual migration	1
+审计 tests/ 中「测 mock 本身」与「patch 私有符号/被测公共入口」的用例	Audit cases in tests/ that 'test the mock itself' or 'patch private symbols / the public entry under test'	1
+宫格 	Grid 	4
+宫格不存在	Grid does not exist	1
+宫格切分落格失败: grid_id=%s	Grid split failed: grid_id=%s	1
+宫格已完成，跳过重复入队的生成任务: grid_id=%s task_id=%s	grid already completed, skipping the duplicate queued generation task: grid_id=%s task_id=%s	1
+宫格记录无法读取，分镜图未改动	The grid record could not be read; shot images unchanged	1
+宫格记录读取失败: grid_id=%s	Failed to read grid record: grid_id=%s	1
+对账完成：	Reconciliation done: 	1
+导入包的版本历史含未知资源类型桶 %r（%d 条版本记录），已剔除	Import package history has unknown resource type bucket %r (%d version records); removed	1
+尚无可用的联合图，先生成或在面板上传	No combined image available yet; generate one or upload it in the panel first	1
+尾帧快照回滚失败：project=%s script=%s target=%s（原持久化异常见上一条 traceback）	End-frame snapshot rollback failed: project=%s script=%s target=%s (see the previous traceback for the original persistence error)	1
+巡检兜底清理会话 session_id=%s status=%s	patrol fallback cleanup of session session_id=%s status=%s	1
+巡检兜底清理失败 session_id=%s	patrol fallback cleanup failed session_id=%s	1
+巡检循环异常	patrol loop error	1
+已为 	Built 	1
+已切分	split	1
+已删除凭证文件: %s	Deleted credential file: %s	1
+已删除可重造的派生集文件 	Deleted 	1
+已删除集：项目 %s，集 ID %s，%s	Deleted episode: project %s, episode ID %s, %s	1
+已删除项目的残余目录清理失败 task_id=%s	Failed to clean up leftover directory of deleted project task_id=%s	1
+已发起重新规划：项目 %s，从集 ID %s 起，候选 %s	Replan started: project %s, from episode ID %s, candidate %s	1
+已取出 	Retrieved 	1
+已同步剧集信息: Episode %d - %s	Synced episode info: Episode %d - %s	1
+已处理的任务异常已在 _process_task 中记录	handled task exception was already logged in _process_task	1
+已存的官方同步数据无法读入，暂用出厂快照	Stored official sync data cannot be loaded; using the factory snapshot for now	1
+已恢复：\n	Restored:\n	1
+已把 	Merged 	1
+已换：	 changed: 	1
+已放弃重新规划的候选：项目 %s，候选 %s	Replan candidate discarded: project %s, candidate %s	1
+已更新 	updated 	2
+已更新供应商容量表: %s	updated provider capacity table: %s	1
+已有可用视频，复用，不收费	a usable video already exists, reused, no charge	1
+已派发 resume video orphan: task_id=%s provider=%s	dispatched resume video orphan: task_id=%s provider=%s	1
+已清除 	cleared 	1
+已移入项目回收站：	Moved to the project trash: 	1
+已自动生成认证密码，请查看 .env 文件中的 AUTH_PASSWORD 字段	An authentication password was generated automatically; see the AUTH_PASSWORD field in the .env file	1
+已采纳重新规划：项目 %s，新集 %s，退下 %s，移除 %s，删除 %s	Replan adopted: project %s, new episodes %s, retired %s, removed %s, deleted %s	1
+带旁白	with narration	1
+帧数 %d 低于步长 %d 的最小合法值，按 %d 提交	Frame count %d is below the minimum valid value for step %d; submitting %d	1
+帧数未写：既无 fps 只读绑定，条目也未手填帧率	Frame count not written: no read-only fps binding and no frame rate entered for the entry	1
+并发上限，淘汰 session_id=%s (status=%s)	concurrency limit reached, evicting session_id=%s (status=%s)	1
+广告/短片项目不持有 default_duration	Ad/short projects do not have default_duration	1
+广告/短片项目不支持宫格分镜	Ad/short projects do not support grid storyboards	1
+应为 64 位小写十六进制	should be 64 lowercase hex characters	1
+应为 JSON 对象	should be a JSON object	1
+应为 UTC 时间戳，格式 	should be a UTC timestamp in the format 	1
+应为布尔值	should be a boolean	1
+应为形如 0.34.0 的应用版本	should be an app version like 0.34.0	1
+应为数字	should be a number	1
+应为数组	should be an array	1
+应为正整数	should be a positive integer	1
+应为正整数秒	should be a positive whole number of seconds	1
+应为非空字符串	should be a non-empty string	2
+应为非负的有限数	should be a non-negative finite number	1
+建目录失败注入（磁盘满、权限）与并发屏障，各用例的触发路径与失败形状不同	mkdir failure injection (disk full, permissions) and concurrency barriers; each case has a different trigger path and failure shape	1
+开始处理任务 %s (type=%s, provider=%s)	started task %s (type=%s, provider=%s)	1
+开始轮询 operation=%s ...	Start polling operation=%s ...	1
+引用两栖模型时须用 media_type 指明条目	when referencing a multi-media model, use media_type to name the entry	1
+引用的	 referenced by 	1
+引用的条目不存在	referenced entry does not exist	1
+引用脚本中现有视频单元的片段	a clip that references a video unit still in the script	1
+当前修订里的 BGM 片段 ID	a BGM clip ID in the current revision	1
+当前修订里的片段 ID	a clip ID in the current revision	1
+当前有	There are 	1
+当前项目图片供应商不支持图生图（i2i），无法执行编辑；请提示用户前往设置更换支持 i2i 的供应商	the project's image provider does not support image-to-image (i2i), so the edit cannot run; ask the user to switch to an i2i-capable provider in Settings	1
+当前项目没有 script_plan 中间态	The current project has no script_plan intermediate state	1
+待生成的	 assets	1
+必须 >= 1: 	must be >= 1: 	1
+必须是整数: 	must be an integer: 	1
+忽略 %s 的可选时长覆盖 %r：值不合法，回到端点推导的档位	Ignoring %s duration override %r: invalid value; using endpoint options	1
+忽略 %s 的能力覆盖 %s=%r：值不合法，该维度回到条目或回落值	Ignoring %s capability override %s=%r: invalid value; this dimension uses the entry or fallback value	1
+忽略 %s 的能力覆盖 %s=%r：值不合法，该维度回到调用通道的声明	Ignoring %s capability override %s=%r: invalid value, falling back to the channel's declaration	1
+忽略 %s/%s 的未知能力覆盖键 %r	Ignoring unknown capability override key for %s/%s: %r	1
+忽略 %s/%s 的能力覆盖 %s=%r：期望 %s，该维度回退系统判定	Ignoring capability override for %s/%s %s=%r: expected %s; this dimension falls back to the system value	1
+忽略 %s/%s 的能力覆盖 last_frame=True：endpoint 不支持尾帧生成，该维度回退系统判定	Ignoring capability override for %s/%s last_frame=True: the endpoint does not support end frame generation; this dimension falls back to the system value	1
+忽略 %s/%s 的能力覆盖 reference_audio_mode=direct：endpoint 不下传参考音频，该维度回退系统判定	Ignoring capability override for %s/%s reference_audio_mode=direct: the endpoint does not pass reference audio through; this dimension falls back to the system value	1
+忽略 %s/%s 的能力覆盖：ComfyUI 端点的能力只从节点绑定推导	Ignoring capability overrides for %s/%s: ComfyUI endpoint capabilities come only from node bindings	1
+忽略 %s/%s 的能力覆盖：期望字典，实际 %s	Ignoring capability overrides for %s/%s: expected a dict, got %s	1
+忽略无效的 Last-Event-ID: %r，回退到游标 %s	Ignoring invalid Last-Event-ID: %r, falling back to cursor %s	1
+恢复项目文件事务失败: %s	Failed to restore project file transaction: %s	1
+成片已渲染：剪辑时间线 	Final cut rendered: edit timeline 	1
+成片渲染	Final cut rendering	1
+手工切分已写入账本：项目 %s，标 stale %s，退下 %s，移除 %s	manual split written to the ledger: project %s, marked stale %s, retired %s, removed %s	1
+执行 provider 漂移后的投影刷新失败 task_id=%s provider=%s	projection refresh after execution provider drift failed task_id=%s provider=%s	1
+批量取消 project=%s 共取消 %d 个	batch cancel project=%s cancelled %d in total	1
+找不到 	No version declaration found for 	1
+把完整明细写入该 JSON 文件	Write the full details to this JSON file	1
+折叠表的值必须是单字符以保证等长映射	fold table values must be single characters to keep the mapping length-preserving	1
+拆分	split	2
+持久化 error 状态失败 session_id=%s	failed to persist error status session_id=%s	2
+持久化自主轮次 running 状态失败 session_id=%s	failed to persist running status of autonomous turn session_id=%s	1
+按 	Write 	1
+按当前状态提交会整批受阻、不建任何任务：	Submitting in the current state would block the whole batch and create no tasks:	1
+按改动选域时总是跑	always runs when picking domains by changes	1
+按文件列出并按跳过行占比降序，而不是按目录汇总	List per file, sorted by skipped-line share descending, instead of summing per directory	1
+按无意义测试判据三步处置：行为已被另一条实质覆盖则删除，用例名声称的契约点值得保护则补上该契约点特有的断言与输入	Handle it with the three-step pointless-test rule: delete it if another case already covers the behaviour; if the contract its name claims is worth protecting, add assertions and inputs specific to that contract	1
+按相对 BASE（默认 origin/main）的改动选域，可与点名的域合并	Pick domains from the changes relative to BASE (default origin/main); can be combined with named domains	1
+按行为域取语义化主题后缀重命名，或并回主文件	Rename with a meaningful topic suffix for the behaviour area, or merge it back into the main file	1
+按被测对象或行为域拆分为多个文件	Split into several files by object under test or behaviour area	1
+排空等待上限（秒）	Maximum drain wait (seconds)	1
+排队消息未被 CLI 处理 session_id=%s state=%s message_id=%s	queued message was not handled by the CLI session_id=%s state=%s message_id=%s	1
+接着生成重新规划的候选：项目 %s，候选 %s	Continuing replan candidate generation: project %s, candidate %s	1
+提取规则必须是路径数组或对象	Extraction rule must be an array of paths or an object	1
+提取规则缺少 paths 数组	Extraction rule is missing the paths array	1
+提取视频出点帧失败: %s	failed to extract video out-point frame: %s	1
+提取视频尾帧失败: %s	failed to extract video last frame: %s	1
+提取视频缩略图失败: %s	failed to extract video thumbnail: %s	1
+提取路径项必须是字符串或对象	Extraction path items must be strings or objects	1
+提示	info	1
+提示词正文	prompt text	1
+撤回未完成分支失败 origin=%s new=%s	Failed to withdraw unfinished branch origin=%s new=%s	1
+撤销源文改动失败: %s	Failed to undo source text changes: %s	1
+操作被阻止：new_string 包含弯引号（“ 或 ”），这会破坏 JSON 格式。请将所有弯引号替换为标准 ASCII 双引号 (U+0022) 后重试。	Operation blocked: new_string contains curly quotes (“ or ”), which would break the JSON format. Replace all curly quotes with standard ASCII double quotes (U+0022) and retry.	1
+操作被阻止：此次 	Operation blocked: this 	1
+收编为 tests/fakes.py 或专题共享模块中的共享 helper / fixture，各文件改用它	Fold it into a shared helper / fixture in tests/fakes.py or a topic shared module, and have each file use that	1
+改动摘要须为 1–	the change summary must be 1–	1
+改用 target.ids——参考生视频项目直接传 unit_id 列表，并选择 selected scope	use target.ids instead: reference-to-video projects pass the unit_id list directly, with selected scope	1
+改用 target.ids——参考生视频项目直接传 unit_id，并选择 scene scope	use target.ids instead: reference-to-video projects pass the unit_id directly, with scene scope	1
+改用 target.ids，并选择 scene（单个）或 selected（批量）scope	use target.ids instead, with scene (single) or selected (batch) scope	1
+改造前那轮的 *.meta 所在目录	Directory of the *.meta files from the run before the rework	1
+改造后仍存活（改造未生效）	Still surviving after rework (rework had no effect)	1
+改造后复跑的 *.meta 所在目录，通常是 mutants/	Directory of the *.meta files from the rerun after the rework, usually mutants/	1
+改造后待复核（新进程只跑关联用例，1 failed 即 killed）	Pending recheck after rework (fresh process runs only related cases; 1 failed means killed)	1
+数据根布局迁移在 %s 失败，未写完成标记，下次启动从头续跑	Data root layout migration failed at %s; done marker not written, reruns from the start	1
+数据根布局迁移完成：%s	Data root layout migration complete: %s	1
+数据根布局迁移：%d 个 Agent 会话改用新项目目录的存储键	Data root layout migration: %d agent sessions switched to the new project dir storage key	1
+数据根布局迁移：%d 个目录移入 %s：%s	Data root layout migration: moved %d directories into %s: %s	1
+数据根布局迁移：%d 处全局资产路径改到 %s	Data root layout migration: %d global asset paths moved to %s	1
+数据根布局迁移：%d 条 Vertex 凭证记录、%d 个旧目录凭证文件移入数据根	Data root layout migration: %d Vertex credential records and %d old-dir credential files moved into the data root	1
+数据根布局迁移：%d 条调用记录的产物路径改为项目内相对路径	Data root layout migration: output paths of %d call records changed to project-relative paths	1
+数据根布局迁移：%s 已存在，保留旧位置的 %s	Data root layout migration: %s already exists, keeping %s in its old location	1
+数据根布局迁移：%s 已存在，符号链接 %s 保持原样	Data root layout migration: %s already exists, leaving symlink %s as is	1
+数据根布局迁移：SDK 会话目录 %s 已存在，%s 保持原样	Data root layout migration: SDK session dir %s already exists, leaving %s as is	1
+数据根布局迁移：SDK 会话目录 %s 改名失败	Data root layout migration: failed to rename SDK session dir %s	1
+数据根布局迁移：会话 %s 在新旧存储键下都有记录，旧键 %s 下的记录保持原样	Data root layout migration: session %s has records under both the old and new storage keys; leaving the records under old key %s as is	1
+数据根布局迁移：执行 %s	Data root layout migration: running %s	1
+数据根布局迁移：用户数据移入 %s	Data root layout migration: user data moved into %s	1
+数据根布局迁移：运行时状态收进 %s	Data root layout migration: runtime state moved into %s	1
+数据根无法列出,sandbox deny 只含布局登记的系统目录: %s	Could not list the data root, sandbox deny only covers the layout's registered system dirs: %s	1
+数据根系统目录建不出来,sandbox deny 可能被 CLI 跳过: %s	Could not create data-root system directory, the CLI may skip the sandbox deny: %s	1
+数据根里已有同名 Vertex 凭证文件，保留旧位置的文件：%s	The data root already has a Vertex credential file of this name, keeping the old file: %s	1
+数据根（默认按当前配置解析）	Data root (resolved from the current config by default)	2
+数据验证警告: %s	Data validation warning: %s	1
+整份生成	whole script generated	1
+整本源文文件已改动：项目 %s，%s，受影响 %s	Whole-book source file changed: project %s, %s, affected %s	1
+整本源文里没有这个文件：	No such file in the whole source: 	1
+文件	file	1
+文件名 	File name 	1
+文件名带分裂后缀 `_	file name has a split suffix `_	1
+文件开头补 YAML frontmatter，`paths` 列出本规范适用的源码 glob（至少一项）	Add YAML frontmatter at the top of the file; `paths` lists the source globs this standard applies to (at least one)	1
+文件超过 	File exceeds the 	1
+新会话用户条目写入事件日志失败 session_id=%s	failed to write the new session's user entry to the event log session_id=%s	1
+新会话首条用户消息写入事件日志失败	failed to write the new session's first user message to the event log	1
+新增 	added 	1
+新建衍生 	Created derivative 	1
+新的分集方案追加了 	The new episode plan added 	1
+旁白配音生成	Narration voice-over generation	1
+无	none	5
+无原文范围记录的集文件已改名留底（内容保留）：	Episode files with no source range record were renamed and kept (content preserved): 	1
+无变更	no changes	2
+无变更 	unchanged 	2
+无变更（所有条目均无可写字段）	no changes (no entry has writable fields)	1
+无可写字段已跳过 	skipped 	1
+无命中	No hits	3
+无法为 current video request 计算精确费用 provider=%s model=%s duration=%s	Cannot compute the exact cost of the current video request provider=%s model=%s duration=%s	1
+无法为 reference unit %s 计算精确费用 provider=%s model=%s duration=%s	Cannot compute the exact cost of reference unit %s provider=%s model=%s duration=%s	1
+无法以 UTF-8 解码 %s，跳过 AUTH_PASSWORD 自动回写；请将该文件转存为 UTF-8 后重启以持久化生成的密码	Cannot decode %s as UTF-8; skipping the automatic AUTH_PASSWORD write-back. Re-save the file as UTF-8 and restart to persist the generated password	1
+无法估算这批图片的费用 lane=%s	Cannot estimate the cost of this image batch lane=%s	1
+无法写入 .env 文件: %s	Cannot write .env file: %s	1
+无法写入 JWT 签名密钥文件 %s，本次启动改用临时密钥，重启后需重新登录；请检查数据目录权限或设置 AUTH_TOKEN_SECRET	Cannot write JWT signing key file %s; using a temporary key for this run, so a restart will require logging in again. Check the data directory permissions or set AUTH_TOKEN_SECRET	1
+无法写入迁移失败记录，该项目不会被阻断：%s（%s）	Cannot write the migration failure record; the project will not be blocked: %s (%s)	1
+无法判定系统能力: endpoint=%r model_id=%r	Cannot determine system capabilities: endpoint=%r model_id=%r	2
+无法按原结构恢复，只加回了其中的文件	Could not restore the original structure; only its files were added back	1
+无法推出 image 预估用量 provider=%s model=%s	Cannot derive the estimated image usage provider=%s model=%s	1
+无法清除迁移失败记录，该项目仍被阻断：%s（%s）	Cannot clear the migration failure record; the project stays blocked: %s (%s)	1
+无法解析 aspect_ratio=%r，回退默认 %d:%d	Could not parse aspect_ratio=%r, falling back to the default %d:%d	1
+无法解析 resolution=%r，回退默认短边 %d	Could not parse resolution=%r, falling back to the default short side %d	1
+无法解析 video_capabilities，%s：%s	Could not resolve video_capabilities, %s: %s	1
+无法解析模型 endpoint，容量表跳过该行: endpoint=%r	cannot resolve model endpoint, capacity table skips this row: endpoint=%r	1
+无法解析模型 endpoint，按存量脏配置回显: endpoint=%r	Cannot resolve the model endpoint; echoing it back as legacy dirty config: endpoint=%r	1
+无法解析视频模型能力: 	Cannot resolve video model capabilities: 	2
+无法计算 video 预估 for %s	Cannot compute the video estimate for %s	1
+无法设置临时凭证文件权限: %s	Could not set permissions on the temporary credential file: %s	1
+无法设置凭证文件权限: %s	Could not set credential file permissions: %s	1
+无法读取 JWT 签名密钥文件 %s，本次启动改用临时密钥；请修复后重启或设置 AUTH_TOKEN_SECRET	Cannot read JWT signing key file %s; using a temporary key for this run. Fix it and restart, or set AUTH_TOKEN_SECRET	1
+无法读取内置视频能力: provider=%r model_id=%r	Cannot read built-in video capabilities: provider=%r model_id=%r	1
+无法读取迁移失败记录：%s（%s）	Cannot read the migration failure record: %s (%s)	1
+无法读取迁移报告：%s（%s）	Cannot read the migration report: %s (%s)	1
+旧 orphan dispatcher 仍在运行，本轮直接覆盖句柄不等待——旧 sub-task 由占用台账跟踪，shutdown 时经 _slots.all_active_tasks 兜底	old orphan dispatcher still running, overwriting its handle this round without waiting: old sub-tasks are tracked by the slot ledger and caught by _slots.all_active_tasks at shutdown	1
+显式 ID 集合不能为空：省略该参数表示只补缺失项	The explicit ID set cannot be empty: omit the parameter to fill in only the missing items	1
+显示名目录加载失败，使用内置名称	Failed to load the display name catalog, using built-in names	1
+更新 API Key last_used_at 失败（非致命）	Failed to update API key last_used_at (non-fatal)	1
+更短	shorter	1
+更长	longer	1
+服务启动时中断遗留运行中会话 count=%s	Interrupted leftover running sessions at service startup count=%s	1
+未写	not written	1
+未命名集	untitled episode	1
+未定价（原因：	unpriced (reason: 	1
+未定价（无法为这次请求报价）	unpriced (no quote available for this request)	1
+未找到 grok 生效凭证（provider_credential 表）	No active grok credential found (provider_credential table)	1
+未找到 id=	No shot found with id=	1
+未找到待回答的问题	pending question not found	1
+未授权的 Bash 命令: 	Unauthorized Bash command: 	1
+未授权的工具调用: 	unauthorized tool call: 	1
+未知 accept：	Unknown accept: 	1
+未知的域：	Unknown domain: 	1
+未能删除子进程输出 %s	could not delete subprocess output %s	1
+未设置 AUTH_TOKEN_SECRET，已生成 JWT 签名密钥并保存到 %s	AUTH_TOKEN_SECRET is not set; generated a JWT signing key and saved it to %s	1
+本次将生成	will be generated now	1
+本次批量请求未创建任何任务：同批的 	No tasks were created for this batch request: 	1
+本次批量请求未通过准入，未入队任何任务。逐 unit 缺口如下：	This batch request did not pass admission; no tasks were queued. Gaps per unit:	1
+本次改造针对的 mutant 名单，一行一个	List of mutants targeted by this rework, one per line	1
+本次无需生成	no generation needed now	1
+本次没有要编写的条目：运行时不会调用文本模型；要覆盖已有视觉层，请用 entry_ids 点名条目并传 rewrite=true。	No entries to write this time: the text model is not called. To overwrite existing visual layers, name the entries with entry_ids and pass rewrite=true.	1
+本次请求整批受阻，未创建任何宫格任务；修复全部缺口后重试即可一次性提交。	This request was blocked as a whole and no grid tasks were created; fix all the gaps and retry to submit everything at once.	1
+本流程自己创建的临时、暂存文件	temporary or staging files created by this flow itself	1
+条目 	entry 	1
+构建显式项目事件快照失败 project=%s	Failed to build explicit project event snapshot project=%s	1
+查找分镜时跳过无法读取的剧本: %s	Skipping unreadable script while looking up storyboard shots: %s	1
+查找视频单元时跳过无法读取的剧本: %s	Skipping unreadable script while looking up video units: %s	1
+查询 durable batch，并用 selected scope、force=false 只重发未成功的 ID	query the durable batch, then resend only the unsuccessful IDs with selected scope and force=false	1
+标记任务成功失败 %s	failed to mark task as succeeded %s	1
+档位待定	option undetermined	2
+概述生成响应解析失败	Failed to parse the overview generation response	1
+概述生成输出被截断: name=%s (%s)	Overview generation output was truncated: name=%s (%s)	1
+模型厂商不能含 /	model maker must not contain /	1
+模型发现失败: %s	Model discovery failed: %s	1
+模型回复不是 JSON 对象	The model reply is not a JSON object	1
+模型回复的 	The number of 	1
+模型回复缺少非空的 	The model reply is missing a non-empty 	1
+模式: 	Mode: 	1
+正在为第 %d 集编写提示词（%s，%d/%d 个条目）...	Writing prompts for episode %d (%s, %d/%d entries)...	1
+正在为第 %d 集编写提示词（ad video_units，%d/%d 个单元）...	Writing prompts for episode %d (ad video_units, %d/%d units)...	1
+正在为第 %d 集编写提示词（video_units，%d/%d 个单元）...	Writing prompts for episode %d (video_units, %d/%d units)...	1
+正在停止 GenerationWorker...	Stopping GenerationWorker...	1
+正在停止 ProjectEventService...	Stopping ProjectEventService...	1
+正在生成第 %d 集剧本...	Generating script for episode %d...	1
+正在生成，本次沿用、不重复提交	already generating, reused and not submitted again	1
+正式脚本	final script	1
+每集目标体量设置：约 	Per-episode target size setting: about 	1
+比当前内容旧	older than the current content	1
+汉字计 2 只用于字符数计量项	counting CJK characters as 2 only applies to character-count meters	1
+没有可执行的编辑任务	no edit tasks to run	1
+没有可生成的分镜	no storyboard shots to generate	1
+没有宫格被切分落格：	No grids were split:	1
+没有找到	was not found	1
+沿用已在生成中的任务（未重复提交），	reused the task already generating (not submitted again), 	1
+派生集文件删除失败，重置已中止：	failed to delete a derived episode file, reset aborted: 	1
+测试文件位于 `	test file is in a `	1
+测试目录不存在：	Test directory does not exist: 	1
+测试目录，相对 root，可重复指定（默认 	Test directory relative to root, can be repeated (default 	1
+测试连接的 %s 节提取报告生成失败	Connection test: failed to build the %s extraction report	1
+测试连接结果写盘失败 run_id=%s	Failed to write the connection test result run_id=%s	1
+测试连接结果目录清理失败：%s	Failed to clean up the connection test result directory: %s	1
+消息内容不能为空	Message content must not be empty	1
+淘汰会话失败，无法释放并发槽位 session_id=%s	failed to evict session, cannot free a concurrency slot session_id=%s	1
+添加%s: %s	Added %s: %s	2
+清理孤儿 render 临时文件失败: %s	failed to clean up orphan render temp files: %s	1
+清理过期的已删除项目失败，等下一轮	Failed to clean up expired deleted projects, will retry next round	1
+清理项目中的冗余字段	Clean up redundant fields in projects	1
+清理项目回收站过期记录失败 project=%s	Failed to clean up expired project trash records project=%s	1
+清理项目文件事务备份失败: %s	Failed to clean up project file transaction backup: %s	1
+清理项目文件事务暂存失败: %s	Failed to clean up project file transaction staging file: %s	1
+清除过期的已删除项目 %d 个	Purged %d expired deleted project(s)	1
+源文件编码迁移失败 project=%s，已跳过	Source file encoding migration failed project=%s, skipped	1
+源文件编码迁移完成：migrated=%d failed=%d projects=%d	Source file encoding migration complete: migrated=%d failed=%d projects=%d	1
+源文件读取失败，按缺失处理：%s: %s	failed to read source file, treating it as missing: %s: %s	1
+源文已全部规划完毕	The source text is fully planned	1
+父节点非对象 (类型 	Parent node is not an object (type 	1
+父节点非对象 (键 	Parent node is not an object (key 	1
+父节点非对象: 	Parent node is not an object: 	1
+片段 	: clip 	1
+片段「	"The snippet """	1
+片段时长 	clip duration 	1
+版本查询请求非法: %s	invalid version query request: %s	1
+版本生成记录读取失败 %s/%s/%s	failed to read version generation records %s/%s/%s	1
+版本还原请求非法: %s	invalid version restore request: %s	1
+版本，第 	 version, version 	1
+生成	Generation	1
+生成图片缩略图失败，回退原图: %s	Failed to generate the thumbnail; using the original image: %s	1
+生成时间：	Generated at: 	1
+生成概述参数错误: name=%s (%s)	Invalid overview generation parameters: name=%s (%s)	1
+生成概述失败：项目数据损坏 name=%s	Overview generation failed: project data corrupted name=%s	1
+生成概述配置错误: name=%s (%s)	Overview generation configuration error: name=%s (%s)	1
+生成（已有可用成片复用）	Generate (usable final cuts are reused)	1
+用户修改的条目 %s/%s（%s）与所在行的身份不符，已跳过	User-modified entry %s/%s (%s) does not match the identity of its row, skipped	1
+用户修改的条目 %s/%s（%s）无法读入，已跳过：%s	User-modified entry %s/%s (%s) could not be read, skipped: %s	1
+用户条目写入事件日志失败 session_id=%s entry_uuid=%s	Failed to write the user entry to the event log session_id=%s entry_uuid=%s	1
+用户消息身份映射落库失败 session_id=%s user_entry_uuid=%s	Failed to persist the user message identity mapping session_id=%s user_entry_uuid=%s	1
+用户登录成功: %s	user logged in: %s	1
+用户记忆索引读取失败，当前会话按空索引装配: %s	Failed to read the user memory index; assembling this session with an empty index: %s	1
+申请 	requested 	2
+画外音单位的剪辑片段	an edit clip of a voice-over unit	1
+登录失败: 用户名或密码错误 (用户: %s)	login failed: wrong username or password (user: %s)	1
+的对象不存在：	 not found: 	1
+目录	directory	1
+第 	Operation 	1
+第 %d 集已在内容确认时按脚本规划整份转为正式剧本（%d 条，移出旧条目 %d 条）	Episode %d converted in full from the script plan to the formal script on content confirmation (%d entries, %d old entries removed)	1
+第 %d 集没有待编写条目，未调用文本模型	Episode %d has no entries to write, text model not called	1
+等价变异体待复核（新进程复核，1 failed 即被杀死、整轮作废）	Equivalent mutants pending recheck (recheck in a fresh process; 1 failed means killed and the whole run is void)	1
+等价变异体被杀死——整轮作废，先查假杀死链	Equivalent mutants killed: the whole run is void; check for a false-kill chain first	1
+等待 lease 获取后开始扫孤儿（待处理 %d 个）	waiting for the lease before scanning orphans (%d pending)	1
+等待 sdk_session_id 超时 temp_id=%s	timed out waiting for sdk_session_id temp_id=%s	1
+等待切分落格，本次不重生成	waiting to be split, not regenerated now	1
+等待进行中任务完成	wait for the running task to finish	1
+累计总集数：	Total episodes so far: 	1
+约束中的时长不在可选时长内	constraint duration is not among the available durations	1
+约束引用了条目没有的分辨率	constraint refers to a resolution the entry does not have	1
+绕外部 I/O	bypass external I/O	1
+绕被测逻辑本身	bypass the logic under test itself	1
+绕轮询/重试等待常量	bypass polling/retry wait constants	1
+编号	Number	1
+缺失	missing	1
+缺少条目列表	missing the entries list	1
+缺少生成区标记 `	Missing generated-block markers `	1
+联合图仍在生成，等它完成并经用户审阅后再切分	The combined image is still generating; split it after it finishes and the user has reviewed it	1
+联合图已就绪、未切分	combined image ready, not split	2
+能力标注跳过无法读取的剧本 %s/%s：%s	Capability annotation skipped unreadable script %s/%s: %s	1
+能力覆盖含未开放键，保存时已剔除: %s	Capability overrides contained keys that are not open; removed on save: %s	1
+脚本规划	script plan	1
+自主轮次通知失败 session_id=%s	autonomous turn notification failed session_id=%s	1
+自定义供应商 %s 的模型 %s 的调用端点 %s 不存在	Custom provider %s, model %s: endpoint %s does not exist	1
+自定义供应商模型查询失败 provider=%s model=%s	Custom provider model lookup failed provider=%s model=%s	1
+自定义模型 %s 的视频能力判定不出，预估按不带能力计量	Could not determine the video capabilities of custom model %s, estimating without capabilities	1
+自定义模型 %s/%s 已不存在 / 已禁用 / 媒体类型不符（期望 %s），回退到默认模型	custom model %s/%s no longer exists / is disabled / has the wrong media type (expected %s), falling back to the default model	1
+自定义模型 %s/%s 已不存在 / 已禁用 / 媒体类型不符（期望 video），身份解析回退到默认模型	custom model %s/%s no longer exists / is disabled / has the wrong media type (expected video), identity resolution falls back to the default model	1
+自定义模型 %s/%s 的端点解析不出，计量按通用口径	Could not resolve the endpoint of custom model %s/%s, metering with the generic basis	1
+自定义调用端点定义无法构造 spec，已跳过: id=%s	Cannot build a spec from the custom endpoint definition; skipped: id=%s	1
+自带原文与无原文的集保留不动，请调用 plan_episodes 从头重新规划；新规划的集分配新的集 ID，不复用被清除的集 ID。	Episodes with their own source text or without source text stay untouched. Call plan_episodes to replan from the start; newly planned episodes get new episode IDs, cleared IDs are not reused.	1
+至少给一个域名或 --changed，或用 --list 查看	Give at least one domain or --changed, or use --list to see them	1
+若用户给过总集数、按章节对齐等结构性偏好，请对照以上分布核实，有偏差须向用户明确说明。	If the user gave structural preferences such as a total episode count or chapter alignment, check them against the distribution above and tell the user clearly about any deviation.	1
+草稿	draft	1
+草稿 AI 修复失败 episode=%s：%s	draft AI repair failed episode=%s: %s	1
+草稿 AI 修复未能提交 episode=%s code=%s：%s	draft AI repair could not be submitted episode=%s code=%s: %s	1
+草稿 content.segments 形状非法: %s	draft content.segments has an invalid shape: %s	1
+草稿 content.units 形状非法: %s	draft content.units has an invalid shape: %s	1
+草稿命令失败 episode=%s code=%s：%s	draft command failed episode=%s code=%s: %s	1
+草稿无法重新校验：	The draft could not be revalidated: 	1
+草稿重算失败 project=%s episode=%s：%s	draft recalculation failed project=%s episode=%s: %s	1
+获取模型失败 [%s]: %s	Failed to fetch models [%s]: %s	1
+获得 worker lease (owner=%s)	acquired worker lease (owner=%s)	1
+衍生 '	derivative '	1
+衍生「	"base character """	1
+衍生名「	"derivative name """	1
+被并方的描述、资产图及版本历史、声音设置、原图与参考音频不并入保留方，将移入项目回收站。	The merged asset's description, asset images and version history, voice settings, original images and reference audio are not merged into the kept asset; they will be moved to the project trash.	1
+被并方的描述、资产图及版本历史、声音设置、原图与参考音频已移入项目回收站。	The merged asset's description, asset images and version history, voice settings, original images and reference audio were moved to the project trash.	1
+要整份重做请传 regenerate=true	to redo the whole script, pass regenerate=true	1
+要整集重做请重跑脚本规划并重新确认	to redo the whole episode, rerun script planning and confirm again	1
+要统计的源码根目录，默认 lib 与 server	Source root directories to count, default lib and server	1
+规划输出 %d 集超过每批上限 %d，截断保留前 %d 集（其余留给下一批）	planning output of %d episodes exceeds the per-batch limit %d, keeping the first %d (the rest go to the next batch)	1
+视频	video	1
+视频信号缓存写入失败：%s	Failed to write video signal cache: %s	1
+视频单元 	video unit 	4
+视频单元「	"video unit """	2
+视频单元不再有 shots 数组；正文写在剧本的 text 字段里，经 patch_episode_script 修改	video units no longer have a shots array; the body lives in the script's text field, edit it via patch_episode_script	1
+视频单元不再有参考清单；参考图由正文的 @[名称] 提及在执行期派生	video units no longer have a reference list; reference images are derived at run time from @[name] mentions in the body	2
+视频单元不存在：	video unit not found: 	1
+视频单元已有可用视频的片段	a clip whose video unit already has a usable video	1
+视频条目必须给出可选时长	video entries must list the available durations	1
+视频模型 '%s' 能力解析失败: %s	Failed to resolve capabilities of video model '%s': %s	1
+视频生成	Video generation	1
+视频生成不再按请求选择旁白交付方式；视频一律按剧本计划时长请求，旁白交付方式是项目配置	video generation no longer picks a narration delivery method per request; videos are always requested at the script's planned duration, and narration delivery is a project setting	1
+视频生成中... 已等待 %.0f 秒 (operation=%s)	Video generating... waited %.0f s (operation=%s)	1
+视频生成完成 (operation=%s)	Video generation complete (operation=%s)	1
+视频生成已提交, operation=%s	Video generation submitted, operation=%s	1
+视频生成返回空结果: operation=%s, error=%s, metadata=%s	Video generation returned an empty result: operation=%s, error=%s, metadata=%s	1
+视频能力解析失败（%s/%s），计价 generate_audio 降级到 provider 级规则与请求值：%s	video capability resolution failed (%s/%s), generate_audio pricing falls back to provider-level rules and the request value: %s	1
+视频费用按上述申请档位计算，确认仅对本次请求有效。用户同意后，带 confirmed_request_durations={<unit_id>: <request_duration>} 把原来这一批目标一次性重发；整批只有一个档位时也可以用 confirmed_request_duration_seconds=<request_duration>。不要按档位拆成多次调用——先入队的那一档已经花了钱，这批目标就不再是一次全有或全无的请求。	Video cost is calculated from the requested options above; confirmation applies to this request only. Once the user agrees, resend the original batch of targets in one call with confirmed_request_durations={<unit_id>: <request_duration>}; when the whole batch has a single option you can also use confirmed_request_duration_seconds=<request_duration>. Do not split it into several calls per option: the option queued first has already cost money, and the batch would no longer be one all-or-nothing request.	1
+角色	character	2
+角色 '	character '	1
+角色衍生图	character derivative image	1
+角色衍生资产图	character derivative asset	1
+角色资产图	character asset	1
+解码计帧超时: %s	frame-count decode timed out: %s	1
+警告	warning	1
+计量项至少要有一行单价	a meter needs at least one unit-price row	1
+认可覆盖的正式脚本版本，取自 script_overwrite.revision；该集尚无正式脚本时不必给	Formal script revision approved for overwrite, taken from script_overwrite.revision; not needed when the episode has no formal script yet	1
+记录 assistant usage 失败 session_id=%s	failed to record assistant usage session_id=%s	1
+记录项目活动时间失败 dir=%s err=%s	Failed to record project activity time dir=%s err=%s	1
+访问被拒绝：.arcreel/trash/ 是项目回收站，不可直接写入或删除。回收站的清空与彻底删除只能由用户在文件视图里操作。	Access denied: .arcreel/trash/ is the project trash and cannot be written to or deleted from directly. Emptying the trash and permanent deletion can only be done by the user in the files view.	1
+访问被拒绝：edit_timelines/ 下的剪辑时间线不可直接写入，每次剪辑都要经剪辑时间线工具追加修订；新建与复制走 mcp__arcreel__create_timeline，查看走 mcp__arcreel__read_timeline，修改走 mcp__arcreel__edit_timeline，改名走 mcp__arcreel__rename_timeline，回滚走 mcp__arcreel__restore_revision。	Access denied: edit timelines under edit_timelines/ cannot be written directly; every edit must append a revision through the edit timeline tools; create and copy with mcp__arcreel__create_timeline, view with mcp__arcreel__read_timeline, edit with mcp__arcreel__edit_timeline, rename with mcp__arcreel__rename_timeline, roll back with mcp__arcreel__restore_revision.	1
+访问被拒绝：scripts/*.json 与 project.json 不可用 Write/Edit 直改，请改用 MCP 工具——剧本编辑走 mcp__arcreel__patch_episode_script，角色/场景/道具走 mcp__arcreel__patch_project，资产改名走 mcp__arcreel__rename_asset。	Access denied: scripts/*.json and project.json cannot be edited directly with Write/Edit; use the MCP tools instead -- script edits go through mcp__arcreel__patch_episode_script, characters/scenes/props through mcp__arcreel__patch_project, asset renames through mcp__arcreel__rename_asset.	1
+访问被拒绝：source/ 下的源文不可直接写入，改动要按对齐重映射分集账本；新增或整份替换源文走 mcp__arcreel__upload_source，修改整本源文的文件或自带原文的集的原文走 mcp__arcreel__edit_source_text。删除、调序整本源文的文件请用户在「分集」视图里操作。	"Access denied: source texts under source/ cannot be written directly; changes must remap the episode ledger by alignment; add or fully replace a source with mcp__arcreel__upload_source; edit a whole-book source file or the original text of an episode that carries its own text with mcp__arcreel__edit_source_text. To delete or reorder whole-book source files, ask the user to do it in the ""Episodes"" view."	1
+访问被拒绝：versions/ 是版本历史，不可直接写入、覆盖或删除；版本记录与快照只经版本管理维护。切换视频版本走 mcp__arcreel__select_video_version。	Access denied: versions/ is the version history and cannot be written, overwritten or deleted directly; version records and snapshots are only maintained by version management. Switch video versions with mcp__arcreel__select_video_version.	1
+访问被拒绝：不允许写入当前项目目录之外的路径 (	Access denied: writing outside the current project directory is not allowed (	1
+访问被拒绝：媒体目录（	Access denied: files in the media directories (	1
+访问被拒绝：搜索范围包含数据根，请缩小到当前项目或具体的参考资料目录 (	Access denied: inside the data root only the current project and your memory can be read (	1
+访问被拒绝：敏感文件不可访问 (	Access denied: sensitive files cannot be accessed (	1
+访问被拒绝：无效的文件路径	Access denied: invalid file path	1
+访问被拒绝：正式 script_plan 与待修复草稿（	Access denied: the final script_plan and drafts awaiting repair (	1
+该 unit 已有在途任务（状态：	This unit already has a task in progress (status: 	1
+该 unit 没有可用的 unit_id	This unit has no usable unit_id	2
+该 unit 的 ID 不是字符串，当前为 	This unit's ID is not a string, got 	1
+该条目不是对象	This entry is not an object	1
+该条目不是对象，当前为 	This entry is not an object, got 	1
+该条目没有可用的 ID	This entry has no usable ID	1
+该条目的 ID 不是字符串	This entry's ID is not a string	1
+说话人	speaker	1
+请把以上清单如实告知用户；用户确认后带 confirm_consumed=true 重新调用。	Tell the user this list as is; after the user confirms, call again with confirm_consumed=true.	1
+请改用不带 episode_id 的全量重置	use a full reset without episode_id instead	1
+请检查工具名是否正确，以及 file_path / 命令是否触发了 settings.json 的 deny 规则或 PreToolUse hook（跨项目/cwd 外写/代码扩展名）。	Check that the tool name is correct and whether the file_path / command triggered a settings.json deny rule or PreToolUse hook (cross-project / write outside cwd / code extension).	1
+请求处理失败	Request handling failed	48
+请求投影失败：	Request projection failed: 	1
+请用户在宫格面板审阅联合图；用户明确同意切分后，再以这些 grid_id 调用 split_grids 切分落格	Ask the user to review the combined image in the grid panel; only after the user explicitly agrees to the split, call split_grids with these grid_ids to split it into the shot images	1
+请调用 plan_episodes 继续规划；新规划的集分配新的集 ID，不复用被清除的集 ID。	Call plan_episodes to continue planning; newly planned episodes get new IDs, cleared IDs are not reused.	1
+读不到当前原文：	Cannot read the current source text: 	1
+读取 TTS 版本入库时间失败 resource_id=%s	failed to read TTS version stored time resource_id=%s	1
+读取 cleanup delay 配置失败，使用默认值	failed to read cleanup delay config, using default	1
+读取 max_concurrent 配置失败，使用默认值	failed to read max_concurrent config, using default	1
+读取失败：	read failed: 	1
+读取批次进度失败，跳过 batch_done batch_id=%s	failed to read batch progress, skipping batch_done batch_id=%s	1
+读取批次进度失败，跳过 batch_done count=%d	failed to read batch progress, skipping batch_done count=%d	1
+读取版本记录取入库时间失败 resource_id=%s	Failed to read the version record for the ingest time resource_id=%s	1
+读取相对 	Failed to read the changes relative to 	1
+读取视频 box 布局失败，跳过 faststart: %s	Failed to read the video box layout, skipping faststart: %s	1
+读取输入失败：	Failed to read input: 	1
+读取音色表失败，旁白音色按全局设置预填 backend=%s/%s：%s	Failed to read the voice list; prefilling narration voice from global settings backend=%s/%s: %s	1
+读取项目 Agent profile 状态失败: project=%s	Failed to read project Agent profile status: project=%s	1
+读取项目目录失败 dir=%s err=%s	Failed to read project directory dir=%s err=%s	1
+读次数计数、线程卸载阻塞闸门、权限失败与交错暂停，各用例观察的行为不同	read counting, thread-offload blocking gates, permission failures and interleaved pauses; each case observes different behaviour	1
+读次数计数、锁文件打开闸门、分块读取探针，各用例观察的行为不同	read counting, lock-file open gates, chunked read probes; each case observes different behaviour	1
+调用 %s 图片 API kwargs=%s	Calling %s image API kwargs=%s	1
+调用 %s 图片 API model=%s body=%s	Calling %s image API model=%s body=%s	3
+调用 %s 图片 SDK (I2I) kwargs=%s	calling %s image SDK (I2I) kwargs=%s	1
+调用 %s 图片 SDK (T2I) kwargs=%s	calling %s image SDK (T2I) kwargs=%s	1
+调用 %s 图片 SDK kwargs=%s	Calling %s image SDK kwargs=%s	2
+调用 %s 图片 SDK payload=%s	Calling %s image SDK payload=%s	1
+调用 %s 文本 SDK kwargs=%s	Calling %s text SDK kwargs=%s	3
+调用 %s 文本 SDK payload=%s	Calling %s text SDK payload=%s	2
+调用 %s 视频 API model=%s body=%s	Calling %s video API model=%s body=%s	2
+调用 %s 视频 SDK kwargs=%s	Calling %s video SDK kwargs=%s	2
+调用 %s 视频 SDK payload=%s	Calling %s video SDK payload=%s	1
+调用 %s 语音合成 API model=%s voice=%s chars=%d	Calling %s speech synthesis API model=%s voice=%s chars=%d	1
+调用 %s 语音合成 API model=%s voice=%s format=%s chars=%d	Calling %s speech synthesis API model=%s voice=%s format=%s chars=%d	1
+调用 %s 语音合成 API model=%s voice=%s language=%s chars=%d body=%s	calling %s speech synthesis API model=%s voice=%s language=%s chars=%d body=%s	1
+调用 Kling 图像 API payload=%s	Calling Kling image API payload=%s	1
+调用 Kling 视频 API payload=%s	Calling Kling video API payload=%s	1
+调用 Vidu 图片 API kwargs=%s	Calling Vidu image API kwargs=%s	1
+调用 Vidu 视频 API endpoint=%s kwargs=%s	calling Vidu video API endpoint=%s kwargs=%s	1
+调用记录 %s 的产物路径无法还原为项目内路径，保持原值：%s	Output path of call record %s cannot be mapped to a project-relative path, keeping it: %s	1
+调用通道不认得模型 %s 的计量，改按通用口径上报	The call channel does not know the metering of model %s, reporting with the generic basis	1
+调用通道不认得模型 %s 的预估用量，改按通用口径	The call channel does not know the estimated usage of model %s, using the generic basis	1
+豁免迁移阻断必须写明理由	An exemption from the migration block must state a reason	1
+账本 episodes 字段形状异常，无法安全推算部分重置边界，	the ledger's episodes field has an unexpected shape, the partial reset boundary cannot be worked out safely; 	1
+账本存在非法条目（非对象），无法安全推算部分重置边界，	the ledger has an invalid entry (not an object), the partial reset boundary cannot be worked out safely; 	1
+费用估算失败	Cost estimation failed	1
+费用估算跳过时长非法的 unit %s	Cost estimate skipped unit %s with an invalid duration	2
+费用估算跳过脏脚本 %s: %s	Cost estimate skipped invalid script %s: %s	1
+资产合并被校验拒绝	Asset merge rejected by validation	1
+资产图生成	Asset image generation	1
+资产均已有资产图	 already have asset images	1
+资产重命名被校验拒绝	Asset rename rejected by validation	1
+资源不存在: %s %s (%s)	resource not found: %s %s (%s)	1
+起点 	start 	1
+跨集同步元数据 sibling 集 %s IO 失败: %s	Cross-episode metadata sync: I/O failed for sibling episode %s: %s	1
+跨集同步元数据跳过脏脚本 %s: %s	Cross-episode metadata sync skipped invalid script %s: %s	1
+路径越界，拒绝读取: %s	Path is out of bounds, refusing to read: %s	1
+跳过	skip	1
+跳过%	skip%	1
+跳过填值：节点 %s 的 %r 已不在实发 workflow 中	Skipping fill: node %s input %r is no longer in the submitted workflow	1
+跳过无法解析的剧本快照 project=%s file=%s	Skipping unparseable script snapshot project=%s file=%s	1
+跳过无法解析的剪辑时间线文件: %s	skipping unparseable edit timeline file: %s	1
+跳过行	skip_ln	1
+跳过行%	skip_ln%	1
+跳过越出项目目录的宫格 cell 路径: %s	skipping grid cell path outside the project directory: %s	1
+转为无原文的集并标 stale（原文已重新规划），移到播出顺序末尾，剧本、媒体等产物与产物登记都保留	become episodes without source text marked stale (the source text was replanned), moved to the end of the airing order; scripts, media and other artifacts and their registrations are kept	1
+转场时长 	transition duration 	1
+输出不是合法 JSON	output is not valid JSON	1
+输出文件名后缀	Output file name suffix	1
+迁出为与源文件同级并放	Move it out to sit next to its source file	1
+迁到保留方名下的衍生：	Derivatives moved under the kept asset: 	1
+迁移	Migration	1
+迁移失败记录损坏：%s（%s）	Migration failure record is corrupted: %s (%s)	1
+迁移失败：无法解码 %s（尝试 %s）	Migration failed: could not decode %s (tried %s)	1
+迁移完成!	Migration complete!	1
+迁移成功：%s（%s → utf-8），原文件备份到 %s	Migration succeeded: %s (%s → utf-8), original file backed up to %s	1
+迁移所有项目	Migrate all projects	1
+迁移报告无法解析：%s（%s）	Cannot parse the migration report: %s (%s)	2
+迁移未知配置项: %s=%s	Migrating unknown config item: %s=%s	1
+迁移项目: 	Migrating project: 	1
+迁移项目数据到 project.json	Migrate project data to project.json	1
+过去 %.0f 秒内，事件循环又在调用栈 %s 上停滞了 %d 次；完整调用栈见该编号的上一条停滞日志	In the past %.0f s the event loop stalled again on call stack %s, %d more time(s); see the earlier stall log with that number for the full stack	1
+还没有剪辑时间线；用 create_timeline 按脚本新建一条	There are no edit timelines yet; use create_timeline to create one from the script	1
+这一集排在播出顺序末尾	This episode is placed at the end of the airing order	1
+这个计量项不适用于条目的媒体类型	this meter does not apply to the entry's media type	1
+这段未切分的原文已全部规划完毕	This unsplit stretch of source text is fully planned	1
+这行没有删除调用，`hard-delete` 标注随删除调用一起移走或删掉	This line has no delete call; move the `hard-delete` tag along with the delete call or remove it	1
+进程环境变量与 %s 中的取值不一致，按进程环境变量生效：%s。Docker 部署修改 .env 后需在 Compose 目录执行 docker compose up -d 重建容器，docker compose restart 不会重新载入 .env	Process environment variables differ from the values in %s; the process environment wins: %s. For Docker deployments, after editing .env run docker compose up -d in the Compose directory to recreate the containers; docker compose restart does not reload .env	1
+连通性检查失败 [%s]: %s	Connectivity check failed [%s]: %s	2
+追加为保留方别名：	Added as aliases of the kept asset: 	1
+选择维度没有列在 dims 中	selection dimension is not listed in dims	1
+选择维度的取值不合法	invalid value for the selection dimension	1
+道具	prop	2
+道具资产图	prop asset	1
+部分（从集 ID 	partially (from episode ID 	1
+配合 --per-file：只列出跳过行占比不低于 PCT%% 的文件（准入核对用 50）	With --per-file: list only files whose skipped-line share is at least PCT%% (admission check uses 50)	1
+采样频率须为 0 或有限正数	sampling rate must be 0 or a finite positive number	1
+采纳后删除退下的集失败：项目 %s，集 ID %s	Failed to delete retired episode after adoption: project %s, episode ID %s	1
+重启自愈处理任务 %s (type=%s, provider=%s, job=%s)	Restart self-heal handling task %s (type=%s, provider=%s, job=%s)	1
+重启自愈完成 %s	Restart self-heal done %s	1
+重复的取值	duplicate value	2
+重新生成规范索引与 CodeRabbit 映射，再检查其余规则	Regenerate the standards index and CodeRabbit mapping, then check the remaining rules	1
+重新生成（已有成片一律覆盖）	Regenerate (existing final cuts are overwritten)	1
+重置期间出现新的已消费集，需重新确认后再执行	new consumed episodes appeared during the reset; confirm again before running it	1
+重置未执行：文件处置计划未生成	reset not performed: the file handling plan was not generated	1
+重置未执行：账本更新回调未被调用	reset not performed: the ledger update callback was not called	1
+重置项目 Agent profile 失败: project=%s	Failed to reset project Agent profile: project=%s	1
+重试 %d/%d, %.1f 秒后...	Retry %d/%d in %.1f seconds...	1
+锁、缓存、数据库、日志、迁移备份等基础设施文件	infrastructure files such as locks, caches, databases, logs and migration backups	1
+闸门模式：按 `规则号 file:line 修复指引` 列出全部违规，非零命中时退出码 1	Gate mode: list all violations as `rule file:line fix-guidance`; exit code 1 if there are any	1
+闸门通过：0 处违规	Gate passed: 0 violations	1
+阻断	blocking	1
+附加指令原文；空白视同未传	Raw extra instructions; blank counts as not given	2
+附加指令原文；空白视同清除	Raw extra instructions; blank clears them	1
+随包 ffmpeg 不可用，无法出联系表：	bundled ffmpeg is unavailable, cannot build contact sheets: 	1
+随包 ffmpeg 不可用，跳过 faststart（视频需下载到文件尾才能开播）：%s	Bundled ffmpeg unavailable, skipping faststart (the video must download to the end before playback): %s	1
+随包 ffmpeg 不可用，跳过出点帧提取：%s	bundled ffmpeg unavailable, skipping out-point frame extraction: %s	1
+随包 ffmpeg 不可用，跳过尾帧提取：%s	bundled ffmpeg unavailable, skipping last-frame extraction: %s	1
+随包 ffmpeg 不可用，跳过缩略图提取（前端将原生取首帧）：%s	bundled ffmpeg unavailable, skipping thumbnail extraction (the front end grabs the first frame): %s	1
+随包 ffmpeg 不可用，跳过音频时长探测	Bundled ffmpeg is unavailable, skipping audio duration probing	1
+随包 ffmpeg 不可用：%s	bundled ffmpeg unavailable: %s	1
+随包 ffmpeg 可用：%s（%s）	bundled ffmpeg available: %s (%s)	1
+集文件留底改名失败，重置已中止：	failed to rename an episode file for archiving, reset aborted: 	1
+集（id=	episode (id=	3
+需修复产物状态	repair the output state	1
+需修正输入	fix the input	1
+需先生成依赖	generate the dependency first	1
+需确认时长档位	confirm the duration option	1
+需配置供应商	configure a provider	1
+需重新规划内容	replan the content	1
+需重试下载，不必重新生成	retry the download, no need to regenerate	1
+需重试项目迁移	retry the project migration	1
+非 PNG 图片	a non-PNG image	1
+非法字段路径: 	Invalid field path: 	1
+项目 '	project '	1
+项目 '%s' 视频模型能力解析失败: %s	Failed to resolve video model capabilities for project '%s': %s	1
+项目「	"project """	1
+项目事件扫描失败 project=%s	Project event scan failed project=%s	1
+项目事件订阅队列溢出，移除 %s 个订阅者 project=%s	Project event subscription queue overflowed, removed %s subscribers project=%s	1
+项目信号 listener 执行失败	project signal listener failed	1
+项目变更 batch listener 执行失败	project change batch listener failed	1
+项目变更 hint listener 执行失败	project change hint listener failed	1
+项目变更 hint project=%s source=%s paths=%s	Project change hint project=%s source=%s paths=%s	1
+项目名称，或使用 --all 迁移所有项目	Project name, or use --all to migrate all projects	1
+项目回收站清除过期记录 %d 条	Purged %d expired project trash record(s)	1
+项目回收站过期清理列项目失败，等下一轮	Project trash expiry cleanup failed to list projects, will retry next round	1
+项目在订阅前被删除，关闭事件流: %s	Project deleted before subscription, closing the event stream: %s	1
+项目已被删除，终止事件流 project=%s	Project was deleted, ending the event stream project=%s	1
+项目数据之外的文件（全局资产库、用户记忆、应用配置、供应商数据等）	files outside project data (global asset library, user memory, app config, provider data, etc.)	1
+项目未找到或缺 project.json: 	Project not found or no project.json: 	2
+项目概述已生成并保存	Project overview generated and saved	1
+项目的旁白交付方式是 TTS 配音，TTS 快照必须完整，本次修改被拒绝（	The project delivers narration as TTS voice-over, so the TTS snapshot must be complete; change refused (	1
+项目的旁白交付方式是后期配音，ArcReel 不为它生成旁白配音；用户要 TTS 配音时请其在项目设置里改为 TTS 配音	the project's narration delivery is post-production dubbing, so ArcReel does not generate narration audio; if the user wants TTS narration, ask them to switch to TTS in the project settings	1
+项目的配音语速无效，请用户在项目设置里改正或清空	the narration speed is invalid; ask the user to fix or clear it in project settings	1
+项目选了 TTS 配音但没有 TTS 模型，请用户在项目设置里选择 TTS 模型	TTS narration is selected but no TTS model is set; ask the user to pick one in project settings	1
+项目选了 TTS 配音但没有旁白音色，请用户在项目设置里填写音色	TTS narration is selected but no narrator voice is set; ask the user to set one in project settings	1
+项目里还没有 BGM；BGM 由创作者在剪辑视图的 BGM 轨上传	The project has no BGM yet; the creator uploads BGM on the BGM track in the edit view	1
+顺手杀死（只登记）	Killed along the way (recorded only)	1
+预检完成，未入队任何任务。	Pre-check complete, no tasks were queued.	1
+预览	Preview	1
+预览模式，不实际执行	Preview mode, do not actually run	1
+预计 	estimated 	1
+预计合计：	Estimated total: 	2
+验收未完成：有待复核项，新进程复核后按结果改基线或改本轮 .meta 再比对	Acceptance incomplete: there are items pending recheck; after rechecking in a fresh process, update the baseline or this run's .meta accordingly and compare again	1
+验收未通过	Acceptance failed	1
+验收通过	Acceptance passed	1
+高峰期栈采样频率，0 为关闭；折叠栈写入 out/peak-<tag>.stacks.txt	Stack sampling rate at peak, 0 to disable; folded stacks are written to out/peak-<tag>.stacks.txt	1
+默认数据库 %s 已存在，旧库 %s 保持原位未启用	Default database %s already exists, the old database %s stays in place and is not used	1
+默认数据库文件 %s 已改名为 %s	Default database file %s was renamed to %s	1
+默认模型不在这个供应商这一媒体类型的清单中	default model is not in this provider's list for this media type	1
+默认模型已下架	default model has been discontinued	1
+（stale，需重做下游产物）	 (stale, downstream artifacts must be redone)	1
+（下一步：	 (next step: 	1
+（仅含已定价的 unit）	 (priced units only)	1
+（仅含已定价的单元）	 (priced units only)	1
+（任务成功，但产物已不匹配当前依据）	 (task succeeded, but the output no longer matches its current inputs)	1
+（作为历史版本加回）	 (added back as a history version)	1
+（供应商已提交，可恢复）	 (submitted to the provider, recoverable)	1
+（删除记录 	 (deletion record 	1
+（回滚到修订 	 (restored to revision 	1
+（当前持有者：	(current holder: 	1
+（成片	 (final cut 	1
+（按单集目标时长 	 (from the 	1
+（最新修订为 	 (the latest revision is 	2
+（没有可加回的文件）	 (no files could be added back)	1
+（生成中）	 (generating)	1
+（第 	 (No. 	1
+（约 	 (about 	1
+（结构化 script_plan）已保存: 	 (structured script_plan) and saved: 	2
+（结构化内容）已保存: 	 (structured content) and saved: 	1
+（编排 	 (scripted 	1
+（缺描述，补上前不会生成）	(no description; it will not be generated until one is added)	1
+（要覆盖请传 rewrite=true）	 (pass rewrite=true to overwrite)	1
+（达到上限，仍有 	 (hit the cap, 	1
+（集 id=	 (episode id=	1
+）。文件已恢复到编辑前状态，请修正后重试。	). The file was restored to its pre-edit state; fix the edit and retry.	1
+）。文件当前仍为损坏状态（无可用备份或恢复写入失败），请先读取文件确认内容，再手动修正为合法 JSON。	). The file is still corrupted (no usable backup, or writing the restore failed); read the file to check its content first, then fix it by hand into valid JSON.	1
+）下的文件与根目录的 style_reference 风格参考图不可直接写入、覆盖或删除，媒体只经生成与编辑工具写入。删除未引用文件走 mcp__arcreel__delete_project_file，文件移入项目回收站，可用 mcp__arcreel__restore_trash_record 恢复。	) and the style_reference image in the root cannot be written, overwritten or deleted directly; media is only written by the generation and editing tools. Delete unreferenced files with mcp__arcreel__delete_project_file; the file moves to the project trash and can be restored with mcp__arcreel__restore_trash_record.	1
+）不可用 Write/Edit 直改。这些文件与 Web 端保存、迁移读改写、重生成共享一把文件锁，而 Write/Edit 取不到这把锁，直改会与并发的保存互相丢失更新。请改用 MCP 工具——mcp__arcreel__	) cannot be edited directly with Write/Edit. These files share a file lock with web saves, migration read-modify-write and regeneration, and Write/Edit cannot take that lock, so direct edits and concurrent saves would lose each other's updates. Use the MCP tools instead -- mcp__arcreel__	1
+）不是切自整本源文的集；分集规划重置只能从切出集起算	) was not cut from the full source text; an episode plan reset can only start from a cut episode	1
+）不符	)	1
+）共 	) is 	1
+）属于集（id=	) belongs to episode (id=	1
+）已在生成中，不受本次受阻影响	) is already generating, not affected by this block	1
+）已改名为「	") was renamed to """	1
+）已有名为「	") already has an edit timeline named """	1
+）的脚本里	)	1
+）联合图已就绪、未切分，本次不重生成	): combined image ready, not split, not regenerated now	1
+）脚本中的视频单元 ID	)	1
+）重复	) is duplicated	1
+）须紧接着重新生成对应图/视频。	) must have their images/videos regenerated next.	1
+），修订 	), revision 	1
+），等待其结束后再提交本次批量请求	); wait for it to finish before submitting this batch	1
+），请精简后重试	), shorten and retry	1
+，且至少保留 	, keeping at least 	2
+，保留 	, kept for 	1
+，其中不存在的子包目录跳过）	; missing subpackage directories are skipped)	1
+，其中等价变异体 	, of which equivalent mutants 	1
+，剧本中已不存在而跳过 	, skipped (no longer in the script) 	1
+，回滚前的最新修订 	; the latest revision before the rollback, 	1
+，图片按 image 序号附在后面	 image(s), attached below by image number	1
+，存活 	, survived 	1
+，将改写 	 will rewrite 	1
+，已覆盖到整本源文结尾	, reaching the end of the whole source	1
+，待复核 	, pending recheck 	2
+，改写 	, rewrote 	1
+，无需变更	, no change needed	1
+，本批涉及的片段 	, and the clips in this batch (	1
+，本批涉及的片段未被改动，已在最新修订上应用	; the clips in this batch were not touched, so it was applied on the latest revision	1
+，档位有变化）	, duration option changed)	1
+，没有可规划的新内容。	, there is no new content to plan.	1
+，第 	, version 	1
+，等价变异体待复核 	, equivalent mutants pending recheck 	1
+，请先运行 generate_storyboards	; run generate_storyboards first	1
+，资产图待生成	, asset image pending generation	1
+，集 id=	, episode id=	1
+，须恰好出现一次；请带上更多上下文	 in the current source text; it must occur exactly once, include more context	1
+：剧本时长 	: script duration 	1
+：已切分落格 	: split into 	1
+：成功 	: 	1
+：未切分（	: not split (	1
+：还没有产物，移出账本	: no artifacts yet, removed from the ledger	1
+；修订 	; after revision 	1
+；其中 	; 	1
+；删除 	; deleted 	1
+；只能使用 	; it may only use 	1
+；可选 	; choose from 	1
+；合计 	; total 	1
+；它由新增条目置位，写齐视觉层或提示词编写写回时清除	; it is set by adding an entry and cleared once the visual layer is complete or prompt authoring writes back	1
+；总时长 	; total duration 	1
+；没有可看的图：	; no viewable image for: 	1
+；没有可看的画面：	; no viewable frames for: 	1
+；测试文件无法解析，审计无法覆盖，先修复语法	; the test file cannot be parsed, so the audit cannot cover it; fix the syntax first	1
+；现有版本：	; available versions: 	2
+；线程池队列最大长度：	; max thread pool queue length: 	1
+；警告 	; 	2
+；记录 	; record 	1
+；该视频单元现有版本：	; available versions of this video unit: 	1
+；重启后首开：	; first open after restart: 	1
+；项目数据的删除应进项目回收站（docs/adr/0107）	; project data deletions should go to the project trash (docs/adr/0107)	1
+｜体量约 	 | size about 	1
+｜钩子：	 | hook: 	1
+🔍 预览模式 - 不会修改任何文件\n	🔍 Preview mode - no files will be changed\n	1
+🚀 开始迁移...	🚀 Starting migration...	1

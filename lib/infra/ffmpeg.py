@@ -133,9 +133,9 @@ def log_ffmpeg_status() -> FfmpegStatus:
     """Run the self-check and log the verdict, for calling at service startup. / 执行自检并记录结论，供服务启动时调用。"""
     status = ffmpeg_status()
     if status.available:
-        logger.info("随包 ffmpeg 可用：%s（%s）", status.version, status.executable)
+        logger.info("bundled ffmpeg available: %s (%s)", status.version, status.executable)
     else:
-        logger.warning("随包 ffmpeg 不可用：%s", status.unavailable_reason)
+        logger.warning("bundled ffmpeg unavailable: %s", status.unavailable_reason)
     return status
 
 

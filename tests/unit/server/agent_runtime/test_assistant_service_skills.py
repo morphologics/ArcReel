@@ -107,7 +107,7 @@ class TestListAvailableSkills:
 
         with caplog.at_level(logging.WARNING, logger="server.agent_runtime.service"):
             assert service.list_available_skills() == []
-        assert "跳过" in caplog.text
+        assert "skipping" in caplog.text
 
     def test_accepts_crlf_frontmatter_and_rejects_malformed_closing_delimiter(self, tmp_path, monkeypatch, caplog):
         import logging

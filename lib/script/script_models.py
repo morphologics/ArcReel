@@ -110,7 +110,7 @@ def _normalize_shot_type(value: object) -> object:
     hit = _SHOT_TYPE_BY_KEY.get(_canon_enum_key(value))
     if hit is not None:
         return hit
-    logger.warning("shot_type 枚举漂移无法归一，降级为 %s: %r", _DEFAULT_SHOT_TYPE, value)
+    logger.warning("shot_type enum value drifted and cannot be normalized, falling back to %s: %r", _DEFAULT_SHOT_TYPE, value)
     return _DEFAULT_SHOT_TYPE
 
 
@@ -120,7 +120,7 @@ def _normalize_camera_motion(value: object) -> object:
     hit = _CAMERA_MOTION_BY_KEY.get(_canon_enum_key(value))
     if hit is not None:
         return hit
-    logger.warning("camera_motion 枚举漂移无法归一，降级为 %s: %r", _DEFAULT_CAMERA_MOTION, value)
+    logger.warning("camera_motion enum value drifted and cannot be normalized, falling back to %s: %r", _DEFAULT_CAMERA_MOTION, value)
     return _DEFAULT_CAMERA_MOTION
 
 

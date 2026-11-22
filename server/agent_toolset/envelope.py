@@ -19,8 +19,8 @@ from server.tool_runtime import ToolOutcome, ToolProblem
 
 _PROBLEM_SUMMARIES: dict[str, str] = {
     MIGRATION_FAILURE_CODE: (
-        "❌ 项目数据升级未完成，生成、正式写入与剧本 revision 签发均已关闭。"
-        "请按 problem 明细修复后调用 retry_project_migration。"
+        "❌ The project data upgrade did not complete; generation, final writes and script revision issuing "
+        "are all closed. Fix it according to the problem details, then call retry_project_migration."
     ),
 }
 

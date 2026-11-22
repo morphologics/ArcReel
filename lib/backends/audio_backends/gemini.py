@@ -178,7 +178,7 @@ class GeminiAudioBackend:
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
         if request.speed is not None:
-            logger.debug("Gemini TTS 不支持语速参数 speed=%s，已忽略", request.speed)
+            logger.debug("Gemini TTS does not support the speed parameter speed=%s, ignored", request.speed)
         # language_type is not sent: Gemini TTS detects the language from the input text automatically.
         # The billed call is separate from writing to disk: retries only wrap the API call, and a disk write failure never reruns the synthesis request that would bill again.
         # language_type 不发送：Gemini TTS 按输入文本自动识别语种。
@@ -186,7 +186,7 @@ class GeminiAudioBackend:
         data, mime_type, usage = await self._request_speech(request)
         await run_noninterruptible_sync(_write_audio, data, mime_type, request.output_path)
 
-        logger.info("Gemini 语音合成完成: %s", request.output_path)
+        logger.info("Gemini speech synthesis done: %s", request.output_path)
         return AudioSynthesisResult(
             provider=self._provider_name,
             model=self._model,
@@ -216,7 +216,7 @@ class GeminiAudioBackend:
             ),
         )
         logger.info(
-            "调用 %s 语音合成 API model=%s voice=%s chars=%d",
+            "Calling %s speech synthesis API model=%s voice=%s chars=%d",
             self.name,
             self._model,
             request.voice,

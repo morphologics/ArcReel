@@ -147,7 +147,7 @@ def _resolve_size(model: str, resolution: str | None, aspect_ratio: str) -> str:
         # Request above the model's reachable tier (base asking 1080p, or pro asking 4K): cap it and note that sharpness yields
         # 请求高于模型可达档（base 请 1080p、或 pro 请 4K）：封顶并提示清晰度让位
         logger.warning(
-            "OpenAI video: model=%s 无法满足分辨率请求 %s（短边 %d），输出封顶到 %dp 档（清晰度让位比例）",
+            "OpenAI video: model=%s cannot meet resolution request %s (short edge %d), output capped at %dp (aspect ratio wins over sharpness)",
             model,
             resolution,
             short,
@@ -166,7 +166,7 @@ def _resolve_size(model: str, resolution: str | None, aspect_ratio: str) -> str:
     cw, ch = (int(x) for x in chosen.split("x"))
     if abs(cw / ch - target) > 0.01:
         logger.warning(
-            "OpenAI video: aspect_ratio=%s 无精确 sora 档，吸附到 %s（比例偏差，输出非项目设定比例）",
+            "OpenAI video: aspect_ratio=%s has no exact sora option, snapping to %s (ratio differs from the project setting)",
             aspect_ratio,
             chosen,
         )
@@ -316,8 +316,8 @@ class OpenAIVideoBackend(ProviderJobIdPersistenceMixin):
         if refs:
             (kwargs["input_reference"],) = refs
 
-        logger.info("OpenAI 视频生成开始: model=%s, seconds=%s", self._model, kwargs["seconds"])
-        logger.info("调用 %s 视频 SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
+        logger.info("OpenAI video generation started: model=%s, seconds=%s", self._model, kwargs["seconds"])
+        logger.info("calling %s video SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
 
         video = await self._create_video(**kwargs)
         # Persist job_id right after a successful submit; a persistence failure raises → finally mark_failed.
@@ -377,7 +377,7 @@ class OpenAIVideoBackend(ProviderJobIdPersistenceMixin):
         await run_noninterruptible_sync(_write)
         await faststart_video_artifact(request.output_path)
 
-        logger.info("OpenAI 视频下载完成: %s", request.output_path)
+        logger.info("OpenAI video download done: %s", request.output_path)
 
         return VideoGenerationResult(
             video_path=request.output_path,
@@ -432,7 +432,7 @@ class OpenAIVideoBackend(ProviderJobIdPersistenceMixin):
             retryable_errors=OPENAI_RETRYABLE_ERRORS,
             label="OpenAI",
             on_progress=lambda v, elapsed: logger.info(
-                "OpenAI 视频生成中... 状态: %s, 已等待 %d 秒", v.status, int(elapsed)
+                "OpenAI video generating... status: %s, waited %d seconds", v.status, int(elapsed)
             ),
         )
 

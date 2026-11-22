@@ -55,11 +55,11 @@ def authenticated_caller() -> CallerContext:
 def resolve_project_scope(project: object, projects: ProjectManager) -> ProjectScope:
     """规范化并定位 ``project``；非法、越界、不存在或缺 project.json 时抛 ``ValueError`` / ``FileNotFoundError``。"""
     if not isinstance(project, str):
-        raise ValueError("project 必须是项目名字符串")
+        raise ValueError("project must be a project name string")
     project_name = projects.normalize_project_name(project)
     projects.get_project_path(project_name)
     if not projects.project_exists(project_name):
-        raise FileNotFoundError(f"项目 '{project_name}' 缺少 project.json")
+        raise FileNotFoundError(f"project '{project_name}' has no project.json")
     return ProjectScope(project_name=project_name, data_root=projects.data_root)
 
 

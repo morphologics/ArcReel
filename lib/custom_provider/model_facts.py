@@ -147,7 +147,12 @@ def model_fact_overrides(overrides: object | None, media_type: str, *, model_id:
         if key not in keys:
             continue
         if not model_fact_value_matches(key, value):
-            logger.warning("忽略 %s 的能力覆盖 %s=%r：值不合法，该维度回到条目或回落值", model_id, key, value)
+            logger.warning(
+                "Ignoring %s capability override %s=%r: invalid value; this dimension uses the entry or fallback value",
+                model_id,
+                key,
+                value,
+            )
             continue
         applied[key] = value
     return applied
@@ -282,7 +287,7 @@ def comfyui_duration_override(overrides: object | None, *, model_id: str = "") -
     if value is None:
         return None
     if not isinstance(value, list) or not model_fact_value_matches("durations", value):
-        logger.warning("忽略 %s 的可选时长覆盖 %r：值不合法，回到端点推导的档位", model_id, value)
+        logger.warning("Ignoring %s duration override %r: invalid value; using endpoint options", model_id, value)
         return None
     return sorted({int(d) for d in value})
 

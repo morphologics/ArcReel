@@ -126,7 +126,7 @@ def reference_script_units(projects: ProjectManager, project_name: str, project:
         except FileNotFoundError:
             continue
         except (OSError, ValueError) as exc:
-            logger.warning("能力标注跳过无法读取的剧本 %s/%s：%s", project_name, script_file, exc)
+            logger.warning("Capability annotation skipped unreadable script %s/%s: %s", project_name, script_file, exc)
             continue
         units.extend(unit for unit in script.get("video_units") or [] if isinstance(unit, dict))
     return units
@@ -271,7 +271,7 @@ async def project_video_caps(
     try:
         return await resolver.video_capabilities_for_project(project, generation_type=generation_type)
     except (ValueError, SQLAlchemyError) as exc:
-        logger.info("无法解析 video_capabilities，%s：%s", degraded_to, exc)
+        logger.info("Could not resolve video_capabilities, %s: %s", degraded_to, exc)
         caps: dict = {}
         # requested_generate_audio does not depend on the capability API and is resolved independently: a capability
         # resolution failure must not also drop the user's silent intent back to the default True, otherwise the
@@ -281,7 +281,7 @@ async def project_video_caps(
         try:
             caps["requested_generate_audio"] = await resolver.video_generate_audio_for_project(project)
         except (ValueError, SQLAlchemyError) as inner_exc:
-            logger.info("video_generate_audio 独立解析也失败，%s：%s", degraded_to, inner_exc)
+            logger.info("Separate resolution of video_generate_audio also failed, %s: %s", degraded_to, inner_exc)
             caps["requested_generate_audio"] = False
         return caps
 
@@ -294,8 +294,9 @@ class AudioSwitchConflict(ValueError):
 
     def __init__(self, provider_id: str, model_id: str) -> None:
         super().__init__(
-            f"{provider_id}/{model_id} 的成片恒有声，无法关闭音频；"
-            "请让用户在设置中把音频开关改回开启后重试（当前配置会让声音照常出现，但音色约束被裁掉）"
+            f"The final output of {provider_id}/{model_id} always has sound, so audio cannot be turned off; "
+            "ask the user to switch audio back on in settings and retry (the current setting still produces sound, "
+            "but drops the voice constraints)"
         )
         self.provider_id = provider_id
         self.model_id = model_id

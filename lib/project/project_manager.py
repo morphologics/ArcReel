@@ -300,7 +300,7 @@ def _resolve_items_or_warn(script: dict, *, script_filename: str | None = None) 
         return items
     except ScriptEditError as e:
         logger.warning(
-            "剧本 %s 数据损坏（%s），读取降级为空列表——请人工修复",
+            "Script %s is corrupted (%s); reading it as an empty list. Please repair it by hand",
             script_filename or "<unknown>",
             e,
         )
@@ -1746,7 +1746,7 @@ class ProjectManager:
                 max_item_number((item.get(id_field) for item in items if isinstance(item, Mapping)), episode_num),
             )
 
-        logger.info("已同步剧集信息: Episode %d - %s", episode_num, episode_title)
+        logger.info("Synced episode info: Episode %d - %s", episode_num, episode_title)
 
     def item_id_floor(self, project: Mapping[str, Any], script: Mapping[str, Any], episode: int) -> int:
         """The largest main sequence number already used for entries in this episode: the max of the ledger's recorded maximum
@@ -1878,7 +1878,7 @@ class ProjectManager:
 
         migrated, warnings = migrate_script_unit_durations(script)
         for message in warnings:
-            logger.warning("剧本 %s 时长收编迁移: %s", real.name, message.render(default_translate))
+            logger.warning("Script %s duration migration: %s", real.name, message.render(default_translate))
         return script, migrated
 
     def list_scripts(self, project_name: str) -> list[str]:
@@ -2259,10 +2259,10 @@ class ProjectManager:
                     except KeyError:
                         continue
                     except ScriptEditError as exc:
-                        logger.warning("跨集同步元数据跳过脏脚本 %s: %s", name, exc)
+                        logger.warning("Cross-episode metadata sync skipped invalid script %s: %s", name, exc)
                         continue
                     except OSError as exc:
-                        logger.warning("跨集同步元数据 sibling 集 %s IO 失败: %s", name, exc)
+                        logger.warning("Cross-episode metadata sync: I/O failed for sibling episode %s: %s", name, exc)
                         continue
                     self._write_script_unlocked(
                         project_name,
@@ -2605,7 +2605,7 @@ class ProjectManager:
                 try:
                     undo.close()
                 except Exception:
-                    logger.exception("撤销源文改动失败: %s", project_name)
+                    logger.exception("Failed to undo source text changes: %s", project_name)
                 raise
             undo.pop_all()
         if changed:
@@ -3054,14 +3054,14 @@ class ProjectManager:
                         if backup is not None:
                             os.replace(backup, destination)
                     except OSError:
-                        logger.exception("恢复项目文件事务失败: %s", destination)
+                        logger.exception("Failed to restore project file transaction: %s", destination)
                 raise
             finally:
                 for temporary, _destination in staged:
                     try:
                         temporary.unlink(missing_ok=True)  # hard-delete: temp -- staged write file / 写入暂存文件
                     except OSError:
-                        logger.warning("清理项目文件事务暂存失败: %s", temporary)
+                        logger.warning("Failed to clean up project file transaction staging file: %s", temporary)
                 if committed:
                     for _destination, backup in installed:
                         if backup is None:
@@ -3069,7 +3069,7 @@ class ProjectManager:
                         try:
                             backup.unlink(missing_ok=True)  # hard-delete: temp -- .bak backup after commit / 提交后的 .bak 备份
                         except OSError:
-                            logger.warning("清理项目文件事务备份失败: %s", backup)
+                            logger.warning("Failed to clean up project file transaction backup: %s", backup)
 
         emit_project_change_hint(
             project_name,
@@ -3433,7 +3433,7 @@ class ProjectManager:
             # asset
             # 存量 key 可能是 NFD，按坐标系解析后判冲突，避免视觉同名的第二条资产
             if resolve_asset_key(bucket, name) is not None:
-                logger.debug("%s '%s' 已存在于 project.json，跳过", spec.label_zh, name)
+                logger.debug("%s '%s' already exists in project.json, skipping", spec.label_zh, name)
                 return
             ensure_project_asset_name_available(project, name, requested_asset_type=asset_type)
             bucket[name] = entry
@@ -3441,7 +3441,7 @@ class ProjectManager:
 
         self.update_project(project_name, _mutate)
         if added:
-            logger.info("添加%s: %s", spec.label_zh, name)
+            logger.info("Added %s: %s", spec.label_zh, name)
         return added
 
     def _add_assets_batch(self, asset_type: str, project_name: str, entries: dict[str, dict]) -> int:
@@ -3489,12 +3489,12 @@ class ProjectManager:
             bucket = project.setdefault(spec.bucket_key, {})
             for name, entry in entries.items():
                 if resolve_asset_key(bucket, name) is not None:
-                    logger.debug("%s '%s' 已存在，跳过", spec.label_zh, name)
+                    logger.debug("%s '%s' already exists, skipping", spec.label_zh, name)
                     continue
                 ensure_project_asset_name_available(project, name, requested_asset_type=asset_type)
                 bucket[name] = entry
                 added += 1
-                logger.info("添加%s: %s", spec.label_zh, name)
+                logger.info("Added %s: %s", spec.label_zh, name)
 
         if entries:
             self.update_project(project_name, _mutate)
@@ -3618,7 +3618,7 @@ class ProjectManager:
                 else:
                     non_allowed.append(k)
                     logger.debug(
-                        "upsert_assets: %s '%s' 的字段 %r 不在 Agent 可编辑白名单 %s,已忽略",
+                        "upsert_assets: %s '%s': field %r is not in the agent-editable allowlist %s, ignored",
                         table,
                         name,
                         k,
@@ -5349,7 +5349,7 @@ class ProjectManager:
 
         await run_sync_transaction(self.update_project, project_name, _mutate)
 
-        logger.info("项目概述已生成并保存")
+        logger.info("Project overview generated and saved")
         return overview_dict
 
 

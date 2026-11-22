@@ -302,7 +302,7 @@ def compute_affected_fingerprints(project_name: str, task_type: str, resource_id
                     continue
                 candidate = try_safe_join(project_root, frame.image_path)
                 if candidate is None:
-                    logger.warning("跳过越出项目目录的宫格 cell 路径: %s", frame.image_path)
+                    logger.warning("skipping grid cell path outside the project directory: %s", frame.image_path)
                     continue
                 # The fingerprint key uses the normalized project-relative path: if the raw string is an absolute path
                 # inside the project, it would leak server paths to the frontend and not match the frontend's resource
@@ -490,7 +490,7 @@ def emit_generation_success_batch(
         emit_project_change_batch(project_name, [change])
     except Exception:
         logger.exception(
-            "发送生成完成项目事件失败 project=%s task_type=%s resource_id=%s",
+            "failed to send generation-done project event project=%s task_type=%s resource_id=%s",
             project_name,
             task_type,
             resource_id,
@@ -974,7 +974,7 @@ async def execute_tts_task(
             records[-1].get("created_at") if records else None,
         )
     except Exception:
-        logger.warning("读取 TTS 版本入库时间失败 resource_id=%s", resource_id, exc_info=True)
+        logger.warning("failed to read TTS version stored time resource_id=%s", resource_id, exc_info=True)
         created_at = None
 
     return {
@@ -1829,7 +1829,11 @@ async def execute_grid_task(
         )
         if not comparison.usable:
             raise ValueError(f"grid {resource_id} is completed but its composite is not usable")
-        logger.info("宫格已完成，跳过重复入队的生成任务: grid_id=%s task_id=%s", resource_id, task_id)
+        logger.info(
+            "grid already completed, skipping the duplicate queued generation task: grid_id=%s task_id=%s",
+            resource_id,
+            task_id,
+        )
         return {"file_path": grid_path, "resource_type": "grids", "resource_id": resource_id}
     script = await run_sync_transaction(get_project_manager().load_script, project_name, grid.script_file)
     script_input = await asyncio.to_thread(

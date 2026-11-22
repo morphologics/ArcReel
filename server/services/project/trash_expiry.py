@@ -24,7 +24,7 @@ async def _sweep_loop(layout: DataRootLayout) -> None:
         try:
             project_dirs = await asyncio.to_thread(list_project_dirs, layout.projects_dir)
         except Exception:
-            logger.warning("项目回收站过期清理列项目失败，等下一轮", exc_info=True)
+            logger.warning("Project trash expiry cleanup failed to list projects, will retry next round", exc_info=True)
             project_dirs = []
         # One transaction per project: on shutdown only wait for the project currently being cleaned; a failure in one
         # project does not affect the others.
@@ -33,16 +33,16 @@ async def _sweep_loop(layout: DataRootLayout) -> None:
             try:
                 purged += await run_sync_transaction(project_trash.purge_expired, project_dir)
             except Exception:
-                logger.warning("清理项目回收站过期记录失败 project=%s", project_dir.name, exc_info=True)
+                logger.warning("Failed to clean up expired project trash records project=%s", project_dir.name, exc_info=True)
         if purged:
-            logger.info("项目回收站清除过期记录 %d 条", purged)
+            logger.info("Purged %d expired project trash record(s)", purged)
         try:
             purged_projects = await run_sync_transaction(deleted_projects.purge_expired, layout)
         except Exception:
-            logger.warning("清理过期的已删除项目失败，等下一轮", exc_info=True)
+            logger.warning("Failed to clean up expired deleted projects, will retry next round", exc_info=True)
         else:
             if purged_projects:
-                logger.info("清除过期的已删除项目 %d 个", purged_projects)
+                logger.info("Purged %d expired deleted project(s)", purged_projects)
         await asyncio.sleep(SWEEP_INTERVAL_SECONDS)
 
 

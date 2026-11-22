@@ -835,7 +835,7 @@ class TestDryRunPrompt:
 
         prompt = await variant.generator(project_dir, []).build_prompt(1)
 
-        assert "没有要编写的条目" in prompt
+        assert "No entries to write" in prompt
 
     async def test_entry_ids_cover_those_entries(self, tmp_path: Path, variant: _Variant) -> None:
         first, second = variant.entry_ids

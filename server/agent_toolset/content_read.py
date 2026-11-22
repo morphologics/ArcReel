@@ -18,7 +18,10 @@ from server.tool_runtime import (
     read_project_file,
 )
 
-_READ_ONLY_FILE = Exempt("只读：按路径直取项目文件，不经产物清单，也不签发写入凭据；迁移失败时仍须可读，供诊断与修复。")
+_READ_ONLY_FILE = Exempt(
+    "Read-only: fetches project files directly by path, bypassing the artifact manifest and issuing no write "
+    "credentials; must stay readable when migration fails, for diagnosis and repair."
+)
 
 GET_PROJECT_CONTENT = ToolDeclaration(
     name="get_project_content",

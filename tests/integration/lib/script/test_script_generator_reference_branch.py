@@ -1825,7 +1825,7 @@ async def test_promote_prompt_authoring_draft_revalidates_edited_formal_unit(ref
     formal.write_text(_json.dumps(script, ensure_ascii=False), encoding="utf-8")
     formal_before = formal.read_bytes()
 
-    with pytest.raises(DraftViolation, match="正式脚本") as excinfo:
+    with pytest.raises(DraftViolation, match="final script") as excinfo:
         await ScriptGenerator(reference_project).promote_reference_prompt_authoring_draft(episode=1)
 
     assert path.exists()

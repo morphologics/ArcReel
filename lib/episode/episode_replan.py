@@ -344,7 +344,7 @@ def create_replan_candidate(project_path: str | Path, *, episode: int, instructi
         }
 
     pm.update_project(project_dir.name, _commit)
-    logger.info("已发起重新规划：项目 %s，从集 ID %s 起，候选 %s", project_dir.name, episode, candidate_id)
+    logger.info("Replan started: project %s, from episode ID %s, candidate %s", project_dir.name, episode, candidate_id)
     return candidate_id
 
 
@@ -358,7 +358,7 @@ def discard_replan_candidate(project_path: str | Path, candidate_id: str) -> Non
         p.pop(REPLAN_CANDIDATE_KEY, None)
 
     pm.update_project(project_dir.name, _commit)
-    logger.info("已放弃重新规划的候选：项目 %s，候选 %s", project_dir.name, candidate_id)
+    logger.info("Replan candidate discarded: project %s, candidate %s", project_dir.name, candidate_id)
 
 
 def record_replan_interruption(project_path: str | Path, candidate_id: str, reason: str) -> None:
@@ -415,7 +415,7 @@ def resume_replan_candidate(project_path: str | Path, candidate_id: str) -> str 
         resumed["instructions"] = instructions if isinstance(instructions, str) else None
 
     ProjectManager.for_project_dir(project_dir).update_project(project_dir.name, _commit)
-    logger.info("接着生成重新规划的候选：项目 %s，候选 %s", project_dir.name, candidate_id)
+    logger.info("Continuing replan candidate generation: project %s, candidate %s", project_dir.name, candidate_id)
     return resumed["instructions"]
 
 
@@ -807,7 +807,7 @@ def adopt_replan_candidate(
         return ReplanConfirmationRequired(impact=exc.impact)
     deleted = _delete_retired(pm, project_name, impact.retired) if delete_retired else []
     logger.info(
-        "已采纳重新规划：项目 %s，新集 %s，退下 %s，移除 %s，删除 %s",
+        "Replan adopted: project %s, new episodes %s, retired %s, removed %s, deleted %s",
         project_name,
         committed["episodes"],
         impact.retired,
@@ -825,7 +825,7 @@ def _delete_retired(pm: ProjectManager, project_name: str, episodes: Iterable[in
             if isinstance(outcome, EpisodeDeletionConfirmationRequired):
                 outcome = delete_episode(pm, project_name, episode, revision=outcome.impact.revision)
         except (EpisodeManagementError, OSError, ValueError):
-            logger.warning("采纳后删除退下的集失败：项目 %s，集 ID %s", project_name, episode, exc_info=True)
+            logger.warning("Failed to delete retired episode after adoption: project %s, episode ID %s", project_name, episode, exc_info=True)
             continue
         if not isinstance(outcome, EpisodeDeletionConfirmationRequired):
             deleted.append(episode)

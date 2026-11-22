@@ -319,7 +319,10 @@ def _official_models(data: CatalogData, provider_id: str, current_version: str) 
         entry = data.entry_of(model)
         if entry is None:
             logger.warning(
-                "内置供应商 %s 的模型 %s 引用不到条目 %s，已跳过", provider_id, model.api_model_name, model.entry
+                "Built-in provider %s: model %s references missing entry %s, skipped",
+                provider_id,
+                model.api_model_name,
+                model.entry,
             )
             continue
         # Instances below the minimum app version neither show nor enable it; when it is designated as default, treat it as no default (docs/adr/0103).
@@ -328,7 +331,7 @@ def _official_models(data: CatalogData, provider_id: str, current_version: str) 
             continue
         key = _LEGACY_MODEL_KEYS.get((provider_id, model.api_model_name, entry.media_type), model.api_model_name)
         if key in models:
-            logger.warning("内置供应商 %s 的模型键 %s 重复，已跳过后一个", provider_id, key)
+            logger.warning("Built-in provider %s: duplicate model key %s; skipped the later one", provider_id, key)
             continue
         default = listing.defaults.get(entry.media_type) == model.api_model_name
         models[key] = _IndexedModel(

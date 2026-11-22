@@ -241,7 +241,7 @@ export const useProjectsStore = create<ProjectsState>((set, get) => {
             try {
               cb(err);
             } catch (callbackErr) {
-              console.error("refreshProject onError 回调失败", callbackErr);
+              console.error("refreshProject onError callback failed", callbackErr);
             }
           });
         }

@@ -95,8 +95,9 @@ def warn_if_auth_disabled() -> None:
     if is_auth_enabled():
         return
     logger.warning(
-        "AUTH_ENABLED=false：全部管理接口无需认证即可访问。"
-        "该模式仅适用于受独立网络边界保护的本机环境，远程部署请保持认证开启"
+        "AUTH_ENABLED=false: all management endpoints are accessible without authentication. "
+        "This mode is only for local environments protected by a separate network boundary; "
+        "keep auth on for remote deployments"
     )
 
 
@@ -179,7 +180,11 @@ def _load_or_create_persisted_token_secret() -> str:
     except FileNotFoundError:
         existing = ""
     except OSError:
-        logger.warning("无法读取 JWT 签名密钥文件 %s，本次启动改用临时密钥；请修复后重启或设置 AUTH_TOKEN_SECRET", path)
+        logger.warning(
+            "Cannot read JWT signing key file %s; using a temporary key for this run. "
+            "Fix it and restart, or set AUTH_TOKEN_SECRET",
+            path,
+        )
         return secrets.token_hex(32)
 
     if existing:
@@ -190,11 +195,12 @@ def _load_or_create_persisted_token_secret() -> str:
         _write_owner_only(path, secret)
     except OSError:
         logger.warning(
-            "无法写入 JWT 签名密钥文件 %s，本次启动改用临时密钥，重启后需重新登录；请检查数据目录权限或设置 AUTH_TOKEN_SECRET",
+            "Cannot write JWT signing key file %s; using a temporary key for this run, "
+            "so a restart will require logging in again. Check the data directory permissions or set AUTH_TOKEN_SECRET",
             path,
         )
         return secret
-    logger.info("未设置 AUTH_TOKEN_SECRET，已生成 JWT 签名密钥并保存到 %s", path)
+    logger.info("AUTH_TOKEN_SECRET is not set; generated a JWT signing key and saved it to %s", path)
     return secret
 
 
@@ -419,8 +425,8 @@ def ensure_auth_password(env_path: str | None = None) -> str:
                 # 不强制覆写以免丢失用户内容，仅 log 并跳过自动回写。
                 # 进程内 password 已 set 到 os.environ，本次启动仍可用，只是不持久化。
                 logger.warning(
-                    "无法以 UTF-8 解码 %s，跳过 AUTH_PASSWORD 自动回写；"
-                    "请将该文件转存为 UTF-8 后重启以持久化生成的密码",
+                    "Cannot decode %s as UTF-8; skipping the automatic AUTH_PASSWORD write-back. "
+                    "Re-save the file as UTF-8 and restart to persist the generated password",
                     env_path,
                 )
                 return password
@@ -444,9 +450,11 @@ def ensure_auth_password(env_path: str | None = None) -> str:
         else:
             env_file.write_text(f"AUTH_PASSWORD={password}\n", encoding="utf-8")
     except OSError:
-        logger.warning("无法写入 .env 文件: %s", env_path)
+        logger.warning("Cannot write .env file: %s", env_path)
 
-    logger.warning("已自动生成认证密码，请查看 .env 文件中的 AUTH_PASSWORD 字段")
+    logger.warning(
+        "An authentication password was generated automatically; see the AUTH_PASSWORD field in the .env file"
+    )
     return password
 
 
@@ -571,7 +579,7 @@ async def verify_api_key(token: str) -> dict | None:
             remaining_secs = (exp_dt - datetime.now(UTC)).total_seconds()
             expires_at_monotonic = time.monotonic() + remaining_secs
         except (ValueError, TypeError):
-            logger.warning("API Key expires_at 值格式无法解析，忽略过期检查: %r", expires_at)
+            logger.warning("Cannot parse the API key expires_at value; skipping the expiry check: %r", expires_at)
 
     payload = {"sub": f"apikey:{row['name']}", "via": "apikey"}
     _set_api_key_cache(key_hash, payload, expires_at_ts=expires_at_monotonic)
@@ -584,7 +592,7 @@ async def verify_api_key(token: str) -> dict | None:
             async with async_session_factory() as s, s.begin():
                 await ApiKeyRepository(s).touch_last_used(key_hash)
         except Exception:
-            logger.exception("更新 API Key last_used_at 失败（非致命）")
+            logger.exception("Failed to update API key last_used_at (non-fatal)")
 
     _touch_task = asyncio.create_task(_touch())
     _touch_task.add_done_callback(lambda _: None)  # suppress "never retrieved" warning

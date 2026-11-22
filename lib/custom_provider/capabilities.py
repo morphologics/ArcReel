@@ -266,11 +266,15 @@ def filter_valid_overrides(
     # 本函数，忽略落在这一处，两侧就不会一个显示「已生效」一个照旧不认。
     if endpoint_spec is not None and endpoint_spec.kind == COMFYUI_KIND:
         if overrides:
-            logger.warning("忽略 %s/%s 的能力覆盖：ComfyUI 端点的能力只从节点绑定推导", endpoint, model_id)
+            logger.warning(
+                "Ignoring capability overrides for %s/%s: ComfyUI endpoint capabilities come only from node bindings",
+                endpoint,
+                model_id,
+            )
         return {}
     if not isinstance(overrides, dict):
         logger.warning(
-            "忽略 %s/%s 的能力覆盖：期望字典，实际 %s",
+            "Ignoring capability overrides for %s/%s: expected a dict, got %s",
             endpoint,
             model_id,
             type(overrides).__name__,
@@ -282,11 +286,12 @@ def filter_valid_overrides(
         expected = CAPABILITY_OVERRIDE_FIELDS.get(key)
         if expected is None:
             if key not in ALL_MODEL_FACT_OVERRIDE_KEYS:
-                logger.warning("忽略 %s/%s 的未知能力覆盖键 %r", endpoint, model_id, key)
+                logger.warning("Ignoring unknown capability override key for %s/%s: %r", endpoint, model_id, key)
             continue
         if not capability_value_matches(value, expected):
             logger.warning(
-                "忽略 %s/%s 的能力覆盖 %s=%r：期望 %s，该维度回退系统判定",
+                "Ignoring capability override for %s/%s %s=%r: expected %s; "
+                "this dimension falls back to the system value",
                 endpoint,
                 model_id,
                 key,
@@ -312,7 +317,9 @@ def filter_valid_overrides(
                 end_image_capable = False
             if not end_image_capable:
                 logger.warning(
-                    "忽略 %s/%s 的能力覆盖 last_frame=True：endpoint 不支持尾帧生成，该维度回退系统判定",
+                    "Ignoring capability override for %s/%s last_frame=True: "
+                    "the endpoint does not support end frame generation; "
+                    "this dimension falls back to the system value",
                     endpoint,
                     model_id,
                 )
@@ -328,7 +335,8 @@ def filter_valid_overrides(
                 audio_capable = False
             if not audio_capable:
                 logger.warning(
-                    "忽略 %s/%s 的能力覆盖 reference_audio_mode=direct：endpoint 不下传参考音频，该维度回退系统判定",
+                    "Ignoring capability override for %s/%s reference_audio_mode=direct: the endpoint does not pass reference "
+                    "audio through; this dimension falls back to the system value",
                     endpoint,
                     model_id,
                 )
@@ -514,7 +522,8 @@ def enforce_audio_capability_invariant(caps: VideoCapabilities, *, endpoint: str
     if audio_capability_pair_is_coherent(mode=caps.reference_audio_mode, count=caps.max_reference_audio_count):
         return caps
     logger.warning(
-        "%s/%s 的合并能力 reference_audio_mode=%s 但 max_reference_audio_count=%d，按不支持参考音频处理",
+        "Merged capabilities for %s/%s have reference_audio_mode=%s but max_reference_audio_count=%d; "
+        "treating reference audio as unsupported",
         endpoint,
         model_id,
         caps.reference_audio_mode.value,

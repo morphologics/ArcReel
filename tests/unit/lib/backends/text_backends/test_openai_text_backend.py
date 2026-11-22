@@ -402,7 +402,7 @@ class TestInstructorFallback:
         assert result.text == instructor_result.model_dump_json()
         assert result.input_tokens == 150
         assert result.output_tokens == 80
-        fallback_logs = [r.message for r in caplog.records if "降级到带校验的 Instructor 路径" in r.message]
+        fallback_logs = [r.message for r in caplog.records if "falling back to the validated Instructor path" in r.message]
         assert len(fallback_logs) == 1
         assert "主角是张三。" in fallback_logs[0]
         assert "想一想" not in fallback_logs[0]
@@ -993,4 +993,4 @@ class TestTruncation:
 
         assert result.text == "partial"
         assert result.truncated is True
-        assert any("被截断" in r.message for r in caplog.records)
+        assert any("output truncated" in r.message for r in caplog.records)

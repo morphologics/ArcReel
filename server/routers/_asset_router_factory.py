@@ -339,7 +339,7 @@ def build_asset_router(
         except HTTPException:
             raise
         except Exception as exc:
-            logger.exception("请求处理失败")
+            logger.exception("Request handling failed")
             raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
     @router.patch(f"/projects/{{project_name}}/{spec.subdir}/{{entry_name}}")
@@ -425,7 +425,7 @@ def build_asset_router(
         except UnprocessableError:
             raise
         except Exception as exc:
-            logger.exception("请求处理失败")
+            logger.exception("Request handling failed")
             raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
     @router.post(f"/projects/{{project_name}}/{spec.subdir}/{{entry_name}}/rename")
@@ -479,12 +479,12 @@ def build_asset_router(
             # Rare cases such as rejection by the structural "no worse" check: nothing was saved; prompt the user to
             # retry or check the project data.
             # 结构「不更坏」校验拒绝等罕见情形：整体未落盘，提示用户重试或检查项目数据。
-            logger.exception("资产重命名被校验拒绝")
+            logger.exception("Asset rename rejected by validation")
             raise HTTPException(status_code=422, detail=_t("asset_rename_rejected", name=entry_name)) from exc
         except HTTPException:
             raise
         except Exception as exc:
-            logger.exception("请求处理失败")
+            logger.exception("Request handling failed")
             raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
     if asset_type in MERGEABLE_ASSET_TYPES:
@@ -539,12 +539,12 @@ def build_asset_router(
                 # Rare cases such as rejection by the structural "no worse" check: nothing was saved; prompt the user
                 # to retry or check the project data.
                 # 结构「不更坏」校验拒绝等罕见情形：整体未落盘，提示用户重试或检查项目数据。
-                logger.exception("资产合并被校验拒绝")
+                logger.exception("Asset merge rejected by validation")
                 raise HTTPException(status_code=422, detail=_t("asset_merge_rejected", name=entry_name)) from exc
             except HTTPException:
                 raise
             except Exception as exc:
-                logger.exception("请求处理失败")
+                logger.exception("Request handling failed")
                 raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
     @router.delete(f"/projects/{{project_name}}/{spec.subdir}/{{entry_name}}")
@@ -583,7 +583,7 @@ def build_asset_router(
         except HTTPException:
             raise
         except Exception as exc:
-            logger.exception("请求处理失败")
+            logger.exception("Request handling failed")
             raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
     if spec.supports_derivatives:

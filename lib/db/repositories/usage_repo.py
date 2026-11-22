@@ -694,7 +694,7 @@ class UsageRepository(BaseRepository):
             else:
                 cost_amount, currency, unpriced_reason = null(), "USD", str(cost.reason)
                 logger.warning(
-                    "Agent 模型对应不到可计价的条目，费用记为未定价 provider=%s model=%s reason=%s",
+                    "Agent model maps to no priceable entry, cost recorded as unpriced provider=%s model=%s reason=%s",
                     provider,
                     call.model,
                     cost.reason,

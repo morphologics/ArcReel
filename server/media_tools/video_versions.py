@@ -49,7 +49,7 @@ def project_video_unit_ids(projects: ProjectManager, project_name: str, project:
             items, id_field, _kind = resolve_items(script, kind=kind)
         except (ScriptEditError, ValueError, OSError):
             # Unreadable scripts cannot prove a unit exists, so skip them; other scripts are checked as usual / 读不出的剧本无法证明单元存在，跳过；其余剧本照常判定
-            logger.warning("查找视频单元时跳过无法读取的剧本: %s", script_name, exc_info=True)
+            logger.warning("Skipping unreadable script while looking up video units: %s", script_name, exc_info=True)
             continue
         found.update(str(item.get(id_field)) for item in items if isinstance(item, dict) and item.get(id_field))
     return found
@@ -69,7 +69,7 @@ def _api_problem(exc: ApiError, *, unit_id: str, versions: VersionManager, resou
             if isinstance(record, dict) and isinstance(record.get("version"), int)
         ]
         params = {"available_versions": available}
-        detail = f"{detail}；该视频单元现有版本：{', '.join(map(str, available)) or '无'}"
+        detail = f"{detail}; available versions of this video unit: {', '.join(map(str, available)) or 'none'}"
     return tool_problem(detail, code=exc.key, params=params)
 
 
@@ -90,7 +90,7 @@ async def select_video_version(
 
         exists, resource_type, versions = await asyncio.to_thread(locate_unit)
         if not exists:
-            return tool_problem(f"视频单元「{unit_id}」不存在", code="video_unit_not_found")
+            return tool_problem(f"video unit \"{unit_id}\" does not exist", code="video_unit_not_found")
 
         try:
             restored = await restore_typed_media_resource(
@@ -118,7 +118,10 @@ async def select_video_version(
 
 
 def select_video_version_summary(value: dict[str, Any]) -> str:
-    return f"✅ 视频单元 {value['unit_id']} 的 current 视频版本已切换为 v{value['current_version']}（{value['file_path']}）"
+    return (
+        f"✅ The current video version of video unit {value['unit_id']} is now v{value['current_version']} "
+        f"({value['file_path']})"
+    )
 
 
 __all__ = [

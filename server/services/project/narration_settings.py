@@ -101,7 +101,12 @@ async def _voice_for_backend(resolver: ConfigResolver, provider_id: str, model_i
         # Prefilling is best effort only: construction failures such as a missing API Key or an unreadable Vertex
         # credential file must not block project creation
         # 预填只是尽力而为：缺 API Key、Vertex 凭证文件不可读等构造失败都不能阻断建项
-        logger.warning("读取音色表失败，旁白音色按全局设置预填 backend=%s/%s：%s", provider_id, model_id, exc)
+        logger.warning(
+            "Failed to read the voice list; prefilling narration voice from global settings backend=%s/%s: %s",
+            provider_id,
+            model_id,
+            exc,
+        )
         return voice
     if voice_ids and voice not in voice_ids:
         return voice_ids[0]

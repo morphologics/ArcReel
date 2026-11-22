@@ -157,7 +157,7 @@ class GeminiImageBackend:
         refs = request.reference_images
         limit = self._reference_limit
         if limit and len(refs) > limit:
-            logger.warning("Gemini 参考图数量 %d 超过上限 %d，截断", len(refs), limit)
+            logger.warning("Gemini reference image count %d exceeds the limit %d, truncating", len(refs), limit)
             refs = refs[:limit]
         # Opening and decoding reference images is blocking I/O; offload each to a thread and await them concurrently to avoid blocking the event loop
         # 打开并解码参考图是阻塞 I/O，逐张卸载到线程后并发等待，避免堵住事件循环
@@ -175,7 +175,7 @@ class GeminiImageBackend:
 
         # 4. Call the async API / 4. 调用异步 API
         logger.info(
-            "调用 %s 图片 SDK payload=%s",
+            "Calling %s image SDK payload=%s",
             self.name,
             format_kwargs_for_log(
                 {"model": self._image_model, "contents": contents, "image_config": image_config_kwargs}

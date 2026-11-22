@@ -60,7 +60,7 @@ def migrate_project_source_encoding(project_dir: Path) -> MigrationSummary:
             text, used_enc = decode_txt(raw_bytes)
         except SourceDecodeError as exc:
             logger.warning(
-                "迁移失败：无法解码 %s（尝试 %s）",
+                "Migration failed: could not decode %s (tried %s)",
                 file_path,
                 ", ".join(exc.tried_encodings),
             )
@@ -74,7 +74,7 @@ def migrate_project_source_encoding(project_dir: Path) -> MigrationSummary:
             shutil.copyfile(file_path, backup_path)
         file_path.write_text(text, encoding="utf-8")
         logger.info(
-            "迁移成功：%s（%s → utf-8），原文件备份到 %s",
+            "Migration succeeded: %s (%s → utf-8), original file backed up to %s",
             file_path,
             used_enc,
             backup_path,
@@ -116,7 +116,7 @@ def migrate_project_source_encoding_once(
             "failed": result.failed,
         }
     except Exception as exc:
-        logger.exception("源文件编码迁移失败 project=%s，已跳过", project_dir.name)
+        logger.exception("Source file encoding migration failed project=%s, skipped", project_dir.name)
         try:
             marker_dir.mkdir(exist_ok=True)
             (marker_dir / "migration_errors.log").write_text(f"FATAL: {exc}\n", encoding="utf-8")

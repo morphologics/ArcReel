@@ -13,7 +13,10 @@ GET_GENERATION_BATCH = ToolDeclaration(
         "间隔再次调用，直到 done=true。批次不属于本项目或不存在时返回 generation_batch_not_found。只读，无副作用。"
     ),
     request_model=GenerationBatchToolRequest,
-    migration=Exempt("只读：批次状态存于任务队列而非项目产物；迁移失败前已提交的批次仍须可查询。"),
+    migration=Exempt(
+        "Read-only: batch state lives in the task queue, not in project artifacts; "
+        "batches submitted before the migration failed must still be queryable."
+    ),
     domain_key="generation_batch",
     handler=get_generation_batch,
 )
@@ -26,7 +29,10 @@ CANCEL_GENERATION_BATCH = ToolDeclaration(
         "批次不属于本项目或不存在时返回 generation_batch_not_found。"
     ),
     request_model=GenerationBatchToolRequest,
-    migration=Exempt("只撤销排队中的任务，不写项目产物；迁移失败时须能止损取消此前提交的批次。"),
+    migration=Exempt(
+        "Only withdraws queued tasks and writes no project artifacts; when migration fails, "
+        "previously submitted batches must still be cancellable to stop losses."
+    ),
     domain_key="generation_batch_cancellation",
     handler=cancel_generation_batch,
 )

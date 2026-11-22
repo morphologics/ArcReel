@@ -77,7 +77,7 @@ try:
         genai.errors.ServerError,
     )
 except ImportError:
-    logger.debug("google.genai 未安装，跳过对应可重试错误，沿用基础集合")
+    logger.debug("google.genai is not installed, skipping its retryable errors and keeping the base set")
 
 
 class RateLimiter:

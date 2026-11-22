@@ -155,7 +155,7 @@ class MiniMaxImageBackend:
 
         data = await self._submit(payload)
         image_uri = await self._persist_image(data, request.output_path)
-        logger.info("MiniMax 图片生成完成: %s", request.output_path)
+        logger.info("MiniMax image generated: %s", request.output_path)
 
         return ImageGenerationResult(
             image_path=request.output_path,
@@ -187,7 +187,7 @@ class MiniMaxImageBackend:
         交 should_retry_submit 按状态码分流。
         """
         logger.info(
-            "调用 %s 图片 API model=%s body=%s",
+            "Calling %s image API model=%s body=%s",
             self.name,
             self._model,
             format_kwargs_for_log(safe_body_for_log(payload)),
@@ -246,7 +246,7 @@ class MiniMaxImageBackend:
         refs = request.reference_images
         if len(refs) > _SUBJECT_REF_LIMIT:
             logger.warning(
-                "MiniMax subject_reference 仅支持 %d 张参考图，截断 %d 张取首张",
+                "MiniMax subject_reference supports only %d reference image(s); got %d, keeping the first",
                 _SUBJECT_REF_LIMIT,
                 len(refs),
             )
@@ -261,7 +261,7 @@ class MiniMaxImageBackend:
         try:
             image_file = image_to_base64_data_uri(path)
         except OSError as exc:
-            logger.warning("MiniMax 参考图读取失败: %s (%s)", path, exc)
+            logger.warning("MiniMax failed to read reference image: %s (%s)", path, exc)
             raise ImageCapabilityError("image_reference_images_unreadable", model=self._model, names=path.name) from exc
         return [{"type": "character", "image_file": image_file}]
 
@@ -295,7 +295,7 @@ class MiniMaxImageBackend:
         # code, not by string).
         # 完整响应体记日志便于诊断，但不嵌进异常消息——避免 body 里的 "503"/"timeout" 等子串
         # 被默认 should_retry 误判为可重试（仓库已确立按状态码而非字符串判重试）。
-        logger.error("MiniMax 图像响应缺少 image_urls/image_base64: %s", data)
+        logger.error("MiniMax image response is missing image_urls/image_base64: %s", data)
         raise RuntimeError("MiniMax image response is missing image_urls/image_base64")
 
     async def _download_result(self, url: str, output_path: Path) -> None:

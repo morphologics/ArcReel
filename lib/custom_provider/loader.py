@@ -110,7 +110,7 @@ async def load_custom_backend(
                 model = candidate
         if model is None:
             logger.warning(
-                "自定义模型 %s/%s 已不存在 / 已禁用 / 媒体类型不符（期望 %s），回退到默认模型",
+                "custom model %s/%s no longer exists / is disabled / has the wrong media type (expected %s), falling back to the default model",
                 provider_id,
                 model_id,
                 media_type,

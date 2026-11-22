@@ -147,7 +147,7 @@ class DashScopeAudioBackend:
         if request.speed is not None:
             # Synchronous qwen3-tts-flash doesn't support speech_rate (only the realtime WebSocket version does); ignored.
             # 同步 qwen3-tts-flash 不支持 speech_rate（仅 realtime WebSocket 版可用），忽略。
-            logger.debug("DashScope 同步 TTS 不支持语速参数 speed=%s，已忽略", request.speed)
+            logger.debug("DashScope sync TTS does not support the speed parameter speed=%s, ignored", request.speed)
 
         # Synthesis (billed) and download are retried independently in two stages: a transient download failure only retries the GET and never goes
         # back to rerun the synthesis POST that would bill again (consistent with the lib.infra.retry.DOWNLOAD_* comment "download failures don't waste generation quota").
@@ -156,7 +156,7 @@ class DashScopeAudioBackend:
         url = await self._request_synthesis(request)
         await self._download_audio(url, request.output_path)
 
-        logger.info("DashScope 语音合成完成: %s", request.output_path)
+        logger.info("DashScope speech synthesis done: %s", request.output_path)
 
         return AudioSynthesisResult(
             provider=PROVIDER_DASHSCOPE,
@@ -181,7 +181,7 @@ class DashScopeAudioBackend:
         # safe_body_for_log 只输出 model + parameters 白名单，不读取 input.text，
         # 合成文本不会进日志（CodeQL clear-text-logging 告警对此为误报）。
         logger.info(
-            "调用 %s 语音合成 API model=%s voice=%s language=%s chars=%d body=%s",
+            "calling %s speech synthesis API model=%s voice=%s language=%s chars=%d body=%s",
             self.name,
             self._model,
             request.voice,
@@ -244,7 +244,7 @@ class DashScopeAudioBackend:
             client.stream("GET", url) as resp,
         ):
             if resp.status_code >= 400:
-                logger.warning("DashScope 音频下载返回 %s: %s", resp.status_code, safe_url)
+                logger.warning("DashScope audio download returned %s: %s", resp.status_code, safe_url)
                 # Don't use raise_for_status: the exception text it produces carries the full pre-signed URL;
                 # constructing it manually keeps the exception type and .response.status_code, with the message only carrying the redacted URL.
                 # 不用 raise_for_status：它生成的异常文本携带完整预签名 URL；

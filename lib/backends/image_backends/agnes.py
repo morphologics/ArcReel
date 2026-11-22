@@ -191,7 +191,7 @@ class AgnesImageBackend:
 
         data = await self._submit(payload)
         image_uri = await self._persist_image(data, request.output_path)
-        logger.info("Agnes 图片生成完成: %s", request.output_path)
+        logger.info("Agnes image generation complete: %s", request.output_path)
 
         return ImageGenerationResult(
             image_path=request.output_path,
@@ -221,7 +221,7 @@ class AgnesImageBackend:
         >=400 落 body 日志 + 抛 HTTPStatusError，交 should_retry_submit 按状态码分流。
         """
         logger.info(
-            "调用 %s 图片 API model=%s body=%s",
+            "Calling %s image API model=%s body=%s",
             self.name,
             self._model,
             format_kwargs_for_log(_safe_body_for_log(payload)),
@@ -262,7 +262,7 @@ class AgnesImageBackend:
             try:
                 uris.append(image_to_base64_data_uri(path))
             except OSError as exc:
-                logger.warning("Agnes 参考图读取失败: %s (%s)", path, exc)
+                logger.warning("Agnes failed to read reference image: %s (%s)", path, exc)
                 raise ImageCapabilityError(
                     "image_reference_images_unreadable", model=self._model, names=path.name
                 ) from exc
@@ -289,7 +289,7 @@ class AgnesImageBackend:
             except Exception:
                 if not b64:
                     raise
-                logger.warning("Agnes 结果 URL 下载失败，改用响应内 b64_json 落盘")
+                logger.warning("Agnes result URL download failed; saving the b64_json from the response instead")
 
         if b64:
             await _write_base64_image(b64, output_path)
@@ -303,7 +303,7 @@ class AgnesImageBackend:
         # should_retry 误判为可重试（仓库已确立按状态码而非字符串判重试）。
         data_items = data.get("data")
         logger.error(
-            "Agnes 图像响应缺少 url/b64_json: keys=%s data_count=%s",
+            "Agnes image response is missing url/b64_json: keys=%s data_count=%s",
             sorted(str(key) for key in data),
             len(data_items) if isinstance(data_items, list) else None,
         )

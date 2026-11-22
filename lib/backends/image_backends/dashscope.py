@@ -184,7 +184,7 @@ class DashScopeImageBackend:
         }
 
         logger.info(
-            "调用 %s 图片 API model=%s body=%s",
+            "Calling %s image API model=%s body=%s",
             self.name,
             self._model,
             format_kwargs_for_log(safe_body_for_log(payload)),
@@ -210,7 +210,7 @@ class DashScopeImageBackend:
 
         url = extract_image_url(data)
         await download_image_to_path(url, request.output_path)
-        logger.info("DashScope 图片生成完成: %s", request.output_path)
+        logger.info("DashScope image generation complete: %s", request.output_path)
 
         return ImageGenerationResult(
             image_path=request.output_path,
@@ -306,7 +306,7 @@ class DashScopeImageBackend:
                 try:
                     data_uris.append(image_to_data_uri(path))
                 except OSError as exc:
-                    logger.warning("DashScope 参考图读取失败: %s (%s)", path, exc)
+                    logger.warning("Failed to read DashScope reference image: %s (%s)", path, exc)
                     unreadable.append(path.name)
             if unreadable:
                 raise ImageCapabilityError(
@@ -314,7 +314,7 @@ class DashScopeImageBackend:
                 )
             if len(data_uris) > self._reference_limit:
                 logger.warning(
-                    "DashScope 参考图数量 %d 超过 model=%s 上限 %d，截断",
+                    "DashScope reference image count %d exceeds the model=%s limit %d, truncating",
                     len(data_uris),
                     self._model,
                     self._reference_limit,

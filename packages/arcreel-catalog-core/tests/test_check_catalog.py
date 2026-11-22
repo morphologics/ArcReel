@@ -143,7 +143,7 @@ def _mutate(path: str, value: Any) -> Callable[[dict[str, Any]], None]:
         pytest.param(
             _mutate("entries[0].display", "x"),
             ("entries[0].display", "unknown_field"),
-            id="不认识的字段",
+            id="unknown field",
         ),
         pytest.param(
             _mutate("entries[1].facts.duration_constraints.by_resolution", {"4k": [5]}),
@@ -170,7 +170,7 @@ def _mutate(path: str, value: Any) -> Callable[[dict[str, Any]], None]:
                 {"api_model_name": "kling-v3-omni", "entry": "kuaishou/kling-v3-omni", "media_type": "video"}
             ),
             ("builtin_providers.kling.models[2]", "duplicate_provider_model"),
-            id="同一供应商下 API 模型名与媒体类型重复",
+            id="duplicate API model name and media type under the same provider",
         ),
         pytest.param(
             _mutate("builtin_providers.kling.defaults.audio", "kling-v3-omni"),
@@ -185,7 +185,7 @@ def _mutate(path: str, value: Any) -> Callable[[dict[str, Any]], None]:
         pytest.param(
             _mutate("entries[0].discontinued", True),
             ("builtin_providers.gemini-aistudio.defaults.text", "default_model_discontinued"),
-            id="默认模型已下架",
+            id="default model has been discontinued",
         ),
         pytest.param(
             _mutate("builtin_providers.kling.models[1].min_app_version", "next"),

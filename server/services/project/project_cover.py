@@ -143,7 +143,7 @@ def resolve_project_cover(
             # OSError 覆盖 FileNotFoundError 等 I/O 失败；ValueError 覆盖 JSONDecodeError
             # 与 ProjectManager._safe_subpath 的非法路径校验。与 list_projects 的外层
             # preload except 口径保持一致。
-            logger.debug("加载剧本失败 project=%s script=%s err=%s", project_name, script_file, e)
+            logger.debug("Failed to load script project=%s script=%s err=%s", project_name, script_file, e)
             continue
 
     def _iter_items(script: dict) -> list[dict]:

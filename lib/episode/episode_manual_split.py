@@ -614,7 +614,7 @@ def _run(
         return ManualSplitConfirmationRequired(impact=exc.impact)
     result_impact: ManualSplitImpact = committed["impact"]
     logger.info(
-        "手工切分已写入账本：项目 %s，标 stale %s，退下 %s，移除 %s",
+        "manual split written to the ledger: project %s, marked stale %s, retired %s, removed %s",
         project_name,
         result_impact.restaled,
         result_impact.retired,

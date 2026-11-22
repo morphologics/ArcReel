@@ -1620,7 +1620,7 @@ class MediaGenerator:
             await _discard_staged_output(staged_output_path)
             raise
         except Exception:
-            logger.exception("resume 失败 (video) task_id=%s job_id=%s", task_id, job_id)
+            logger.exception("resume failed (video) task_id=%s job_id=%s", task_id, job_id)
             await _discard_staged_output(staged_output_path)
             raise
 
@@ -1651,7 +1651,7 @@ class MediaGenerator:
                 )
         else:
             logger.warning(
-                "resume 未反查到待结算调用行 task_id=%s job_id=%s",
+                "resume found no pending settlement call row task_id=%s job_id=%s",
                 task_id,
                 job_id,
             )

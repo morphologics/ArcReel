@@ -465,7 +465,9 @@ def _run(
             return SourceFileChangeOutcome(applied=False, impact=impact, revision=current)
         change.commit(project, undo)
         _apply(project_dir, project, entries, change, impact, order, undo)
-    logger.info("整本源文文件已改动：项目 %s，%s，受影响 %s", project_name, dict(operation), impact.to_dict())
+    logger.info(
+        "Whole-book source file changed: project %s, %s, affected %s", project_name, dict(operation), impact.to_dict()
+    )
     return SourceFileChangeOutcome(applied=True, impact=impact, revision=current)
 
 

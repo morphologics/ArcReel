@@ -298,7 +298,7 @@ async def test_extra_tickets_join_the_same_verdict(monkeypatch, tmp_path: Path):
             refused_ticket(
                 "E9U9",
                 code=GenerationProblemCode.UNIT_NOT_FOUND,
-                detail="unit E9U9 不在 video_units 中",
+                detail="unit E9U9 is not in video_units",
                 action=GenerationAction.FIX_INPUT,
             )
         ],

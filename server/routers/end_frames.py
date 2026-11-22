@@ -74,7 +74,7 @@ def _translated_errors(script_file: str, _t: Translator) -> Generator[None]:
         # Do not return str(e): the message of an unexpected exception may contain internal details such as server
         # paths; the stack trace goes to the log
         # 不回传 str(e)：未预期异常的消息可能含服务器路径等内部细节，堆栈进日志即可
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from e
 
 

@@ -207,7 +207,10 @@ def _script_projection(script: Mapping[str, Any]) -> dict[str, Any]:
     if kind not in script:
         raw_items = []
     elif not isinstance(raw_items, list):
-        logger.warning("剧本条目字段非列表，按空快照处理 kind=%s type=%s", kind, type(raw_items).__name__)
+        logger.warning(
+            "Script entry field is not a list, treating it as an empty snapshot kind=%s type=%s",
+            kind, type(raw_items).__name__,
+        )
         raw_items = []
 
     items: dict[str, Any] = {}

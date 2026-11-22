@@ -137,7 +137,7 @@ def _try_encode_failure(code: str, params: dict[str, Any]) -> str | None:
     except KeyError:
         # code not registered in FAILURE_CODE_KEYS -- the two lists are kept in sync by convention, not runtime validation.
         # code 未登记进 FAILURE_CODE_KEYS——两份清单靠约定同步而非运行时校验。
-        logger.warning("失败 code 未登记进 FAILURE_CODE_KEYS，降级为通用失败原因: code=%s", code)
+        logger.warning("Failure code not registered in FAILURE_CODE_KEYS, falling back to the generic failure reason: code=%s", code)
     except (TypeError, ValueError, RecursionError):
         # params cannot be JSON-serialised (TypeError: key types even default=str cannot convert;
         # ValueError: json.dumps's default check_circular detected a circular reference;
@@ -145,5 +145,5 @@ def _try_encode_failure(code: str, params: dict[str, Any]) -> str | None:
         # params 无法 JSON 序列化（TypeError：default=str 也转不了的键类型；
         # ValueError：json.dumps 默认 check_circular 检出循环引用；
         # RecursionError：嵌套过深的容器，default=str 不接管容器本身）。
-        logger.warning("失败 params 无法序列化，降级为通用失败原因: code=%s", code)
+        logger.warning("Failure params could not be serialized, falling back to the generic failure reason: code=%s", code)
     return None

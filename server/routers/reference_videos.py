@@ -1009,5 +1009,5 @@ async def upload_unit_video(
         # Do not return str(exc): messages of unexpected exceptions may contain internal details such as server paths;
         # the stack in the log is enough
         # 不回传 str(exc)：未预期异常的消息可能含服务器路径等内部细节，堆栈进日志即可
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc

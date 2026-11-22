@@ -89,7 +89,7 @@ def resolve_items(script: dict[str, Any], *, kind: str | None = None) -> tuple[l
     if not isinstance(raw_items, list):
         type_name = type(raw_items).__name__
         raise ScriptEditError(
-            f"{kind} 必须是列表，当前为 {type_name}",
+            f"{kind} must be a list, got {type_name}",
             key="script_edit_items_not_list",
             kind=kind,
             type_name=type_name,
@@ -101,31 +101,41 @@ def _find_index(items: list[Any], id_field: str, item_id: str) -> int:
     for idx, item in enumerate(items):
         if isinstance(item, dict) and str(item.get(id_field)) == str(item_id):
             return idx
-    raise ScriptEditError(f"未找到 id={item_id!r} 的分镜（{id_field}）")
+    raise ScriptEditError(f"No shot found with id={item_id!r} ({id_field})")
 
 
 def _set_nested(obj: dict[str, Any], field_path: str, value: Any) -> None:
     parts = field_path.split(".")
     if not parts or any(not p for p in parts):
-        raise ScriptEditError(f"非法字段路径: {field_path!r}")
+        raise ScriptEditError(f"Invalid field path: {field_path!r}")
     if parts[0] == "generated_assets":
         # patch is a pure field setter; asset lifecycle is decoupled from script editing (see ADR-0003).
         # patch 是纯字段 setter，资产生命周期与剧本编辑解耦（见 ADR-0003）。
-        raise ScriptEditError("patch_episode_script 不可改 generated_assets；资产的生成/重生是独立的显式动作")
+        raise ScriptEditError(
+            "patch_episode_script cannot change generated_assets; "
+            "generating/regenerating assets is a separate explicit action"
+        )
     if parts[0] == "needs_replan":
-        raise ScriptEditError("patch_episode_script 不可直接改重规划标记；修改 unit 规划内容后由系统重算")
+        raise ScriptEditError(
+            "patch_episode_script cannot change the replan markers directly; "
+            "the system recomputes them after the unit plan changes"
+        )
     if parts[0] == PENDING_AUTHORING_FIELD:
         # The pending-authoring marker follows whether the visual layer is complete; allowing patch would disguise an entry missing its visual layer as authored.
         # 待编写标记随视觉层是否写齐变化；放行 patch 会让缺视觉层的条目被伪装成已编写。
         raise ScriptEditError(
-            f"patch_episode_script 不可改 {PENDING_AUTHORING_FIELD}；它由新增条目置位，写齐视觉层或提示词编写写回时清除"
+            f"patch_episode_script cannot change {PENDING_AUTHORING_FIELD}; it is set by adding an entry and cleared "
+            "once the visual layer is complete or prompt authoring writes back"
         )
     if parts[0] == "end_frame_image":
         # The end frame field's value is a snapshot relative path written by this service, written only by the end frame set/clear
         # endpoints. Allowing patch would let any string written verbatim bypass the snapshot copy, reintroducing dangling references and out-of-bounds paths.
         # 尾帧字段的值是本服务写出的快照相对路径，只由尾帧设置/清除端点写入。放行 patch
         # 会让原样写入的任意字符串绕过快照复制，重新引入悬空引用与越界路径。
-        raise ScriptEditError("patch_episode_script 不可改 end_frame_image；尾帧的设置/清除是独立的显式动作")
+        raise ScriptEditError(
+            "patch_episode_script cannot change end_frame_image; "
+            "setting/clearing the end frame is a separate explicit action"
+        )
     if value is None and parts in (["image_prompt"], ["video_prompt"]):
         # None in a prompt is the "to be generated" state, written only by the mechanical script plan conversion; since the script
         # model accepts None, this is the only gate stopping patch from clearing an existing prompt. To rewrite a prompt give a new
@@ -134,8 +144,8 @@ def _set_nested(obj: dict[str, Any], field_path: str, value: Any) -> None:
         # 这里是 patch 把已有提示词清空的唯一关口。要重写提示词就给新值，要让模型补写走
         # generate_episode_script(entry_ids=…)。
         raise ScriptEditError(
-            f"patch_episode_script 不可把 {parts[0]} 清成 null；待生成态只由脚本规划机械转换写入，"
-            "要重写请给出新的提示词"
+            f"patch_episode_script cannot set {parts[0]} to null; the to-be-generated state is written only by the "
+            "mechanical script plan conversion. To rewrite it, give a new prompt"
         )
     if parts[0] in {"segment_id", "scene_id", "unit_id", "shot_id"}:
         # patch may not change a shot id: ids are allocated by insert/split, structure validation does not check id uniqueness,
@@ -145,21 +155,24 @@ def _set_nested(obj: dict[str, Any], field_path: str, value: Any) -> None:
         # Agent 改 id 后会让其他依赖 id 定位的 helper（update_scene_asset 等）回写到错误分镜
         # 或产生重复 id 歧义。增减分镜走 patch_episode_script 的 insert / split / remove operation。
         raise ScriptEditError(
-            f"patch_episode_script 不可改分镜 id 字段 ({parts[0]})；id 由 insert/split 分配，不允许直接修改"
+            f"patch_episode_script cannot change the shot id field ({parts[0]}); ids are allocated by insert/split "
+            "and cannot be changed directly"
         )
     cur: Any = obj
     # The three exception kinds are reported separately so the Agent's error message is more precise (typo vs type error vs missing intermediate node).
     # 三类异常分别报告，让 Agent 错误信息更精确（拼写错误 vs 类型错误 vs 中间节点不存在）。
     for p in parts[:-1]:
         if not isinstance(cur, dict):
-            raise ScriptEditError(f"父节点非对象 (类型 {type(cur).__name__}): {field_path!r}")
+            raise ScriptEditError(f"Parent node is not an object (type {type(cur).__name__}): {field_path!r}")
         if p not in cur:
-            raise ScriptEditError(f"字段路径不存在: {field_path!r}")
+            raise ScriptEditError(f"Field path does not exist: {field_path!r}")
         if not isinstance(cur[p], dict):
-            raise ScriptEditError(f"父节点非对象 (键 {p!r} 类型为 {type(cur[p]).__name__}): {field_path!r}")
+            raise ScriptEditError(
+                f"Parent node is not an object (key {p!r} has type {type(cur[p]).__name__}): {field_path!r}"
+            )
         cur = cur[p]
     if not isinstance(cur, dict):
-        raise ScriptEditError(f"父节点非对象: {field_path!r}")
+        raise ScriptEditError(f"Parent node is not an object: {field_path!r}")
     # The leaf (last segment) may be missing: optional fields the LLM left out (video_prompt.dialogue / note etc. have default or
     # default_factory in the Pydantic model and may be omitted in JSON serialization) should be fillable by the Agent,
     # instead of forcing remove+insert to regenerate the whole shot. A missing parent node (intermediate path segment) still fails loud -- that is
@@ -264,7 +277,7 @@ def move_segment(script: dict[str, Any], item_id: str, after_id: str | None) -> 
 
     把 ``item_id`` 移到 ``after_id`` 之后；``after_id`` 为 ``None`` 时移到最前。条目内容与产物不变。"""
     if after_id == item_id:
-        raise ScriptEditError(f"id={item_id!r} 不能移到自己之后")
+        raise ScriptEditError(f"id={item_id!r} cannot be moved after itself")
     items, id_field, _ = resolve_items(script)
     item = items.pop(_find_index(items, id_field, item_id))
     idx = -1 if after_id is None else _find_index(items, id_field, after_id)
@@ -302,7 +315,7 @@ def split_segment(
     unit 独立字段、不由 ``shots`` 派生，故各新 part 须自行给出，本函数不代算。
     """
     if len(parts) < 2:
-        raise ScriptEditError("split 至少需要 2 个部分")
+        raise ScriptEditError("split needs at least 2 parts")
     items, id_field, _ = resolve_items(script)
     idx = _find_index(items, id_field, item_id)
     anchor_assets = items[idx].get("generated_assets")
@@ -331,7 +344,8 @@ def split_segment(
                 # anchor_assets is None 视为"原本就没有"正常态,不 warn。
                 if anchor_assets is not None:
                     logger.warning(
-                        "split_segment: 锚点 %r generated_assets 形态异常(%s),退化为空 dict",
+                        "split_segment: anchor %r generated_assets has an unexpected shape (%s), "
+                        "falling back to an empty dict",
                         item_id,
                         type(anchor_assets).__name__,
                     )

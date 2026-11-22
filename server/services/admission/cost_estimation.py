@@ -247,7 +247,7 @@ async def quote_video_request(
         return quote_video_request_from_price(facts, source)
     except (SQLAlchemyError, ValueError):
         logger.warning(
-            "无法为 current video request 计算精确费用 provider=%s model=%s duration=%s",
+            "Cannot compute the exact cost of the current video request provider=%s model=%s duration=%s",
             facts.provider_id,
             facts.model_id,
             facts.duration_seconds,
@@ -302,7 +302,7 @@ def _quote_image(
         try:
             usage = estimate_builtin_image_usage(provider, facts)
         except ValueError:
-            logger.debug("无法推出 image 预估用量 provider=%s model=%s", provider, model, exc_info=True)
+            logger.debug("Cannot derive the estimated image usage provider=%s model=%s", provider, model, exc_info=True)
             return None
         cost = price_builtin_call(
             provider=provider,
@@ -748,7 +748,7 @@ class CostEstimationService:
                 # know, and the UI can still show the estimates of the other healthy episodes.
                 # 单集脏脚本(segments/scenes 键损坏)不应让整个项目费用估算 5xx;降级把该集
                 # 估算为 0(raw_segments=[]) + warning 让运维知道,UI 仍能展示其他正常集的估算。
-                logger.warning("费用估算跳过脏脚本 %s: %s", script_file, exc)
+                logger.warning("Cost estimate skipped invalid script %s: %s", script_file, exc)
                 raw_segments, id_key = [], "segment_id"
 
             # Grid assembly: precompute the image cost share of each segment. Shares are identified by the entry's
@@ -844,7 +844,7 @@ class CostEstimationService:
                         else:
                             _add_cost(est_video, video_quote.amount, video_quote.currency)
                     except ValueError:
-                        logger.debug("无法计算 video 预估 for %s", seg_id, exc_info=True)
+                        logger.debug("Cannot compute the video estimate for %s", seg_id, exc_info=True)
 
                 # Narration audio is estimated from novel_text (only narration/commentary segments carry source text)
                 # 旁白配音按 novel_text 估价（仅旁白/解说 segment 携带原文）
@@ -1176,7 +1176,7 @@ class CostEstimationService:
                         catalog=expansion.catalog if expansion is not None else None,
                     )
                 except (ValueError, TypeError):
-                    logger.warning("费用估算跳过时长非法的 unit %s", unit_id, exc_info=True)
+                    logger.warning("Cost estimate skipped unit %s with an invalid duration", unit_id, exc_info=True)
                 hydrations.append(hydration)
             return candidates, hydrations
 
@@ -1201,7 +1201,7 @@ class CostEstimationService:
                             options=ReferenceRequestOptions(),
                         )
                     except (ValueError, TypeError):
-                        logger.warning("费用估算跳过时长非法的 unit %s", unit_id, exc_info=True)
+                        logger.warning("Cost estimate skipped unit %s with an invalid duration", unit_id, exc_info=True)
                         projection = None
                 if projection is not None:
                     projection_problems = projection.problem_payloads()
@@ -1220,7 +1220,7 @@ class CostEstimationService:
                             priced_quote = quote_video_request_from_price(cost, price)
                         except ValueError:
                             logger.warning(
-                                "无法为 reference unit %s 计算精确费用 provider=%s model=%s duration=%s",
+                                "Cannot compute the exact cost of reference unit %s provider=%s model=%s duration=%s",
                                 unit_id,
                                 cost.provider_id,
                                 cost.model_id,
@@ -1395,5 +1395,5 @@ async def _quote_image_lane(
                 reference_count=0 if lane == "t2i" else None,
             )
     except (ValueError, SQLAlchemyError):
-        logger.debug("无法估算这批图片的费用 lane=%s", lane, exc_info=True)
+        logger.debug("Cannot estimate the cost of this image batch lane=%s", lane, exc_info=True)
         return None

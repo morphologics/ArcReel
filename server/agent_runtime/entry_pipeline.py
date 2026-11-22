@@ -298,7 +298,7 @@ class SessionEntryPipeline:
             await self._handle(msg_dict)
         except Exception:
             logger.exception(
-                "事件日志写入点处理失败 session_id=%s msg_type=%s",
+                "Event log write-point handling failed session_id=%s msg_type=%s",
                 self._session_id_provider(),
                 msg_dict.get("type"),
             )
@@ -385,7 +385,7 @@ class SessionEntryPipeline:
             await self._store.record_user_message_link(session_id, str(entry_uuid), str(sdk_entry_uuid))
         except Exception:
             logger.exception(
-                "用户消息身份映射落库失败 session_id=%s user_entry_uuid=%s",
+                "Failed to persist the user message identity mapping session_id=%s user_entry_uuid=%s",
                 session_id,
                 entry_uuid,
             )
@@ -426,7 +426,7 @@ class SessionEntryPipeline:
                 lambda: self._store.append_user_entry(session_id, entry, client_key=client_key)
             )
         except Exception:
-            logger.exception("用户条目写入事件日志失败 session_id=%s entry_uuid=%s", session_id, entry.get("uuid"))
+            logger.exception("Failed to write the user entry to the event log session_id=%s entry_uuid=%s", session_id, entry.get("uuid"))
             return
         self._broadcast({"type": "log_entry", "session_id": session_id, "entry": authoritative})
 

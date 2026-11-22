@@ -134,7 +134,7 @@ class OpenAIChatImageBackend:
                 f"Chat Completions image response contains no image (model={self._model}); possibly a content safety filter or the model does not support image output"
             )
         await _save_image(url, request.output_path)
-        logger.info("Chat Completions 出图完成: %s", request.output_path)
+        logger.info("Chat Completions image output complete: %s", request.output_path)
 
         # Report total input and total output with the existing fields (the read side adds the two kinds together, see usage_repo).
         # 按现有字段上报总输入与总输出（读侧把两类相加，见 usage_repo）。
@@ -165,7 +165,7 @@ class OpenAIChatImageBackend:
             try:
                 data_uri = image_to_base64_data_uri(ref_path)
             except FileNotFoundError:
-                logger.warning("参考图不存在，跳过: %s", ref_path)
+                logger.warning("Reference image does not exist, skipping: %s", ref_path)
                 continue
             parts.append({"type": "image_url", "image_url": {"url": data_uri}})
         if request.reference_images and not parts:

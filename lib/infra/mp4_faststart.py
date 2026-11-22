@@ -173,7 +173,7 @@ async def ensure_faststart(
     try:
         layout = await asyncio.to_thread(read_mp4_layout, path)
     except OSError:
-        logger.warning("读取视频 box 布局失败，跳过 faststart: %s", path, exc_info=True)
+        logger.warning("Failed to read the video box layout, skipping faststart: %s", path, exc_info=True)
         return False
     if layout is None or layout.moov_first:
         return False
@@ -181,7 +181,7 @@ async def ensure_faststart(
     try:
         ffmpeg = resolve_ffmpeg()
     except FfmpegUnavailableError as exc:
-        logger.info("随包 ffmpeg 不可用，跳过 faststart（视频需下载到文件尾才能开播）：%s", exc)
+        logger.info("Bundled ffmpeg unavailable, skipping faststart (the video must download to the end before playback): %s", exc)
         return False
 
     temp_path = path.with_name(f".{path.name}.{uuid4().hex}.faststart")
@@ -212,16 +212,16 @@ async def ensure_faststart(
             spawn=spawn,
         )
         if result.returncode != 0:
-            logger.warning("faststart 重封装失败（退出码 %s），保留原文件: %s", result.returncode, path)
+            logger.warning("faststart remux failed (exit code %s), keeping the original file: %s", result.returncode, path)
             return False
         remuxed = await asyncio.to_thread(read_mp4_layout, temp_path)
         if remuxed is None or not remuxed.moov_first:
-            logger.warning("faststart 重封装产物仍不是 moov 在前，保留原文件: %s", path)
+            logger.warning("faststart remux output still does not have moov first, keeping the original file: %s", path)
             return False
         await run_sync_transaction(os.replace, temp_path, path)
         return True
     except Exception:
-        logger.warning("faststart 重封装出错，保留原文件: %s", path, exc_info=True)
+        logger.warning("faststart remux error, keeping the original file: %s", path, exc_info=True)
         return False
     finally:
         # A cleanup failure (e.g. temp file held by another process) is only logged, so the best-effort remux doesn't raise or mask cancellation
@@ -230,4 +230,4 @@ async def ensure_faststart(
             # hard-delete: temp -- temp file of the faststart remux / faststart 重封装的临时文件
             await run_sync_transaction(temp_path.unlink, missing_ok=True)
         except OSError:
-            logger.warning("faststart 临时文件清理失败: %s", temp_path, exc_info=True)
+            logger.warning("Failed to clean up the faststart temp file: %s", temp_path, exc_info=True)

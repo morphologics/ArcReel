@@ -101,7 +101,7 @@ class OpenAIResponsesTextBackend:
         except BadRequestError as exc:
             if not structured:
                 raise
-            logger.warning("原生 text.format 被拒收 (%s)，降级到 prompt 注入路径", exc)
+            logger.warning("native text.format rejected (%s), falling back to the prompt injection path", exc)
             return await self._prompt_json_fallback(request)
 
         if structured:
@@ -110,7 +110,7 @@ class OpenAIResponsesTextBackend:
             fallback_reason = structured_fallback_reason(native.text, request.response_schema, strict=False)
             if fallback_reason:
                 logger.warning(
-                    "原生 text.format %s，降级到 prompt 注入路径；模型原始输出：%s",
+                    "native text.format %s, falling back to the prompt injection path; raw model output: %s",
                     fallback_reason,
                     truncate_for_log(native.text),
                 )
@@ -167,7 +167,7 @@ class OpenAIResponsesTextBackend:
                 }
             }
 
-        logger.info("调用 %s 文本 SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
+        logger.info("calling %s text SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
         response = await self._client.responses.create(**kwargs)
         if response.status == "failed":
             # Some gateways report failure as 200 + status=failed with empty output_text, which must not be treated as success

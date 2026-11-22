@@ -105,9 +105,9 @@ def warn_if_env_diverges_from_file() -> None:
     if not _last_load.diverged_keys:
         return
     logger.warning(
-        "进程环境变量与 %s 中的取值不一致，按进程环境变量生效：%s。"
-        "Docker 部署修改 .env 后需在 Compose 目录执行 docker compose up -d 重建容器，"
-        "docker compose restart 不会重新载入 .env",
+        "Process environment variables differ from the values in %s; the process environment wins: %s. "
+        "For Docker deployments, after editing .env run docker compose up -d in the Compose directory to "
+        "recreate the containers; docker compose restart does not reload .env",
         _last_load.path,
         ", ".join(_last_load.diverged_keys),
     )

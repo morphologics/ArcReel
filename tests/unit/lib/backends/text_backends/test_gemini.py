@@ -155,7 +155,7 @@ class TestGenerate:
 
         assert result.text == "partial"
         assert result.truncated is True
-        assert any("被截断" in r.message for r in caplog.records)
+        assert any("output truncated" in r.message for r in caplog.records)
 
     async def test_structured_output_pydantic_class_resolved_to_response_schema(self, backend):
         """A Pydantic class is resolved to a dict and sent via response_schema (wire field responseSchema).
@@ -468,7 +468,7 @@ class TestStructuredFallback:
         assert exc_info.value.provider == "gemini"
         assert exc_info.value.model == "gemini-3-flash-preview"
         # reason states the number of fallback attempts and the cause of the last validation failure. / reason 写明降级尝试次数与最后一次校验失败的原因
-        assert exc_info.value.reason == "output still invalid after 2 prompt-injection fallback attempts (1 处字段不符（<root>）)"
+        assert exc_info.value.reason == "output still invalid after 2 prompt-injection fallback attempts (1 field(s) do not match (<root>))"
 
     async def test_fallback_logs_raw_model_output(self, backend, caplog):
         """The fallback trigger point logs the model's raw output as a warning, for later diagnosis of what the model actually produced.

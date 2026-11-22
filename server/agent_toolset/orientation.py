@@ -37,7 +37,10 @@ GET_VIDEO_CAPABILITIES = ToolDeclaration(
         "只读，不向供应商发请求。视频模型未配置或能力无法解析时返回相应 problem。"
     ),
     request_model=NoArguments,
-    migration=Exempt("只读：查询模型能力与项目偏好，不读写产物清单、不签发写入凭据；迁移失败时仍须可用，供规划修复。"),
+    migration=Exempt(
+        "Read-only: queries model capabilities and project preferences, never reads or writes the artifact manifest "
+        "or issues write credentials; must stay usable when migration fails, to plan the repair."
+    ),
     domain_key="video_capabilities",
     handler=get_video_capabilities,
 )

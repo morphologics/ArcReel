@@ -246,7 +246,7 @@ async def test_generate_videos_refuses_a_narration_delivery_without_enqueuing(
     assert out.problem is not None
     assert out.problem.code == "invalid_request"
     assert "narration_delivery" in out.problem.detail
-    assert "项目配置" in out.problem.detail
+    assert "project setting" in out.problem.detail
     enqueue.assert_not_awaited()
     assert (await fake_ctx.queue.list_tasks(project_name="demo"))["items"] == []
 
@@ -264,7 +264,7 @@ async def test_generate_videos_refuses_a_retired_param_with_its_replacement(
     assert out.problem is not None
     assert out.problem.code == "invalid_request"
     assert retired_param in out.problem.detail
-    assert "已不存在" in out.problem.detail
+    assert "no longer exists" in out.problem.detail
     if retired_param in {"shot_ids", "unit_id", "unit_ids"}:
         assert "target.ids" in out.problem.detail
 
@@ -277,7 +277,7 @@ async def test_generate_videos_refuses_an_episode_target_that_is_not_the_scripts
     out = await run_generate_videos(fake_ctx, {"scope": "episode", "episode_id": 2}, batch_waiter=enqueue)
 
     assert out.problem is not None
-    assert "不一致" in out.problem.detail
+    assert "does not match" in out.problem.detail
     enqueue.assert_not_awaited()
 
 
@@ -801,7 +801,7 @@ async def test_generate_videos_episode_scope_reference_rejects_malformed_unit_co
         out = await run_generate_videos(fake_ctx, _EPISODE_1)
 
         assert out.problem is not None
-        assert "video_units 必须是数组" in out.problem.detail
+        assert "must be an array" in out.problem.detail
 
 
 async def test_generate_videos_episode_scope_reference_duration_needs_confirmation(
@@ -843,7 +843,7 @@ async def test_generate_videos_episode_scope_reference_duration_needs_confirmati
     # The summary compares against the script's planned duration and states directly whether the final cut gets longer
     # or shorter.
     # 摘要以剧本计划时长为比较基准，并直接给出成片会变长还是变短。
-    assert "E1U1：剧本时长 5s，将申请 8s（成片更长 3s）" in _text(out)
+    assert "E1U1: script duration 5s, will request 8s (final cut longer by 3s)" in _text(out)
 
 
 async def test_generate_videos_episode_scope_reference_duration_confirm_enqueues(
@@ -1370,7 +1370,7 @@ async def test_generate_videos_scene_scope_generated_assets_non_dict_readable_re
     out = await run_generate_videos(fake_ctx, _scene("E1S01"), force=True)
 
     assert _is_error(out)
-    assert "请先运行 generate_storyboards" in _text(out)
+    assert "run generate_storyboards first" in _text(out)
 
 
 def _admitted_video_yaml(item: dict, **kwargs) -> dict:
@@ -2129,5 +2129,5 @@ async def test_generate_videos_preview_states_plainly_that_a_unit_is_unpriced(
     assert unit["estimated_cost"]["unpriced_reason"] == "no_entry"
     assert quote["unpriced_count"] == 1
     assert quote["estimated_total"] is None
-    assert "未定价" in out.value["summary"]
-    assert "费用未知" in out.value["summary"]
+    assert "unpriced" in out.value["summary"]
+    assert "cost is unknown" in out.value["summary"]
