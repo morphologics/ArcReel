@@ -119,26 +119,56 @@ def load_episode_script_units(projects: ProjectManager, project_name: str, episo
 
 
 def _current_file(
-    project_path: Path, versions: VersionManager, resource_type: str, unit_id: str
+    project_path: Path, current: dict[str, dict[str, int]], resource_type: str, unit_id: str
 ) -> tuple[int, Path] | None:
-    version = versions.get_current_version(resource_type, unit_id)
+    # YouReel (2026-11-22): from one read of versions.json for the whole episode (``VersionManager.current_versions``)
+    # YouReel（2026-11-22）：取自整集一次读取的 versions.json（``VersionManager.current_versions``）
+    version = current.get(resource_type, {}).get(unit_id, 0)
     path = project_path / resource_relative_path(resource_type, unit_id)
     if version <= 0 or not path.is_file():
         return None
     return version, path
 
 
+# YouReel (owner 2026-11-22, the editor waited ~1.4 s for every episode manifest): every timeline read probed each
+# shot's video and narration with ffprobe again, unchanged files included. A measured length is kept per file, keyed by
+# its path, size and modification time, so only a new or changed file is probed; bounded, oldest dropped first.
+# YouReel（所有者 2026-11-22，编辑器每次读取剧集清单都要等约 1.4 秒）：每次读取时间线都会用 ffprobe 重新探测每个镜头的
+# 视频和旁白，未改动的文件也不例外。实测时长按文件路径、大小与修改时间缓存，只有新文件或已改动的文件才重新探测；容量有上限，
+# 先淘汰最早的条目。
+_DURATION_CACHE: dict[tuple[str, int, int, bool], float | None] = {}
+_DURATION_CACHE_MAX = 8192
+
+
+async def _probed_seconds(path: Path, *, video: bool) -> float | None:
+    try:
+        stat = await asyncio.to_thread(path.stat)
+    except OSError:
+        stat = None
+    key = (str(path), stat.st_size, stat.st_mtime_ns, video) if stat else None
+    if key is not None and key in _DURATION_CACHE:
+        return _DURATION_CACHE[key]
+    probe = probe_existing_video_duration_seconds if video else probe_existing_audio_duration_seconds
+    seconds = await probe(path)
+    if key is not None:
+        if len(_DURATION_CACHE) >= _DURATION_CACHE_MAX:
+            _DURATION_CACHE.pop(next(iter(_DURATION_CACHE)))
+        _DURATION_CACHE[key] = seconds
+    return seconds
+
+
 async def _duration_us(path: Path | None, *, video: bool) -> int | None:
     if path is None:
         return None
-    probe = probe_existing_video_duration_seconds if video else probe_existing_audio_duration_seconds
-    seconds = await probe(path)
+    seconds = await _probed_seconds(path, video=video)
+    # Keep measured durations at microsecond precision and round to seconds only on output, to avoid accumulated per-clip rounding drift.
+    # 实测时长保留微秒精度，输出时再规整为秒，避免逐段舍入累积漂移。
     return round(seconds * MICROSECONDS_PER_SECOND) if seconds is not None and seconds > 0 else None
 
 
-async def _unit_media(project_path: Path, versions: VersionManager, resource_type: str, unit_id: str) -> UnitMedia:
-    video = await asyncio.to_thread(_current_file, project_path, versions, resource_type, unit_id)
-    narration = await asyncio.to_thread(_current_file, project_path, versions, "audio", unit_id)
+async def _unit_media(project_path: Path, current: dict[str, dict[str, int]], resource_type: str, unit_id: str) -> UnitMedia:
+    video = await asyncio.to_thread(_current_file, project_path, current, resource_type, unit_id)
+    narration = await asyncio.to_thread(_current_file, project_path, current, "audio", unit_id)
     video_duration, narration_duration = await asyncio.gather(
         _duration_us(video[1] if video else None, video=True),
         _duration_us(narration[1] if narration else None, video=False),
@@ -158,17 +188,17 @@ async def load_episode_sources(
 ) -> EpisodeSources:
     """读取 ``unit_ids`` 中仍在脚本里的视频单元的 current 视频与旁白配音，项目的旁白交付方式，以及项目里的 BGM。"""
 
-    def snapshot() -> tuple[Path, dict[str, Any], VersionManager]:
+    def snapshot() -> tuple[Path, dict[str, Any], dict[str, dict[str, int]]]:
         project_path = projects.get_project_path(project_name)
-        return project_path, projects.load_project(project_name), VersionManager(project_path)
+        return project_path, projects.load_project(project_name), VersionManager(project_path).current_versions()
 
-    project_path, project, versions = await asyncio.to_thread(snapshot)
+    project_path, project, current = await asyncio.to_thread(snapshot)
     wanted = [unit.unit_id for unit in script.units if unit.unit_id in unit_ids]
     limiter = asyncio.Semaphore(_PROBE_CONCURRENCY)
 
     async def probe(unit_id: str) -> UnitMedia:
         async with limiter:
-            return await _unit_media(project_path, versions, script.video_resource_type, unit_id)
+            return await _unit_media(project_path, current, script.video_resource_type, unit_id)
 
     media = await asyncio.gather(*(probe(unit_id) for unit_id in wanted))
     return EpisodeSources(
