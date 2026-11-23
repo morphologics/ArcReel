@@ -22,7 +22,7 @@ function renderCard(props: Partial<Parameters<typeof MediaCard>[0]> = {}) {
 describe("MediaCard storyboard image", () => {
   afterEach(() => useProjectsStore.setState({ assetFingerprints: {} }));
 
-  it("offers 640 and 1280 thumbnails to the card and keeps the original for the full-screen preview", () => {
+  it("shows the 640px copy in the card (Thumbnails: fast) and keeps the original for the full-screen preview", () => {
     useProjectsStore.setState({ assetFingerprints: { "storyboards/E1S01.png": 5 } });
     renderCard({ assetPath: "storyboards/E1S01.png" });
 
@@ -33,6 +33,24 @@ describe("MediaCard storyboard image", () => {
     fireEvent.click(screen.getByRole("button", { name: /分镜图」的大图$/ }));
     const preview = screen.getAllByRole("img", { name: /分镜图$/ }).find((img) => !img.getAttribute("src")?.includes("&w="));
     expect(preview).toHaveAttribute("src", "/api/v1/files/demo/storyboards/E1S01.png?v=5");
+  });
+});
+
+describe("MediaCard storyboard image, Thumbnails: crisp", () => {
+  afterEach(() => {
+    useProjectsStore.setState({ assetFingerprints: {} });
+    localStorage.removeItem("youreel.thumbnails.quality");
+  });
+
+  it("offers the 640 and 1280px copies, the browser picking by the screen", () => {
+    localStorage.setItem("youreel.thumbnails.quality", "crisp");
+    useProjectsStore.setState({ assetFingerprints: { "storyboards/E1S01.png": 5 } });
+    renderCard({ assetPath: "storyboards/E1S01.png" });
+    const card = screen.getAllByRole("img", { name: /分镜图$/ })[0];
+    expect(card).toHaveAttribute(
+      "srcset",
+      "/api/v1/files/demo/storyboards/E1S01.png?v=5&w=640 640w, /api/v1/files/demo/storyboards/E1S01.png?v=5&w=1280 1280w",
+    );
   });
 });
 

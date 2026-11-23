@@ -26,7 +26,7 @@ import { ItemPositionBadge } from "@/components/shared/episode-item/ItemPosition
 import { statusFromAssets } from "@/components/canvas/timeline/shot-status";
 import { StatusBadge } from "@/components/canvas/timeline/StatusBadge";
 import { openEpisodeInOpenReel } from "@/components/canvas/edit/open-in-openreel";
-import { useDefaultEditor } from "@/preferences/user-options";
+import { useDefaultEditor, useThumbnailWidths } from "@/preferences/user-options";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useShotMediaStore, type ShotMediaKind } from "@/stores/shot-media-store";
@@ -193,6 +193,7 @@ export function ShotStrip({
   // "Edit view": the episode's Edit view with the playhead on this shot's first clip (selected there). YouReel: with
   // OpenReel as the default editor (Settings → Options) the episode opens in OpenReel's own tab instead, as the Edit tab
   const { editor: defaultEditor, ready: defaultEditorReady } = useDefaultEditor();
+  const thumbnailWidths = useThumbnailWidths();
   const editInOpenReel = defaultEditorReady && defaultEditor === "openreel";
   const openInEditView = (target: StripEpisode, shotId: string) => {
     const query = new URLSearchParams({ [EPISODE_VIEW_PARAM]: EPISODE_VIEW_EDIT, [LINK_UNIT_PARAM]: shotId });
@@ -311,11 +312,11 @@ export function ShotStrip({
                 const id = getScriptItemId(seg, contentMode);
                 const active = group.current && index === selectedIndex;
                 const imagePath = seg.generated_assets?.storyboard_image;
-                // YouReel (owner 2026-11-22: "the storyboard strip thumbnails are set to load 320px images. Change to
-                // 160px"): the strip's small thumbnails take the 160px copy
-                // YouReel（所有者 2026-11-22：分镜条缩略图改用 160px 副本，原为 320px）
+                // YouReel (owner 2026-11-22 / 11-23): the strip's thumbnails at the width the Thumbnails option picks
+                // (160px fast, the default; 320px crisp)
+                // YouReel（所有者 2026-11-22 / 11-23）：分镜条缩略图宽度由「缩略图」选项决定（默认快速 160px，清晰 320px）
                 const imageUrl = imagePath
-                  ? API.getFileUrl(projectName, imagePath, fingerprints[imagePath] ?? null, { width: 160 })
+                  ? API.getFileUrl(projectName, imagePath, fingerprints[imagePath] ?? null, { width: thumbnailWidths.strip })
                   : null;
                 const text = shotText(seg, contentMode);
                 const outOfCut = group.current && cut !== null && !cut.clipsByShot.has(id);

@@ -33,6 +33,7 @@ import { errMsg } from "@/utils/async";
 import { VersionHistoryPanel } from "./VersionHistoryPanel";
 import { versionCost, versionGenerationTime, versionOrigin, versionTime } from "./version-summary";
 import { MEDIA_SIDE_BY_SIDE_QUERY, useMediaQuery } from "@/hooks/useMediaQuery";
+import { useThumbnailWidths } from "@/preferences/user-options";
 import { GenerateButton } from "@/components/canvas/shared/GenerateButton";
 import { generateDetail } from "@/components/canvas/shared/GenerateLabel";
 
@@ -156,8 +157,16 @@ export function MediaCard({
   // 原图只给全屏预览。YouReel（所有者 2026-11-22：分镜图预览用了 1280px 宽的图，改为 640px）：卡片一律用 640px 副本
   // （此前宽屏或高清屏会取 1280；媒体栏最宽约 720px）。
   const assetUrl = assetPath ? API.getFileUrl(projectName, assetPath, assetFp) : null;
+  // YouReel (owner 2026-11-23): the Thumbnails option: fast = the 640px copy alone; crisp = 640 / 1280px, the browser
+  // picking by the screen (as before 2026-11-22)
+  // YouReel（所有者 2026-11-23）：「缩略图」选项：快速只用 640px 副本；清晰则 640 / 1280px 由浏览器按屏幕选择
+  const thumbnailWidths = useThumbnailWidths();
   const storyboardCardUrl =
     assetPath && kind === "storyboard" ? API.getFileUrl(projectName, assetPath, assetFp, { width: 640 }) : null;
+  const storyboardSrcSet =
+    assetPath && kind === "storyboard" && thumbnailWidths.card.length > 1
+      ? thumbnailWidths.card.map((width) => `${API.getFileUrl(projectName, assetPath, assetFp, { width })} ${width}w`).join(", ")
+      : undefined;
 
   const Icon = kind === "storyboard" ? ImageIcon : Film;
   const otherTitle = kind === "storyboard" ? t("media_video_title") : t("media_storyboard_title");
@@ -461,6 +470,8 @@ export function MediaCard({
               <AspectFrame ratio={aspectRatio}>
                 <img
                   src={storyboardCardUrl ?? assetUrl}
+                  srcSet={storyboardSrcSet}
+                  sizes={storyboardSrcSet ? "(min-width: 1280px) 720px, 640px" : undefined}
                   alt={`${itemLabel} ${title}`}
                   loading="lazy"
                   decoding="async"
