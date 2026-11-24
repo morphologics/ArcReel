@@ -47,8 +47,6 @@ def subtitle_style_baseline(width: int, height: int) -> SubtitleStyleBaseline:
     values), so 9:16 and 16:9 are unchanged and a square or 4:5 frame gets a style in between (1:1: size ≈ 10.6, line
     width ≈ 74 %). It used to be two styles, and a square canvas took the landscape one.
 
-    按画布取字幕样式基线。YouReel（2026-11-24，八种支持比例）：按画布宽 / 高在竖屏样式（9:16 及更高：恰为竖屏值）
-    与横屏样式（16:9 及更宽：恰为横屏值）之间插值，9:16 与 16:9 不变，方形或 4:5 取中间值。原先只有两档，方形取横屏样式。
     """
     if width <= 0 or height <= 0:
         return _LANDSCAPE

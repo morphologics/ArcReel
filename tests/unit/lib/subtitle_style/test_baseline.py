@@ -1,6 +1,4 @@
-"""Subtitle style baseline across the supported ratios (YouReel, owner 2026-11-24).
-
-字幕样式基线在各支持比例下的取值（YouReel，2026-11-24）。"""
+"""Subtitle style baseline across the supported ratios (YouReel, owner 2026-11-24)."""
 
 import pytest
 

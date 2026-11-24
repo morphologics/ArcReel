@@ -125,16 +125,14 @@ class TestCalculateGridLayout:
 
     def test_non_canonical_aspect_maps_to_orientation(self):
         # YouReel (2026-11-24): 4:3 is now a supported ratio and keeps its shape; an unsupported one (5:3) still maps
-        # to the orientation / 4:3 现为支持比例并保持原比例；不支持的比例（5:3）仍按朝向映射
+        # to the orientation
         layout = calculate_grid_layout(4, "5:3")
         assert layout is not None
         assert layout.grid_aspect_ratio == "16:9"
 
     def test_supported_ratios_and_unreadable_values_never_raise(self):
         """YouReel (owner 2026-11-24): every supported ratio gets a grid; a decimal or junk value no longer raises but
-        reads as 9:16 (the shared parser's default), like the rest of the pipeline.
-
-        YouReel：每个支持比例都能排宫格；小数或乱码不再抛错，按共用解析器默认 9:16 读取。"""
+        reads as 9:16 (the shared parser's default), like the rest of the pipeline."""
         from lib.project.aspect_ratios import SUPPORTED_ASPECT_RATIOS
 
         for ratio in SUPPORTED_ASPECT_RATIOS:

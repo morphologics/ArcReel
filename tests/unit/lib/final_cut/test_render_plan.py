@@ -252,9 +252,7 @@ def test_clips_of_units_without_render_media_are_skipped() -> None:
 
 def test_output_profile_for_every_supported_ratio_and_bad_values():
     """YouReel (owner 2026-11-24): the final cut canvas for each supported ratio (short edge 1080, even sides); a value
-    the shared parser can't read falls back to 9:16 like image / video sizing (was 16:9 here).
-
-    YouReel：每个支持比例的成片画布（短边 1080、偶数边）；共用解析器读不了的值与图片 / 视频尺寸一样回退 9:16。"""
+    the shared parser can't read falls back to 9:16 like image / video sizing (was 16:9 here)."""
     from lib.final_cut.render_plan import output_profile_for_aspect_ratio
     from lib.project.aspect_ratios import SUPPORTED_ASPECT_RATIOS
 

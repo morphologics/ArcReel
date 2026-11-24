@@ -292,7 +292,6 @@ def _validated_aspect_ratio(value: str | None, _t: Translator) -> str | None:
 
     Keeps the settings page from storing a shape the rest of the pipeline was not built for (owner 2026-11-24).
 
-    YouReel：不在 :data:`SUPPORTED_ASPECT_RATIOS` 内的画面比例给 422（None / 空串 = 用默认值）。
     """
     if value is None or value == "":
         return value
@@ -920,7 +919,6 @@ async def create_project(
             )
             # YouReel: the aspect ratio must be one of the supported list (owner 2026-11-24), also checked before
             # create_project so a bad request leaves no project directory.
-            # YouReel：画面比例须在支持清单内（2026-11-24 所有者决定），同样在 create_project 之前判。
             _validated_aspect_ratio(req.aspect_ratio, _t)
 
             try:

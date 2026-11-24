@@ -4,7 +4,7 @@ import { gridImageAspect, gridImageBox } from "./grid-preview-model";
 
 // YouReel (owner 2026-11-24, step 5 of the aspect ratio work): square grids take the project's supported ratio, so
 // every cell has exactly that ratio; anything else keeps the old orientation rule. Same basis as the backend's
-// grid_aspect_ratio_for. / 方形宫格取项目的支持比例；其他值沿用原朝向规则，与后端同口径。
+// grid_aspect_ratio_for.
 describe("gridImageAspect", () => {
   const square = { rows: 2, cols: 2 } as const;
 

@@ -404,9 +404,7 @@ class TestProjectCreationNarrationDelivery:
 
     def test_aspect_ratio_supported_list_create_and_patch(self, tmp_path, monkeypatch):
         """YouReel (owner 2026-11-24): every ratio of lib/project/aspect_ratios.py is accepted on create and PATCH;
-        anything else (a decimal, an unlisted ratio, junk) is refused with 422 and changes nothing.
-
-        YouReel：支持清单内的比例在创建与 PATCH 时都接受；其他值（小数、未列出的比例、乱码）给 422 且不改动。"""
+        anything else (a decimal, an unlisted ratio, junk) is refused with 422 and changes nothing."""
         from lib.project.aspect_ratios import SUPPORTED_ASPECT_RATIOS
 
         fake_pm = _FakePM(tmp_path)

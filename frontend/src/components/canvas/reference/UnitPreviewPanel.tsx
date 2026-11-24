@@ -202,7 +202,7 @@ export function UnitPreviewPanel({
         data-testid="reference-preview-frame"
         data-aspect={aspect}
         // YouReel (2026-11-24): any supported ratio; tall ones (portrait, square) by height as 9:16 was, wide ones by
-        // width as 16:9 was, both at most 55dvh high / YouReel：任何支持的比例；竖屏与方形按高度、横屏按宽度，高均不超过 55dvh
+        // width as 16:9 was, both at most 55dvh high
         className={`relative mx-auto aspect-(--ar) shrink-0 overflow-hidden rounded-lg border border-border bg-muted/40 ${
           isTallAspect(aspect)
             ? "h-[min(55dvh,calc(100cqw/var(--ar-n)))]"

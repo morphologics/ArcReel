@@ -3,7 +3,7 @@ import type { ProjectData } from "@/types/project";
 import { ASPECT_RATIOS } from "@/data/aspect-ratios";
 import { previewAspect } from "@/utils/preview-aspect";
 
-/** "W:H" of the grid composite. / 联合图的「宽:高」。 */
+/** "W:H" of the grid composite. */
 export type GridImageAspect = string;
 
 /**
@@ -11,9 +11,6 @@ export type GridImageAspect = string;
  * project's ratio when it is a supported one (YouReel, owner 2026-11-24; cells then have exactly that ratio), any other
  * value the canonical orientation of the video ratio; legacy 3×2 / 2×3 records take 4:3 / 3:4. When the record has no
  * frozen video ratio, fall back to the project frame format.
- *
- * 联合图的整图比例，与后端 grid_aspect_ratio_for 同口径：方形档在项目比例属于支持清单时取之（YouReel，2026-11-24；
- * 单格恰为该比例），其他值取视频比例的规范朝向；存量 3×2 / 2×3 记录取 4:3 / 3:4。记录未冻结视频比例时按项目画幅回退。
  */
 export function gridImageAspect(
   grid: Pick<GridGeneration, "rows" | "cols" | "video_aspect_ratio">,
@@ -27,7 +24,7 @@ export function gridImageAspect(
   return w > h ? "16:9" : "9:16";
 }
 
-/** Intrinsic placeholder size of a grid composite: the long edge 1920 px. / 联合图占位尺寸：长边 1920px。 */
+/** Intrinsic placeholder size of a grid composite: the long edge 1920 px. */
 export function gridImageBox(aspect: GridImageAspect): { width: number; height: number; widthPerHeight: string } {
   const [w, h] = aspect.split(":").map(Number);
   const r = w > 0 && h > 0 ? w / h : 16 / 9;

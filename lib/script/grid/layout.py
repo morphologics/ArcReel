@@ -70,7 +70,7 @@ _ORIENTATION_ASPECT: dict[str, str] = {"horizontal": "16:9", "vertical": "9:16"}
 # 存量 grid_6（曾经唯一的非方形档）写入时的整图比例，按 (rows, cols) 索引
 _LEGACY_NON_SQUARE_ASPECT: dict[tuple[int, int], str] = {(3, 2): "4:3", (2, 3): "3:4"}
 
-# The supported ratios by their reduced (width, height), e.g. (7, 3) → "21:9" / 支持比例按约简后的（宽, 高）索引
+# The supported ratios by their reduced (width, height), e.g. (7, 3) → "21:9"
 _SUPPORTED_BY_REDUCED: dict[tuple[int, int], str] = {parse_aspect_ratio(r): r for r in SUPPORTED_ASPECT_RATIOS}
 
 _GATED_MAX_CELL_COUNT = 9
@@ -117,10 +117,7 @@ def _orientation_of(aspect_ratio: str) -> str:
     """Determine orientation by comparing width and height numerically.
 
     YouReel: parsed by the shared ``parse_aspect_ratio`` so a value it can't read (a decimal, an old per-type dict,
-    junk) falls back to 9:16 like everywhere else instead of raising (owner 2026-11-24).
-
-    按宽高数值比较判定横竖。YouReel：用共用的 ``parse_aspect_ratio`` 解析，读不了的值（小数、旧的按类型
-    字典、乱码）与别处一样回退 9:16，不再抛错。"""
+    junk) falls back to 9:16 like everywhere else instead of raising (owner 2026-11-24)."""
     w_ratio, h_ratio = parse_aspect_ratio(aspect_ratio)
     return "horizontal" if w_ratio > h_ratio else "vertical"
 
@@ -128,12 +125,9 @@ def _orientation_of(aspect_ratio: str) -> str:
 def _square_grid_aspect(aspect_ratio: str) -> str:
     """The whole-image ratio of a square (N×N) grid: the project's own ratio when it is a supported one, so every cell
     has exactly that ratio and the split crops nothing (YouReel, owner 2026-11-24: 1:1 used to keep ~56 % of each cell,
-    4:5 ~70 %); any other value keeps the old canonical orientation (16:9 / 9:16), so older grids are unchanged.
-
-    方形（N×N）宫格的整图比例：项目比例在支持清单内时直接取之，单格恰为该比例，切格不再裁切（YouReel，
-    2026-11-24：原先 1:1 每格只保留约 56%，4:5 约 70%）；其他值沿用原规范朝向（16:9 / 9:16），存量宫格不变。"""
+    4:5 ~70 %); any other value keeps the old canonical orientation (16:9 / 9:16), so older grids are unchanged."""
     # the parser reduces to lowest terms ("21:9" → (7, 3)), so match on the reduced form and return the list's own
-    # spelling / 解析器约到最简（"21:9" → (7, 3)），按约简形式比对，返回清单里的写法
+    # spelling
     supported = _SUPPORTED_BY_REDUCED.get(parse_aspect_ratio(aspect_ratio))
     if supported is not None:
         return supported

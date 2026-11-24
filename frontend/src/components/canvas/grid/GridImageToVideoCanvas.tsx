@@ -113,7 +113,7 @@ export function GridImageToVideoCanvas({
   const videoGap = useBatchGap(projectName, episode, "videos", "video");
   const narrationGap = useBatchGap(projectName, episode, "narration", "tts");
 
-  // YouReel (2026-11-24): the shared rule (utils/preview-aspect.ts), any supported ratio / 共用规则，任何支持的比例
+  // YouReel (2026-11-24): the shared rule (utils/preview-aspect.ts), any supported ratio
   const aspectRatio = previewAspect(projectData);
 
   const segments = useMemo<Segment[]>(

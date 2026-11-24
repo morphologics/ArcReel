@@ -227,7 +227,6 @@ export interface SubtitleLayout {
 export function subtitleLayout(aspect: PreviewAspect): SubtitleLayout {
   // YouReel (owner 2026-11-24): blended by width / height between the portrait style (9:16 and taller) and the
   // landscape style (16:9 and wider), same as lib/subtitle_style/baseline.py; 9:16 / 16:9 unchanged, 1:1 / 4:5 between.
-  // YouReel：按宽 / 高在竖屏样式与横屏样式之间插值，与 lib/subtitle_style/baseline.py 一致；9:16 / 16:9 不变。
   const [w, h] = aspectParts(aspect);
   const t = Math.min(1, Math.max(0, (w / h - 9 / 16) / (16 / 9 - 9 / 16)));
   const mix = (a: number, b: number) => a + (b - a) * t;
