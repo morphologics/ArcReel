@@ -127,6 +127,22 @@ class TestCalculateGridLayout:
         assert layout is not None
         assert layout.grid_aspect_ratio == "16:9"
 
+    def test_supported_ratios_and_unreadable_values_never_raise(self):
+        """YouReel (owner 2026-11-24): every supported ratio gets a grid; a decimal or junk value no longer raises but
+        reads as 9:16 (the shared parser's default), like the rest of the pipeline.
+
+        YouReel：每个支持比例都能排宫格；小数或乱码不再抛错，按共用解析器默认 9:16 读取。"""
+        from lib.project.aspect_ratios import SUPPORTED_ASPECT_RATIOS
+
+        for ratio in SUPPORTED_ASPECT_RATIOS:
+            layout = calculate_grid_layout(4, ratio)
+            assert layout is not None
+            w, h = (int(x) for x in ratio.split(":"))
+            assert layout.grid_aspect_ratio == ("16:9" if w > h else "9:16"), ratio
+        for bad in ("2.39:1", "wide", "16:9:1"):
+            layout = calculate_grid_layout(4, bad)
+            assert layout is not None and layout.grid_aspect_ratio == "9:16", bad
+
 
 class TestPlanGridChunks:
     def test_empty_group_returns_no_plans(self):

@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from arcreel_market_core.aspect_size import parse_aspect_ratio
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -80,9 +82,14 @@ def video_aspect_ratio_of(project: dict[str, Any]) -> str:
 
 
 def _orientation_of(aspect_ratio: str) -> str:
-    """Determine orientation by comparing width and height numerically."""
-    parts = aspect_ratio.split(":")
-    w_ratio, h_ratio = int(parts[0]), int(parts[1])
+    """Determine orientation by comparing width and height numerically.
+
+    YouReel: parsed by the shared ``parse_aspect_ratio`` so a value it can't read (a decimal, an old per-type dict,
+    junk) falls back to 9:16 like everywhere else instead of raising (owner 2026-11-24).
+
+    按宽高数值比较判定横竖。YouReel：用共用的 ``parse_aspect_ratio`` 解析，读不了的值（小数、旧的按类型
+    字典、乱码）与别处一样回退 9:16，不再抛错。"""
+    w_ratio, h_ratio = parse_aspect_ratio(aspect_ratio)
     return "horizontal" if w_ratio > h_ratio else "vertical"
 
 
