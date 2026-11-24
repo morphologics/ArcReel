@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Clapperboard, Loader2, Plus, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { DirectorLink } from "./lobby/DirectorLink";
 import { API } from "@/api";
 import { PageShell } from "@/components/shared/page-shell/PageShell";
 import { Button } from "@/components/ui/button";
@@ -200,6 +201,8 @@ export function ProjectsPage() {
         />
       }
     >
+      {/* YouReel: a link to Director for those it's served to / YouReel：向有 Director 的成员显示的链接 */}
+      <DirectorLink />
       {/* The greeting's status sentence depends on the project list; play the typewriter only after loading, to avoid typing the empty-state sentence first and restarting. / 问候区的状态句取决于项目列表，加载完成后才播放打字机，避免先打出空状态的句子再重来。 */}
       {!loading && (
         <LobbyGreeting
