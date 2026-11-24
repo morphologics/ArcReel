@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -25,7 +25,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { useAppStore } from "@/stores/app-store";
 import { isResourceBusy, useActiveResourceIds, useTasksStore } from "@/stores/tasks-store";
 import type { GridGeneration, ReferenceImage } from "@/types/grid";
-import { gridImageAspect, type GridImageAspect } from "./grid-preview-model";
+import { gridImageAspect, gridImageBox } from "./grid-preview-model";
 
 export interface GridPreviewPanelProps {
   projectName: string;
@@ -50,12 +50,6 @@ type GridDisplayStatus = GridGeneration["status"] | "interrupted";
  * 比例推算正确时与加载后按图片自身尺寸受 max-w-full、max-h-[70cqh] 约束的结果一致，加载前后不跳动。
  * width/height 属性只提供比例。
  */
-const GRID_IMAGE_BOX: Record<GridImageAspect, { width: number; height: number; className: string }> = {
-  "16:9": { width: 1920, height: 1080, className: "w-[min(100%,calc(70cqh*16/9))]" },
-  "9:16": { width: 1080, height: 1920, className: "w-[min(100%,calc(70cqh*9/16))]" },
-  "4:3": { width: 1920, height: 1440, className: "w-[min(100%,calc(70cqh*4/3))]" },
-  "3:4": { width: 1440, height: 1920, className: "w-[min(100%,calc(70cqh*3/4))]" },
-};
 
 const STATUS_ICON: Record<Exclude<GridDisplayStatus, "generating">, typeof Clock> = {
   pending: Clock,
@@ -339,7 +333,7 @@ export function GridPreviewPanel({
   const refs = grid.reference_images ?? [];
   const unsplit = grid.status === "completed" && Boolean(grid.grid_image_path) && !grid.split_at;
   const generatingImage = displayStatus === "generating" || displayStatus === "pending";
-  const imageBox = GRID_IMAGE_BOX[gridImageAspect(grid, project)];
+  const imageBox = gridImageBox(gridImageAspect(grid, project));
   const imageLoaded = imageUrl !== null && loadedImageUrl === imageUrl;
 
   return (
@@ -465,8 +459,9 @@ export function GridPreviewPanel({
           onLoad={() => setLoadedImageUrl(imageUrl)}
           className={cn(
             "block h-auto max-h-[70cqh] max-w-full justify-self-start rounded-md border border-border bg-muted object-contain",
-            imageLoaded ? "w-auto" : imageBox.className,
+            imageLoaded ? "w-auto" : "w-[min(100%,calc(70cqh*var(--ar-n)))]",
           )}
+          style={{ "--ar-n": imageBox.widthPerHeight } as CSSProperties}
         />
       ) : (
         <div className="flex min-h-40 items-center justify-center gap-2 rounded-md border border-dashed border-border text-xs text-muted-foreground">

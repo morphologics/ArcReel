@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from arcreel_market_core.aspect_size import parse_aspect_ratio
+from lib.project.aspect_ratios import SUPPORTED_ASPECT_RATIOS
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -69,6 +70,9 @@ _ORIENTATION_ASPECT: dict[str, str] = {"horizontal": "16:9", "vertical": "9:16"}
 # 存量 grid_6（曾经唯一的非方形档）写入时的整图比例，按 (rows, cols) 索引
 _LEGACY_NON_SQUARE_ASPECT: dict[tuple[int, int], str] = {(3, 2): "4:3", (2, 3): "3:4"}
 
+# The supported ratios by their reduced (width, height), e.g. (7, 3) → "21:9" / 支持比例按约简后的（宽, 高）索引
+_SUPPORTED_BY_REDUCED: dict[tuple[int, int], str] = {parse_aspect_ratio(r): r for r in SUPPORTED_ASPECT_RATIOS}
+
 _GATED_MAX_CELL_COUNT = 9
 _MAX_CELL_COUNT = 25
 
@@ -121,6 +125,21 @@ def _orientation_of(aspect_ratio: str) -> str:
     return "horizontal" if w_ratio > h_ratio else "vertical"
 
 
+def _square_grid_aspect(aspect_ratio: str) -> str:
+    """The whole-image ratio of a square (N×N) grid: the project's own ratio when it is a supported one, so every cell
+    has exactly that ratio and the split crops nothing (YouReel, owner 2026-11-24: 1:1 used to keep ~56 % of each cell,
+    4:5 ~70 %); any other value keeps the old canonical orientation (16:9 / 9:16), so older grids are unchanged.
+
+    方形（N×N）宫格的整图比例：项目比例在支持清单内时直接取之，单格恰为该比例，切格不再裁切（YouReel，
+    2026-11-24：原先 1:1 每格只保留约 56%，4:5 约 70%）；其他值沿用原规范朝向（16:9 / 9:16），存量宫格不变。"""
+    # the parser reduces to lowest terms ("21:9" → (7, 3)), so match on the reduced form and return the list's own
+    # spelling / 解析器约到最简（"21:9" → (7, 3)），按约简形式比对，返回清单里的写法
+    supported = _SUPPORTED_BY_REDUCED.get(parse_aspect_ratio(aspect_ratio))
+    if supported is not None:
+        return supported
+    return _ORIENTATION_ASPECT[_orientation_of(aspect_ratio)]
+
+
 def grid_aspect_ratio_for(rows: int, cols: int, aspect_ratio: str) -> str:
     """Get the whole-image ratio from the record's own rows/cols, for regenerating legacy records.
 
@@ -139,7 +158,7 @@ def grid_aspect_ratio_for(rows: int, cols: int, aspect_ratio: str) -> str:
     既与 prompt 矛盾，也不在各图像 backend 的尺寸表内，会被静默回退成近方图。
     未登记的非方形几何回落到视频比例——同样是各 backend 都认得的比例。
     """
-    video_aspect = _ORIENTATION_ASPECT[_orientation_of(aspect_ratio)]
+    video_aspect = _square_grid_aspect(aspect_ratio)
     if rows == cols:
         return video_aspect
     return _LEGACY_NON_SQUARE_ASPECT.get((rows, cols), video_aspect)
@@ -168,7 +187,7 @@ def calculate_grid_layout(num_scenes: int, aspect_ratio: str, *, allow_large_gri
     cell_count, grid_size, side = next(cfg for cfg in _GRID_LADDER if effective <= cfg[0])
 
     rows = cols = side
-    grid_aspect_ratio = _ORIENTATION_ASPECT[_orientation_of(aspect_ratio)]
+    grid_aspect_ratio = _square_grid_aspect(aspect_ratio)
     placeholder_count = cell_count - effective
 
     return GridLayout(
