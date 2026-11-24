@@ -32,6 +32,8 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 
+from arcreel_market_core.aspect_size import parse_aspect_ratio
+
 from lib.edit_timeline.model import MICROSECONDS_PER_SECOND, EditClip, Transition
 from lib.edit_timeline.readout import effective_source_range_us
 from lib.edit_timeline.transitions import transition_preset
@@ -59,16 +61,16 @@ class OutputProfile:
 
 
 def output_profile_for_aspect_ratio(aspect_ratio: str) -> OutputProfile:
-    """Final cut canvas from the project aspect ratio: short edge 1080, long edge proportional and even; unparsable ratios fall back to 16:9.
+    """Final cut canvas from the project aspect ratio: short edge 1080, long edge proportional and even.
 
-    按项目画幅取成片画布：短边 1080，长边按比例取偶数；无法解析的比例按 16:9。"""
-    width_part, _, height_part = aspect_ratio.partition(":")
-    try:
-        ratio = Fraction(int(width_part), int(height_part))
-    except (ValueError, ZeroDivisionError):
-        ratio = Fraction(16, 9)
-    if ratio <= 0:
-        ratio = Fraction(16, 9)
+    YouReel: parsed by the shared ``parse_aspect_ratio`` (as image / video sizing), so every part of the pipeline reads a
+    ratio the same way; an unparsable value falls back to its default 9:16 (was 16:9 here, owner 2026-11-24).
+
+    按项目画幅取成片画布：短边 1080，长边按比例取偶数。
+    YouReel：用共用的 ``parse_aspect_ratio`` 解析（与图片 / 视频尺寸一致），全链路对比例的读法相同；
+    无法解析时回退其默认 9:16（此处原为 16:9）。"""
+    aw, ah = parse_aspect_ratio(aspect_ratio)
+    ratio = Fraction(aw, ah)
     if ratio >= 1:
         width, height = round(_SHORT_EDGE * ratio / 2) * 2, _SHORT_EDGE
     else:
