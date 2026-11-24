@@ -26,6 +26,7 @@ import { useAppStore } from "@/stores/app-store";
 import { isResourceBusy, useActiveResourceIds, useTasksStore } from "@/stores/tasks-store";
 import type { GridGeneration, ReferenceImage } from "@/types/grid";
 import { gridImageAspect, gridImageBox } from "./grid-preview-model";
+import { AspectMismatchNote, useAspectCheck } from "@/components/canvas/shared/aspect-mismatch";
 
 export interface GridPreviewPanelProps {
   projectName: string;
@@ -302,6 +303,14 @@ export function GridPreviewPanel({
     ? API.getFileUrl(projectName, grid.grid_image_path, gridFp, { width: 1280 })
     : null;
 
+  // YouReel (owner 2026-11-24): a grid made before the project's ratio changed gets the red "needs regeneration" note;
+  // it is compared with the grid shape the project would use now, not the ratio frozen on its own record (above the
+  // early return: hooks run on every render)
+  const gridCheck = useAspectCheck(
+    grid ? gridImageAspect({ rows: grid.rows, cols: grid.cols, video_aspect_ratio: null }, project) : "16:9",
+    grid ? imageUrl : null,
+  );
+
   if (gridIds.length === 0) {
     return (
       <div className="flex flex-col items-center gap-1.5 px-4 py-8 text-center">
@@ -456,13 +465,19 @@ export function GridPreviewPanel({
           height={imageBox.height}
           loading="lazy"
           decoding="async"
-          onLoad={() => setLoadedImageUrl(imageUrl)}
+          onLoad={(event) => {
+            setLoadedImageUrl(imageUrl);
+            gridCheck.onLoad(event);
+          }}
           className={cn(
             "block h-auto max-h-[70cqh] max-w-full justify-self-start rounded-md border border-border bg-muted object-contain",
             imageLoaded ? "w-auto" : "w-[min(100%,calc(70cqh*var(--ar-n)))]",
           )}
           style={{ "--ar-n": imageBox.widthPerHeight } as CSSProperties}
         />
+      ) : null}
+      {imageUrl ? (
+        <AspectMismatchNote label={gridCheck.label} />
       ) : (
         <div className="flex min-h-40 items-center justify-center gap-2 rounded-md border border-dashed border-border text-xs text-muted-foreground">
           {generatingImage ? t("generating_grid") : t("grid_no_image")}

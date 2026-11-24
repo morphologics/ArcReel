@@ -37,6 +37,7 @@ import { useThumbnailWidths } from "@/preferences/user-options";
 import { GenerateButton } from "@/components/canvas/shared/GenerateButton";
 import { generateDetail } from "@/components/canvas/shared/GenerateLabel";
 import { aspectParts, isTallAspect, type PreviewAspect } from "@/utils/preview-aspect";
+import { AspectMismatchNote, useAspectCheck } from "@/components/canvas/shared/aspect-mismatch";
 
 type MediaKind = "storyboard" | "video";
 
@@ -211,6 +212,10 @@ export function MediaCard({
     viewedVersion !== null ? (versions.data?.versions.find((v) => v.version === viewedVersion) ?? null) : null;
   // the picked version is shown only while it isn't the current one
   const showingOld = viewedInfo !== null && !viewedInfo.is_current;
+  // YouReel (owner 2026-11-24): a storyboard made for another ratio shows uncropped at its own shape (letterboxed:
+  // what the video model gets) with a red "needs regeneration" warning
+  const currentCheck = useAspectCheck(aspectRatio, kind === "storyboard" ? (storyboardCardUrl ?? assetUrl) : null);
+  const oldCheck = useAspectCheck(aspectRatio, kind === "storyboard" && showingOld ? viewedInfo?.file_url : null);
   const track = useTrackWrite();
   const [restoringVersion, setRestoringVersion] = useState<number | null>(null);
   // the title row's slot for the video player's status icons
@@ -433,10 +438,12 @@ export function MediaCard({
                   src={viewedInfo.file_url}
                   alt={t("version_preview_alt", { version: viewedInfo.version })}
                   decoding="async"
-                  className="size-full object-cover"
+                  onLoad={oldCheck.onLoad}
+                  className={cn("size-full", oldCheck.label ? "object-contain" : "object-cover")}
                 />
               </AspectFrame>
             </PreviewableImageFrame>
+            <AspectMismatchNote label={oldCheck.label} className="mt-1.5" />
           </ImageContextMenu>
         ) : (
           <div className="overflow-hidden rounded-lg ring-2 ring-warn">
@@ -476,10 +483,12 @@ export function MediaCard({
                   alt={`${itemLabel} ${title}`}
                   loading="lazy"
                   decoding="async"
-                  className="size-full object-cover"
+                  onLoad={currentCheck.onLoad}
+                  className={cn("size-full", currentCheck.label ? "object-contain" : "object-cover")}
                 />
               </AspectFrame>
             </PreviewableImageFrame>
+            <AspectMismatchNote label={currentCheck.label} className="mt-1.5" />
           </ImageContextMenu>
         ) : (
           <ImageContextMenu items={menuItems}>

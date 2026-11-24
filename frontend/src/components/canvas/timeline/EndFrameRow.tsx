@@ -16,6 +16,7 @@ import { errMsg } from "@/utils/async";
 import { useItemPositionLabel } from "@/components/shared/episode-item/useEpisodeItem";
 import { EndFramePicker } from "./EndFramePicker";
 import type { PreviewAspect } from "@/utils/preview-aspect";
+import { AspectMismatchNote, useAspectCheck } from "@/components/canvas/shared/aspect-mismatch";
 
 interface EndFrameRowProps {
   projectName: string;
@@ -187,6 +188,8 @@ export function EndFrameRow({
 
   // Both the summary row and the expanded panel only show small images, so take the 160-wide thumbnail / 摘要行与展开面板里都只是小图，取 160 宽的缩略图
   const previewUrl = endFramePath ? API.getFileUrl(projectName, endFramePath, fp, { width: 160 }) : null;
+  // YouReel (owner 2026-11-24): an end frame of another ratio: uncropped, red warning beside it
+  const endFrameCheck = useAspectCheck(aspectRatio, previewUrl);
 
   // The summary only says whether the end frame itself is set: lack of capability support is carried by the warning bar below; mixing it into the summary would cover "Set",
   // leaving users unable to see they set an end frame that needs clearing.
@@ -219,7 +222,11 @@ export function EndFrameRow({
             alt=""
             aria-hidden
             decoding="async"
-            className="h-4 w-2.5 rounded-xs border border-primary/25 object-cover"
+            onLoad={endFrameCheck.onLoad}
+            className={cn(
+              "h-4 w-2.5 rounded-xs border object-cover",
+              endFrameCheck.label ? "border-destructive" : "border-primary/25",
+            )}
           />
         )}
         <span
@@ -267,7 +274,8 @@ export function EndFrameRow({
                 <img
                   src={previewUrl}
                   alt={t("end_frame_preview_alt", { id: itemLabel })}
-                  className="size-full object-cover"
+                  onLoad={endFrameCheck.onLoad}
+                  className={cn("size-full", endFrameCheck.label ? "object-contain" : "object-cover")}
                   decoding="async"
                 />
               ) : (
@@ -278,6 +286,7 @@ export function EndFrameRow({
             </AspectFrame>
           </div>
           <div className="flex flex-1 flex-col gap-2">
+            <AspectMismatchNote label={endFrameCheck.label} />
             <p className="text-xs leading-relaxed text-muted-foreground">{t("end_frame_description")}</p>
             {/*
              * The expanded panel explains the recovery path (change model / adjust capability overrides), complementing the warning bar's "consequence + clear";

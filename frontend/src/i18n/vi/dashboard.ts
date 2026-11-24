@@ -661,6 +661,7 @@ export default {
   'portrait_2_3': 'Dọc 2:3',
   'landscape_4_3': 'Ngang 4:3',
   'portrait_3_4': 'Dọc 3:4',
+  'aspect_ratio_needs_regeneration': 'Tỷ lệ khung hình {{ratio}} cần tạo lại',
   'default_duration': 'Thời lượng mặc định',
   'default_duration_desc': 'Để AI tự quyết định thời lượng theo nội dung, hoặc đặt thời lượng cố định',
   'auto': 'Tự động',

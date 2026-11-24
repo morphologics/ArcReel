@@ -664,6 +664,7 @@ export default {
   'portrait_2_3': '竖屏 2:3',
   'landscape_4_3': '横屏 4:3',
   'portrait_3_4': '竖屏 3:4',
+  'aspect_ratio_needs_regeneration': '画面比例 {{ratio}} 需要重新生成',
   'default_duration': '默认时长',
   'default_duration_desc': '由 AI 根据内容自动决定时长，或指定固定时长',
   'auto': '自动',

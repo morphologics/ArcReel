@@ -20,6 +20,7 @@ import {
 import { ItemPositionBadge } from "@/components/shared/episode-item/ItemPositionBadge";
 import { InsertShotButton, type InsertShotHandler } from "./ShotStructureActions";
 import { aspectCss, isTallAspect, type PreviewAspect } from "@/utils/preview-aspect";
+import { ASPECT_MISMATCH_RING, useAspectChecks, useAspectMismatchText } from "@/components/canvas/shared/aspect-mismatch";
 
 type Segment = ScriptItem;
 type ListContentMode = EditorContentMode;
@@ -97,6 +98,9 @@ export function ShotList({
   footer,
 }: ShotListProps) {
   const { t } = useTranslation("dashboard");
+  // YouReel (owner 2026-11-24): thumbnails made for another ratio: uncropped, red outline, warning as tooltip
+  const ratioChecks = useAspectChecks(aspectRatio ?? "16:9");
+  const mismatchText = useAspectMismatchText();
   const [search, setSearch] = useState("");
   // While a reorder request is in flight, show the new order first; once settled, go back to segments (on success it is already the new order, on failure it reverts).
   // 改序请求在途时先按新顺序显示，落定后回到 segments（成功时它已是新顺序，失败时回到原序）。
@@ -271,11 +275,13 @@ export function ShotList({
                       className={cn(
                         "relative aspect-(--ar) shrink-0 overflow-hidden rounded-sm bg-muted",
                         isTallAspect(aspectRatio ?? "16:9") ? "h-14 w-auto" : "h-auto w-16",
+                        ratioChecks.labelFor(sbUrl) && ASPECT_MISMATCH_RING,
                       )}
+                      title={mismatchText(ratioChecks.labelFor(sbUrl))}
                       style={{ "--ar": aspectCss(aspectRatio ?? "16:9") } as CSSProperties}
                     >
                       {sbUrl ? (
-                        <img src={sbUrl} alt="" className="size-full object-cover" loading="lazy" decoding="async" />
+                        <img src={sbUrl} alt="" onLoad={ratioChecks.onLoadFor(sbUrl)} className={cn("size-full", ratioChecks.labelFor(sbUrl) ? "object-contain" : "object-cover")} loading="lazy" decoding="async" />
                       ) : null}
                       <ItemPositionBadge position={positionById.get(id) ?? null} kind="shot" overlay />
                     </span>

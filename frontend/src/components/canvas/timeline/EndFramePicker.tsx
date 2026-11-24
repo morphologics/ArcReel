@@ -20,6 +20,7 @@ import { getScriptItems, type EditorContentMode } from "@/utils/script-shape";
 import { stripScriptsPrefix } from "@/utils/task-target";
 import { itemPositionLabel } from "@/utils/episode-display";
 import type { PreviewAspect } from "@/utils/preview-aspect";
+import { AspectMismatchNote, useAspectCheck } from "@/components/canvas/shared/aspect-mismatch";
 
 /** A selectable image within the project: path is the project-relative path, handed to /end-frame/select for a snapshot copy. / 可选的项目内图片：path 是项目内相对路径，交给 /end-frame/select 做快照复制。 */
 interface PickableImage {
@@ -220,6 +221,9 @@ interface PickerCellProps {
 
 function PickerCell({ projectName, image, aspectRatio, selected, onToggle }: PickerCellProps) {
   const fp = useProjectsStore((s) => s.getAssetFingerprint(image.path));
+  // YouReel (owner 2026-11-24): a candidate frame of another ratio: uncropped, with the red "needs regeneration" note
+  const src = API.getFileUrl(projectName, image.path, fp, { width: 320 });
+  const check = useAspectCheck(aspectRatio, src);
   return (
     <button
       type="button"
@@ -232,12 +236,14 @@ function PickerCell({ projectName, image, aspectRatio, selected, onToggle }: Pic
     >
       <AspectFrame ratio={aspectRatio}>
         <img
-          src={API.getFileUrl(projectName, image.path, fp, { width: 320 })}
+          src={src}
           alt=""
           loading="lazy"
-          className="h-full w-full object-cover"
+          onLoad={check.onLoad}
+          className={cn("h-full w-full", check.label ? "object-contain" : "object-cover")}
         />
       </AspectFrame>
+      <AspectMismatchNote label={check.label} className="px-1.5 pt-1" />
       <TruncatedText
         text={image.label}
         focusable={false}

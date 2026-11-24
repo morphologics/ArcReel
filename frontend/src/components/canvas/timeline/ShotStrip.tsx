@@ -39,6 +39,7 @@ import { leaveShotOutOfCut, leaveShotOutOfLoadedCut, restoreShotToCut, useEpisod
 import { InsertShotButton, type InsertShotHandler } from "./ShotStructureActions";
 import { ShotVersionsMenu } from "./ShotVersionsMenu";
 import { aspectCss, isTallAspect, type PreviewAspect } from "@/utils/preview-aspect";
+import { ASPECT_MISMATCH_RING, useAspectChecks, useAspectMismatchText } from "@/components/canvas/shared/aspect-mismatch";
 
 const NO_EPISODES: EpisodeMeta[] = [];
 
@@ -128,6 +129,8 @@ export function ShotStrip({
   // YouReel (2026-11-24): portrait and square lay out like the old 9:16 (by height), landscape like 16:9 (by width)
   const strip = aspectRatio ?? "16:9";
   const portrait = isTallAspect(strip);
+  const ratioChecks = useAspectChecks(strip);
+  const mismatchText = useAspectMismatchText();
   const [hidden, toggleHidden] = useHiddenShots(projectName);
   // The current episode's cut: shots left out of it show as a placeholder, like collapsed ones.
   const [cut, reloadCut, patchCut] = useEpisodeCut(projectName, episode);
@@ -356,7 +359,9 @@ export function ShotStrip({
                               className={cn(
                                 "relative block aspect-(--ar) overflow-hidden rounded-sm bg-muted",
                                 portrait ? "h-24 w-auto" : "h-auto w-28",
+                                ratioChecks.labelFor(imageUrl) && ASPECT_MISMATCH_RING,
                               )}
+                              title={mismatchText(ratioChecks.labelFor(imageUrl))}
                               style={{ "--ar": aspectCss(strip) } as CSSProperties}
                             >
                               {imageUrl ? (
@@ -364,7 +369,8 @@ export function ShotStrip({
                                   src={imageUrl}
                                   alt=""
                                   draggable={false}
-                                  className="size-full object-cover"
+                                  onLoad={ratioChecks.onLoadFor(imageUrl)}
+                                  className={cn("size-full", ratioChecks.labelFor(imageUrl) ? "object-contain" : "object-cover")}
                                   loading="lazy"
                                   decoding="async"
                                 />

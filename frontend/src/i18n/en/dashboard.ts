@@ -664,6 +664,7 @@ export default {
   'portrait_2_3': 'Portrait 2:3',
   'landscape_4_3': 'Landscape 4:3',
   'portrait_3_4': 'Portrait 3:4',
+  'aspect_ratio_needs_regeneration': 'Aspect ratio {{ratio}} needs regeneration',
   'default_duration': 'Default Duration',
   'default_duration_desc': 'Let AI decide duration based on content, or specify a fixed duration',
   'auto': 'Auto',
