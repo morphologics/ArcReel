@@ -74,6 +74,7 @@ import {
 } from "@/utils/prompt-shape";
 import { isContinuousIntegerRange } from "@/utils/duration_format";
 import { PromptAuthoringButton } from "@/components/canvas/shared/PromptAuthoringButton";
+import type { PreviewAspect } from "@/utils/preview-aspect";
 
 type Segment = NarrationSegment | DramaScene | AdShot;
 type DetailContentMode = "narration" | "drama" | "ad";
@@ -88,7 +89,7 @@ interface ShotDetailProps {
   segment: Segment;
   segmentId: string;
   contentMode: DetailContentMode;
-  aspectRatio: "9:16" | "16:9";
+  aspectRatio: PreviewAspect;
   projectName: string;
   /** Current episode number; only when given is the single-entry "Write prompt" entry offered / 当前集号；给了才提供单条「编写提示词」入口 */
   episode?: number;

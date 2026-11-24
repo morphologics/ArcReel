@@ -15,6 +15,7 @@ import type { EditorContentMode } from "@/utils/script-shape";
 import { errMsg } from "@/utils/async";
 import { useItemPositionLabel } from "@/components/shared/episode-item/useEpisodeItem";
 import { EndFramePicker } from "./EndFramePicker";
+import type { PreviewAspect } from "@/utils/preview-aspect";
 
 interface EndFrameRowProps {
   projectName: string;
@@ -23,7 +24,7 @@ interface EndFrameRowProps {
   segmentId: string;
   scriptFile: string;
   contentMode: EditorContentMode;
-  aspectRatio: "9:16" | "16:9";
+  aspectRatio: PreviewAspect;
   /** Path of the currently set end frame snapshot (project-relative), null when not set. / 当前已设置的尾帧快照路径（项目内相对路径），未设置为 null。 */
   endFramePath: string | null;
   /** Read-only context (e.g. when the script is not editable): display only, no write entry. / 只读上下文（如剧本不可编辑时）：仅展示，不给写入入口。 */

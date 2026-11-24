@@ -19,6 +19,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { getScriptItems, type EditorContentMode } from "@/utils/script-shape";
 import { stripScriptsPrefix } from "@/utils/task-target";
 import { itemPositionLabel } from "@/utils/episode-display";
+import type { PreviewAspect } from "@/utils/preview-aspect";
 
 /** A selectable image within the project: path is the project-relative path, handed to /end-frame/select for a snapshot copy. / 可选的项目内图片：path 是项目内相对路径，交给 /end-frame/select 做快照复制。 */
 interface PickableImage {
@@ -36,7 +37,7 @@ interface EndFramePickerProps {
   projectName: string;
   scriptFile: string;
   contentMode: EditorContentMode;
-  aspectRatio: "9:16" | "16:9";
+  aspectRatio: PreviewAspect;
   onClose: () => void;
   /** An image within the project was picked: the parent calls the set API (the parent rechecks occupancy at submit time). / 选定项目内图片：交由父级调用设置 API（父级负责提交时刻的占用复核）。 */
   onPickProjectImage: (sourcePath: string) => void;
@@ -212,7 +213,7 @@ export function EndFramePicker({
 interface PickerCellProps {
   projectName: string;
   image: PickableImage;
-  aspectRatio: "9:16" | "16:9";
+  aspectRatio: PreviewAspect;
   selected: boolean;
   onToggle: () => void;
 }

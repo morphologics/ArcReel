@@ -5,11 +5,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { AspectFrame } from "@/components/canvas/shared/AspectFrame";
 import { promptSummary, versionCost, versionGenerationTime, versionOrigin, versionSize, versionTime } from "./version-summary";
+import type { PreviewAspect } from "@/utils/preview-aspect";
 
 interface VersionHistoryPanelProps {
   /** sheet: an asset's image (thumbnails like a storyboard's). */
   kind: "storyboard" | "video" | "sheet";
-  aspectRatio: "9:16" | "16:9";
+  aspectRatio: PreviewAspect;
   versions: VersionInfo[] | null;
   loading: boolean;
   error: boolean;

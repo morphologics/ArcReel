@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { MEDIA_SIDE_BY_SIDE_QUERY, useMediaQuery } from "@/hooks/useMediaQuery";
 import { useShotMediaStore } from "@/stores/shot-media-store";
+import type { PreviewAspect } from "@/utils/preview-aspect";
 
 /**
  * Columns of the shot detail: header on top, the "editor column + media column" pair in the middle, each scrolling on its own, and the unsaved-changes bar at the bottom.
@@ -131,7 +132,7 @@ export function ShotMediaGrid({
   video,
   audio,
 }: {
-  aspectRatio: "9:16" | "16:9";
+  aspectRatio: PreviewAspect;
   storyboard: ReactNode;
   video: ReactNode;
   audio?: ReactNode;

@@ -8,6 +8,7 @@ import {
   type MouseEvent,
   type PointerEvent,
   type WheelEvent,
+  type CSSProperties,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { createScriptEditTimeline } from "@/components/canvas/edit-render/create-script-timeline";
@@ -37,6 +38,7 @@ import { getScriptItemId, getScriptItems, type EditorContentMode, type ScriptIte
 import { leaveShotOutOfCut, leaveShotOutOfLoadedCut, restoreShotToCut, useEpisodeCut } from "./leave-out-of-cut";
 import { InsertShotButton, type InsertShotHandler } from "./ShotStructureActions";
 import { ShotVersionsMenu } from "./ShotVersionsMenu";
+import { aspectCss, isTallAspect, type PreviewAspect } from "@/utils/preview-aspect";
 
 const NO_EPISODES: EpisodeMeta[] = [];
 
@@ -52,7 +54,7 @@ interface ShotStripProps {
   projectName: string;
   /** The current episode; without it the strip shows this episode only. */
   episode?: number;
-  aspectRatio?: "9:16" | "16:9";
+  aspectRatio?: PreviewAspect;
   /** Append a shot to the end of the current episode; without it there is no add button. */
   onAppend?: InsertShotHandler;
   appendDisabled?: boolean;
@@ -123,7 +125,9 @@ export function ShotStrip({
   const [searchParams] = useSearchParams();
   const scrollRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; scrollLeft: number; moved: boolean } | null>(null);
-  const portrait = aspectRatio === "9:16";
+  // YouReel (2026-11-24): portrait and square lay out like the old 9:16 (by height), landscape like 16:9 (by width)
+  const strip = aspectRatio ?? "16:9";
+  const portrait = isTallAspect(strip);
   const [hidden, toggleHidden] = useHiddenShots(projectName);
   // The current episode's cut: shots left out of it show as a placeholder, like collapsed ones.
   const [cut, reloadCut, patchCut] = useEpisodeCut(projectName, episode);
@@ -350,9 +354,10 @@ export function ShotStrip({
                           <>
                             <span
                               className={cn(
-                                "relative block overflow-hidden rounded-sm bg-muted",
-                                portrait ? "h-24 w-[54px]" : "h-[63px] w-28",
+                                "relative block aspect-(--ar) overflow-hidden rounded-sm bg-muted",
+                                portrait ? "h-24 w-auto" : "h-auto w-28",
                               )}
+                              style={{ "--ar": aspectCss(strip) } as CSSProperties}
                             >
                               {imageUrl ? (
                                 <img

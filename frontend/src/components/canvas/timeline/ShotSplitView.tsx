@@ -18,13 +18,14 @@ import { ShotDetail, type ShotEditHandle } from "./ShotDetail";
 import { ShotShortcutHint } from "./ShotShortcutHint";
 import type { InsertShotHandler } from "./ShotStructureActions";
 import { useShotShortcuts } from "./useShotShortcuts";
+import type { PreviewAspect } from "@/utils/preview-aspect";
 
 type Segment = NarrationSegment | DramaScene | AdShot;
 
 interface ShotSplitViewProps {
   segments: Segment[];
   contentMode: EditorContentMode;
-  aspectRatio: "9:16" | "16:9";
+  aspectRatio: PreviewAspect;
   projectName: string;
   /** Current episode number; only when given does the shot detail offer the per-shot "Write prompts" entry / 当前集号；给了才在分镜详情里提供单条「编写提示词」入口 */
   episode?: number;

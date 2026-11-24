@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { Film, Loader2, Sparkles, RotateCcw, AlertTriangle } from "lucide-react";
 import { API } from "@/api";
@@ -11,7 +12,7 @@ import { formatCost } from "@/utils/cost-format";
 import { resolveUnitStatus } from "./unit-status";
 import { UnitStatusBadge } from "./UnitStatusBadge";
 import type { CostBreakdown, ReferenceVideoUnit, UnitStatus } from "@/types";
-import { previewAspect } from "@/utils/preview-aspect";
+import { aspectCss, aspectNum, isTallAspect, previewAspect } from "@/utils/preview-aspect";
 import { Button } from "@/components/ui/button";
 
 export interface UnitPreviewPanelProps {
@@ -200,11 +201,14 @@ export function UnitPreviewPanel({
       <div
         data-testid="reference-preview-frame"
         data-aspect={aspect}
-        className={`relative mx-auto shrink-0 overflow-hidden rounded-lg border border-border bg-muted/40 ${
-          aspect === "9:16"
-            ? "aspect-9/16 h-[min(55dvh,calc(100cqw*16/9))]"
-            : "aspect-video w-full max-w-[calc(55dvh*16/9)]"
+        // YouReel (2026-11-24): any supported ratio; tall ones (portrait, square) by height as 9:16 was, wide ones by
+        // width as 16:9 was, both at most 55dvh high / YouReel：任何支持的比例；竖屏与方形按高度、横屏按宽度，高均不超过 55dvh
+        className={`relative mx-auto aspect-(--ar) shrink-0 overflow-hidden rounded-lg border border-border bg-muted/40 ${
+          isTallAspect(aspect)
+            ? "h-[min(55dvh,calc(100cqw/var(--ar-n)))]"
+            : "w-full max-w-[calc(55dvh*var(--ar-n))]"
         }`}
+        style={{ "--ar": aspectCss(aspect), "--ar-n": aspectNum(aspect) } as CSSProperties}
       >
         {ready && videoUrl && projectName && (
           <>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { PanelLeftClose, PanelLeftOpen, SearchIcon } from "lucide-react";
 import { cn } from "cn";
@@ -19,6 +19,7 @@ import {
 } from "@/utils/script-shape";
 import { ItemPositionBadge } from "@/components/shared/episode-item/ItemPositionBadge";
 import { InsertShotButton, type InsertShotHandler } from "./ShotStructureActions";
+import { aspectCss, isTallAspect, type PreviewAspect } from "@/utils/preview-aspect";
 
 type Segment = ScriptItem;
 type ListContentMode = EditorContentMode;
@@ -30,7 +31,7 @@ interface ShotListProps {
   contentMode: ListContentMode;
   projectName: string;
   /** For portrait storyboard images the thumbnail is a vertical strip, for landscape a horizontal one. / 竖屏分镜图的缩略图是竖条，横屏是横条。 */
-  aspectRatio?: "9:16" | "16:9";
+  aspectRatio?: PreviewAspect;
   collapsed: boolean;
   onToggleCollapse: () => void;
   /** Append a shot at the end; when omitted, the list header shows no add button. / 追加一条分镜到末尾；缺省时列表头部不显示新增按钮。 */
@@ -268,9 +269,10 @@ export function ShotList({
                   >
                     <span
                       className={cn(
-                        "relative shrink-0 overflow-hidden rounded-sm bg-muted",
-                        aspectRatio === "9:16" ? "h-14 w-10" : "h-9 w-16",
+                        "relative aspect-(--ar) shrink-0 overflow-hidden rounded-sm bg-muted",
+                        isTallAspect(aspectRatio ?? "16:9") ? "h-14 w-auto" : "h-auto w-16",
                       )}
+                      style={{ "--ar": aspectCss(aspectRatio ?? "16:9") } as CSSProperties}
                     >
                       {sbUrl ? (
                         <img src={sbUrl} alt="" className="size-full object-cover" loading="lazy" decoding="async" />

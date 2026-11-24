@@ -36,6 +36,7 @@ import { MEDIA_SIDE_BY_SIDE_QUERY, useMediaQuery } from "@/hooks/useMediaQuery";
 import { useThumbnailWidths } from "@/preferences/user-options";
 import { GenerateButton } from "@/components/canvas/shared/GenerateButton";
 import { generateDetail } from "@/components/canvas/shared/GenerateLabel";
+import { aspectParts, isTallAspect, type PreviewAspect } from "@/utils/preview-aspect";
 
 type MediaKind = "storyboard" | "video";
 
@@ -51,7 +52,7 @@ interface MediaCardProps {
   /** Video poster thumbnail (only for kind=video) / 视频海报缩略图（仅 kind=video 用） */
   posterPath?: string | null;
   /** Render aspect ratio / 渲染比例 */
-  aspectRatio: "9:16" | "16:9";
+  aspectRatio: PreviewAspect;
   /** Whether the generate button is disabled (video generation needs a storyboard image first) / 生成按钮是否禁用（视频生成需要先有分镜图） */
   generateDisabled?: boolean;
   /** Custom disabled tooltip; when not provided, the default video disabled hint ("Storyboard image not generated") is used / 自定义禁用 tooltip，未提供时使用默认（"分镜图未生成"）的视频禁用提示 */
@@ -133,7 +134,7 @@ export function MediaCard({
   const { t } = useTranslation("dashboard");
   const itemLabel = useItemPositionLabel(segmentId);
   const [restoring, setRestoring] = useState(false);
-  const [fitRef, fitWidth] = usePortraitFitWidth<HTMLDivElement>(aspectRatio === "9:16");
+  const [fitRef, fitWidth] = usePortraitFitWidth<HTMLDivElement>(isTallAspect(aspectRatio), 180, aspectParts(aspectRatio)[0] / aspectParts(aspectRatio)[1]);
   const restoringRef = useRef(false);
   const freshBusy = () => restoringRef.current || Boolean(checkBusy?.()) || isResourceBusy(kind, projectName, segmentId);
   const setRestoreBusy = (next: boolean) => {
@@ -408,7 +409,7 @@ export function MediaCard({
       <div
         ref={fitRef}
         style={fitWidth !== null ? ({ "--fit-max-w": `${fitWidth}px` } as CSSProperties) : undefined}
-        className={cn(aspectRatio === "9:16" && "mx-auto w-full", fitWidth !== null && "max-w-(--fit-max-w)")}
+        className={cn(isTallAspect(aspectRatio) && "mx-auto w-full", fitWidth !== null && "max-w-(--fit-max-w)")}
       >
       {history ? (
         <VersionHistoryPanel
