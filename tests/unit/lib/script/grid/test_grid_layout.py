@@ -123,7 +123,9 @@ class TestCalculateGridLayout:
         assert _compute_panel_aspect(layout.grid_aspect_ratio, layout.rows, layout.cols) == aspect_ratio
 
     def test_non_canonical_aspect_maps_to_orientation(self):
-        layout = calculate_grid_layout(4, "4:3")
+        # YouReel (2026-11-24): 4:3 is now a supported ratio and keeps its shape; an unsupported one (5:3) still maps
+        # to the orientation / 4:3 现为支持比例并保持原比例；不支持的比例（5:3）仍按朝向映射
+        layout = calculate_grid_layout(4, "5:3")
         assert layout is not None
         assert layout.grid_aspect_ratio == "16:9"
 
@@ -137,8 +139,9 @@ class TestCalculateGridLayout:
         for ratio in SUPPORTED_ASPECT_RATIOS:
             layout = calculate_grid_layout(4, ratio)
             assert layout is not None
-            w, h = (int(x) for x in ratio.split(":"))
-            assert layout.grid_aspect_ratio == ("16:9" if w > h else "9:16"), ratio
+            # step 5 (2026-11-24): the grid takes the supported ratio itself, so N×N cells have exactly that ratio
+            assert layout.grid_aspect_ratio == ratio, ratio
+            assert grid_aspect_ratio_for(layout.rows, layout.cols, ratio) == ratio, ratio
         for bad in ("2.39:1", "wide", "16:9:1"):
             layout = calculate_grid_layout(4, bad)
             assert layout is not None and layout.grid_aspect_ratio == "9:16", bad
