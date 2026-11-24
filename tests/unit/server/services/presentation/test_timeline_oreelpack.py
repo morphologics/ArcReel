@@ -290,3 +290,24 @@ async def test_video_media_name_their_shots_still_for_the_clip_thumbnail(
     assert [a["id"] for a in again["assets"]] == [a["id"] for a in manifest["assets"]]
     assert again_name == filename == before.filename
     await asyncio.to_thread(before.workdir.cleanup)
+
+
+@pytest.mark.parametrize(
+    ("ratio", "size"),
+    [
+        ("9:16", (1080, 1920)), ("16:9", (1920, 1080)), ("1:1", (1080, 1080)), ("4:5", (1080, 1350)),
+        ("21:9", (2520, 1080)), ("2:3", (1080, 1620)), ("4:3", (1440, 1080)), ("3:4", (1080, 1440)),
+    ],
+)
+async def test_the_editor_canvas_follows_the_projects_real_ratio(
+    service: TimelineOreelPackService, ratio: str, size: tuple[int, int]
+) -> None:
+    """YouReel (owner 2026-11-24): the Editor opens on the final cut's canvas for every supported ratio; it used to be
+    portrait only when the ratio started with "9", so 1:1 / 4:5 / 3:4 / 2:3 opened landscape.
+
+    YouReel：每个支持的比例都以成片画布打开编辑器；原先仅以 "9" 开头的比例为竖屏。"""
+    loaded = service._projects.load_project("demo")
+    service._projects.load_project = lambda name: {**loaded, "aspect_ratio": ratio}  # type: ignore[method-assign]
+    _, project_file, _, _ = await _unpack(service)
+    settings = project_file["project"]["settings"]
+    assert (settings["width"], settings["height"]) == size
