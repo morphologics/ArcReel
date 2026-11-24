@@ -1,4 +1,4 @@
-import { useId, type Ref } from "react";
+import { useId, type Ref, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { Input } from "@/components/ui/input";
@@ -6,6 +6,7 @@ import { GenerationRouteCards } from "@/components/shared/GenerationRouteCards";
 import { GridStoryboardBar } from "@/components/shared/GridStoryboardBar";
 import type { GenerationRoute } from "@/utils/generation-mode";
 import { WizardSection } from "./WizardSection";
+import { ASPECT_GLYPH_CLASS, ASPECT_RATIOS, aspectGlyphPx, type AspectRatio } from "@/data/aspect-ratios";
 
 export type ContentMode = "drama" | "narration" | "ad";
 
@@ -13,7 +14,7 @@ export interface WizardBasicsValue {
   title: string;
   /** Content mode. null = not chosen: required, no default. / 创作类型。null = 未选：必选，没有默认值。 */
   contentMode: ContentMode | null;
-  aspectRatio: "9:16" | "16:9";
+  aspectRatio: AspectRatio;
   /** Generation mode, locked at creation. null = not chosen: required, no default. / 生成模式，创建时锁定。null = 未选：必选，没有默认值。 */
   generationRoute: GenerationRoute | null;
   /** Multi-grid storyboard assembly toggle; meaningful only for storyboard mode, not supported for ad projects. / 多宫格分镜装配开关；只对分镜图生视频有意义，广告项目不支持。 */
@@ -27,10 +28,6 @@ const CONTENT_MODES: readonly { mode: ContentMode; labelKey: string; descKey: st
   { mode: "ad", labelKey: "ad_short_video", descKey: "content_mode_ad_desc" },
 ];
 
-const ASPECT_RATIOS = [
-  { ratio: "9:16", labelKey: "portrait_9_16", glyph: "h-3.5 w-2" },
-  { ratio: "16:9", labelKey: "landscape_16_9", glyph: "h-2 w-3.5" },
-] as const;
 
 /** A fully clickable radio card: the selected one gets a brand-color border and light background. / 整块可点的单选卡：选中项用品牌色描边与浅底。 */
 function choiceClass(selected: boolean): string {
@@ -101,8 +98,8 @@ export function WizardStepBasics({ value, onChange, titleRef }: WizardStepBasics
       </WizardSection>
 
       <WizardSection title={<span id={aspectId}>{t("aspect_ratio")}</span>}>
-        <div role="radiogroup" aria-labelledby={aspectId} className="flex gap-2.5">
-          {ASPECT_RATIOS.map(({ ratio, labelKey, glyph }) => (
+        <div role="radiogroup" aria-labelledby={aspectId} className="flex flex-wrap gap-2.5">
+          {ASPECT_RATIOS.map(({ ratio, labelKey }) => (
             <label key={ratio} className={cn(choiceClass(value.aspectRatio === ratio), "items-center gap-2 px-3 py-2")}>
               <input
                 type="radio"
@@ -112,7 +109,7 @@ export function WizardStepBasics({ value, onChange, titleRef }: WizardStepBasics
                 onChange={() => onChange({ ...value, aspectRatio: ratio })}
                 className="sr-only"
               />
-              <span aria-hidden className={cn("rounded-xs border border-muted-foreground", glyph)} />
+              <span aria-hidden className={ASPECT_GLYPH_CLASS} style={{ "--glyph-w": `${aspectGlyphPx(ratio).w}px`, "--glyph-h": `${aspectGlyphPx(ratio).h}px` } as CSSProperties} />
               <span className="text-sm text-foreground">{t(labelKey)}</span>
             </label>
           ))}

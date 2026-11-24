@@ -79,6 +79,7 @@ from lib.infra.async_thread import (
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.json_io import domain_error_on_value_error
 from lib.project import deleted_projects
+from lib.project.aspect_ratios import SUPPORTED_ASPECT_RATIOS, is_supported_aspect_ratio
 from lib.project.asset_fingerprints import compute_asset_fingerprints
 from lib.project.asset_types import asset_name_comparison_key
 from lib.project.project_change_hints import project_change_source
@@ -284,6 +285,23 @@ def _reject_bool_speech_rate(value: object) -> object:
 #: Field type of the speech rate estimate on create / PATCH requests; both models share the same boolean guard.
 #: 创建 / PATCH 请求上的口播语速估算字段类型，两个模型共用同一把布尔守卫。
 SpeechRateOverride = Annotated[float | None, BeforeValidator(_reject_bool_speech_rate)]
+
+
+def _validated_aspect_ratio(value: str | None, _t: Translator) -> str | None:
+    """YouReel: refuse an aspect ratio outside :data:`SUPPORTED_ASPECT_RATIOS` with 422 (None / empty = the default).
+
+    Keeps the settings page from storing a shape the rest of the pipeline was not built for (owner 2026-11-24).
+
+    YouReel：不在 :data:`SUPPORTED_ASPECT_RATIOS` 内的画面比例给 422（None / 空串 = 用默认值）。
+    """
+    if value is None or value == "":
+        return value
+    if not is_supported_aspect_ratio(value):
+        raise HTTPException(
+            status_code=422,
+            detail=_t("aspect_ratio_unsupported", value=value, supported=", ".join(SUPPORTED_ASPECT_RATIOS)),
+        )
+    return value
 
 
 def _validated_episode_target_duration(value: int, _t: Translator) -> int:
@@ -900,6 +918,10 @@ async def create_project(
                 if req.episode_target_duration is None
                 else _validated_episode_target_duration(req.episode_target_duration, _t)
             )
+            # YouReel: the aspect ratio must be one of the supported list (owner 2026-11-24), also checked before
+            # create_project so a bad request leaves no project directory.
+            # YouReel：画面比例须在支持清单内（2026-11-24 所有者决定），同样在 create_project 之前判。
+            _validated_aspect_ratio(req.aspect_ratio, _t)
 
             try:
                 manager.create_project(project_name, content_mode=req.content_mode or "narration")
@@ -1269,7 +1291,7 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
                     else:
                         project[SPEECH_RATE_FIELD] = _validated_speech_rate(req.speech_rate_units_per_second, _t)
                 if "aspect_ratio" in req.model_fields_set and req.aspect_ratio is not None:
-                    project["aspect_ratio"] = req.aspect_ratio
+                    project["aspect_ratio"] = _validated_aspect_ratio(req.aspect_ratio, _t)
                 if "grid_storyboard" in req.model_fields_set:
                     if is_ad and req.grid_storyboard:
                         raise HTTPException(status_code=400, detail=_t("ad_grid_not_supported"))

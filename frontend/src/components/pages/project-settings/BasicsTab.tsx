@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { type CSSProperties, useId } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
@@ -10,13 +10,10 @@ import { GridStoryboardBar } from "@/components/shared/GridStoryboardBar";
 import { InlineWarning } from "@/components/shared/InlineWarning";
 import { SpeechRateField } from "@/components/shared/SpeechRateField";
 
+import { ASPECT_GLYPH_CLASS, ASPECT_RATIOS, aspectGlyphPx } from "@/data/aspect-ratios";
+
 import { gridToggleVisible, type ProjectFacts, type ProjectSettingsForm } from "./project-settings-form";
 import { SettingsBlock, TabHeader } from "./SettingsBlock";
-
-const ASPECT_RATIOS = [
-  { ratio: "9:16", labelKey: "portrait_9_16", glyph: "h-3.5 w-2" },
-  { ratio: "16:9", labelKey: "landscape_16_9", glyph: "h-2 w-3.5" },
-] as const;
 
 interface BasicsTabProps {
   value: ProjectSettingsForm;
@@ -36,8 +33,8 @@ export function BasicsTab({ value, savedValue, onChange, facts }: BasicsTabProps
       <TabHeader title={t("project_settings_tab_basics")} />
 
       <SettingsBlock title={t("aspect_ratio")} titleId={aspectId}>
-        <div role="radiogroup" aria-labelledby={aspectId} className="flex gap-2.5">
-          {ASPECT_RATIOS.map(({ ratio, labelKey, glyph }) => {
+        <div role="radiogroup" aria-labelledby={aspectId} className="flex flex-wrap gap-2.5">
+          {ASPECT_RATIOS.map(({ ratio, labelKey }) => {
             const selected = value.aspectRatio === ratio;
             return (
               <label
@@ -55,7 +52,7 @@ export function BasicsTab({ value, savedValue, onChange, facts }: BasicsTabProps
                   onChange={() => onChange((prev) => ({ ...prev, aspectRatio: ratio }))}
                   className="sr-only"
                 />
-                <span aria-hidden className={cn("rounded-xs border border-muted-foreground", glyph)} />
+                <span aria-hidden className={ASPECT_GLYPH_CLASS} style={{ "--glyph-w": `${aspectGlyphPx(ratio).w}px`, "--glyph-h": `${aspectGlyphPx(ratio).h}px` } as CSSProperties} />
                 <span className="text-sm text-foreground">{t(labelKey)}</span>
               </label>
             );

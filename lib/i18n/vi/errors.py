@@ -477,6 +477,7 @@ MESSAGES = {
         "không thể ghi đè last_frame thành true"
     ),
     # Projects
+    "aspect_ratio_unsupported": "Tỷ lệ khung hình không được hỗ trợ: {value}. Hỗ trợ: {supported}",
     "unknown_style_template": "Mẫu phong cách không xác định: {template_id}",
     "ad_only_field": "{field} chỉ khả dụng cho dự án quảng cáo/video ngắn (content_mode=ad)",
     "ad_no_default_duration": "Dự án quảng cáo/video ngắn không hỗ trợ thời lượng mặc định; thời lượng cảnh quay được lên kế hoạch theo tổng thời lượng mục tiêu",

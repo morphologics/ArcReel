@@ -449,6 +449,7 @@ MESSAGES = {
     "path_override_invalid_path": "模型 {model_id} 的请求地址 {path} 不合法：路径须以 / 开头，不含空白和 #，花括号只能用于占位符",
     "path_override_placeholder_not_allowed": "模型 {model_id} 的请求地址 {path} 用了这条请求没有的占位符，可用的只有 {allowed}",
     # Projects
+    "aspect_ratio_unsupported": "不支持的画面比例：{value}。支持：{supported}",
     "unknown_style_template": "未知的风格模版：{template_id}",
     "ad_only_field": "{field} 仅广告/短片项目（content_mode=ad）可用",
     "ad_no_default_duration": "广告/短片项目不支持默认时长，分镜时长按目标总时长规划",

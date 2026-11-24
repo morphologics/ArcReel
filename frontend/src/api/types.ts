@@ -16,6 +16,7 @@ import type {
 } from "@/types";
 import type { GenerationRoute } from "@/utils/generation-mode";
 import type { SseStreamError } from "@/utils/sse-stream";
+import type { AspectRatio } from "@/data/aspect-ratios";
 
 /** The four asset types within a project (aligned with asset_type in backend ASSET_SPECS). / 项目内四类资产（与后端 ASSET_SPECS 的 asset_type 对齐）。 */
 export type ProjectAssetType = "character" | "scene" | "prop" | "product";
@@ -271,7 +272,7 @@ export interface CreateProjectPayload {
   title: string;
   name?: string;
   content_mode?: "narration" | "drama" | "ad";
-  aspect_ratio?: "9:16" | "16:9";
+  aspect_ratio?: AspectRatio;   // YouReel: the supported list, data/aspect-ratios.ts
   /** Generation mode, required at creation as one of two, no default (backend returns 422 if missing). / 生成模式，创建时必填二选一、无默认值（后端缺失即 422）。 */
   generation_mode: GenerationRoute;
   /** Multi-grid storyboard assembly switch, can be written at creation; only meaningful for storyboard-to-video. / 多宫格分镜装配开关，可随创建写入；仅分镜图生视频有意义。 */
