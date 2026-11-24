@@ -367,3 +367,37 @@ class TestProjectCreationNarrationDelivery:
             )
             assert resp.status_code == 422
         assert "n-1" not in fake_pm.project_data
+
+    def test_aspect_ratio_supported_list_create_and_patch(self, tmp_path, monkeypatch):
+        """YouReel (owner 2026-11-24): every ratio of lib/project/aspect_ratios.py is accepted on create and PATCH;
+        anything else (a decimal, an unlisted ratio, junk) is refused with 422 and changes nothing.
+
+        YouReel：支持清单内的比例在创建与 PATCH 时都接受；其他值（小数、未列出的比例、乱码）给 422 且不改动。"""
+        from lib.project.aspect_ratios import SUPPORTED_ASPECT_RATIOS
+
+        fake_pm = _FakePM(tmp_path)
+        client = build_projects_client(monkeypatch, fake_pm)
+
+        with client:
+            for i, ratio in enumerate(SUPPORTED_ASPECT_RATIOS):
+                created = client.post(
+                    "/api/v1/projects",
+                    json={"generation_mode": "storyboard", "title": f"r{i}", "name": f"ar-{i}", "aspect_ratio": ratio},
+                )
+                assert created.status_code == 200, (ratio, created.text)
+                assert fake_pm.project_data[f"ar-{i}"]["aspect_ratio"] == ratio
+            for bad in ("2.39:1", "5:7", "16:9:1", "wide"):
+                refused = client.post(
+                    "/api/v1/projects",
+                    json={"generation_mode": "storyboard", "title": "bad", "name": "ar-bad", "aspect_ratio": bad},
+                )
+                assert refused.status_code == 422, bad
+                assert "ar-bad" not in fake_pm.project_data
+
+            for ratio in ("4:5", "21:9"):
+                assert client.patch("/api/v1/projects/ready", json={"aspect_ratio": ratio}).status_code == 200
+                assert fake_pm.project_data["ready"]["aspect_ratio"] == ratio
+            refused = client.patch("/api/v1/projects/ready", json={"aspect_ratio": "1.91:1"})
+            assert refused.status_code == 422
+            assert "Supported: 9:16" in refused.json()["detail"] or "9:16" in str(refused.json())
+            assert fake_pm.project_data["ready"]["aspect_ratio"] == "21:9"

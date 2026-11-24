@@ -1495,7 +1495,10 @@ class CreateProjectToolRequest(BaseModel):
         default="storyboard", description="生成模式：storyboard 先出分镜图再生视频、reference_video 参考图直接生视频"
     )
     grid_storyboard: bool = Field(default=False, description="是否使用宫格分镜；广告/短片项目不支持")
-    aspect_ratio: str = Field(default="9:16", description="画面比例，如 9:16、16:9")
+    # YouReel: one of the supported ratios (lib/project/aspect_ratios.py; owner 2026-11-24) / YouReel：支持清单内的比例
+    aspect_ratio: Literal["9:16", "16:9", "1:1", "4:5", "21:9", "2:3", "4:3", "3:4"] = Field(
+        default="9:16", description="画面比例：9:16、16:9、1:1、4:5、21:9（影院宽银幕 ≈ 2.39:1）、2:3、4:3、3:4"
+    )
     default_duration: int | None = Field(
         default=None, gt=0, description="默认单镜时长（秒）；缺省不写入，由视频模型能力决定；广告/短片项目不可用"
     )

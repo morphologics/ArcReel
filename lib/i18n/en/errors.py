@@ -459,6 +459,7 @@ MESSAGES = {
     "path_override_unknown_request": "The endpoint of model {model_id} has no request {request} whose URL can be changed",
     "path_override_invalid_path": "Request URL {path} of model {model_id} is invalid: the path must start with /, contain no whitespace or #, and use braces only for placeholders",
     "path_override_placeholder_not_allowed": "Request URL {path} of model {model_id} uses a placeholder this request does not have; only {allowed} are available",
+    "aspect_ratio_unsupported": "Unsupported aspect ratio: {value}. Supported: {supported}",
     "unknown_style_template": "Unknown style template: {template_id}",
     "ad_only_field": "{field} is only available for ad/short-video projects (content_mode=ad)",
     "ad_no_default_duration": "Ad/short-video projects do not support a default duration; shot lengths are planned against the target duration",
