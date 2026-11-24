@@ -34,6 +34,8 @@ from typing import Any
 
 from lib.edit_timeline.readout import ClipView, EditTimelineReadout
 from lib.edit_timeline.service import EditTimelineService
+from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
+from lib.final_cut.render_plan import output_profile_for_aspect_ratio
 from lib.infra.ffmpeg import ffmpeg_executable
 from lib.project.project_manager import ProjectManager
 from server.services.presentation.timeline_preview import TimelinePreviewMedia, TimelinePreviewService
@@ -365,8 +367,14 @@ class TimelineOreelPackService:
         workdir: tempfile.TemporaryDirectory[str],
         shots: dict[str, dict] | None = None,
     ) -> OreelPack:
-        portrait = str(project.get("aspect_ratio") or "9:16").startswith("9")
-        width, height = (1080, 1920) if portrait else (1920, 1080)
+        # YouReel (owner 2026-11-24, eight supported ratios): the Editor opens on the final cut's canvas for the project's
+        # real ratio (short edge 1080, long edge in proportion: 9:16 → 1080×1920, 16:9 → 1920×1080 as before, 4:5 →
+        # 1080×1350, 21:9 → 2520×1080). It was `aspect_ratio.startswith("9")` → portrait, else landscape, so 1:1, 4:5,
+        # 3:4 and 2:3 opened in a landscape canvas. Old per-type ratio dicts read their "videos" entry.
+        # YouReel：编辑器按项目真实比例打开成片画布（短边 1080，长边按比例）。原为以 "9" 开头即竖屏、否则横屏，
+        # 1:1、4:5、3:4、2:3 会以横屏画布打开。旧的按类型比例字典取其 "videos" 项。
+        profile = output_profile_for_aspect_ratio(resolve_video_aspect_ratio(project))
+        width, height = profile.width, profile.height
         units = {unit.unit_id: unit for unit in media.units}
         items: list[dict] = []
         assets: list[_Asset] = []

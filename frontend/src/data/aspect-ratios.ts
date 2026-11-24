@@ -23,7 +23,7 @@ export function aspectRatioLabelKey(ratio: string | null | undefined): string | 
   return ASPECT_RATIOS.find((r) => r.ratio === ratio)?.labelKey ?? null;
 }
 
-/** Classes for the ratio glyph; its size comes from {@link aspectGlyphStyle}. / 比例小轮廓的类名，尺寸来自 aspectGlyphStyle。 */
+/** Classes for the ratio glyph; its size comes from {@link aspectGlyphPx}. / 比例小轮廓的类名，尺寸来自 aspectGlyphPx。 */
 export const ASPECT_GLYPH_CLASS = "rounded-xs border border-muted-foreground w-(--glyph-w) h-(--glyph-h)";
 
 /**
