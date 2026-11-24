@@ -33,11 +33,35 @@ class SubtitleStyleBaseline:
     transform_y: float
 
 
+_PORTRAIT = SubtitleStyleBaseline(size=12.0, max_line_width=0.82, transform_y=-0.75)
+_LANDSCAPE = SubtitleStyleBaseline(size=8.0, max_line_width=0.6, transform_y=-0.8)
+_PORTRAIT_RATIO = 9 / 16
+_LANDSCAPE_RATIO = 16 / 9
+
+
 def subtitle_style_baseline(width: int, height: int) -> SubtitleStyleBaseline:
-    """Subtitle style baseline for a landscape or portrait canvas. / 按画布横竖取字幕样式基线。"""
-    if height > width:
-        return SubtitleStyleBaseline(size=12.0, max_line_width=0.82, transform_y=-0.75)
-    return SubtitleStyleBaseline(size=8.0, max_line_width=0.6, transform_y=-0.8)
+    """Subtitle style baseline for the canvas.
+
+    YouReel (owner 2026-11-24, eight supported ratios): blended by the canvas's width / height between the portrait
+    style (9:16 and taller: exactly the portrait values) and the landscape style (16:9 and wider: exactly the landscape
+    values), so 9:16 and 16:9 are unchanged and a square or 4:5 frame gets a style in between (1:1: size ≈ 10.6, line
+    width ≈ 74 %). It used to be two styles, and a square canvas took the landscape one.
+
+    按画布取字幕样式基线。YouReel（2026-11-24，八种支持比例）：按画布宽 / 高在竖屏样式（9:16 及更高：恰为竖屏值）
+    与横屏样式（16:9 及更宽：恰为横屏值）之间插值，9:16 与 16:9 不变，方形或 4:5 取中间值。原先只有两档，方形取横屏样式。
+    """
+    if width <= 0 or height <= 0:
+        return _LANDSCAPE
+    t = min(1.0, max(0.0, (width / height - _PORTRAIT_RATIO) / (_LANDSCAPE_RATIO - _PORTRAIT_RATIO)))
+
+    def mix(a: float, b: float) -> float:
+        return a + (b - a) * t
+
+    return SubtitleStyleBaseline(
+        size=mix(_PORTRAIT.size, _LANDSCAPE.size),
+        max_line_width=mix(_PORTRAIT.max_line_width, _LANDSCAPE.max_line_width),
+        transform_y=mix(_PORTRAIT.transform_y, _LANDSCAPE.transform_y),
+    )
 
 
 __all__ = ["JIANYING_FONT_PX_PER_SIZE", "SubtitleStyleBaseline", "subtitle_style_baseline"]

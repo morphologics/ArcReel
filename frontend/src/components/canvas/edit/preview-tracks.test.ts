@@ -261,4 +261,15 @@ describe("subtitleLayout", () => {
       maxWidthPercent: 60,
     });
   });
+
+  // YouReel (owner 2026-11-24): other supported ratios blend between the two, wider than 16:9 stays landscape
+  it("blends square and near-square frames between portrait and landscape", () => {
+    expect(subtitleLayout("21:9")).toEqual(subtitleLayout("16:9"));
+    for (const ratio of ["1:1", "4:5", "3:4", "4:3"] as const) {
+      const layout = subtitleLayout(ratio);
+      expect(layout.maxWidthPercent).toBeGreaterThan(60);
+      expect(layout.maxWidthPercent).toBeLessThan(82);
+    }
+    expect(subtitleLayout("1:1").maxWidthPercent).toBeCloseTo(74.1, 1);
+  });
 });
