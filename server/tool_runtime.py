@@ -1778,7 +1778,7 @@ class CreateProjectToolRequest(BaseModel):
     )
     grid_storyboard: bool = Field(default=False, description="是否使用宫格分镜；广告/短片项目不支持")
     # YouReel: one of the supported ratios (lib/project/aspect_ratios.py; owner 2026-11-24)
-    aspect_ratio: Literal["9:16", "16:9", "1:1", "4:5", "21:9", "2:3", "4:3", "3:4"] = Field(
+    aspect_ratio: Literal["16:9", "9:16", "1:1", "4:3", "3:4", "2:3", "4:5", "21:9"] = Field(
         default="9:16", description="画面比例：9:16、16:9、1:1、4:5、21:9（影院宽银幕 ≈ 2.39:1）、2:3、4:3、3:4"
     )
     default_duration: int | None = Field(

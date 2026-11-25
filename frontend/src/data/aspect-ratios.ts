@@ -2,15 +2,16 @@
  * The aspect ratios a project may use (YouReel, owner 2026-11-24); the backend's list is lib/project/aspect_ratios.py,
  * keep the two in step. 21:9 stands for the cinema "scope" shapes (≈ 2.39:1); decimal ratios are not stored.
  */
+// Order (owner 2026-11-25): 16:9, 9:16, 1:1, then each landscape shape next to its portrait one, 21:9 last
 export const ASPECT_RATIOS = [
-  { ratio: "9:16", labelKey: "portrait_9_16" },
   { ratio: "16:9", labelKey: "landscape_16_9" },
+  { ratio: "9:16", labelKey: "portrait_9_16" },
   { ratio: "1:1", labelKey: "square_1_1" },
-  { ratio: "4:5", labelKey: "portrait_4_5" },
-  { ratio: "21:9", labelKey: "cinema_21_9" },
-  { ratio: "2:3", labelKey: "portrait_2_3" },
   { ratio: "4:3", labelKey: "landscape_4_3" },
   { ratio: "3:4", labelKey: "portrait_3_4" },
+  { ratio: "2:3", labelKey: "portrait_2_3" },
+  { ratio: "4:5", labelKey: "portrait_4_5" },
+  { ratio: "21:9", labelKey: "cinema_21_9" },
 ] as const;
 
 export type AspectRatio = (typeof ASPECT_RATIOS)[number]["ratio"];
