@@ -12,7 +12,8 @@ decimal ratios are not stored, because ratio parsers elsewhere disagree about th
 
 from __future__ import annotations
 
-SUPPORTED_ASPECT_RATIOS: tuple[str, ...] = ("9:16", "16:9", "1:1", "4:5", "21:9", "2:3", "4:3", "3:4")
+# Order (owner 2026-11-25): 16:9, 9:16, 1:1, then each landscape shape next to its portrait one, 21:9 last
+SUPPORTED_ASPECT_RATIOS: tuple[str, ...] = ("16:9", "9:16", "1:1", "4:3", "3:4", "2:3", "4:5", "21:9")
 
 
 def is_supported_aspect_ratio(value: object) -> bool:
