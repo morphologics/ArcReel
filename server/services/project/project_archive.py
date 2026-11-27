@@ -118,6 +118,8 @@ CURRENT_EXPORT_VERSION_RETENTION: Mapping[str, CurrentExportVersionRetention] = 
         "storyboards": CurrentExportVersionRetention.NONE,
         END_FRAME_RESOURCE_TYPE: CurrentExportVersionRetention.NONE,
         "grids": CurrentExportVersionRetention.NONE,
+        # audition pictures (YouReel G27): tries, the current file only / 试镜图（YouReel G27）：尝试，只带当前文件
+        "auditions": CurrentExportVersionRetention.NONE,
         CHARACTER_DERIVATIVE_RESOURCE_TYPE: CurrentExportVersionRetention.MANUAL_UPLOAD,
         "videos": CurrentExportVersionRetention.SELECTED,
         "reference_videos": CurrentExportVersionRetention.SELECTED,

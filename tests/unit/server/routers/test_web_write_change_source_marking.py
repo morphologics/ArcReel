@@ -59,6 +59,7 @@ _EXEMPT: dict[str, str] = {
     "generate:quote_storyboard_image_models": _NO_WRITE,
     "generate:quote_video_models": _NO_WRITE,
     "generate:generate_character": _TASK,
+    "generate:generate_audition": _TASK,   # YouReel G27
     "generate:generate_character_derivative": _TASK,
     "generate:generate_character_voice_sample": _TASK,
     "generate:generate_product": _TASK,

@@ -16,6 +16,7 @@ _MEDIA_SUBDIRS = (
     "props",
     "products",
     "grids",
+    "auditions",   # YouReel G27
     "reference_videos",
     "audio",
     "bgm",

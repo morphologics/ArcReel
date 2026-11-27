@@ -681,6 +681,9 @@ MESSAGES = {
     "image_reference_images_exceeded": "Mô hình {model} hỗ trợ tối đa {limit} ảnh tham chiếu nhưng yêu cầu này có {count}; chưa gửi yêu cầu tạo; hãy tạo lại",
     # Image Edit
     "image_edit_resource_type_invalid": "Loại tài nguyên '{resource_type}' không hỗ trợ chỉnh sửa ảnh",
+    "audition_id_invalid": "ID ảnh thử không hợp lệ: {id}",
+    "audition_prompt_required": "Ảnh thử cần có prompt",
+    "audition_reference_invalid": "Không dùng được ảnh tham chiếu: {detail}",
     "image_edit_instruction_required": "Chỉ dẫn chỉnh sửa không được để trống",
     "image_edit_script_file_required": "Cần cung cấp script_file khi chỉnh sửa ảnh phân cảnh",
     "image_edit_no_current_image": "'{id}' chưa có ảnh hiện tại để chỉnh sửa; hãy tạo hoặc tải lên trước",

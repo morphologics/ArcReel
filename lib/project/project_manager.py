@@ -434,6 +434,7 @@ class ProjectManager:
         "thumbnails",
         "output",
         "grids",
+        "auditions",   # YouReel G27: audition pictures
     ]
 
     # Project metadata file name / 项目元数据文件名
