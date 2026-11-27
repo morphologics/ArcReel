@@ -55,8 +55,10 @@ RUN echo "apt refresh: ${APT_REFRESH}" \
 # 但 python:3.12-slim 自带的旧 pip 会被镜像扫描器报 CVE，升级以清除这些告警
 RUN python -m pip install --no-cache-dir --upgrade pip
 
-# Install uv. / 安装 uv
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+# Install uv, pinned (YouReel, owner 2026-11-27: "pin it to a fixed version"): a build changes uv only when this line
+# does, never by Astral publishing a new release. Raise it on purpose, to a release at least two weeks old.
+# 安装 uv（YouReel 固定版本：只有改这一行才换 uv，不随上游发版漂移；升级时选发布满两周的版本）
+COPY --from=ghcr.io/astral-sh/uv:0.13.8 /uv /usr/local/bin/uv
 
 WORKDIR /app
 
