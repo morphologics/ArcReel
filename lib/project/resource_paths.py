@@ -31,6 +31,12 @@ END_FRAME_RESOURCE_TYPE = "end_frames"
 
 CHARACTER_DERIVATIVE_RESOURCE_TYPE = "character_derivatives"
 
+#: Resource type name of audition pictures (YouReel G27): a caller's tries before one becomes an asset's sheet, each
+#: its own file and version history, never a sheet. Exported here for the same reason as END_FRAME_RESOURCE_TYPE.
+#: 试镜图的资源类型名（YouReel G27）：调用方在选定资产图之前的尝试，各自独立的文件与版本历史，从不作资产图。
+#: 与 END_FRAME_RESOURCE_TYPE 同理导出到此模块。
+AUDITION_RESOURCE_TYPE = "auditions"
+
 _PATTERNS: dict[str, ResourcePattern] = {
     "storyboards": ResourcePattern("storyboards", ".png", prefix="scene_"),
     END_FRAME_RESOURCE_TYPE: ResourcePattern(END_FRAME_RESOURCE_TYPE, ".png", prefix="scene_"),
@@ -40,6 +46,7 @@ _PATTERNS: dict[str, ResourcePattern] = {
     "props": ResourcePattern("props", ".png"),
     "products": ResourcePattern("products", ".png"),
     "grids": ResourcePattern("grids", ".png"),
+    AUDITION_RESOURCE_TYPE: ResourcePattern(AUDITION_RESOURCE_TYPE, ".png"),
     "reference_videos": ResourcePattern("reference_videos", ".mp4"),
     "audio": ResourcePattern("audio", ".wav", prefix="segment_"),
     CHARACTER_DERIVATIVE_RESOURCE_TYPE: ResourcePattern("characters/derivatives", ".png", id_segments=2),

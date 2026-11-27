@@ -355,6 +355,7 @@ class ProjectManager:
         "thumbnails",
         "output",
         "grids",
+        "auditions",   # YouReel G27: audition pictures
     ]
 
     PROJECT_FILE = PROJECT_FILENAME

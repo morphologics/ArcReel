@@ -179,6 +179,7 @@ class DataValidator:
         "output",
         "versions",
         "grids",
+        "auditions",   # YouReel G27
         "bgm",
         "renders",
     }

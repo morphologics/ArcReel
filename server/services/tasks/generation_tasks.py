@@ -134,6 +134,7 @@ from server.services.currency.video_artifact_currency import (
     complete_video_artifact_commit,
     freeze_video_speech_facts,
 )
+from server.services.tasks.audition_tasks import AUDITION_TASK_TYPE, execute_audition_task
 from server.services.tasks.derivative_sheet_tasks import execute_character_derivative_task
 from server.services.tasks.formal_image_commit import (
     FormalImageCommitOutcome,
@@ -1823,6 +1824,7 @@ _TASK_EXECUTORS = {
     "reference_video": execute_reference_video_task,
     "image_edit": execute_image_edit_task,
     DERIVATIVE_TASK_TYPE: execute_character_derivative_task,
+    AUDITION_TASK_TYPE: execute_audition_task,   # YouReel G27
 }
 
 

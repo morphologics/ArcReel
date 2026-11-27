@@ -216,6 +216,21 @@ class ConfirmVoiceSampleRequest(BaseModel):
     task_id: str
 
 
+class GenerateAuditionRequest(BaseModel):
+    """An audition picture (YouReel G27): the caller's own prompt and inputs, never the asset's sheet.
+
+    试镜图（YouReel G27）：调用方自己的提示词与输入，从不写资产图。"""
+
+    prompt: str = Field(min_length=1, max_length=8000)
+    # "provider/model" for this picture; None uses the project's configured image model
+    image_model: str | None = Field(default=None, pattern=r"^[^/\s]+/\S.*$", max_length=200)
+    aspect_ratio: str | None = Field(default=None, max_length=16)
+    # the provider's size (e.g. "1K", "2K"); None uses the project's setting for the model
+    image_size: str | None = Field(default=None, max_length=16)
+    # project-relative paths, most important first; the model's limit trims the rest
+    reference_images: list[str] = Field(default_factory=list, max_length=16)
+
+
 class EditImageRequest(BaseModel):
     resource_type: str
     resource_id: str
@@ -1118,6 +1133,65 @@ async def generate_product(
         _t=_t,
         image_model=req.image_model if req else None,
     )
+
+
+@router.post("/projects/{project_name}/generate/audition/{audition_id}")
+async def generate_audition(
+    project_name: str,
+    audition_id: str,
+    req: GenerateAuditionRequest,
+    user: CurrentUser,
+    client: RequestClient,
+):
+    """Queue one audition picture (YouReel G27) and return its task_id at once.
+
+    The picture is ``auditions/{audition_id}.png`` (a new version each time); the asset's sheet, description and
+    references are untouched.
+
+    把一张试镜图（YouReel G27）入队，立即返回 task_id。图为 ``auditions/{audition_id}.png``（每次一个新版本）；
+    资产图、描述与参考图不动。"""
+    from server.services.tasks.audition_tasks import AUDITION_ID, AUDITION_TASK_TYPE, resolve_audition_references
+
+    if not AUDITION_ID.match(audition_id):
+        raise BadRequestError("audition_id_invalid", id=audition_id)
+    prompt = req.prompt.strip()
+    if not prompt:
+        raise BadRequestError("audition_prompt_required")
+
+    def _sync() -> dict:
+        pm_local = get_project_manager()
+        project = pm_local.load_project(project_name)
+        try:
+            resolve_audition_references(pm_local.get_project_path(project_name), req.reference_images)
+        except ValueError as exc:
+            raise BadRequestError("audition_reference_invalid", detail=str(exc)) from exc
+        return project
+
+    project = await asyncio.to_thread(_sync)
+    payload: dict[str, object] = {"prompt": prompt, "reference_images": list(req.reference_images)}
+    if req.aspect_ratio:
+        payload["aspect_ratio"] = req.aspect_ratio
+    if req.image_size:
+        payload["image_size"] = req.image_size
+    if req.image_model:
+        payload.update(
+            await _chosen_image_model_payload(project, "i2i" if req.reference_images else "t2i", req.image_model)
+        )
+    result = await get_generation_queue().enqueue_task(
+        project_name=project_name,
+        task_type=AUDITION_TASK_TYPE,
+        media_type="image",
+        resource_id=audition_id,
+        payload=payload,
+        source=client,
+        user_id=user.id,
+    )
+    return {
+        "success": True,
+        "task_id": result["task_id"],
+        "deduped": result.get("deduped", False),
+        "file_path": f"auditions/{audition_id}.png",
+    }
 
 
 @router.post("/projects/{project_name}/generate/image/model-quotes")

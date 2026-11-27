@@ -74,6 +74,7 @@ RESOURCE_TYPE_BY_TASK_TYPE: dict[str, str] = {
     "video": "videos",
     "reference_video": "reference_videos",
     "grid": "grids",
+    "audition": "auditions",   # YouReel G27
     "tts": "audio",
     **{asset_type: spec.subdir for asset_type, spec in ASSET_SPECS.items()},
     DERIVATIVE_TASK_TYPE: CHARACTER_DERIVATIVE_RESOURCE_TYPE,

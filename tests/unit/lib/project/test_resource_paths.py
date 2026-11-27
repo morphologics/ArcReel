@@ -84,6 +84,7 @@ class TestResourceTypes:
             "grids",
             "reference_videos",
             "character_derivatives",
+            "auditions",   # YouReel G27
         }
 
 
