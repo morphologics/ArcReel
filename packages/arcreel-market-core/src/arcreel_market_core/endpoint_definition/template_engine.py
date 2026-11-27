@@ -90,6 +90,9 @@ def encode_inputs(
             encoded[name] = None
         elif isinstance(raw, AssetData):
             encoded[name] = _encode_asset(raw, declaration["encoding"])
+        elif declaration.get("take") == "first":
+            # one value from a list source (YouReel: a field that takes one picture) / 列表素材取第一项作单值（YouReel）
+            encoded[name] = _encode_asset(raw[0], declaration["encoding"]) if raw else None
         else:
             encoded[name] = [_encode_asset(asset, declaration["encoding"]) for asset in raw]
     return encoded

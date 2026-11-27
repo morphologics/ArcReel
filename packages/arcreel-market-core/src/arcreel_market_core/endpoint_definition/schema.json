@@ -218,6 +218,10 @@
           "description": "该素材是否是此请求形状的必需输入。缺省 false 表示可选；必需图输入会让 text_to_video 推导为 false。",
           "type": "boolean",
           "default": false
+        },
+        "take": {
+          "description": "Only the first item of a list source, as one value (YouReel: a provider field that takes one picture, e.g. Runware upscale inputs.image). 列表素材只取第一项、作单值（YouReel：只收一张图的供应商字段）。",
+          "enum": ["first"]
         }
       }
     },

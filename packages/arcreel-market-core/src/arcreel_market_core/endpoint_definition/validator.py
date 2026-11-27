@@ -419,7 +419,13 @@ class _SemanticChecker:
         self._rules = MEDIA_TYPE_RULES[self._media_type]
         self._inputs: Mapping[str, Any] = document.get("inputs") or {}
         self._auth: Mapping[str, Any] = document.get("auth") or {}
-        self._list_inputs = {name for name, decl in self._inputs.items() if decl.get("source") in LIST_INPUT_SOURCES}
+        # `take: first` makes a list source one value (YouReel): it is used as a plain placeholder, not with $each
+        # `take: first` 把列表素材变成单值（YouReel）：按普通占位符使用，不配 $each
+        self._list_inputs = {
+            name
+            for name, decl in self._inputs.items()
+            if decl.get("source") in LIST_INPUT_SOURCES and decl.get("take") != "first"
+        }
         self._referenced_inputs: set[str] = set()
         self.errors: list[DefinitionIssue] = []
         self.warnings: list[DefinitionIssue] = []

@@ -27,6 +27,8 @@ export interface EndpointInputSpec {
   source: EndpointInputSource;
   encoding: EndpointInputEncoding;
   required?: boolean;
+  /** "first": only the first item of a list source, as one value (YouReel) */
+  take?: "first";
 }
 
 /** Value path item: a JSONPath string, or the JSON-in-string suffix form with json_decode. / 取值路径项：JSONPath 串，或带 json_decode 的 JSON-in-string 后缀形态。 */
