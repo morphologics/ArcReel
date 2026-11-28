@@ -505,7 +505,8 @@ _PROVIDER_REASON_ELLIPSIS = "…"
 
 _REASON_MESSAGE_KEYS = ("message", "msg", "error_msg", "detail", "description", "reason")
 
-_REASON_NESTED_KEYS = ("error", "output", "data", "detail", "result")
+#: Common outer containers of error objects: the rejection reason is often wrapped under these keys. / 错误对象常见的外层容器：拒因往往裹在这些键下面。
+_REASON_NESTED_KEYS = ("error", "errors", "output", "data", "detail", "result")
 
 _REASON_CODE_KEYS = ("code", "error_code", "type")
 
@@ -535,6 +536,10 @@ def _reason_text(payload: object, depth: int = 0) -> str | None:
     """
     if isinstance(payload, str):
         return payload.strip() or None
+    if isinstance(payload, list) and depth < _REASON_MAX_DEPTH:
+        # a list of errors (Runware: {"errors": [{"code", "message"}]}, YouReel 2026-11-28): the first one says why
+        # 错误列表（Runware：{"errors": [{"code", "message"}]}）：取第一条
+        return _reason_text(payload[0], depth + 1) if payload else None
     if not isinstance(payload, dict) or depth >= _REASON_MAX_DEPTH:
         return None
     body = cast(dict[str, object], payload)
