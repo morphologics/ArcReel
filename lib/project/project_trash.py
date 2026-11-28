@@ -274,9 +274,10 @@ def record_deletion(
         stored.mkdir(parents=True)  # 没有被删文件的结构删除也有这个目录：恢复流水线从这里铺设
         if snapshot:
             deleted = set(files)
-            for rel in structure_files(project_dir):
-                if rel not in deleted:
-                    target = record_dir / SNAPSHOT_DIRNAME / rel
+            # When the last registration is removed the manifest file disappears; the structure files from before the deletion must still go into the snapshot.
+            for rel in sorted(set(structure_files(project_dir)).union(before or ())):
+                if rel not in deleted and is_structure_file(rel):
+                    target = record_dir / SNAPSHOT_DIRNAME / _checked_rel(rel)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     if before is not None and rel in before:
                         target.write_bytes(before[rel])
