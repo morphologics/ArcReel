@@ -135,3 +135,20 @@ def test_bad_ids_and_references_are_refused_before_queueing(tmp_path, monkeypatc
         assert resp.status_code == 400 and resp.json()["code"] == "audition_reference_invalid", resp.text
     assert blank.status_code == 400 and blank.json()["code"] == "audition_prompt_required"
     assert queue.calls == []
+
+
+def test_a_director_call_is_queued_under_the_director_lane(tmp_path, monkeypatch):
+    from tests.unit.lib.director_hook.test_director_hook import _call
+
+    queue = _FakeQueue()
+    client, lanes = _client(monkeypatch, tmp_path, queue)
+    with client:
+        resp = client.post("/api/v1/projects/demo/generate/audition/j12-b3-3",
+                           json={"prompt": "a red-haired girl", "image_model": "runware/flux-dev", "director_call": _call()})
+        bad = client.post("/api/v1/projects/demo/generate/audition/j12-b3-4",
+                          json={"prompt": "a red-haired girl", "director_call": _call(version=9)})
+    assert resp.status_code == 200, resp.text
+    (call,) = queue.calls
+    assert call["provider_id"] == "director" and call["payload"]["director_call"]["model_id"] == "bfl:3@1"
+    assert "image_provider" not in call["payload"] and lanes == []   # the studio's own models aren't consulted
+    assert bad.status_code == 400 and bad.json()["code"] == "director_call_invalid"

@@ -326,6 +326,19 @@ async def resolve_generation_context(
     video_backend: Any = None
     audio_backend: Any = None
 
+    # Director mode (lib/director_hook): the image backend comes from the request's director_call, not from this
+    # studio's model setup; the key is fetched for this call only
+    director_call = (payload or {}).get("director_call") if image is not None else None
+    if director_call is not None:
+        from lib.config.resolver import ProviderModel as _ProviderModel
+        from lib.director_hook import DIRECTOR_PROVIDER, build_image_backend, fetch_key, parse_call
+
+        call = parse_call(director_call, media="image")
+        image_backend = build_image_backend(call, await fetch_key(call))
+        image_provider_model = _ProviderModel(DIRECTOR_PROVIDER, call.model_id)
+        image_resolution = str(call.params.get("resolution") or "") or None
+        image = None   # nothing left for the resolver to do on the image lane
+
     image_target: ImageTarget | None = None
     target: VideoTarget | None = None
     video_limits = None
@@ -417,13 +430,15 @@ async def resolve_generation_context(
                 voices=tuple(audio_backend.list_voices()),
             )
 
-    if image_target is not None and image_provider_model is not None:
+    # a Director call has no image target: its snapshot rides on the backend (lib/director_hook)
+    image_snapshot = image_target.snapshot if image_target is not None else getattr(image_backend, "snapshot", None)
+    if image_snapshot is not None and image_provider_model is not None:
         image_result = ImageLaneResult(
             provider_model=image_provider_model,
             backend_name=image_backend.name,
             backend_model=image_backend.model,
             resolution=image_resolution,
-            max_reference_images=(await resolved_image_reference_limit(image_target.snapshot, image_backend)).to_json(),
+            max_reference_images=(await resolved_image_reference_limit(image_snapshot, image_backend)).to_json(),
             quality=image_quality,
         )
 
@@ -431,7 +446,7 @@ async def resolve_generation_context(
         resolved_project_path,
         rate_limiter=rate_limiter,
         image_backend=image_backend,
-        image_snapshot=image_target.snapshot if image_target else None,
+        image_snapshot=image_snapshot,
         video_backend=video_backend,
         video_snapshot=target.snapshot if target else None,
         video_limits=video_limits,

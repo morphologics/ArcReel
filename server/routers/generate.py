@@ -229,6 +229,8 @@ class GenerateAuditionRequest(BaseModel):
     image_size: str | None = Field(default=None, max_length=16)
     # project-relative paths, most important first; the model's limit trims the rest
     reference_images: list[str] = Field(default_factory=list, max_length=16)
+    # Director mode (lib/director_hook): the model, endpoint and key come with the request; image_model is then ignored
+    director_call: dict | None = None
 
 
 class EditImageRequest(BaseModel):
@@ -1173,7 +1175,17 @@ async def generate_audition(
         payload["aspect_ratio"] = req.aspect_ratio
     if req.image_size:
         payload["image_size"] = req.image_size
-    if req.image_model:
+    provider_id: str | None = None
+    if req.director_call is not None:
+        from lib.director_hook import DIRECTOR_PROVIDER, DirectorCallError, parse_call
+
+        try:
+            parse_call(req.director_call, media="image")
+        except DirectorCallError as exc:
+            raise BadRequestError("director_call_invalid", detail=str(exc)) from exc
+        payload["director_call"] = req.director_call
+        provider_id = DIRECTOR_PROVIDER   # queued under its own lane; the worker builds the backend from the call
+    elif req.image_model:
         payload.update(
             await _chosen_image_model_payload(project, "i2i" if req.reference_images else "t2i", req.image_model)
         )
@@ -1185,6 +1197,7 @@ async def generate_audition(
         payload=payload,
         source=client,
         user_id=user.id,
+        provider_id=provider_id,
     )
     return {
         "success": True,
