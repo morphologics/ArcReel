@@ -1,10 +1,11 @@
 """Director mode: a generation whose model, endpoint and key come with the request instead of this studio's model setup.
 
-A caller (YouReel Director) queues a generation with ``director_call``: the model id at the provider, the provider's
-base URL, a declarative endpoint definition, the model's limits, and a key ticket. The task is queued under provider
-``director``; when the worker builds the backend it fetches the key for this one call from the caller (``key_url`` +
-``key_ticket``) and runs the definition through the usual declarative engine. Nothing is read from, or written to,
-this studio's providers, model rows, endpoints or catalogue; the studio's own models are untouched.
+A caller (YouReel Director) queues a generation with ``director_call``: the model id at the provider, a declarative
+endpoint definition, the model's limits, a base URL and a call ticket. The base URL is the caller's relay, and the
+ticket goes where a provider key would (the definition's ``{{ api_key }}``): the relay checks it, adds the real key
+and forwards the request to the provider, so this studio never holds a provider key. The task is queued under
+provider ``director`` and runs through the usual declarative engine. Nothing is read from, or written to, this
+studio's providers, model rows, endpoints or catalogue; the studio's own models are untouched.
 
 Turned off with ``DIRECTOR_CALLS=0`` in the environment.
 """
@@ -13,21 +14,17 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
-
-import httpx
 
 from arcreel_market_core.endpoint_definition import definition_media_type, validate_definition
 
 DIRECTOR_PROVIDER = "director"
 CALL_VERSION = 1
-KEY_TIMEOUT_SECONDS = 15.0
 
 
 class DirectorCallError(ValueError):
-    """A ``director_call`` that can't be used (malformed, wrong media, invalid definition, key not available)."""
+    """A ``director_call`` that can't be used (malformed, wrong media, invalid definition)."""
 
 
 def director_calls_enabled() -> bool:
@@ -50,7 +47,6 @@ class DirectorCall:
     model_id: str
     base_url: str
     endpoint: dict[str, Any]
-    key_url: str
     key_ticket: str
     capabilities: dict[str, Any] = field(default_factory=dict)
     params: dict[str, Any] = field(default_factory=dict)
@@ -94,35 +90,13 @@ def parse_call(raw: object, *, media: str) -> DirectorCall:
     if not isinstance(caps, dict) or not isinstance(params, dict):
         raise DirectorCallError("director_call.capabilities and .params must be objects")
     return DirectorCall(media=media, model_id=model_id, base_url=_https_url(raw.get("base_url"), "base_url"),
-                        endpoint=endpoint, key_url=_https_url(raw.get("key_url"), "key_url"), key_ticket=ticket,
-                        capabilities=caps, params=params, raw=raw)
+                        endpoint=endpoint, key_ticket=ticket, capabilities=caps, params=params, raw=raw)
 
 
-async def fetch_key(call: DirectorCall, *, transport: httpx.AsyncBaseTransport | None = None) -> str:
-    """The provider key for this call, from the caller (never stored here). Raises DirectorCallError."""
-    try:
-        async with httpx.AsyncClient(transport=transport, timeout=KEY_TIMEOUT_SECONDS, trust_env=False) as http:
-            r = await http.post(call.key_url, json={"ticket": call.key_ticket})
-    except httpx.HTTPError as exc:
-        raise DirectorCallError(f"the key could not be fetched from {urlsplit(call.key_url).hostname}: "
-                                f"{type(exc).__name__}") from exc
-    if r.status_code != 200:
-        detail = ""
-        try:
-            detail = str(r.json().get("detail") or "")
-        except ValueError:
-            pass
-        raise DirectorCallError(f"the key was refused (HTTP {r.status_code}){': ' + detail if detail else ''}")
-    values = (r.json() or {}).get("values") or {}
-    key = str(values.get("api_key") or "").strip()
-    if not key:
-        raise DirectorCallError("no API key came back for this call")
-    return key
-
-
-def build_image_backend(call: DirectorCall, api_key: str):
-    """A CustomImageBackend for the call: the definition through the declarative engine, with a capability snapshot
-    built from the call's limits (the call's model facts; nothing is read from this studio's catalogue)."""
+def build_image_backend(call: DirectorCall):
+    """A CustomImageBackend for the call: the definition through the declarative engine (the ticket in the key's
+    place, the relay as the base URL), with a capability snapshot built from the call's limits (the call's model
+    facts; nothing is read from this studio's catalogue)."""
     from lib.capabilities.kernel import resolve
     from lib.custom_provider.endpoint_resolution import _SPEC_BY_KIND, _dispatch
     from lib.custom_provider.endpoints import ProviderConnectionSnapshot
@@ -147,6 +121,6 @@ def build_image_backend(call: DirectorCall, api_key: str):
         provider_id=DIRECTOR_PROVIDER,
         default_resolution=str(call.params.get("resolution") or "") or None,
     )
-    connection = ProviderConnectionSnapshot(None, DIRECTOR_PROVIDER, call.base_url, api_key)
+    connection = ProviderConnectionSnapshot(None, DIRECTOR_PROVIDER, call.base_url, call.key_ticket)
     backend = spec.build_backend(connection, call.model_id, NO_PATH_OVERRIDES)
     return backend.with_snapshot(snapshot)
