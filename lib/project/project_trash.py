@@ -277,7 +277,7 @@ def record_deletion(
             # When the last registration is removed the manifest file disappears; the structure files from before the deletion must still go into the snapshot.
             for rel in sorted(set(structure_files(project_dir)).union(before or ())):
                 if rel not in deleted and is_structure_file(rel):
-                    target = record_dir / SNAPSHOT_DIRNAME / _checked_rel(rel)
+                    target = record_dir / SNAPSHOT_DIRNAME / rel
                     target.parent.mkdir(parents=True, exist_ok=True)
                     if before is not None and rel in before:
                         target.write_bytes(before[rel])

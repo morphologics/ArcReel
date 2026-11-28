@@ -1355,6 +1355,8 @@ def use_project_manager(monkeypatch, pm: Any) -> None:
     for_pm = lambda: pm  # noqa: E731 -- The same factory goes to each caller below. / 同一个工厂装到下列每个调用方
     monkeypatch.setattr("lib.config.resolver.get_project_manager", for_pm)
     monkeypatch.setattr("lib.project.project_migration_guard.get_project_manager", for_pm)
+    monkeypatch.setattr("server.routers.asset_sheets.get_project_manager", for_pm)
+    monkeypatch.setattr("server.routers.assets.get_project_manager", for_pm)
     monkeypatch.setattr("server.routers.characters.get_project_manager", for_pm)
     monkeypatch.setattr("server.routers.derivative_uploads.get_project_manager", for_pm)
     monkeypatch.setattr("server.routers.episode_drafts.get_project_manager", for_pm)
