@@ -354,3 +354,16 @@ async def test_corrupt_and_missing_references_are_reported_before_submission(tmp
     assert caught.value.code == "image_reference_images_unreadable"
     assert caught.value.params["names"] == "broken.png, gone.png"
     assert not router.calls
+
+
+def test_the_providers_reported_cost_is_read_as_a_number():
+    from lib.custom_provider.declarative_image_backend import extract_image_state
+
+    extract = {"status": ["$.data[0].status"], "image_url": ["$.data[0].imageURL"], "cost_usd": ["$.data[0].cost"]}
+    state = extract_image_state({"data": [{"status": "success", "imageURL": "https://x/a.png", "cost": 0.0038}]}, extract)
+    assert state.cost_usd == 0.0038
+    as_text = extract_image_state({"data": [{"status": "success", "cost": "0.01"}]}, extract)
+    assert as_text.cost_usd == 0.01
+    for bad in (-1, "free", None):
+        assert extract_image_state({"data": [{"status": "success", "cost": bad}]}, extract).cost_usd is None
+    assert extract_image_state({"data": [{"status": "success"}]}, {"status": ["$.data[0].status"]}).cost_usd is None

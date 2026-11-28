@@ -103,3 +103,16 @@ async def test_bad_id_or_empty_prompt_never_generates(monkeypatch, tmp_path):
     with pytest.raises(ValueError):
         await audition_tasks.execute_audition_task("demo", "a1", {"prompt": "  "})
     assert generator.calls == []
+
+
+async def test_the_providers_reported_cost_comes_back_with_the_result(monkeypatch, tmp_path):
+    _project, _path, generator, _lanes = _setup(monkeypatch, tmp_path)
+    seen = []
+
+    def _versions(resource_type, resource_id):
+        seen.append((resource_type, resource_id))
+        return {"versions": [{"version": 2, "provider_cost_usd": 9.0}, {"version": 3, "provider_cost_usd": 0.0038}]}
+
+    generator.versions = SimpleNamespace(get_versions=_versions)
+    result = await audition_tasks.execute_audition_task("demo", "a1", {"prompt": "x"})
+    assert result["provider_cost_usd"] == 0.0038 and seen == [("auditions", "a1")]

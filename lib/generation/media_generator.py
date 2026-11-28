@@ -824,6 +824,9 @@ class MediaGenerator:
                 **version_metadata,
                 **_generation_link(task_id, call.call_id),
             }
+            if result.provider_cost_usd is not None:
+                # the provider's own figure, kept as a fact; billing above used the price list
+                metadata["provider_cost_usd"] = result.provider_cost_usd
             if staged_output_path is None:
                 new_version = await run_noninterruptible_sync(
                     self.versions.add_version,

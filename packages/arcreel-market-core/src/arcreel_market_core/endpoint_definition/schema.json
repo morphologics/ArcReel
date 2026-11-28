@@ -350,6 +350,10 @@
                   "description": "二次取件用的产物 id，供 result 节的 result_id 占位符引用。",
                   "$ref": "#/$defs/extractSpec"
                 },
+                "cost_usd": {
+                  "description": "What the provider says this call cost, in US dollars (a number or numeric string). Kept with the result as reported; the studio's own price list still decides billing.",
+                  "$ref": "#/$defs/extractSpec"
+                },
                 "usage": {
                   "type": "object",
                   "propertyNames": { "$ref": "#/$defs/identifier" },
@@ -378,6 +382,7 @@
             "image_url": { "$ref": "#/$defs/extractSpec" },
             "image_b64": { "$ref": "#/$defs/extractSpec" },
             "error": { "$ref": "#/$defs/extractSpec" },
+            "cost_usd": { "$ref": "#/$defs/extractSpec" },
             "usage": {
               "type": "object",
               "propertyNames": { "$ref": "#/$defs/identifier" },

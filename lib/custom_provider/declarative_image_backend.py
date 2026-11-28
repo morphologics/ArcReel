@@ -30,6 +30,7 @@ from lib.custom_provider.declarative_backend import (
     DeclarativeRuntimeError,
     JobCall,
     JobState,
+    extract_cost_usd,
     extract_job_status,
     extract_text,
     response_extract_guard,
@@ -74,6 +75,8 @@ class ImageJobState(JobState):
 
     image_url: str | None
     image_b64: str | None
+    #: What the provider says the call cost, in US dollars (``extract.cost_usd``); ``None`` when not reported.
+    cost_usd: float | None = None
 
 
 _DATA_URI_PREFIX = re.compile(r"^data:image/[\w.+-]+;base64,", re.IGNORECASE)
@@ -119,6 +122,7 @@ def extract_image_state(
             image_b64=extract_text(extract.get("image_b64"), body),
             error=extract_text(extract.get("error"), body),
             result_id=extract_text(extract.get("result_id"), body),
+            cost_usd=extract_cost_usd(extract.get("cost_usd"), body),
         )
 
 
@@ -207,9 +211,10 @@ class DeclarativeImageBackend:
     ) -> ImageGenerationResult:
         outcome = await self._engine.poll(client, job_id, call, context=context, is_resume=False)
         final = outcome.result_state or outcome.poll_state
+        cost_usd = final.cost_usd if final.cost_usd is not None else outcome.poll_state.cost_usd
         if not final.image_url:
             await _write_inline_image(final, request.output_path)
-            return self._result(request, image_uri=None)
+            return self._result(request, image_uri=None, cost_usd=cost_usd)
         await self._engine.download(
             client,
             final.image_url,
@@ -219,15 +224,18 @@ class DeclarativeImageBackend:
             max_wait=ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS,
             trusted_origins=outcome.trusted_origins,
         )
-        return self._result(request, image_uri=final.image_url)
+        return self._result(request, image_uri=final.image_url, cost_usd=cost_usd)
 
-    def _result(self, request: ImageGenerationRequest, *, image_uri: str | None) -> ImageGenerationResult:
+    def _result(
+        self, request: ImageGenerationRequest, *, image_uri: str | None, cost_usd: float | None = None
+    ) -> ImageGenerationResult:
         return ImageGenerationResult(
             image_path=request.output_path,
             provider=self._provider,
             model=self._model,
             image_uri=image_uri,
             seed=request.seed,
+            provider_cost_usd=cost_usd,
         )
 
 
