@@ -191,6 +191,11 @@ class DataRootLayout:
         return self.runtime_dir / "generation-admission-locks"
 
     @property
+    def project_names_lock_path(self) -> Path:
+        """The project-name allocation lock held by both creating and restoring projects."""
+        return self.runtime_dir / "project-names.lock"
+
+    @property
     def session_import_marker_path(self) -> Path:
         """Done marker for local SDK session import. / 本地 SDK 会话导入完成标记。"""
         return self.runtime_dir / "session-store-import.done"

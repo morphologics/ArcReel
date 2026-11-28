@@ -414,6 +414,15 @@ class _AssetReferenceScan:
         return self.episode_references.total()
 
 
+@contextmanager
+def project_names_lock(layout: DataRootLayout) -> Generator[None]:
+    """Serialise the directory name claims of creating and restoring projects in one data root."""
+    path = layout.project_names_lock_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with portalocker.Lock(path, flags=portalocker.LOCK_EX):
+        yield
+
+
 class ProjectManager:
     """Video project manager / 视频项目管理器"""
 
@@ -565,10 +574,11 @@ class ProjectManager:
         name = self.normalize_project_name(name)
         project_dir = self.projects_dir / name
 
-        try:
-            project_dir.mkdir()
-        except FileExistsError as exc:
-            raise FileExistsError(f"Project '{name}' already exists") from exc
+        with project_names_lock(self.layout):
+            try:
+                project_dir.mkdir()
+            except FileExistsError as exc:
+                raise FileExistsError(f"Project '{name}' already exists") from exc
 
         # A single-step call persists content_mode by default; a composite creation flow can defer to publishing the full
         # metadata at once.

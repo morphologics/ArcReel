@@ -36,6 +36,7 @@ from typing import Any
 from lib.db.repositories.project_records import parse_deleted_project_name
 from lib.infra.api_errors import NotFoundError
 from lib.infra.data_root_layout import PROJECT_FILENAME, DataRootLayout
+from lib.project.project_manager import project_names_lock
 from lib.project.project_migrations.runner import RecordedEpisodeIds, migrate_project_with_verdict
 from lib.project.project_migrations.staged_swap import tree_size
 from lib.project.project_trash import RETENTION
@@ -144,18 +145,21 @@ def move_out(layout: DataRootLayout, entry_id: str) -> Path:
 
     把已删除项目整体移回项目目录，返回恢复后的项目目录：原名空闲则沿用，被占用则加 ``-2``、``-3`` 后缀。"""
     source, name = _require(layout, entry_id)
-    candidate, suffix = name, 2
-    # exists() on a case-insensitive disk also recognizes existing projects that differ only in case. / 大小写不敏感的盘上 exists() 同样认出只差大小写的现有项目。
-    while (layout.projects_dir / candidate).exists():
-        candidate, suffix = f"{name}-{suffix}", suffix + 1
-    target = layout.projects_dir / candidate
-    # shortcut: there is a tiny window between the duplicate check and the rename, and POSIX rename would replace an empty project directory created at that instant; if reports of concurrent same-name restore/create appear, serialize with the project lock instead.
-    # shortcut: 查重与改名之间有极短窗口，POSIX 的 rename 会顶替同一瞬间新建出的空项目目录；出现同名并发恢复/新建的报告时改用项目锁串行。
-    try:
-        source.rename(target)
-    except FileNotFoundError as exc:
-        raise NotFoundError("deleted_project_not_found", id=entry_id) from exc
-    return target
+    suffix = 1
+    while True:
+        candidate = name if suffix == 1 else f"{name}-{suffix}"
+        suffix += 1
+        target = layout.projects_dir / candidate
+        # exists() on a case-insensitive disk also recognizes existing projects that differ only in case.
+        if target.exists() or target.is_symlink():
+            continue
+        with project_names_lock(layout):
+            if target.exists() or target.is_symlink():
+                continue
+            try:
+                return source.rename(target)
+            except FileNotFoundError as exc:
+                raise NotFoundError("deleted_project_not_found", id=entry_id) from exc
 
 
 def migrate_restored(project_dir: Path, *, recorded_episode_ids: RecordedEpisodeIds | None = None) -> None:
