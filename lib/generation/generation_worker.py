@@ -715,72 +715,90 @@ class GenerationWorker:
     async def _run_loop(self) -> None:
         try:
             while not self._stop_event.is_set():
-                had_lease = self._owns_lease
-                self._owns_lease = await self.queue.acquire_or_renew_worker_lease(
-                    name=self.lease_name,
-                    owner_id=self.owner_id,
-                    ttl_seconds=self.lease_ttl,
-                )
-
-                if self._owns_lease and not had_lease:
-                    logger.info("acquired worker lease (owner=%s)", self.owner_id)
-                if had_lease and not self._owns_lease:
-                    logger.warning("lost worker lease (owner=%s)", self.owner_id)
-
-                await self._drain_finished_tasks()
-
-                # Lease state change tracking: record the time when the lease is first lost; after regaining the lease decide
-                # "real owner switch" (>= 3× ttl) -> reset the switch; "renewal flap" (< 3× ttl) -> keep it.
-                # Lease 状态变化跟踪：首次失去 lease 时打点；重夺 lease 后判断
-                # 「真切换 owner」（>= 3× ttl）→ 重置开关；「续约 flap」（< 3× ttl）→ 保持。
-                if had_lease and not self._owns_lease and self._lease_lost_monotonic is None:
-                    self._lease_lost_monotonic = time.monotonic()
-                if self._owns_lease and self._lease_lost_monotonic is not None:
-                    lost_duration = time.monotonic() - self._lease_lost_monotonic
-                    if lost_duration > self.lease_ttl * _ORPHAN_RESCAN_LEASE_LOST_MULT:
-                        logger.info(
-                            "lease lost for %.1fs (> %d×ttl=%.1fs), assuming another process held the lease, rescanning orphans",
-                            lost_duration,
-                            _ORPHAN_RESCAN_LEASE_LOST_MULT,
-                            self.lease_ttl * _ORPHAN_RESCAN_LEASE_LOST_MULT,
-                        )
-                        self._orphan_handled_once = False
-                    self._lease_lost_monotonic = None
-
-                # One-shot scan: once the process holds the lease it scans orphans only once; the main loop doesn't rescan afterwards.
-                # Single-lease mutual exclusion guarantees no concurrent scan with another worker; cross-process takeover is covered by the threshold above.
-                # 一次性扫描：进程持 lease 后只扫一次 orphan；后续主循环不再重扫。
-                # 单 lease 互斥保证不会与另一个 worker 同时扫；跨进程接管由上述阈值兜底。
-                if self._owns_lease and not self._orphan_handled_once:
-                    await self._recovery.handle_orphans()
-                    # The first settlement is process startup: taskless pending rows started before construction time (text calls, endpoint
-                    # trial runs) have nobody to resume them and are turned terminal too. Rescans triggered by a long lease loss happen while
-                    # the process is alive, when taskless rows may be running in this process, so only rows bound to a task are settled.
-                    # 首次收口是进程启动：构造时刻之前发起的无任务 pending 行（文本调用、端点试跑）
-                    # 没人接续，一并翻终态。lease 长时间丢失触发的重扫发生在进程存活期间，无任务行
-                    # 可能正在本进程里跑，只收口绑定了任务的行。
-                    await self._recovery.settle_interrupted_calls(
-                        taskless_started_before=None if self._startup_settled else self._constructed_at
-                    )
-                    self._startup_settled = True
-                    self._orphan_handled_once = True
-
-                if not self._owns_lease:
+                try:
+                    await self._run_cycle()
+                except Exception:
+                    # An error in any step of a round (renewing the lease, draining, claiming) must not end the main loop:
+                    # ending it releases the lease in finally, the process has no worker left, and every enqueue reports
+                    # worker offline until the process restarts. The usual source is a connection-pool timeout under peak
+                    # load; waiting one heartbeat interval and retrying recovers.
+                    logger.exception("worker main loop round failed, retrying in %.1fs", self.heartbeat_interval)
+                    # The failed round may leave running rows: a task that failed after being claimed but before being
+                    # registered in a slot is not in this process's slots; while renewals keep failing, another process
+                    # may take the lease and crash. Rescan orphans the next time the lease is held to settle them;
+                    # tasks in this process's slots are excluded by handle_orphans. _startup_settled stays: rescans while
+                    # the process is alive only settle call rows bound to a task.
+                    self._orphan_handled_once = False
                     await self._wait_for_wake(self.heartbeat_interval)
-                    continue
-
-                claimed_any = await self._claim_tasks()
-
-                if claimed_any:
-                    await asyncio.sleep(0.05)
-                else:
-                    await self._wait_for_wake(self.poll_interval)
 
             await self._wait_inflight_completion()
         finally:
             if self._owns_lease:
                 await self.queue.release_worker_lease(name=self.lease_name, owner_id=self.owner_id)
             self._owns_lease = False
+
+    async def _run_cycle(self) -> None:
+        """One round of the main loop: renew the lease, drain finished tasks, settle orphans when needed, and claim new tasks while the lease is held."""
+        had_lease = self._owns_lease
+        self._owns_lease = await self.queue.acquire_or_renew_worker_lease(
+            name=self.lease_name,
+            owner_id=self.owner_id,
+            ttl_seconds=self.lease_ttl,
+        )
+
+        if self._owns_lease and not had_lease:
+            logger.info("acquired worker lease (owner=%s)", self.owner_id)
+        if had_lease and not self._owns_lease:
+            logger.warning("lost worker lease (owner=%s)", self.owner_id)
+
+        await self._drain_finished_tasks()
+
+        # Lease state change tracking: record the time when the lease is first lost; after regaining the lease decide
+        # "real owner switch" (>= 3× ttl) -> reset the switch; "renewal flap" (< 3× ttl) -> keep it.
+        # Lease 状态变化跟踪：首次失去 lease 时打点；重夺 lease 后判断
+        # 「真切换 owner」（>= 3× ttl）→ 重置开关；「续约 flap」（< 3× ttl）→ 保持。
+        if had_lease and not self._owns_lease and self._lease_lost_monotonic is None:
+            self._lease_lost_monotonic = time.monotonic()
+        if self._owns_lease and self._lease_lost_monotonic is not None:
+            lost_duration = time.monotonic() - self._lease_lost_monotonic
+            if lost_duration > self.lease_ttl * _ORPHAN_RESCAN_LEASE_LOST_MULT:
+                logger.info(
+                    "lease lost for %.1fs (> %d×ttl=%.1fs), assuming another process held the lease, rescanning orphans",
+                    lost_duration,
+                    _ORPHAN_RESCAN_LEASE_LOST_MULT,
+                    self.lease_ttl * _ORPHAN_RESCAN_LEASE_LOST_MULT,
+                )
+                self._orphan_handled_once = False
+            self._lease_lost_monotonic = None
+
+        # One-shot scan: once the process holds the lease it scans orphans only once; the main loop doesn't rescan afterwards.
+        # Single-lease mutual exclusion guarantees no concurrent scan with another worker; cross-process takeover is covered by the threshold above.
+        # 一次性扫描：进程持 lease 后只扫一次 orphan；后续主循环不再重扫。
+        # 单 lease 互斥保证不会与另一个 worker 同时扫；跨进程接管由上述阈值兜底。
+        if self._owns_lease and not self._orphan_handled_once:
+            await self._recovery.handle_orphans()
+            # The first settlement is process startup: taskless pending rows started before construction time (text calls, endpoint
+            # trial runs) have nobody to resume them and are turned terminal too. Rescans triggered by a long lease loss happen while
+            # the process is alive, when taskless rows may be running in this process, so only rows bound to a task are settled.
+            # 首次收口是进程启动：构造时刻之前发起的无任务 pending 行（文本调用、端点试跑）
+            # 没人接续，一并翻终态。lease 长时间丢失触发的重扫发生在进程存活期间，无任务行
+            # 可能正在本进程里跑，只收口绑定了任务的行。
+            await self._recovery.settle_interrupted_calls(
+                taskless_started_before=None if self._startup_settled else self._constructed_at
+            )
+            self._startup_settled = True
+            self._orphan_handled_once = True
+
+        if not self._owns_lease:
+            await self._wait_for_wake(self.heartbeat_interval)
+            return
+
+        claimed_any = await self._claim_tasks()
+
+        if claimed_any:
+            await asyncio.sleep(0.05)
+        else:
+            await self._wait_for_wake(self.poll_interval)
 
     def _pool_full_providers(self, media_type: str) -> frozenset[str]:
         """Return the set of provider_ids whose ``media_type`` pool is full this cycle (blacklist, used in the claim SQL).
