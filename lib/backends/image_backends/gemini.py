@@ -23,6 +23,7 @@ from lib.backends.image_backends.base import (
     ImageCapability,
     ImageGenerationRequest,
     ImageGenerationResult,
+    ImageOutputMissingError,
     ImageRequestFacts,
     per_image_usage,
 )
@@ -189,7 +190,7 @@ class GeminiImageBackend:
         # The provider has returned: decoding and writing must not be interrupted by cancellation (docs/standards/backend.md "the post-provider-return accounting section is non-interruptible")
         # 5. 解析响应并保存
         # 供应商已返回：解码与写盘不可被取消打断（docs/standards/backend.md「供应商返回之后的落账段不可中断」）
-        await run_noninterruptible_sync(self._process_image_response, response, request.output_path)
+        await run_noninterruptible_sync(self._process_image_response, response, request.output_path, self._image_model)
 
         return ImageGenerationResult(
             image_path=request.output_path,
@@ -205,12 +206,23 @@ class GeminiImageBackend:
             return img.copy()
 
     @staticmethod
-    def _process_image_response(response, output_path: Path) -> Image.Image:
+    def _process_image_response(response, output_path: Path, model: str) -> Image.Image:
         """Parse the image generation response and save to a file. / 解析图片生成响应并保存到文件。"""
-        for part in response.parts:
+        # When content is blocked (safety review, prohibited content, etc.) the response has no parts and ``response.parts`` is None
+        for part in response.parts or []:
             if part.inline_data is not None:
                 image = part.as_image()
                 output_path.parent.mkdir(parents=True, exist_ok=True)
                 image.save(output_path)
                 return image
-        raise RuntimeError("The API returned no image")
+        feedback = getattr(response, "prompt_feedback", None)
+        candidate = (getattr(response, "candidates", None) or [None])[0]
+        logger.warning(
+            "Gemini returned no image model=%s block_reason=%s finish_reason=%s finish_message=%s text=%.200s",
+            model,
+            getattr(feedback, "block_reason", None),
+            getattr(candidate, "finish_reason", None),
+            getattr(candidate, "finish_message", None),
+            (getattr(response, "text", None) if response.parts else None) or "",
+        )
+        raise ImageOutputMissingError(model=model)

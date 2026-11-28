@@ -11,7 +11,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from PIL import Image as PILImage
 
-from lib.backends.image_backends.base import ImageCapability, ImageGenerationRequest, ReferenceImage
+from lib.backends.image_backends.base import (
+    ImageCapability,
+    ImageGenerationRequest,
+    ImageOutputMissingError,
+    ReferenceImage,
+)
 from tests.unit.lib.backends.write_cancel_gate import WriteGate, cancel_during_write
 
 # ---------------------------------------------------------------------------
@@ -235,7 +240,7 @@ class TestGenerate:
         assert contents[-1] == "merge"
 
     async def test_generate_raises_on_empty_response(self, backend_aistudio, tmp_path):
-        """generate() should raise RuntimeError when no image is returned."""
+        """generate() should raise ImageOutputMissingError when no image is returned."""
         output_file = tmp_path / "out.png"
 
         mock_response = MagicMock()
@@ -243,8 +248,26 @@ class TestGenerate:
         backend_aistudio._client.aio.models.generate_content = AsyncMock(return_value=mock_response)
 
         request = ImageGenerationRequest(prompt="test", output_path=output_file)
-        with pytest.raises(RuntimeError, match="returned no image"):
+        with pytest.raises(ImageOutputMissingError) as exc_info:
             await backend_aistudio.generate(request)
+        assert exc_info.value.code == "image_output_missing"
+
+    async def test_blocked_response_without_parts_is_image_output_missing(self, backend_aistudio, tmp_path, caplog):
+        """Blocked content has parts None: raise image_output_missing, not TypeError, no retry, and log the block reason."""
+        mock_response = MagicMock()
+        mock_response.parts = None
+        mock_response.prompt_feedback.block_reason = "PROHIBITED_CONTENT"
+        mock_response.candidates = [MagicMock(finish_reason="IMAGE_SAFETY", finish_message=None)]
+        generate = AsyncMock(return_value=mock_response)
+        backend_aistudio._client.aio.models.generate_content = generate
+
+        request = ImageGenerationRequest(prompt="test", output_path=tmp_path / "out.png")
+        with pytest.raises(ImageOutputMissingError) as exc_info:
+            await backend_aistudio.generate(request)
+        assert exc_info.value.code == "image_output_missing"
+        assert generate.await_count == 1
+        assert "block_reason=PROHIBITED_CONTENT" in caplog.text
+        assert "finish_reason=IMAGE_SAFETY" in caplog.text
 
 
 # ---------------------------------------------------------------------------
