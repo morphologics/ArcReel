@@ -879,6 +879,20 @@ class TestProviderReasonSummary:
         )
         assert summary == "1013: reference image unreadable"
 
+    def test_reads_the_first_of_an_error_list(self):
+        # Runware's 4xx body (YouReel 2026-11-28: the reason was lost and only "HTTP 400" reached the user)
+        # Runware 的 4xx 响应体（YouReel：拒因曾丢失，用户只看到 "HTTP 400"）
+        summary = provider_reason_summary(
+            self._response(
+                400,
+                json={"errors": [{"code": "invalidPixels", "message": "Invalid image pixels. Total pixels (width x height) "
+                                  "must be between 921600 and 4624220.", "parameter": "width", "taskType": "imageInference"}]},
+            )
+        )
+        assert summary == ("invalidPixels: Invalid image pixels. Total pixels (width x height) must be between 921600 "
+                           "and 4624220.")
+        assert provider_reason_summary(self._response(400, json={"errors": []})) is None
+
     def test_does_not_fall_back_to_json_that_only_echoes_the_prompt(self):
         summary = provider_reason_summary(
             self._response(400, json={"error": {"code": "Rejected", "input": {"prompt": "FULL_PROMPT"}}})
