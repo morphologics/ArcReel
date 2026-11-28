@@ -168,6 +168,9 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "image_seedream_edits_unavailable": GenerationAction.CONFIGURE_PROVIDER,
     "provider_unsupported_media": GenerationAction.CONFIGURE_PROVIDER,
     "model_not_in_provider_catalog": GenerationAction.CONFIGURE_PROVIDER,
+    # The style picture still needs its text analysis: configure a (vision-capable) text provider, then generate again.
+    "style_image_needs_text_provider": GenerationAction.CONFIGURE_PROVIDER,
+    "vision_model_required": GenerationAction.CONFIGURE_PROVIDER,
     # Upstream rejected this request with a deterministic 4xx: resending as is would only be rejected the same way, and paid for again.
     # 上游按确定性 4xx 拒了这个请求：原样重发只会被同样拒绝，还要再付一次。
     "provider_rejected": GenerationAction.FIX_INPUT,
