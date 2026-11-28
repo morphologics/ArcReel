@@ -621,6 +621,7 @@ MESSAGES = {
     "audition_id_invalid": "试镜图 ID 无效：{id}",
     "audition_prompt_required": "试镜图需要提示词",
     "audition_reference_invalid": "参考图无法使用：{detail}",
+    "director_call_invalid": "director 调用无法使用：{detail}",
     "image_edit_instruction_required": "编辑指令不能为空",
     "image_edit_script_file_required": "编辑分镜图需要提供 script_file",
     "image_edit_no_current_image": "「{id}」还没有可编辑的当前图，请先生成或上传",

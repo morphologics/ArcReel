@@ -548,6 +548,19 @@ async def resolve_generation_context(
     video_backend: Any = None
     audio_backend: Any = None
 
+    # Director mode (lib/director_hook): the image backend comes from the request's director_call, not from this
+    # studio's model setup; the key is fetched for this call only
+    director_call = (payload or {}).get("director_call") if image is not None else None
+    if director_call is not None:
+        from lib.config.resolver import ProviderModel as _ProviderModel
+        from lib.director_hook import DIRECTOR_PROVIDER, build_image_backend, fetch_key, parse_call
+
+        call = parse_call(director_call, media="image")
+        image_backend = build_image_backend(call, await fetch_key(call))
+        image_provider_model = _ProviderModel(DIRECTOR_PROVIDER, call.model_id)
+        image_resolution = str(call.params.get("resolution") or "") or None
+        image = None   # nothing left for the resolver to do on the image lane
+
     async with resolver.session() as r:
         if image is not None:
             resolved = await r.resolve_image_backend(project, payload, generation_type=image.generation_type)

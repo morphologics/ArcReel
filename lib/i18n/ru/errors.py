@@ -682,6 +682,7 @@ MESSAGES = {
     "audition_id_invalid": "Недопустимый id пробного изображения: {id}",
     "audition_prompt_required": "Для пробного изображения нужен промпт",
     "audition_reference_invalid": "Референсное изображение нельзя использовать: {detail}",
+    "director_call_invalid": "Вызов director нельзя использовать: {detail}",
     "image_edit_instruction_required": "Инструкция по редактированию не может быть пустой",
     "image_edit_script_file_required": "При редактировании изображения раскадровки нужен script_file",
     "image_edit_no_current_image": "У «{id}» нет текущего изображения для редактирования; сначала сгенерируйте или загрузите его",
