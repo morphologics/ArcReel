@@ -175,6 +175,9 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "model_not_in_provider_catalog": GenerationAction.CONFIGURE_PROVIDER,
     "model_not_selected": GenerationAction.CONFIGURE_PROVIDER,
     "model_discontinued": GenerationAction.CONFIGURE_PROVIDER,
+    # The style picture still needs its text analysis: configure a (vision-capable) text provider, then generate again.
+    "style_image_needs_text_provider": GenerationAction.CONFIGURE_PROVIDER,
+    "vision_model_required": GenerationAction.CONFIGURE_PROVIDER,
     "provider_rejected": GenerationAction.FIX_INPUT,
     "image_output_missing": GenerationAction.FIX_INPUT,
     "image_output_format_unsupported": GenerationAction.CONFIGURE_PROVIDER,
