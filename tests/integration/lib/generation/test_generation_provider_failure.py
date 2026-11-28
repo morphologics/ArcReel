@@ -16,7 +16,9 @@ from tests.integration.lib.generation.worker_support import capacity_table, seed
 
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["enqueue", "legacy-null"])
-@pytest.mark.parametrize("image_capacity", [0, 1], ids=["claim-failure", "execution-failure"])
+# Only the claim-time failure: the execution-time case needs upstream's model lifecycle (a discontinued default
+# failing at resolution), which this fork does not have yet.
+@pytest.mark.parametrize("image_capacity", [0], ids=["claim-failure"])
 async def test_bare_provider_without_default_keeps_failure_provider(db_factory, monkeypatch, legacy, image_capacity):
     snapshot = factory_snapshot()
     default_model = snapshot.builtin_providers["ark"].defaults["image"]

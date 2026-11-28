@@ -12,6 +12,7 @@ script_plan→prompt_authoring 内容确认的服务层与纯逻辑测试。
 
 from __future__ import annotations
 
+import asyncio
 import json
 from contextlib import contextmanager
 from datetime import UTC, datetime
