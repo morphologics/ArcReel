@@ -40,6 +40,7 @@ from arcreel_market_core.endpoint_definition import (
     encode_inputs,
     extract_value,
     map_status,
+    normalize_extract_spec,
     render_request,
 )
 from arcreel_market_core.validation_messages import ValidationMessage
@@ -297,6 +298,8 @@ class ProviderState(JobState):
 
     video_url: str | None
     duration_seconds: int | None
+    #: What the provider says the call cost, in US dollars (``extract.cost_usd``); ``None`` when not reported.
+    cost_usd: float | None = None
 
 
 @contextmanager
@@ -368,6 +371,7 @@ def extract_provider_state(
             error=extract_text(extract.get("error"), body),
             result_id=extract_text(extract.get("result_id"), body),
             duration_seconds=extract_duration((extract.get("usage") or {}).get("duration_seconds"), body),
+            cost_usd=extract_cost_usd(extract.get("cost_usd"), body),
         )
 
 
@@ -383,6 +387,19 @@ def extract_text(spec: object | None, body: object) -> str | None:
     if spec is None:
         return None
     return text_or_none(extract_value(spec, body))
+
+
+def extract_cost_usd(spec: object | None, body: object) -> float | None:
+    """Fetch the provider's reported cost per ``cost_usd``: numbers count (unlike text fields); negative or unreadable is ``None``."""
+    if spec is None:
+        return None
+    paths, _accept = normalize_extract_spec(spec)
+    raw = extract_value({"paths": paths, "accept": "scalar"}, body)
+    try:
+        value = float(Decimal(str(raw)))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    return value if 0 <= value < float("inf") else None
 
 
 def extract_duration(spec: object | None, body: object) -> int | None:
@@ -1007,9 +1024,11 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
         final = outcome.poll_state
         video_url = final.video_url
         duration = final.duration_seconds
+        cost_usd = final.cost_usd
         if outcome.result_state is not None:
             video_url = outcome.result_state.video_url
             duration = outcome.result_state.duration_seconds or duration
+            cost_usd = outcome.result_state.cost_usd if outcome.result_state.cost_usd is not None else cost_usd
             final = outcome.result_state
         if not video_url:
             raise DeclarativeRuntimeError(
@@ -1033,6 +1052,8 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
             video_uri=video_url,
             task_id=job_id,
             generate_audio=request.generate_audio,
+            # kept in the version record next to the seed (see _merge_result_provenance)
+            provenance={"provider_cost_usd": cost_usd} if cost_usd is not None else None,
         )
 
 

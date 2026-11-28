@@ -120,6 +120,17 @@ async def execute_audition_task(
         "image_size": image_size,
         "aspect_ratio": aspect_ratio,
     }
+    # the provider's reported cost, when its definition reads one (extract.cost_usd): kept in the version record
+    # 供应商回报的费用（定义里写了 extract.cost_usd 时）：记在版本记录里
+    versions = getattr(context.generator, "versions", None)
+    record = await asyncio.to_thread(_version_record, versions, resource_id, version) if versions is not None else {}
+    if record.get("provider_cost_usd") is not None:
+        result["provider_cost_usd"] = record["provider_cost_usd"]
     if warnings:
         result["warnings"] = warnings
     return result
+
+
+def _version_record(versions: Any, resource_id: str, version: int) -> dict[str, Any]:
+    info = versions.get_versions(AUDITION_RESOURCE_TYPE, resource_id)
+    return next((item for item in info.get("versions") or [] if item.get("version") == version), {})

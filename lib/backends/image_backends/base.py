@@ -166,6 +166,9 @@ class ImageGenerationResult:
     text_input_tokens: int | None = None
     text_output_tokens: int | None = None
     usage: Usage | None = None
+    #: What the provider says this call cost, in US dollars, when it reports it (declarative ``extract.cost_usd``).
+    #: Kept as a fact next to the result; billing still comes from the studio's price list.
+    provider_cost_usd: float | None = None
 
 
 def per_image_usage(
