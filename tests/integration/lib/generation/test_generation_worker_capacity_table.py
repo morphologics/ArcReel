@@ -580,3 +580,102 @@ class TestCapacityTable:
         assert table.get("agnes", "image") == 5  # The declaration does not spill over to the undeclared image lane / 声明不外溢到未声明的 image lane
         # A video provider with no declared default still follows the global env
         assert table.get("ark", "video") == 5  # 未声明默认的视频供应商仍跟随全局 env
+async def test_concurrent_reload_limits_keeps_latest_db_value(monkeypatch, file_db_factory):
+    """Two concurrent reload_limits calls run the DB read and the replace as one serial step; afterwards the capacity table reflects the latest database state."""
+    import asyncio
+    import itertools
+
+    from lib.config.service import ConfigService
+    from lib.generation.generation_worker import GenerationWorker
+    from tests.integration.lib.generation.worker_support import stub_executors
+
+    async with file_db_factory() as session:
+        await ConfigService(session).set_provider_config("openai", "image_max_workers", "1")
+        await session.commit()
+
+    first_read_done = asyncio.Event()
+    second_entered = asyncio.Event()
+    release_first = asyncio.Event()
+    call_counter = itertools.count(1)
+
+    class _GatedSessionCtx:
+        def __init__(self, index: int) -> None:
+            self._index = index
+            self._ctx = file_db_factory()
+
+        async def __aenter__(self):
+            if self._index == 2:
+                second_entered.set()
+            return await self._ctx.__aenter__()
+
+        async def __aexit__(self, *exc_info):
+            result = await self._ctx.__aexit__(*exc_info)
+            if self._index == 1:
+                first_read_done.set()
+                await release_first.wait()
+            return result
+
+    bind_safe_session_factory(monkeypatch, lambda: _GatedSessionCtx(next(call_counter)))
+    capacity = CapacityTable.from_env()
+    worker = GenerationWorker(
+        capacity=capacity,
+        executor=stub_executors.execute,
+        resume_executor=stub_executors.execute_resume,
+    )
+
+    first_reload = asyncio.create_task(worker.reload_limits())
+    await first_read_done.wait()
+
+    async with file_db_factory() as session:
+        await ConfigService(session).set_provider_config("openai", "image_max_workers", "2")
+        await session.commit()
+
+    second_reload = asyncio.create_task(worker.reload_limits())
+    second_reload.add_done_callback(lambda _task: release_first.set())
+    await asyncio.sleep(0)
+    if not second_entered.is_set():
+        release_first.set()
+
+    await asyncio.gather(first_reload, second_reload)
+    assert capacity.get("openai", "image") == 2
+
+
+async def test_reload_limits_failure_keeps_capacity_and_allows_next_reload(monkeypatch, file_db_factory, caplog):
+    """When reload_limits cannot read the database it keeps the current capacity table and logs a warning; later reloads take effect as usual."""
+    import itertools
+    import logging
+
+    from lib.config.service import ConfigService
+    from lib.generation.generation_worker import GenerationWorker
+    from tests.integration.lib.generation.worker_support import stub_executors
+
+    async with file_db_factory() as session:
+        await ConfigService(session).set_provider_config("openai", "image_max_workers", "2")
+        await session.commit()
+
+    monkeypatch.setenv("IMAGE_MAX_WORKERS", "7")
+    capacity = CapacityTable.from_env()
+    worker = GenerationWorker(
+        capacity=capacity,
+        executor=stub_executors.execute,
+        resume_executor=stub_executors.execute_resume,
+    )
+
+    call_counter = itertools.count(1)
+
+    def flaky_session_factory():
+        if next(call_counter) == 1:
+            raise RuntimeError("database unavailable")
+        return file_db_factory()
+
+    bind_safe_session_factory(monkeypatch, flaky_session_factory)
+
+    with caplog.at_level(logging.WARNING, logger="lib.generation.generation_worker"):
+        await worker.reload_limits()
+
+    assert capacity.get("openai", "image") == 7
+    assert "keeping current config" in caplog.text
+    assert "database unavailable" in caplog.text
+
+    await worker.reload_limits()
+    assert capacity.get("openai", "image") == 2
