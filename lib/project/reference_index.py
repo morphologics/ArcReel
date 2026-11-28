@@ -36,6 +36,7 @@ under the project lock before deciding.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -328,6 +329,14 @@ class ReferenceIndex:
                 parts.append(actual.name)
                 directory = actual
         except (FileNotFoundError, NotADirectoryError):
+            return rel
+        except OSError as exc:
+            # An asset entry's string fields also hold long text such as a voice style, which is not a path: past the
+            # file-name length limit stat raises ENAMETOOLONG, and the value is recorded as is. Other I/O errors are raised
+            # as usual: swallowing them would index a file in use under the project's spelling, and a lookup by the
+            # on-disk spelling would then judge it unreferenced.
+            if exc.errno != errno.ENAMETOOLONG:
+                raise
             return rel
         return "/".join(parts)
 

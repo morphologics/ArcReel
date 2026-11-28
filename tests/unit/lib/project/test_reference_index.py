@@ -239,3 +239,47 @@ def test_corrupt_project_data_fails_instead_of_reporting_unreferenced(indexed_pr
 
     with pytest.raises(json.JSONDecodeError):
         ReferenceIndex.build(indexed_project_dir)
+
+
+def test_a_long_voice_style_does_not_break_the_index(tmp_path: Path) -> None:
+    # voice_style is a voice description, not a path; past the file-name length limit (255 bytes) stat raises ENAMETOOLONG
+    voice = "A warm Chicago American female voice, low-middle register with a soft husky edge, " * 4
+    root = tmp_path / "demo"
+    _write(
+        root / "project.json",
+        {
+            "title": "demo",
+            "characters": {"Sophia": {"character_sheet": "characters/Sophia.png", "voice_style": voice}},
+            "episodes": [],
+        },
+    )
+    _write(root / "characters" / "Sophia.png", "png")
+
+    index = ReferenceIndex.build(root)
+
+    assert index.role_of("characters/Sophia.png") is FileRole.REFERENCED
+
+
+def test_other_io_errors_while_canonicalizing_still_fail_the_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Only a too-long name is let through; on an I/O error a file in use must not be indexed under the project's spelling and look unreferenced
+    import errno
+
+    root = tmp_path / "demo"
+    _write(root / "project.json", {"title": "demo", "characters": {"A": {"character_sheet": "characters/A.png"}}})
+    _write(root / "characters" / "A.png", "png")
+
+    sheet = root / "characters" / "A.png"
+    original_is_symlink = Path.is_symlink
+
+    def _io_error_on_the_sheet(self: Path) -> bool:
+        # Fail only when _canonical resolves this asset sheet: reading project.json and other paths works as usual
+        if self == sheet:
+            raise OSError(errno.EIO, "I/O error", str(self))
+        return original_is_symlink(self)
+
+    monkeypatch.setattr(Path, "is_symlink", _io_error_on_the_sheet)
+    with pytest.raises(OSError, match="I/O error") as raised:
+        ReferenceIndex.build(root)
+    assert raised.value.errno == errno.EIO
