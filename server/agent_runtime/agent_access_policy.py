@@ -48,6 +48,7 @@ AGENT_PROTECTED_MEDIA_DIRS: tuple[str, ...] = (
     "props",
     "products",
     "grids",
+    "auditions",   # YouReel G27
     "storyboards",
     "end_frames",
     "videos",
