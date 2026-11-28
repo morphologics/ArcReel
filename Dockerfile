@@ -38,12 +38,16 @@ FROM python:3.12-slim AS production
 # APT_REFRESH is passed in by CI per ISO week; when the value changes this layer's cache is invalidated, so system packages are refreshed regularly.
 # 安装系统依赖，并把基础镜像预装的系统包升级到当前仓库版本。
 # APT_REFRESH 由 CI 按 ISO 周传入，值变化时本层缓存失效，保证系统包定期刷新
+# git: when the Agent dispatches a subagent it can ask for worktree isolation; Claude Code first checks the project
+# directory returned by the WorktreeCreate hook with git, and without git it refuses the isolation and the dispatch fails
+# (hook in agent_runtime_profile/.claude/settings.json)
 ARG APT_REFRESH=unset
 RUN echo "apt refresh: ${APT_REFRESH}" \
     && apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     curl \
+    git \
     bubblewrap \
     socat \
     tzdata \
