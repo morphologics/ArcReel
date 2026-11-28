@@ -834,6 +834,10 @@ def duration_endpoint_fixed_reason(fixed: bool) -> str | None:
     return DURATION_ENDPOINT_FIXED_REASON if fixed else None
 
 
+class NoAvailableProviderError(ValueError):
+    """No provider is configured for the media type (automatic inference found none)."""
+
+
 class VisionCapabilityError(ValueError):
     """The resolved text model does not support image input (vision) and cannot run tasks that need vision.
 
@@ -2493,4 +2497,6 @@ class ConfigResolver:
         if candidates:
             return make_provider_id(candidates[0].provider_id), candidates[0].model_id
 
-        raise ValueError(f"No available {media_type} provider. Configure at least one provider under Settings → Providers.")
+        raise NoAvailableProviderError(
+            f"No available {media_type} provider. Configure at least one provider under Settings → Providers."
+        )

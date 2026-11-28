@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from sqlalchemy import update
 
 from lib.billing.call_client import call_client_scope
+from lib.project.style_analysis import ensure_style_description
 from lib.billing.ledger import Ledger
 from lib.catalog import query as catalog
 from lib.config.registry import PROVIDER_REGISTRY
@@ -1056,6 +1057,10 @@ class GenerationWorker:
                 # At dispatch, write the current global polling timeout into the task dict; both the executor and the resume executor read it from here.
                 # 派发时把当下的全局轮询超时写进任务字典，执行器与续跑执行器都从这里读。
                 task["video_poll_timeout_seconds"] = await read_video_poll_timeout_seconds()
+            # A style picture still waiting for its text analysis gets it now, before anything is generated from
+            # the project's style (lib/project/style_analysis.py); without a usable text model the task fails with
+            # that reason.
+            await ensure_style_description(task.get("project_name"))
             result = await self._executor(task, claimed_provider_id=provider_id)
         except asyncio.CancelledError:
             # Process-level interruption: user cancels never reach running tasks. / 进程级打断：用户取消不会打到执行中的任务。

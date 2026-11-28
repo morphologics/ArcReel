@@ -755,6 +755,7 @@ MESSAGES = {
     "rewrite_failed": "Editing the message failed, please try again",
     "overview_source_empty": "Source directory is empty; cannot generate overview",
     "text_provider_not_configured": "Please configure a text provider first: add at least one provider in Settings → Providers",
+    "style_image_needs_text_provider": "The project's style picture still needs its analysis: configure a text provider with a vision-capable model in Settings → Providers, then generate again",
     "presentation_unavailable": "The selected video presentation is unavailable or no longer fits its media boundary",
     "project_config_invalid": "Invalid project configuration; check the parameters and retry",
     "invalid_discovery_format": "Unsupported model discovery format: {discovery_format}",

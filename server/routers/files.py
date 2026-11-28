@@ -1650,22 +1650,21 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
 
         output_path, style_filename = await run_sync_transaction(_sync_prepare)
 
-        # Call TextGenerator to analyze the style (usage tracked automatically) / 调用 TextGenerator 分析风格（自动追踪用量）
-        from lib.backends.providers import CallPurpose
-        from lib.backends.text_backends.base import ImageInput, TextGenerationRequest, TextTaskType
-        from lib.backends.text_generator import TextGenerator
-        from lib.prompts.prompt_templates.builtin import builtin_templates
+        # Analyse the picture into the style description now when a text model can; otherwise (no text provider, no
+        # vision-capable model, or the analysis failed) keep the picture with the analysis pending: it runs before the
+        # project's first generation (lib/project/style_analysis.py), and setting the picture never fails on it.
+        from lib.project.style_analysis import analyse_style_picture
 
-        generator = await TextGenerator.create(
-            TextTaskType.STYLE_ANALYSIS, project_name, purpose=CallPurpose.STYLE_ANALYSIS
-        )
-        result = await generator.generate(
-            TextGenerationRequest(
-                prompt=builtin_templates.render("text/style_analysis"), images=[ImageInput(path=output_path)]
-            ),
-            project_name=project_name,
-        )
-        style_description = result.text
+        style_analysis = "done"
+        try:
+            style_description = await analyse_style_picture(project_name, output_path)
+        except BadRequestError as exc:
+            if exc.key not in ("style_image_needs_text_provider", "vision_model_required"):
+                raise
+            style_description, style_analysis = "", "pending"
+        except Exception:
+            logger.warning("style analysis failed for project %s; kept as pending", project_name, exc_info=True)
+            style_description, style_analysis = "", "pending"
 
         def _sync_save():
             # Update project.json: the whole RMW is done inside a single _project_lock to avoid overwriting other
@@ -1693,12 +1692,13 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
             "success": True,
             "style_image": style_filename,
             "style_description": style_description,
+            "style_analysis": style_analysis,
             "url": f"/api/v1/files/{project_name}/{style_filename}",
         }
 
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc
-    except HTTPException:
+    except (HTTPException, BadRequestError):
         raise
     except VisionCapabilityError as e:
         raise BadRequestError(

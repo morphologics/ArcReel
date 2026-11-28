@@ -694,6 +694,7 @@ MESSAGES = {
     "rewrite_failed": "消息改写失败，请稍后重试",
     "overview_source_empty": "源目录为空，无法生成概述",
     "text_provider_not_configured": "请先配置文本供应商：在「全局设置 → 供应商」页面配置至少一个供应商",
+    "style_image_needs_text_provider": "项目的风格参考图尚未分析：请先在「全局设置 → 供应商」配置支持图片输入的文本供应商，再重新生成",
     "presentation_unavailable": "所选视频演示不可用，或旁白已超出实际媒体边界",
     "project_config_invalid": "项目配置无效，请检查参数后重试",
     "invalid_discovery_format": "不支持的模型发现格式：{discovery_format}",
