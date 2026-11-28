@@ -1104,6 +1104,7 @@ class TestFilesRouter:
             )
             assert upload_style.status_code == 200
             assert upload_style.json()["style_description"] == "cinematic, high contrast"
+            assert upload_style.json()["style_analysis"] == "done"
             assert captured["purpose"] is CallPurpose.STYLE_ANALYSIS
             (request,) = _FakeTextBackend.requests
             assert request.prompt == builtin_templates.render("text/style_analysis")
@@ -2096,8 +2097,8 @@ class TestFilesUnexpectedErrorsMapTo500:
         assert resp.status_code == 500
         assert sentinel not in resp.text
 
-    def test_upload_style_image_vision_unsupported_maps_to_localized_400(self, tmp_path, monkeypatch):
-        """简单档模型不支持 vision 时，400 detail 走 i18n 翻译，不透出裸中文技术消息。"""
+    def test_upload_style_image_vision_unsupported_keeps_the_picture_pending(self, tmp_path, monkeypatch):
+        """When the text model does not support vision, the picture is still set and its analysis waits."""
         from lib.backends.text_backends.base import TextTaskType
         from lib.config.resolver import VisionCapabilityError
 
@@ -2108,32 +2109,65 @@ class TestFilesUnexpectedErrorsMapTo500:
                 model_id="gemini-3.1-flash-lite",
             )
 
-        client, _ = _client(monkeypatch, tmp_path)
+        client, pm = _client(monkeypatch, tmp_path)
         monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", _raise_vision_error)
         with client:
             resp = client.post(
                 "/api/v1/projects/demo/style-image",
                 files={"file": ("style.jpg", _img_bytes("JPEG"), "image/jpeg")},
             )
-        assert resp.status_code == 400
-        detail = resp.json()["detail"]
-        assert "AI Studio/Gemini 3.1 Flash Lite" in detail
-        assert "vision" in detail
-        assert "不支持图像输入" in detail
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["style_analysis"] == "pending"
+        after = pm.load_project("demo")
+        assert after["style_image"].startswith("style_reference")
+        assert after["style_description"] == ""
 
-    def test_upload_style_image_backend_value_error_maps_to_500_not_leaked(self, tmp_path, monkeypatch):
-        """非 vision 校验的后端构造 ValueError（如凭证文件路径缺失 project_id）不得原样透出为 400。"""
+    def test_upload_style_image_without_text_provider_keeps_the_picture_pending(self, tmp_path, monkeypatch):
+        """No text provider configured: the picture is set, the old style cleared, the analysis waits for generation."""
+        from lib.config.resolver import NoAvailableProviderError
+
+        async def _no_provider(*args, **kwargs):
+            raise NoAvailableProviderError("No available text provider.", media_type="text")
+
+        client, pm = _client(monkeypatch, tmp_path)
+        monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", _no_provider)
+        project = pm.load_project("demo")
+        project["style_template_id"] = "live_premium_drama"
+        project["style"] = "old template style"
+        project["style_description"] = "describes an older picture"
+        pm.save_project("demo", project)
+        with client:
+            resp = client.post(
+                "/api/v1/projects/demo/style-image",
+                files={"file": ("style.png", _img_bytes("PNG"), "image/png")},
+            )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["style_analysis"] == "pending"
+        assert body["style_description"] == ""
+        after = pm.load_project("demo")
+        assert after["style_image"] == body["style_image"]
+        assert (pm.get_project_path("demo") / body["style_image"]).is_file()
+        assert after["style_description"] == ""
+        assert "style_template_id" not in after
+        assert after.get("style", "") == ""
+
+    def test_upload_style_image_backend_error_keeps_the_picture_pending_not_leaked(self, tmp_path, monkeypatch):
+        """A text backend that cannot be built (e.g. a credential file missing project_id) does not block setting the
+        picture: it is kept with the analysis pending, and the error text is not passed through."""
         sentinel = "/secret/vertex_keys/service-account-9f8e.json"
 
         async def _raise_backend_error(*args, **kwargs):
-            raise ValueError(f"凭证文件 {sentinel} 中未找到 project_id")
+            raise ValueError(f"credential file {sentinel} has no project_id")
 
-        client, _ = _client(monkeypatch, tmp_path)
+        client, pm = _client(monkeypatch, tmp_path)
         monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", _raise_backend_error)
         with client:
             resp = client.post(
                 "/api/v1/projects/demo/style-image",
                 files={"file": ("style.jpg", _img_bytes("JPEG"), "image/jpeg")},
             )
-        assert resp.status_code == 500
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["style_analysis"] == "pending"
         assert sentinel not in resp.text
+        assert pm.load_project("demo")["style_description"] == ""

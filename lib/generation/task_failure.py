@@ -144,6 +144,10 @@ FAILURE_CODE_KEYS: dict[str, str] = {
     "ark_agent_plan_tts_failed": "ark_agent_plan_tts_failed",
     "ark_agent_plan_tts_incomplete": "ark_agent_plan_tts_incomplete",
     "ark_agent_plan_tts_unreachable": "ark_agent_plan_tts_unreachable",
+    # The style picture still needs its text analysis and no usable text model is configured
+    # (lib/project/style_analysis.py).
+    "style_image_needs_text_provider": "style_image_needs_text_provider",
+    "vision_model_required": "vision_model_required",
     "model_not_in_provider_catalog": "model_not_in_provider_catalog",
     "model_not_selected": "model_not_selected",
     "model_discontinued": "model_discontinued",

@@ -733,6 +733,7 @@ MESSAGES = {
     "rewrite_failed": "Sửa tin nhắn thất bại, vui lòng thử lại",
     "overview_source_empty": "Thư mục nguồn trống; không thể tạo tổng quan",
     "text_provider_not_configured": "Vui lòng cấu hình nhà cung cấp văn bản trước: thêm ít nhất một nhà cung cấp trong Cài đặt → Nhà cung cấp",
+    "style_image_needs_text_provider": "Ảnh phong cách của dự án chưa được phân tích: hãy cấu hình nhà cung cấp văn bản có mô hình hỗ trợ hình ảnh trong Cài đặt → Nhà cung cấp, rồi tạo lại",
     "presentation_unavailable": "Bản trình bày video đã chọn không khả dụng hoặc lời thuyết minh vượt quá giới hạn phương tiện",
     "project_config_invalid": "Cấu hình dự án không hợp lệ; hãy kiểm tra tham số và thử lại",
     "invalid_discovery_format": "Định dạng khám phá mô hình không được hỗ trợ: {discovery_format}",
