@@ -85,6 +85,7 @@ class TestResourceTypes:
             "reference_videos",
             "character_derivatives",
             "auditions",   # YouReel G27
+            "audition_videos",   # YouReel Director audition videos
         }
 
 
@@ -98,6 +99,8 @@ class TestResourceOfPath:
             ("characters/derivatives/姜月茴/少年.png", ("character_derivatives", "姜月茴/少年")),
             ("characters/derivatives/少年.png", None),
             ("videos/E1S01.mp4", None),
+            ("auditions/a1.mp4", ("audition_videos", "a1")),
+            ("auditions/a1.png", ("auditions", "a1")),
             ("storyboards/scene_E1S01.jpg", None),
             ("notes.txt", None),
         ],

@@ -124,3 +124,53 @@ def build_image_backend(call: DirectorCall):
     connection = ProviderConnectionSnapshot(None, DIRECTOR_PROVIDER, call.base_url, call.key_ticket)
     backend = spec.build_backend(connection, call.model_id, NO_PATH_OVERRIDES)
     return backend.with_snapshot(snapshot)
+
+
+def build_video_backend(call: DirectorCall):
+    """A CustomVideoBackend for the call: the definition through the declarative engine (the ticket in the key's
+    place, the relay as the base URL), with a capability snapshot from the definition's video description and the
+    call's ``capabilities`` (and ``params.durations``) laid over it through the same override path as a studio model
+    row's capability_overrides (first_frame, last_frame, text_to_video, max_reference_images, ...; unknown or invalid
+    keys are ignored)."""
+    from lib.capabilities.override_schema import OVERRIDE_KEYS
+    from lib.custom_provider.backends import CustomVideoBackend
+    from lib.custom_provider.capabilities import custom_video_snapshot_from_entry
+    from lib.custom_provider.endpoint_resolution import _SPEC_BY_KIND, _dispatch
+    from lib.custom_provider.endpoints import ProviderConnectionSnapshot
+    from lib.custom_provider.path_overrides import NO_PATH_OVERRIDES
+
+    spec = _dispatch(_SPEC_BY_KIND, call.endpoint)(DIRECTOR_PROVIDER, call.endpoint)
+    connection = ProviderConnectionSnapshot(None, DIRECTOR_PROVIDER, call.base_url, call.key_ticket)
+    backend = spec.build_backend(connection, call.model_id, NO_PATH_OVERRIDES)
+    if not isinstance(backend, CustomVideoBackend):
+        raise DirectorCallError("director_call.endpoint does not build a video backend")
+    overrides = {k: v for k, v in call.capabilities.items() if k in OVERRIDE_KEYS["video"]}
+    durations = allowed_durations(call)
+    if durations:
+        overrides["durations"] = list(durations)
+    snapshot = custom_video_snapshot_from_entry(
+        spec,
+        call.model_id,
+        None,
+        overrides,
+        provider_id=DIRECTOR_PROVIDER,
+        default_resolution=str(call.params.get("resolution") or "") or None,
+    )
+    # no endpoint guard: a director video is never resumed after a restart (no checkpoint), it fails cleanly instead
+    return backend.with_snapshot(snapshot)
+
+
+def allowed_durations(call: DirectorCall) -> tuple[int, ...]:
+    """The clip lengths (seconds) the call allows (``params.durations``), positive integers in order; empty = no list."""
+    raw = call.params.get("durations") or []
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    values: set[int] = set()
+    for item in raw:
+        try:
+            value = int(float(item))
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            values.add(value)
+    return tuple(sorted(values))

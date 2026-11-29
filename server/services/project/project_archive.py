@@ -101,6 +101,7 @@ from lib.project.project_schema import (
     project_schema_is_current,
 )
 from lib.project.resource_paths import (
+    AUDITION_VIDEO_RESOURCE_TYPE,
     CHARACTER_DERIVATIVE_RESOURCE_TYPE,
     END_FRAME_RESOURCE_TYPE,
     resource_extension,
@@ -219,6 +220,8 @@ CURRENT_EXPORT_VERSION_RETENTION: Mapping[str, CurrentExportVersionRetention] = 
         "grids": CurrentExportVersionRetention.NONE,
         # audition pictures (YouReel G27): tries, the current file only / 试镜图（YouReel G27）：尝试，只带当前文件
         "auditions": CurrentExportVersionRetention.NONE,
+        # audition videos (YouReel Director): tries as well, the current file only
+        AUDITION_VIDEO_RESOURCE_TYPE: CurrentExportVersionRetention.NONE,
         CHARACTER_DERIVATIVE_RESOURCE_TYPE: CurrentExportVersionRetention.MANUAL_UPLOAD,
         "videos": CurrentExportVersionRetention.SELECTED,
         "reference_videos": CurrentExportVersionRetention.SELECTED,

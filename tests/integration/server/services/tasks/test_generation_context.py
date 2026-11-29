@@ -1382,3 +1382,34 @@ async def test_unlisted_model_keeps_frozen_entry_through_video_submission(
             assert submit.call_count == 1
     finally:
         catalog.install_user_added_models(())
+
+
+class TestDirectorMode:
+    """Director mode (lib/director_hook): the lane named by the call's media takes its backend from the call; the
+    other lane never sees it."""
+
+    async def test_a_video_call_builds_the_video_lane(self, patched_session_factory, project_env):
+        from tests.unit.lib.director_hook.test_director_hook import _video_call
+
+        call = _video_call(params={"resolution": "720p", "durations": [5, 10]})
+        ctx = await resolve_generation_context(
+            "demo", {"director_call": call}, project={"name": "demo"}, video=VideoLaneRequest(generation_type="i2v")
+        )
+        lane = ctx.video
+        assert lane.provider_model == ProviderModel("director", "minimax:4@1")
+        assert lane.backend_name == "director" and lane.backend_model == "minimax:4@1"
+        assert lane.resolution == "720p" and lane.request_facts is None and lane.endpoint is None
+        assert ctx.image_lane is None
+
+    async def test_calls_never_feed_the_other_lane(self, patched_session_factory, project_env):
+        from lib.director_hook import DirectorCallError
+        from tests.unit.lib.director_hook.test_director_hook import _call, _video_call
+
+        with pytest.raises(DirectorCallError, match="media"):
+            await resolve_generation_context(
+                "demo", {"director_call": _call()}, project={"name": "demo"}, video=VideoLaneRequest()
+            )
+        with pytest.raises(DirectorCallError, match="media"):
+            await resolve_generation_context(
+                "demo", {"director_call": _video_call()}, project={"name": "demo"}, image=ImageLaneRequest()
+            )

@@ -37,6 +37,11 @@ CHARACTER_DERIVATIVE_RESOURCE_TYPE = "character_derivatives"
 #: 与 END_FRAME_RESOURCE_TYPE 同理导出到此模块。
 AUDITION_RESOURCE_TYPE = "auditions"
 
+#: Resource type name of audition videos (YouReel Director, Part 3): one video try per call, ``auditions/{id}.mp4``,
+#: next to the audition pictures (same directory, own extension and version history). Never a shot's video: the
+#: caller uploads the chosen one through the shot upload route.
+AUDITION_VIDEO_RESOURCE_TYPE = "audition_videos"
+
 _PATTERNS: dict[str, ResourcePattern] = {
     "storyboards": ResourcePattern("storyboards", ".png", prefix="scene_"),
     END_FRAME_RESOURCE_TYPE: ResourcePattern(END_FRAME_RESOURCE_TYPE, ".png", prefix="scene_"),
@@ -47,6 +52,7 @@ _PATTERNS: dict[str, ResourcePattern] = {
     "products": ResourcePattern("products", ".png"),
     "grids": ResourcePattern("grids", ".png"),
     AUDITION_RESOURCE_TYPE: ResourcePattern(AUDITION_RESOURCE_TYPE, ".png"),
+    AUDITION_VIDEO_RESOURCE_TYPE: ResourcePattern(AUDITION_RESOURCE_TYPE, ".mp4"),   # files in auditions/
     "reference_videos": ResourcePattern("reference_videos", ".mp4"),
     "audio": ResourcePattern("audio", ".wav", prefix="segment_"),
     CHARACTER_DERIVATIVE_RESOURCE_TYPE: ResourcePattern("characters/derivatives", ".png", id_segments=2),

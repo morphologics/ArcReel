@@ -885,7 +885,8 @@ class GenerationWorker:
             logger.info("开始处理任务 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
 
         try:
-            if task_type in ("video", "reference_video"):
+            # audition_video: YouReel Director's audition videos (server/services/tasks/audition_tasks.py)
+            if task_type in ("video", "reference_video", "audition_video"):
                 task["video_poll_timeout_seconds"] = await read_video_poll_timeout_seconds()
             # A style picture still waiting for its text analysis gets it now, before anything is generated from
             # the project's style (lib/project/style_analysis.py); without a usable text model the task fails with

@@ -4,13 +4,15 @@
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from lib.config.resolver import ConfigResolver, ProviderModel
+from lib.config.resolver import ProviderModel
 from lib.project.resource_paths import resource_relative_path
+from lib.video_runtime.resolution import VideoRuntime
 from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from server.routers import generate
@@ -47,11 +49,14 @@ def _client(monkeypatch, tmp_path: Path, queue: _FakeQueue, *, resolved=("runwar
     use_generation_queue(monkeypatch, queue)
     lanes = []
 
-    async def _resolve(self, project, payload, *, generation_type):
-        lanes.append(generation_type)
-        return ProviderModel(*resolved)
+    async def _chosen(project, lane, provider, model, resolver):
+        # the generation gate: resolves to the configured fake model, refused when that isn't the one asked for
+        lanes.append(lane)
+        if (provider, model) != tuple(resolved):
+            raise ValueError("resolves to another model")
+        return ProviderModel(*resolved), None
 
-    monkeypatch.setattr(ConfigResolver, "resolve_image_backend", _resolve)
+    monkeypatch.setattr(generate, "chosen_image_identity", _chosen)
     app = FastAPI()
     register_error_handlers(app)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
@@ -152,3 +157,125 @@ def test_a_director_call_is_queued_under_the_director_lane(tmp_path, monkeypatch
     assert call["provider_id"] == "director" and call["payload"]["director_call"]["model_id"] == "bfl:3@1"
     assert "image_provider" not in call["payload"] and lanes == []   # the studio's own models aren't consulted
     assert bad.status_code == 400 and bad.json()["code"] == "director_call_invalid"
+
+
+# ---- audition videos (YouReel Director): POST /projects/{name}/generate/audition-video/{id} ----
+
+
+def _video_client(monkeypatch, tmp_path: Path, queue: _FakeQueue, *, resolved=("runware", "minimax:4@1")):
+    client, _ = _client(monkeypatch, tmp_path, queue)
+    (tmp_path / "projects" / "demo" / "storyboards").mkdir()
+    Image.new("RGB", (4, 4)).save(tmp_path / "projects" / "demo" / "storyboards" / "scene_E1S01.png")
+    buckets = []
+
+    async def _read_bucket(self, project, bucket, *, payload=None):
+        buckets.append((bucket, dict(payload or {})))
+        provider_id, model_id = resolved
+        return SimpleNamespace(snapshot=SimpleNamespace(provider_id=provider_id, model_id=model_id))
+
+    monkeypatch.setattr(VideoRuntime, "read_bucket", _read_bucket)
+    return client, buckets
+
+
+def test_audition_video_resource_path():
+    assert resource_relative_path("audition_videos", "v-1") == "auditions/v-1.mp4"
+
+
+def test_enqueues_one_audition_video_with_the_callers_inputs(tmp_path, monkeypatch):
+    queue = _FakeQueue()
+    client, buckets = _video_client(monkeypatch, tmp_path, queue)
+    with client:
+        resp = client.post(
+            "/api/v1/projects/demo/generate/audition-video/v-1",
+            json={
+                "prompt": " she turns ",
+                "start_image": "storyboards/scene_E1S01.png",
+                "end_image": "characters/Alice.png",
+                "duration_seconds": 5,
+                "aspect_ratio": "16:9",
+                "resolution": "720p",
+                "generate_audio": False,
+                "video_model": "runware/minimax:4@1",
+            },
+            headers={"X-Client": "director"},
+        )
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"success": True, "task_id": "task-1", "deduped": False, "file_path": "auditions/v-1.mp4"}
+    (call,) = queue.calls
+    assert call["task_type"] == "audition_video" and call["media_type"] == "video" and call["resource_id"] == "v-1"
+    assert call["source"] == "director" and call["provider_id"] is None
+    assert call["payload"] == {
+        "prompt": "she turns",
+        "start_image": "storyboards/scene_E1S01.png",
+        "end_image": "characters/Alice.png",
+        "duration_seconds": 5,
+        "aspect_ratio": "16:9",
+        "resolution": "720p",
+        "generate_audio": False,
+        "video_model_override": "runware/minimax:4@1",
+    }
+    # with a start picture the chosen model is checked on the i2v bucket
+    assert buckets == [("i2v", {"video_model_override": "runware/minimax:4@1"})]
+
+
+def test_an_audition_video_without_frames_or_model(tmp_path, monkeypatch):
+    queue = _FakeQueue()
+    client, buckets = _video_client(monkeypatch, tmp_path, queue)
+    with client:
+        resp = client.post("/api/v1/projects/demo/generate/audition-video/v1", json={"prompt": "x"})
+        chosen = client.post(
+            "/api/v1/projects/demo/generate/audition-video/v2", json={"prompt": "x", "video_model": "runware/minimax:4@1"}
+        )
+    assert resp.status_code == 200 and chosen.status_code == 200, resp.text
+    assert queue.calls[0]["payload"] == {"prompt": "x"}
+    assert buckets == [(None, {"video_model_override": "runware/minimax:4@1"})]   # text-to-video: no bucket
+
+
+def test_a_video_model_that_cant_be_used_is_refused(tmp_path, monkeypatch):
+    queue = _FakeQueue()
+    client, _ = _video_client(monkeypatch, tmp_path, queue, resolved=("runware", "other"))
+    with client:
+        resp = client.post(
+            "/api/v1/projects/demo/generate/audition-video/v1", json={"prompt": "x", "video_model": "runware/minimax:4@1"}
+        )
+    assert resp.status_code == 400 and resp.json()["code"] == "video_model_unavailable"
+    assert queue.calls == []
+
+
+def test_bad_audition_video_requests_are_refused_before_queueing(tmp_path, monkeypatch):
+    queue = _FakeQueue()
+    client, _ = _video_client(monkeypatch, tmp_path, queue)
+    url = "/api/v1/projects/demo/generate/audition-video/"
+    with client:
+        bad_id = client.post(url + "..x", json={"prompt": "x"})
+        blank = client.post(url + "v1", json={"prompt": "   "})
+        outside = client.post(url + "v1", json={"prompt": "x", "start_image": "../../etc/passwd"})
+        missing = client.post(url + "v1", json={"prompt": "x", "start_image": "storyboards/nope.png"})
+        not_picture = client.post(url + "v1", json={"prompt": "x", "start_image": "notes.txt"})
+        end_only = client.post(url + "v1", json={"prompt": "x", "end_image": "characters/Alice.png"})
+        too_long = client.post(url + "v1", json={"prompt": "x", "duration_seconds": 61})
+    assert bad_id.status_code == 400 and bad_id.json()["code"] == "audition_id_invalid"
+    assert blank.status_code == 400 and blank.json()["code"] == "audition_prompt_required"
+    for resp in (outside, missing, not_picture, end_only):
+        assert resp.status_code == 400 and resp.json()["code"] == "audition_reference_invalid", resp.text
+    assert too_long.status_code == 422
+    assert queue.calls == []
+
+
+def test_a_video_director_call_is_queued_under_the_director_lane(tmp_path, monkeypatch):
+    from tests.unit.lib.director_hook.test_director_hook import _call, _video_call
+
+    queue = _FakeQueue()
+    client, buckets = _video_client(monkeypatch, tmp_path, queue)
+    url = "/api/v1/projects/demo/generate/audition-video/"
+    with client:
+        resp = client.post(url + "v1", json={"prompt": "x", "video_model": "runware/minimax:4@1",
+                                             "start_image": "storyboards/scene_E1S01.png",
+                                             "director_call": _video_call()})
+        image_call = client.post(url + "v2", json={"prompt": "x", "director_call": _call()})
+    assert resp.status_code == 200, resp.text
+    (call,) = queue.calls
+    assert call["provider_id"] == "director" and call["payload"]["director_call"]["model_id"] == "minimax:4@1"
+    assert "video_model_override" not in call["payload"] and buckets == []   # the studio's models aren't consulted
+    assert image_call.status_code == 400 and image_call.json()["code"] == "director_call_invalid"
+    assert "media" in image_call.json()["detail"] or "media" in image_call.text

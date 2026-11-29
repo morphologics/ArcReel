@@ -654,6 +654,7 @@ MESSAGES = {
     "audition_prompt_required": "An audition picture needs a prompt",
     "audition_reference_invalid": "Reference image can't be used: {detail}",
     "director_call_invalid": "The director call can't be used: {detail}",
+    "video_model_unavailable": "The video model {model} can’t be used for this audition video",
     "image_edit_instruction_required": "Edit instruction must not be empty",
     "image_edit_script_file_required": "script_file is required when editing a storyboard image",
     "image_edit_no_current_image": "'{id}' has no current image to edit; generate or upload one first",

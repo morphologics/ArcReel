@@ -134,7 +134,12 @@ from server.services.currency.video_artifact_currency import (
     complete_video_artifact_commit,
     freeze_video_speech_facts,
 )
-from server.services.tasks.audition_tasks import AUDITION_TASK_TYPE, execute_audition_task
+from server.services.tasks.audition_tasks import (
+    AUDITION_TASK_TYPE,
+    AUDITION_VIDEO_TASK_TYPE,
+    execute_audition_task,
+    execute_audition_video_task,
+)
 from server.services.tasks.derivative_sheet_tasks import execute_character_derivative_task
 from server.services.tasks.formal_image_commit import (
     FormalImageCommitOutcome,
@@ -1825,6 +1830,7 @@ _TASK_EXECUTORS = {
     "image_edit": execute_image_edit_task,
     DERIVATIVE_TASK_TYPE: execute_character_derivative_task,
     AUDITION_TASK_TYPE: execute_audition_task,   # YouReel G27
+    AUDITION_VIDEO_TASK_TYPE: execute_audition_video_task,   # YouReel Director audition videos
 }
 
 
@@ -1860,6 +1866,17 @@ async def execute_generation_task(task: dict[str, Any], *, claimed_provider_id: 
                     resource_id,
                     payload,
                     script_file=task.get("script_file"),
+                    user_id=user_id,
+                    task_id=queue_task_id,
+                    claimed_provider_id=claimed_provider_id,
+                    poll_timeout_seconds=video_poll_timeout_seconds,
+                )
+            elif task_type == AUDITION_VIDEO_TASK_TYPE:
+                # no script; the same global poll timeout as shot videos
+                result = await executor(
+                    project_name,
+                    resource_id,
+                    payload,
                     user_id=user_id,
                     task_id=queue_task_id,
                     claimed_provider_id=claimed_provider_id,
