@@ -14,9 +14,10 @@ worker, outside the request; they follow the environment setting.
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable
 from urllib.parse import parse_qs
 
-from lib.prompts.prompt_templates.builtin import checked_template_language, use_template_language
+from lib.prompts.prompt_templates.builtin import checked_template_language, set_request_template_language
 
 HEADER = b"x-prompt-template-lang"
 QUERY = "prompt_lang"
@@ -26,24 +27,27 @@ class PromptLanguageMiddleware:
     def __init__(self, app):
         self.app = app
 
-    async def __call__(self, scope, receive, send):
+    def __call__(self, scope, receive, send) -> Awaitable[None]:
+        # A plain function like ServerTimingMiddleware, not a coroutine: while the route runs, no frame of this module
+        # is on the stack (the test suite's blocking guard charges a blocking call to the innermost server coroutine;
+        # an async wrapper here would be blamed for every route). The language is set in the request's context before
+        # the app's coroutine is handed back, and set on every request (None when not asked), so nothing carries over.
         if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
+            return self.app(scope, receive, send)
         asked = next((v.decode("latin-1") for k, v in scope.get("headers", []) if k == HEADER), None)
         if asked is None:
             values = parse_qs(scope.get("query_string", b"").decode("latin-1")).get(QUERY)
             asked = values[0] if values else None
-        if not asked:
-            await self.app(scope, receive, send)
-            return
         try:
-            language = checked_template_language(asked)
+            set_request_template_language(asked or None)
         except ValueError as exc:
-            body = json.dumps({"detail": str(exc), "code": "prompt_template_language_invalid"}).encode()
-            await send({"type": "http.response.start", "status": 400,
-                        "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
-            await send({"type": "http.response.body", "body": body})
-            return
-        with use_template_language(language):
-            await self.app(scope, receive, send)
+            set_request_template_language(None)
+            return _refuse(send, str(exc))
+        return self.app(scope, receive, send)
+
+
+async def _refuse(send, detail: str) -> None:
+    body = json.dumps({"detail": detail, "code": "prompt_template_language_invalid"}).encode()
+    await send({"type": "http.response.start", "status": 400,
+                "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+    await send({"type": "http.response.body", "body": body})

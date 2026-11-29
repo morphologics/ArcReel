@@ -18,8 +18,8 @@ BUILTIN_DIRECTORY = Path(__file__).parent / "templates"
 # language use_template_language() set for the current request / task (server/prompt_language.py sets it from the
 # request: dynamic, for comparisons without a restart), else the ARCREEL_PROMPT_TEMPLATE_LANG environment setting (the
 # final switch for normal use, owner 2026-11-29; it also covers queued generation, which runs outside any request), else
-# "zh", so unset the studio behaves exactly as upstream. The English registry is loaded on first use only. Callers keep
-# importing builtin_templates; it hands every call to the registry of the active language.
+# "zh", so unset the studio behaves exactly as upstream. Both registries load at start-up. Callers keep importing
+# builtin_templates; it hands every call to the registry of the active language.
 TEMPLATE_DIRECTORIES = {"zh": BUILTIN_DIRECTORY, "en": Path(__file__).parent / "templates_en"}
 DEFAULT_TEMPLATE_LANGUAGE = "zh"
 TEMPLATE_LANGUAGE_ENV = "ARCREEL_PROMPT_TEMPLATE_LANG"
@@ -27,7 +27,9 @@ TEMPLATE_LANGUAGE_ENV = "ARCREEL_PROMPT_TEMPLATE_LANG"
 logger = logging.getLogger(__name__)
 
 _override: ContextVar[str | None] = ContextVar("prompt_template_language", default=None)
-_registries: dict[str, PromptTemplates] = {DEFAULT_TEMPLATE_LANGUAGE: PromptTemplates(BUILTIN_DIRECTORY)}
+# both registries load at import (process start): loading on first use read the template files inside async request
+# code, blocking the event loop (found by the test suite's blocking guard, 2026-11-29)
+_registries: dict[str, PromptTemplates] = {language: PromptTemplates(path) for language, path in TEMPLATE_DIRECTORIES.items()}
 _registries_lock = threading.Lock()
 _warned_values: set[str] = set()
 
@@ -60,7 +62,7 @@ def template_language() -> str:
 
 
 def templates_for(language: str) -> PromptTemplates:
-    """The template registry of one language, loaded on first use."""
+    """The template registry of one language."""
     language = checked_template_language(language)
     registry = _registries.get(language)
     if registry is None:
@@ -80,6 +82,13 @@ def use_template_language(language: str) -> Iterator[None]:
         yield
     finally:
         _override.reset(token)
+
+
+def set_request_template_language(language: str | None) -> None:
+    """Set (or, with None, clear) the language for the rest of the current request: for the request middleware
+    (server/prompt_language.py), which sets it at the start of every request so nothing carries over from an earlier
+    one. Code that renders a block in another language uses use_template_language() instead."""
+    _override.set(None if language is None else checked_template_language(language))
 
 
 class _LanguageSwitchedTemplates:
