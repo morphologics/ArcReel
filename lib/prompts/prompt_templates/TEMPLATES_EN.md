@@ -44,6 +44,10 @@ whatever the template says; "reads" = code matches it in model output.
 | `竖屏构图` / `横屏构图` / `"<比例> 构图"` | "portrait / landscape / <ratio> composition": the `aspect_ratio_label` value | writes: `prompts/prompt_builders_script.py` | `text/drama_prompt_authoring.md` (slot text) |
 | `｛｝` | full-width braces, which the rule forbids | reads: `script/reference_video/draft_validation.py` `_FULLWIDTH_BRACES` rejects them | `partials/shared/writing_syntax.md` |
 
+**Chinese written by code into slot values** (not in any template, so English templates still carry it): e.g.
+`duration_constraint`, made by `prompts/prompt_builders_script.py` `format_duration_constraint` as `时长：… 秒…` (found
+2026-11-29 by the zh / en check; an English prompt reads "Each shot时长：…"). Not yet listed in full.
+
 Translated, because the code does not depend on the wording:
 
 - `@[Li Ming]: {…}` (ASCII colon; was `@[李明]：{…}`): `script/reference_video/text_parser.py`
