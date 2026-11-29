@@ -123,4 +123,19 @@ def build_image_backend(call: DirectorCall):
     )
     connection = ProviderConnectionSnapshot(None, DIRECTOR_PROVIDER, call.base_url, call.key_ticket)
     backend = spec.build_backend(connection, call.model_id, NO_PATH_OVERRIDES)
-    return backend.with_snapshot(snapshot)
+    backend = backend.with_snapshot(snapshot)
+    # same object, one difference: its results are billed at the provider's reported cost (no catalogue entry here)
+    backend.__class__ = _director_image_class(type(backend))
+    return backend
+
+
+def _director_image_class(base: type) -> type:
+    """A subclass of the custom image backend whose results carry ``billed_by_provider`` (the ledger then takes the
+    provider's reported cost, e.g. Runware's includeCost, instead of the price list)."""
+    from dataclasses import replace
+
+    class DirectorImageBackend(base):   # type: ignore[misc, valid-type]
+        async def generate(self, request):
+            return replace(await super().generate(request), billed_by_provider=True)
+
+    return DirectorImageBackend

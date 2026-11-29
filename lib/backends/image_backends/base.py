@@ -140,6 +140,9 @@ class ImageGenerationResult:
     #: What the provider says this call cost, in US dollars, when it reports it (declarative ``extract.cost_usd``).
     #: Kept as a fact next to the result; billing still comes from the studio's price list.
     provider_cost_usd: float | None = None
+    #: Bill this call at ``provider_cost_usd`` instead of the price list (director mode, lib/director_hook: such a model
+    #: has no entry in this studio's catalogue; the provider's own figure is the cost).
+    billed_by_provider: bool = False
 
 
 def per_image_usage(

@@ -54,3 +54,17 @@ def test_the_backend_carries_the_calls_model_and_limits():
     assert backend.effective_capabilities == frozenset({ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE})
     text_only = build_image_backend(parse_call(_call(capabilities={"image_to_image": False}), media="image"))
     assert text_only.effective_capabilities == frozenset({ImageCapability.TEXT_TO_IMAGE})
+
+
+def test_director_results_are_billed_at_the_providers_cost():
+    from lib.backends.image_backends.base import ImageGenerationResult
+    from lib.billing.ledger import _settlement_from_result
+
+    plain = ImageGenerationResult(image_path="x.png", provider="director", model="bfl:3@1", provider_cost_usd=0.04)
+    assert _settlement_from_result("image", plain).cost_amount is None             # the studio's price list, as upstream
+    billed = ImageGenerationResult(image_path="x.png", provider="director", model="bfl:3@1", provider_cost_usd=0.04,
+                                   billed_by_provider=True)
+    s = _settlement_from_result("image", billed)
+    assert (s.cost_amount, s.currency) == (0.04, "USD")
+    backend = build_image_backend(parse_call(_call(), media="image"))
+    assert type(backend).__name__ == "DirectorImageBackend"
