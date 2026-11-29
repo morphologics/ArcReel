@@ -162,6 +162,9 @@ def _settlement_from_result(call_type: CallType, result: Any, *, usage: Usage | 
             # The call channel reports per the usage contract (the custom provider wrapper fills in by the generic rules when the wrapped channel doesn't report).
             # 调用通道按用量契约上报（自定义供应商的包装层在被包装的通道不报时按通用口径补上）。
             usage=(result.usage,) if result.usage is not None else (),
+            # director mode: the provider's reported cost is the cost (no price list entry for such a model)
+            **({"cost_amount": result.provider_cost_usd, "currency": "USD"}
+               if getattr(result, "billed_by_provider", False) and result.provider_cost_usd is not None else {}),
         )
     if call_type == "audio":
         return SettlementInput(

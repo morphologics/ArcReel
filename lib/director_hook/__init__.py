@@ -118,4 +118,19 @@ def build_image_backend(call: DirectorCall):
             if w.isdigit() and h.isdigit():
                 parsed.append((int(w), int(h)))
         sizes = tuple(parsed) or None
-    return backend.with_model_capabilities(frozenset(caps), sizes)
+    backend = backend.with_model_capabilities(frozenset(caps), sizes)
+    # same object, one difference: its results are billed at the provider's reported cost (no catalogue entry here)
+    backend.__class__ = _director_image_class(type(backend))
+    return backend
+
+
+def _director_image_class(base: type) -> type:
+    """A subclass of the custom image backend whose results carry ``billed_by_provider`` (the ledger then takes the
+    provider's reported cost, e.g. Runware's includeCost, instead of the price list)."""
+    from dataclasses import replace
+
+    class DirectorImageBackend(base):   # type: ignore[misc, valid-type]
+        async def generate(self, request):
+            return replace(await super().generate(request), billed_by_provider=True)
+
+    return DirectorImageBackend
