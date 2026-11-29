@@ -1,0 +1,4 @@
+- Dialogue written by the author is written as dialogue markers (`@[character]{line}`), voice-over / narration as voice-over markers (`{line}`), **copied verbatim**:
+  no rewriting, no polishing, no cutting, no additions. Generic extras (Old Man A / several villagers) are not registered characters; their lines are written as voice-over markers,
+  and the speaker goes into the visual description. Dialogue is part of the content contract; prompt_authoring will not change it again.
+- Visible action in camera movement, shot size and stage directions is transcribed into visual description; layout symbols (markdown, △, all kinds of labels, tables, emoji) are stripped without exception.

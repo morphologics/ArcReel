@@ -1,0 +1,1 @@
+Single product asset image, clean light-gray background, even studio lighting.

@@ -1,0 +1,1 @@
+Landscape 16:9 three-view sheet, pure white background: front / profile (90° side view) / back arranged horizontally.

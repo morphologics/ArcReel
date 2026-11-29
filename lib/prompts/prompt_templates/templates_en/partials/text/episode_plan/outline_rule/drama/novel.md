@@ -1,0 +1,1 @@
+- Each episode additionally gives story_beats (the list of this episode's story beats, in order) and next_episode_teaser (the teaser line for the next episode; may be null for the last episode if what follows is unknown).

@@ -1,0 +1,1 @@
+The descriptions above are authoritative for asset appearance: when the visual fields describe the clothing / materials / furnishing details of an appearing asset, draw on them; do not invent your own.

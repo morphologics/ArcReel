@@ -1,0 +1,1 @@
+Asset image of the scene "{{ name }}".

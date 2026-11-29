@@ -1,0 +1,1 @@
+This episode's finished cut targets a runtime of about {{ episode_target_duration }} seconds: use this to decide the number of units in the episode and how finely to split it, so that the units' durations add up close to that target. This is a soft target, not a hard cap: don't pad / chop things up to fill it, and don't cut necessary plot to squeeze into the target

@@ -1,0 +1,2 @@
+- Write character dialogue in the source as dialogue markers (`@[Character]{line}`), and narration / inner voice as off-screen voice markers (`{line}`), keeping the source wording verbatim;
+  dialogue is part of the content contract, and prompt_authoring will not change it again.

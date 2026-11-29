@@ -1,0 +1,1 @@
+Your task is to **adapt** the novel's source text into structured storyboard content (including visual adaptation descriptions, verbatim spoken utterances, and the source anchor source_text), for subsequent AI video generation.

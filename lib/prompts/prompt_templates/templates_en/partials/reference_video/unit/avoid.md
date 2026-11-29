@@ -1,0 +1,1 @@
+Avoid: {{ partial("shared/video_avoid") }}{% if co_present_characters %}, clones or twins with exactly identical appearance and outfits{% endif %}

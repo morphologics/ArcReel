@@ -1,0 +1,1 @@
+The product's appearance must be faithful to the real product in the reference image: {{ partial("shared/product_fidelity") }}. Hands, models and any other on-screen people in the reference image are never kept; the frame shows only the product itself. Portrait images printed on the packaging are part of the product's appearance and must be kept exactly as they are.

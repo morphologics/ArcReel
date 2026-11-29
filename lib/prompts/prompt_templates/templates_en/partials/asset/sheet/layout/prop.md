@@ -1,0 +1,1 @@
+A single prop asset image on a clean light-gray background.
