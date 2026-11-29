@@ -98,3 +98,15 @@ def test_dropping_a_code_marker_is_reported(data_root):
     text = (TEMPLATE_DIRECTORIES["en"] / path).read_text(encoding="utf-8").replace("【待编写】", "[pending]")
     r = client.post("/api/v1/prompt-overrides/check", json={"language": "en", "path": path, "source": text})
     assert r.status_code == 200 and any("【待编写】" in w for w in r.json()["warnings"])
+
+
+def test_search_finds_words_in_the_text_in_force(data_root):
+    client = _client()
+    r = client.get("/api/v1/prompt-overrides/search", params={"language": "en", "q": "diegetic footsteps"}).json()
+    assert any(f["path"] == "partials/shared/ambiance_audio_writing_guide.md" for f in r["files"])
+    assert all(f["lines"] for f in r["files"])
+    client.put("/api/v1/prompt-overrides", json={"language": "en", "path": PATH, "source": _base().replace("BGM", "BGM, zebrafish")})
+    found = client.get("/api/v1/prompt-overrides/search", params={"language": "en", "q": "ZEBRAFISH"}).json()["files"]
+    assert [f["path"] for f in found] == [PATH]   # the override in force is what is searched
+    zh = client.get("/api/v1/prompt-overrides/search", params={"language": "zh", "q": "画外音"}).json()["files"]
+    assert zh and all(any("画外音" in l["text"] for l in f["lines"]) for f in zh)

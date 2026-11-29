@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -141,6 +142,41 @@ async def list_files(language: str = Query("zh"), project: str | None = Query(No
         return out
 
     return {"language": language, "project": project, "files": await asyncio.to_thread(run)}
+
+
+@router.get("/search")
+async def search(language: str = Query("zh"), q: str = Query(..., min_length=1, max_length=200),
+                 project: str | None = Query(None), limit: int = Query(5, ge=1, le=50)) -> dict:
+    """Free-form search in the text in force (the project's override, else the common one, else the built-in file):
+    every word must appear in a file (any case); per file the matching lines (up to `limit`) with line numbers. The
+    whole set is a few hundred KB, read per search; no index needed (owner 2026-11-29: "if slow, we could add fulltext
+    index")."""
+    language = _language(language)
+    words = [w.lower() for w in q.split() if w]
+
+    def run() -> list[dict]:
+        proj = _project_name(project)
+        root = TEMPLATE_DIRECTORIES[language]
+        out = []
+        for file in sorted(root.rglob("*.md")):
+            rel = file.relative_to(root).as_posix()
+            text = _read(_override_file(language, rel, proj)) if proj else None
+            if text is None:
+                text = _read(_override_file(language, rel, None))
+            if text is None:
+                text = file.read_text(encoding="utf-8")
+            lower = text.lower()
+            if not all(w in lower for w in words):
+                continue
+            lines = [(i + 1, line) for i, line in enumerate(text.split("\n")) if any(w in line.lower() for w in words)]
+            out.append({"path": rel, "hits": sum(lower.count(w) for w in words),
+                        "lines": [{"line": n, "text": line.strip()[:300]} for n, line in lines[:limit]]})
+        return out
+
+    started = time.monotonic()
+    results = await asyncio.to_thread(run)
+    return {"language": language, "q": q, "files": results,
+            "ms": round((time.monotonic() - started) * 1000)}
 
 
 @router.get("/source")
