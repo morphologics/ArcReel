@@ -7,6 +7,12 @@ projects are never touched; nothing is sent to a model (the script steps run as 
 through the preview routes). Anywhere the projects are missing (CI, a clean checkout) the test is skipped.
 
 Output: tests/.prompt-renders/<project>__<step>__<zh|en>.txt and an index.tsv (kept out of git by .git/info/exclude).
+
+Extra projects (owner 2026-11-29: a production cloned to Staging for analysis): list them in
+tests/.prompt-render-projects.txt (kept out of git), one per line: ``<project name> [episode] [shot id …]``. For each,
+the script plan step of its mode, prompt authoring and the shot prompts for the shots named (else the episode's first
+shot), and <project>__shot_analysis.tsv: every shot's length, the words of its spoken lines, the estimated speaking time,
+the spare seconds, and whether breathing / sighs appear in its ambiance audio or action.
 Run on Staging:  sudo studio-sudo-ops pytest tests/unit/lib/prompts/prompt_templates/test_render_prompts_zh_en.py
 """
 
@@ -31,6 +37,24 @@ NARRATION = "mucho-demo-02c5cdb0"           # Mucho Demo
 REFERENCE = "probe-reference-mode-pip-37a9c4e9"
 AD = "probe-ad-template-render-a4c0f576"
 PROJECTS = (DRAMA, NARRATION, REFERENCE, AD)
+
+EXTRA_LIST = Path(__file__).resolve().parents[4] / ".prompt-render-projects.txt"
+BREATH = r"sigh|breath|exhal|inhal|gasp|pant|叹气|叹息|呼吸|喘|吸气|呼气"
+
+
+def _extra_projects() -> list[tuple[str, int | None, tuple[str, ...]]]:
+    if not EXTRA_LIST.exists():
+        return []
+    out = []
+    for line in EXTRA_LIST.read_text(encoding="utf-8").splitlines():
+        parts = line.split("#", 1)[0].split()
+        if not parts:
+            continue
+        episode = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None
+        shots = tuple(parts[2:] if episode is not None else parts[1:])
+        out.append((parts[0], episode, shots))
+    return out
+
 
 pytestmark = pytest.mark.skipif(
     not all((REAL_DATA / p / "project.json").exists() for p in PROJECTS),
@@ -81,8 +105,9 @@ def test_render_prompts_zh_en():
         generate_reference_script_plan,
     )
 
+    extras = [(n, ep, shots) for n, ep, shots in _extra_projects() if (REAL_DATA / n / "project.json").exists()]
     data_root = Path(os.environ["ARCREEL_DATA_DIR"]) / "projects"
-    for name in PROJECTS:
+    for name in (*PROJECTS, *(n for n, _, _ in extras)):
         shutil.copytree(REAL_DATA / name, data_root / name, dirs_exist_ok=True)
     reset_project_manager_for_tests()
     projects = get_project_manager()
@@ -178,6 +203,70 @@ def test_render_prompts_zh_en():
                 save(DRAMA, "asset_sheet_character", language,
                      (body.get("text") or body.get("prompt") or json.dumps(body, ensure_ascii=False)) if body else None,
                      None if body else f"HTTP {r.status_code}: {r.text[:200]}")
+
+    # extra projects: their mode's script plan step, prompt authoring and shot prompts, and a per-shot analysis
+    import json
+    import re
+
+    breath = re.compile(BREATH, re.I)
+    plan_step = {("drama", "storyboard"): generate_drama_script_plan, ("narration", "storyboard"): generate_narration_script_plan}
+    with TestClient(app) as client:
+        for name, episode, shots in extras:
+            project = json.loads((data_root / name / "project.json").read_text(encoding="utf-8"))
+            mode = (project.get("content_mode"), project.get("generation_mode"))
+            episode = episode or _first_episode(data_root / name)
+            step = generate_reference_script_plan if mode[1] == "reference_video" else plan_step.get(mode)
+            for language in LANGUAGES:
+                if step is None:
+                    break
+                try:
+                    with use_template_language(language):
+                        save(name, "script_plan", language, asyncio.run(dry_run(step, name, episode=episode)))
+                except Exception as exc:
+                    save(name, "script_plan", language, None, f"{type(exc).__name__}: {exc}")
+            first = _first_shot(data_root / name, episode)
+            script_file = first[0] if first else f"episode_{episode}.json"
+            for shot in shots or ((first[1],) if first else ()):
+                for language in LANGUAGES:
+                    try:
+                        with use_template_language(language):
+                            kw = {"episode": episode, "entry_ids": (shot,), "rewrite": True}
+                            try:
+                                text = asyncio.run(dry_run(generate_episode_script, name, **kw))
+                            except PromptOverwriteRequiredError as exc:
+                                text = asyncio.run(dry_run(generate_episode_script, name, **kw,
+                                                           overwrite_revision=exc.overwrite.get("revision")))
+                        save(name, f"prompt_authoring_{shot}", language, text)
+                    except Exception as exc:
+                        save(name, f"prompt_authoring_{shot}", language, None, f"{type(exc).__name__}: {exc}")
+                    r = client.get(f"/api/v1/projects/{name}/script-items/{shot}/prompt-preview",
+                                   params={"script_file": script_file}, headers={"X-Prompt-Template-Lang": language})
+                    if r.status_code == 200:
+                        body = r.json()
+                        save(name, f"shot_prompts_{shot}", language,
+                             f"### storyboard image ({shot})\n\n{body['storyboard_image']['text'] or body['storyboard_image']['unavailable']}"
+                             f"\n\n### video ({shot})\n\n{body['video']['text'] or body['video']['unavailable']}")
+                    else:
+                        save(name, f"shot_prompts_{shot}", language, None, f"HTTP {r.status_code}: {r.text[:200]}")
+            # every shot: length against its spoken lines, and breathing in the prompts
+            rows = ["episode\tshot\tseconds\twords\tspeech_seconds_est\tspare_seconds\tutterances\tbreath_in_ambiance_audio\tbreath_in_action\tambiance_audio"]
+            for entry in project.get("episodes") or []:
+                path = data_root / name / entry.get("script_file", "")
+                if not path.is_file():
+                    continue
+                script = json.loads(path.read_text(encoding="utf-8"))
+                for item in script.get("scenes") or script.get("segments") or []:
+                    lines = item.get("utterances") or []
+                    words = sum(len((u.get("text") or "").split()) for u in lines)
+                    seconds = item.get("duration_seconds") or 0
+                    est = round(words / 2.5, 1)          # English read aloud: about 2.5 words a second
+                    vp = item.get("video_prompt") if isinstance(item.get("video_prompt"), dict) else {}
+                    audio, action = vp.get("ambiance_audio") or "", vp.get("action") or ""
+                    kinds = ",".join(sorted({u.get("kind", "") for u in lines})) or "-"
+                    rows.append("\t".join(str(x) for x in (entry.get("episode"), item.get("scene_id") or item.get("segment_id"),
+                        seconds, words, est, round(seconds - est, 1), kinds, int(bool(breath.search(audio))),
+                        int(bool(breath.search(action))), audio.replace("\t", " ").replace("\n", " ")[:300])))
+            (OUT / f"{name}__shot_analysis.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
 
     (OUT / "index.tsv").write_text("\n".join(index) + "\n", encoding="utf-8")
     assert any(line.split("\t")[3] == "ok" for line in index[1:]), "nothing rendered: see index.tsv"
