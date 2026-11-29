@@ -8,7 +8,8 @@ through the preview routes). Anywhere the projects are missing (CI, a clean chec
 
 Output: tests/.prompt-renders/<project>__<step>__<zh|en>.txt and an index.tsv (kept out of git by .git/info/exclude).
 
-Extra projects (owner 2026-11-29: a production cloned to Staging for analysis): list them in
+Extra projects (owner 2026-11-29: a production cloned to Staging for analysis, or unpacked from its export zip into
+tests/.prompt-render-sources/<name>/ when Staging's import refuses it): list them in
 tests/.prompt-render-projects.txt (kept out of git), one per line: ``<project name> [episode] [shot id …]``. For each,
 the script plan step of its mode, prompt authoring and the shot prompts for the shots named (else the episode's first
 shot), and <project>__shot_analysis.tsv: every shot's length, the words of its spoken lines, the estimated speaking time,
@@ -39,6 +40,15 @@ AD = "probe-ad-template-render-a4c0f576"
 PROJECTS = (DRAMA, NARRATION, REFERENCE, AD)
 
 EXTRA_LIST = Path(__file__).resolve().parents[4] / ".prompt-render-projects.txt"
+# projects unpacked from an export zip (when Staging's import refuses one): tests/.prompt-render-sources/<name>/
+EXTRA_SOURCES = Path(__file__).resolve().parents[4] / ".prompt-render-sources"
+
+
+def _project_source(name: str) -> Path | None:
+    for root in (REAL_DATA, EXTRA_SOURCES):
+        if (root / name / "project.json").exists():
+            return root / name
+    return None
 BREATH = r"sigh|breath|exhal|inhal|gasp|pant|叹气|叹息|呼吸|喘|吸气|呼气"
 
 
@@ -105,10 +115,10 @@ def test_render_prompts_zh_en():
         generate_reference_script_plan,
     )
 
-    extras = [(n, ep, shots) for n, ep, shots in _extra_projects() if (REAL_DATA / n / "project.json").exists()]
+    extras = [(n, ep, shots) for n, ep, shots in _extra_projects() if _project_source(n)]
     data_root = Path(os.environ["ARCREEL_DATA_DIR"]) / "projects"
     for name in (*PROJECTS, *(n for n, _, _ in extras)):
-        shutil.copytree(REAL_DATA / name, data_root / name, dirs_exist_ok=True)
+        shutil.copytree(_project_source(name), data_root / name, dirs_exist_ok=True)
     reset_project_manager_for_tests()
     projects = get_project_manager()
     # the providers, models and their capabilities (allowed shot lengths …) live in Staging's database, not in the
