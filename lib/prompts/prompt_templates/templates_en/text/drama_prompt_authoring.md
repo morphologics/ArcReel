@@ -19,7 +19,7 @@ slots:
   style: Project style value
   style_description: Project style description
   aspect_ratio: Aspect ratio (e.g. 16:9)
-  aspect_ratio_label: Text description of the aspect ratio (portrait composition / landscape composition / "<ratio> composition"), produced by code from the ratio
+  aspect_ratio_label: Text description of the aspect ratio (竖屏构图 / 横屏构图 / "<比例> 构图"), produced by code from the ratio
   assets: Appearance of the assets that appear, an object {characters, scenes, props}, each a list of [{name, appearance}] (angle brackets neutralized); pass null when the caller provides no asset block
   scenes_content: Rendered text of the shot content finalized by script_plan (projected by code, includes spoken lines and source anchors)
   episode: Episode number

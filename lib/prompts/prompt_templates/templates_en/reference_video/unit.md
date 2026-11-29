@@ -9,7 +9,7 @@ invoked_by:
   name: reference_video
 applies_to: {}
 slots:
-  declarations: Part one - subject bindings (<X>@ImageN), form declarations for the same character and voice declarations (@AudioN); empty when there is no reference material
+  declarations: Part one - subject bindings (<X>@图片N), form declarations for the same character and voice declarations (@音频N); empty when there is no reference material
   body: Part two - the unit body, with mentions replaced by subject markers, dialogue markers reassembled and narration markers discarded
   style: Project art style
   style_description: Project style description

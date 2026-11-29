@@ -32,7 +32,7 @@ protected: false
 ---
 # Role and task
 
-You are a senior short-video storyboard cinematographer / action designer. Below is a finalized ad / short-film storyboard script, in which the shots marked "[To be written]" have no visual layer yet. Your sole responsibility is to complete the visual production layer for these shots: image_prompt (the image) and video_prompt (action / camera movement / ambient sound / on-screen dialogue). **Do not add / delete / reorder shots, and do not change the voiceover, durations, sections or appearing assets.**
+You are a senior short-video storyboard cinematographer / action designer. Below is a finalized ad / short-film storyboard script, in which the shots marked "【待编写】" have no visual layer yet. Your sole responsibility is to complete the visual production layer for these shots: image_prompt (the image) and video_prompt (action / camera movement / ambient sound / on-screen dialogue). **Do not add / delete / reorder shots, and do not change the voiceover, durations, sections or appearing assets.**
 
 **Output language**: All string values must use {{ target_language }}; JSON key names / enum values stay in English.
 **Structural constraints**: Fields / enums / required items are enforced by response_schema; this prompt only explains **how to write the content of each field well**.
@@ -64,7 +64,7 @@ Unmarked shots already have a visual layer and serve only as surrounding referen
 </shots>
 
 <episode_constraints>
-This film is a single video (always episode {{ episode }}). Produce one visual layer each only for the shots marked "[To be written]"; `shot_id` must equal that shot's shot_id verbatim, with none added, removed or changed; do not output non-visual fields such as voiceover / duration / assets.
+This film is a single video (always episode {{ episode }}). Produce one visual layer each only for the shots marked "【待编写】"; `shot_id` must equal that shot's shot_id verbatim, with none added, removed or changed; do not output non-visual fields such as voiceover / duration / assets.
 </episode_constraints>
 
 # Field writing guide

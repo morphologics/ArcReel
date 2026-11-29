@@ -9,7 +9,7 @@ invoked_by:
   name: grid
 applies_to: {}
 slots:
-  reference_images: Reference image type declarations, numbered "Image N" by the order of the reference images sent with the request; empty when there are no reference images
+  reference_images: Reference image type declarations, numbered "图N" by the order of the reference images sent with the request; empty when there are no reference images
   rows: Number of grid rows
   cols: Number of grid columns
   cell_count: Total number of cells
