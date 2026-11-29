@@ -128,6 +128,7 @@ from server.routers import (
     project_trash,
     projects,
     prompt_authoring,
+    prompt_overrides,
     prompt_templates,
     props,
     provider_models,
@@ -1044,6 +1045,10 @@ app.include_router(user_options.router, prefix="/api/v1", dependencies=[Depends(
 app.include_router(editor_text_templates.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["User options"])
 app.include_router(
     prompt_templates.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Prompt templates"]
+)
+# YouReel: prompt template overrides pushed from Director's admin (PROMPT-TEMPLATE-EDITOR.md)
+app.include_router(
+    prompt_overrides.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Prompt templates"]
 )
 
 # Public endpoints: reachable anonymously. The login entry is the prerequisite for getting a token, and static media
