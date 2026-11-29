@@ -4,8 +4,16 @@ English copies of every prompt template in `../templates/`, at the same paths (o
 understand the prompt structure and composition … fully translate all the prompt templates … into passive english
 versions stored in templates_en").
 
-**Passive:** nothing here is loaded. The template registry reads `templates/` alone (`builtin.py`
-`BUILTIN_DIRECTORY`), so these files never reach a model and editing them changes nothing in the studio.
+**Not used unless switched on:** by default the studio renders `templates/` only. The template-language switch
+(`builtin.py`, owner 2026-11-29) selects this folder instead:
+
+- `ARCREEL_PROMPT_TEMPLATE_LANG=en` in the studio's environment: every prompt from the English templates (unset or
+  `zh`: Chinese, as upstream; an unknown value falls back to Chinese with one logged warning).
+- `with use_template_language("en"):` in code: the English templates for that block only, whatever the setting, so a
+  comparison run can render the same prompt both ways in one process. `templates_for("zh" | "en")` gives a registry
+  directly.
+
+The English registry is loaded the first time it is used. Test: `tests/unit/lib/prompts/prompt_templates/test_template_language.py`.
 
 How they were made:
 
@@ -20,11 +28,6 @@ How they were made:
   code exactly as upstream has it, and the language switch below needs no code change. They are listed below.
 
 When upstream or the fork changes a template in `templates/`, the copy here goes out of date; compare the two by path.
-
-**Planned (owner 2026-11-29):** a template-language switch in the path resolver (`builtin.py`, today a fixed
-`BUILTIN_DIRECTORY`), so the same generation can run from `templates/` or `templates_en/` and the outputs of the two
-prompt languages can be compared. The code is not changed for it: the strings it writes or matches stay Chinese in
-both folders (below).
 
 ## Strings kept in Chinese (the code writes or reads them)
 
