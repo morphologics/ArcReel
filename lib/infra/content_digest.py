@@ -103,13 +103,23 @@ FILE_DIGEST_RACY_WINDOW_NS = 3_000_000_000
 
 _ABSENT_PATH_ERRNOS = frozenset({errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP})
 
-FileIdentity = tuple[int, int, int, int]
+#: Stat identity of a file: (st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns).
+FileIdentity = tuple[int, int, int, int, int]
 
 
 def file_identity(file_stat: os.stat_result) -> FileIdentity:
-    """文件摘要缓存的键：设备、inode、大小、纳秒 mtime。"""
+    """Key of the file digest cache: device, inode, size, nanosecond mtime, and the change time.
 
-    return file_stat.st_dev, file_stat.st_ino, file_stat.st_size, file_stat.st_mtime_ns
+    YouReel (2026-11-29): the change time (ctime) is part of the key. It is set when a file is created and cannot be
+    copied from another file, unlike mtime: exports copy projects into temporary folders keeping mtimes and delete them,
+    zip extraction gives every file the archive's timestamp, and a new file that reuses a deleted file's inode with the
+    same size and mtime otherwise got that file's digest (an export claimed a neighbouring shot's subtitle digest; see
+    tests/unit/lib/infra/test_file_digest_cache_inode_reuse.py). On non-POSIX systems ctime is a creation time; 0 there.
+
+    文件摘要缓存的键：设备、inode、大小、纳秒 mtime。"""
+
+    changed_ns = file_stat.st_ctime_ns if os.name == "posix" else 0
+    return file_stat.st_dev, file_stat.st_ino, file_stat.st_size, file_stat.st_mtime_ns, changed_ns
 
 
 def file_version(identity: FileIdentity) -> str:
