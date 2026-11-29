@@ -17,10 +17,23 @@ import json
 from collections.abc import Awaitable
 from urllib.parse import parse_qs
 
-from lib.prompts.prompt_templates.builtin import checked_template_language, set_request_template_language
+from lib.prompts.prompt_templates.builtin import (
+    checked_template_language,
+    set_request_template_language,
+    set_request_template_project,
+)
 
 HEADER = b"x-prompt-template-lang"
 QUERY = "prompt_lang"
+PROJECT_PREFIX = "/api/v1/projects/"
+
+
+def _project_of(path: str) -> str | None:
+    """The project a request is about (/api/v1/projects/<name>/…), whose template overrides apply."""
+    if not path.startswith(PROJECT_PREFIX):
+        return None
+    name = path[len(PROJECT_PREFIX):].split("/", 1)[0]
+    return name or None
 
 
 class PromptLanguageMiddleware:
@@ -34,6 +47,8 @@ class PromptLanguageMiddleware:
         # the app's coroutine is handed back, and set on every request (None when not asked), so nothing carries over.
         if scope["type"] != "http":
             return self.app(scope, receive, send)
+        # the project whose template overrides apply (PROMPT-TEMPLATE-EDITOR.md), set on every request like the language
+        set_request_template_project(_project_of(scope.get("path", "")))
         asked = next((v.decode("latin-1") for k, v in scope.get("headers", []) if k == HEADER), None)
         if asked is None:
             values = parse_qs(scope.get("query_string", b"").decode("latin-1")).get(QUERY)
