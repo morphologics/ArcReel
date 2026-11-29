@@ -15,32 +15,39 @@ How they were made:
   human-language text changed. Template code is identical to the original: every `{{ … }}` and `{% … %}` tag,
   `partial(...)` paths, front-matter keys, ids, slot names, JSON keys and `@[Name]` syntax. This was checked file by
   file against the source.
-- A few templates mention strings the code itself writes or reads (markers, fixed labels). In `templates/` those
-  stay Chinese because the code matches them; here they are translated for reading. They are listed below.
+- Strings the code itself writes into the prompt or matches stay **Chinese** here too (owner 2026-11-29: "safest to
+  leave the replacement tokens as Chinese to avoid upstream merge complexity"): an English template then works with the
+  code exactly as upstream has it, and the language switch below needs no code change. They are listed below.
 
 When upstream or the fork changes a template in `templates/`, the copy here goes out of date; compare the two by path.
 
 **Planned (owner 2026-11-29):** a template-language switch in the path resolver (`builtin.py`, today a fixed
 `BUILTIN_DIRECTORY`), so the same generation can run from `templates/` or `templates_en/` and the outputs of the two
-prompt languages can be compared. Before that, the strings listed below matter: where code writes or matches a
-Chinese marker, the English template would not match it. Each one must either stay Chinese here, or the code that
-writes / reads it must follow the switch too.
+prompt languages can be compared. The code is not changed for it: the strings it writes or matches stay Chinese in
+both folders (below).
 
-## Strings the code depends on (translated here, Chinese in the live templates)
+## Strings kept in Chinese (the code writes or reads them)
 
-Checked against the fork's code on 2026-11-29 (paths in `lib/`). "Code writes" = the live prompt contains the Chinese
-string whatever the template says; "code reads" = code matches the string in model output or input.
+Checked against the fork's code on 2026-11-29 (paths in `lib/`). "Writes" = the live prompt contains the string
+whatever the template says; "reads" = code matches it in model output.
 
-| Translated here as | Live (Chinese) | Code | Templates |
+| Kept as | Meaning | Code | Templates |
 |---|---|---|---|
-| `[To be written]` | `【待编写】` | writes: `prompts/prompt_builders_ad.py` `_PENDING_MARK`, put into `units_content` / `shots_content`; the template tells the model to look for it | `text/ad_reference_video_prompt_authoring.md`, `text/ad_storyboard_prompt_authoring.md` |
-| `image N` / `Image N` | `图N` | writes: `prompts/reference_image_numbering.py` (`f"图{position + 1}"`), replaces `@[Name]` in the final prompt and labels `Reference_Images` | `partials/shared/image_prompt_writing_guide.md`, `storyboard/grid.md` (slot text) |
-| `<X>@ImageN`, `@AudioN` | `<X>@图片N`, `@音频N` | writes: `script/reference_video/prompt_render.py` (subject bindings and voice references of a reference-video unit) | `reference_video/unit.md` (slot text) |
-| `portrait composition` / `landscape composition` / `<ratio> composition` | `竖屏构图` / `横屏构图` / `<比例> 构图` | writes: `prompts/prompt_builders_script.py` (the `aspect_ratio_label` slot value) | `text/drama_prompt_authoring.md` and other script templates (slot text) |
-| the full-width braces, described in words | `｛｝` | reads: `script/reference_video/draft_validation.py` `_FULLWIDTH_BRACES` rejects them | `partials/shared/writing_syntax.md` |
-| `@[Li Ming]: {…}` (ASCII colon) | `@[李明]：{…}` | reads: `script/reference_video/text_parser.py` `_SPEAKER_SEPARATORS = "：:"` accepts both colons | `partials/shared/writing_syntax.md` |
-| `base/derivative` | `本体/衍生` | the words are placeholders; code writes derivative names as `base/derivative` (the slash is what counts) | script plan and prompt authoring templates (slot text), `partials/shared/writing_syntax.md` |
-| `", "` separator, `(none)`, `(none yet)`, `(not provided; …)` fallbacks | `、`, `（无）`, `（暂无）`, `（未提供，…）` | none: quoted text inside `{{ … }}`, the only template-code differences from `templates/` | `partials/shared/lists/asset_registry_blocks.md`, `text/ad_reference_video_prompt_authoring.md`, `text/ad_reference_video_script.md`, `text/ad_storyboard_prompt_authoring.md`, `text/ad_storyboard_script.md`, `text/drama_script_plan.md` |
+| `【待编写】` | "to be written": the shots / units the model must write | writes: `prompts/prompt_builders_ad.py` `_PENDING_MARK`, into `units_content` / `shots_content` | `text/ad_reference_video_prompt_authoring.md`, `text/ad_storyboard_prompt_authoring.md` |
+| `图N` | "image N": a reference picture's number, replacing `@[Name]` in the final prompt and labelling `Reference_Images` | writes: `prompts/reference_image_numbering.py` (`f"图{position + 1}"`) | `partials/shared/image_prompt_writing_guide.md`, `storyboard/grid.md` (slot text) |
+| `<X>@图片N`, `@音频N` | "@imageN", "@audioN": subject bindings and voice references of a reference-video unit | writes: `script/reference_video/prompt_render.py` | `reference_video/unit.md` (slot text) |
+| `竖屏构图` / `横屏构图` / `"<比例> 构图"` | "portrait / landscape / <ratio> composition": the `aspect_ratio_label` value | writes: `prompts/prompt_builders_script.py` | `text/drama_prompt_authoring.md` (slot text) |
+| `｛｝` | full-width braces, which the rule forbids | reads: `script/reference_video/draft_validation.py` `_FULLWIDTH_BRACES` rejects them | `partials/shared/writing_syntax.md` |
+
+Translated, because the code does not depend on the wording:
+
+- `@[Li Ming]: {…}` (ASCII colon; was `@[李明]：{…}`): `script/reference_video/text_parser.py`
+  `_SPEAKER_SEPARATORS = "：:"` accepts both colons.
+- `base/derivative` (was `本体/衍生`): placeholder words; code writes derivative names with the slash.
+- Quoted fallback text inside `{{ … }}`: `", "` (was `、`), `(none)`, `(none yet)`, `(not provided; …)`; the only
+  template-code differences from `templates/`, in `partials/shared/lists/asset_registry_blocks.md`,
+  `text/ad_reference_video_prompt_authoring.md`, `text/ad_reference_video_script.md`,
+  `text/ad_storyboard_prompt_authoring.md`, `text/ad_storyboard_script.md`, `text/drama_script_plan.md`.
 
 Labels that appear only in prompt wording (no code reads them): `Violations:` / `Current content:` (draft repair),
 `Genre` / `Theme` / `World setting`, `Style` / `Description` / `Aspect ratio`, `Title:`, `yes` / `no` for scene breaks,

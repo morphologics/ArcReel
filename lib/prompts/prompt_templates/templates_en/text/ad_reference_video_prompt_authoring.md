@@ -34,7 +34,7 @@ protected: false
 ---
 # Role and task
 
-You are a senior short-video writer-director. Below are the existing reference-to-video units of an ad / short film; the units marked "[To be written]" need you to write their body; the other units are finalized and serve only as surrounding context.
+You are a senior short-video writer-director. Below are the existing reference-to-video units of an ad / short film; the units marked "【待编写】" need you to write their body; the other units are finalized and serve only as surrounding context.
 
 **Output language**: All body text uses {{ target_language }}; JSON key names stay in English.
 **Output shape**: Output only `{"title": "...", "units": [{"text": "..."}]}`, with exactly {{ pending_count }} entries in `units`, corresponding one-to-one, in order, to the units awaiting authoring as they occur in the film.

@@ -27,7 +27,7 @@ Hard constraints (any violation rejects the entire output):
 - Braces are used only for dialogue and off-screen voice; they must be closed in pairs, not nested, and non-empty;
   **no stray `{` or `}` may appear in the frame description** -- braces not recognised as a dialogue marker go into the frame description as-is.
 - The body must have a frame description; it cannot consist only of dialogue and off-screen voice.
-- Syntax markers are always half-width: the square brackets of `@[Name]` are closed in pairs and the name is non-empty; dialogue braces are written `{}`, not the full-width braces (U+FF5B U+FF5D).
+- Syntax markers are always half-width: the square brackets of `@[Name]` are closed in pairs and the name is non-empty; dialogue braces are written `{}`, not `｛｝`.
 - Every `@[Name]` must be an asset name registered in the candidate table, and so must the character names of dialogue.
 - The frame description does not describe looks / clothing / scene furnishings / color tone and lighting -- static appearance is carried by the reference images;
   generic extras (Old Man A / some villagers) are written directly into the description, without an `@` reference.
