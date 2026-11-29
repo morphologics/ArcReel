@@ -141,7 +141,7 @@ PUBLIC_MEDIA_DIRS: frozenset[str] = frozenset(
         "props",
         "products",
         "grids",
-        "auditions",   # YouReel G27: audition pictures (the client shows them as its tiles)
+        "auditions",   # YouReel G27: audition pictures (the client shows them as its tiles) and audition videos (.mp4)
         "audio",
         "bgm",
         "renders",

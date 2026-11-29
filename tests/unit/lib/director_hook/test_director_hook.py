@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from lib.director_hook import DirectorCallError, build_image_backend, parse_call
+from lib.director_hook import DirectorCallError, allowed_durations, build_image_backend, build_video_backend, parse_call
 
 DEFINITION = json.loads((Path(__file__).parent / "image_definition.json").read_text(encoding="utf-8"))
 
@@ -54,3 +54,55 @@ def test_the_backend_carries_the_calls_model_and_limits():
     assert backend.effective_capabilities == frozenset({ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE})
     text_only = build_image_backend(parse_call(_call(capabilities={"image_to_image": False}), media="image"))
     assert text_only.effective_capabilities == frozenset({ImageCapability.TEXT_TO_IMAGE})
+
+
+# ---- video (YouReel Director audition videos) ----
+# The fixtures are copies of Director's backend/director/studio_endpoints/video.json and video-preset.json.
+VIDEO_DEFINITION = json.loads((Path(__file__).parent / "video_definition.json").read_text(encoding="utf-8"))
+VIDEO_PRESET_DEFINITION = json.loads(
+    (Path(__file__).parent / "video_preset_definition.json").read_text(encoding="utf-8")
+)
+
+
+def _video_call(**over):
+    raw = {"version": 1, "media": "video", "provider": "runware", "model_id": "minimax:4@1",
+           "base_url": "https://studio.example/director-hook/v1/relay/runware", "endpoint": VIDEO_DEFINITION,
+           "key_ticket": "t" * 40,
+           "capabilities": {"first_frame": True, "last_frame": False, "text_to_video": True, "max_reference_images": 0},
+           "params": {"durations": [6, 10]}, "director_ref": {"node": "n1"}}
+    raw.update(over)
+    return raw
+
+
+@pytest.mark.parametrize("definition", [VIDEO_DEFINITION, VIDEO_PRESET_DEFINITION])
+def test_directors_video_definitions_build_a_video_backend(definition):
+    from lib.custom_provider.backends import CustomVideoBackend
+
+    backend = build_video_backend(parse_call(_video_call(endpoint=definition), media="video"))
+    assert isinstance(backend, CustomVideoBackend)
+    assert backend.model == "minimax:4@1" and backend.name == "director"
+    assert backend.endpoint_guard is None   # never resumed
+
+
+def test_the_calls_capabilities_override_the_definitions():
+    backend = build_video_backend(parse_call(_video_call(), media="video"))
+    caps = backend.video_capabilities
+    # the definition declares last_frame true; the call turns it off
+    assert caps.first_frame is True and caps.last_frame is False and caps.text_to_video is True
+    no_text = build_video_backend(parse_call(_video_call(capabilities={"text_to_video": False}), media="video"))
+    assert no_text.video_capabilities.text_to_video is False and no_text.video_capabilities.last_frame is True
+
+
+def test_a_video_call_is_refused_where_an_image_is_expected_and_vice_versa():
+    with pytest.raises(DirectorCallError, match="media"):
+        parse_call(_video_call(), media="image")
+    with pytest.raises(DirectorCallError, match="media"):
+        parse_call(_call(), media="video")
+    # an image endpoint inside a call that says video
+    with pytest.raises(DirectorCallError, match="not an video endpoint"):
+        parse_call(_video_call(endpoint=DEFINITION), media="video")
+
+
+def test_allowed_durations():
+    assert allowed_durations(parse_call(_video_call(params={"durations": [10, "5", 0, "x", 5.0]}), media="video")) == (5, 10)
+    assert allowed_durations(parse_call(_video_call(params={}), media="video")) == ()

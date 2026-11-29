@@ -240,6 +240,30 @@ class GenerateAuditionRequest(BaseModel):
     director_call: dict | None = None
 
 
+class GenerateAuditionVideoRequest(BaseModel):
+    """An audition video (YouReel Director): the caller's own prompt, frames and settings, never a shot's video.
+    The file is ``auditions/{audition_id}.mp4``; making one the shot's video is the client's next step (the shot
+    upload route)."""
+
+    prompt: str = Field(min_length=1, max_length=8000)
+    # project-relative pictures (e.g. "storyboards/scene_E1S01.png", "auditions/a1.png"); an end image needs a start
+    start_image: str | None = Field(default=None, max_length=500)
+    end_image: str | None = Field(default=None, max_length=500)
+    # None: the model's default length (8 s; in Director mode the nearest of the call's params.durations)
+    duration_seconds: int | None = Field(default=None, ge=1, le=60)
+    # None: the project's video aspect ratio
+    aspect_ratio: str | None = Field(default=None, max_length=16)
+    # None: the project's setting for the model (Director mode: the call's params.resolution)
+    resolution: str | None = Field(default=None, max_length=16)
+    # None: the project's audio setting
+    generate_audio: bool | None = None
+    # "provider/model" for this video; None uses the project's configured video model
+    video_model: str | None = Field(default=None, pattern=r"^[^/\s]+/\S.*$", max_length=200)
+    # Director mode (lib/director_hook, media "video"): model, endpoint and key come with the request; video_model is
+    # then ignored
+    director_call: dict | None = None
+
+
 class EditImageRequest(BaseModel):
     resource_type: str
     resource_id: str
@@ -1260,6 +1284,96 @@ async def generate_audition(
         "task_id": result["task_id"],
         "deduped": result.get("deduped", False),
         "file_path": f"auditions/{audition_id}.png",
+    }
+
+
+async def _chosen_video_model_payload(project: dict, bucket: str | None, video_model: str) -> dict[str, object]:
+    """The task payload for a video model chosen for one audition video, checked now through the generation gate
+    (an unknown provider would otherwise fall back to the configured model)."""
+    from lib.db import async_session_factory
+
+    payload: dict[str, object] = {VIDEO_MODEL_OVERRIDE_KEY: video_model}
+    try:
+        resolved = await ConfigResolver(async_session_factory).resolve_video_backend(
+            project, payload, generation_type=bucket
+        )
+    except ModelNotInCatalogError:
+        raise
+    except ValueError as exc:
+        raise BadRequestError("video_model_unavailable", model=video_model) from exc
+    if f"{resolved.provider_id}/{resolved.model_id}" != video_model:
+        raise BadRequestError("video_model_unavailable", model=video_model)
+    return payload
+
+
+@router.post("/projects/{project_name}/generate/audition-video/{audition_id}")
+async def generate_audition_video(
+    project_name: str,
+    audition_id: str,
+    req: GenerateAuditionVideoRequest,
+    user: CurrentUser,
+    client: RequestClient,
+):
+    """Queue one audition video (YouReel Director) and return its task_id at once.
+
+    The video is ``auditions/{audition_id}.mp4`` (a new version each time); the shot's video, the script and the
+    manifest are untouched."""
+    from server.services.tasks.audition_tasks import AUDITION_ID, AUDITION_VIDEO_TASK_TYPE, resolve_audition_frame
+
+    if not AUDITION_ID.match(audition_id):
+        raise BadRequestError("audition_id_invalid", id=audition_id)
+    prompt = req.prompt.strip()
+    if not prompt:
+        raise BadRequestError("audition_prompt_required")
+    if req.end_image and not req.start_image:
+        raise BadRequestError("audition_reference_invalid", detail="an end image needs a start image")
+
+    def _sync() -> dict:
+        pm_local = get_project_manager()
+        project = pm_local.load_project(project_name)
+        project_path = pm_local.get_project_path(project_name)
+        try:
+            resolve_audition_frame(project_path, req.start_image, "start image")
+            resolve_audition_frame(project_path, req.end_image, "end image")
+        except ValueError as exc:
+            raise BadRequestError("audition_reference_invalid", detail=str(exc)) from exc
+        return project
+
+    project = await asyncio.to_thread(_sync)
+    payload: dict[str, object] = {"prompt": prompt}
+    for key in ("start_image", "end_image", "duration_seconds", "aspect_ratio", "resolution", "generate_audio"):
+        value = getattr(req, key)
+        if value is not None and value != "":
+            payload[key] = value
+    provider_id: str | None = None
+    if req.director_call is not None:
+        from lib.director_hook import DIRECTOR_PROVIDER, DirectorCallError, parse_call
+
+        try:
+            parse_call(req.director_call, media="video")
+        except DirectorCallError as exc:
+            raise BadRequestError("director_call_invalid", detail=str(exc)) from exc
+        payload["director_call"] = req.director_call
+        provider_id = DIRECTOR_PROVIDER   # queued under its own lane; the worker builds the backend from the call
+    elif req.video_model:
+        payload.update(
+            await _chosen_video_model_payload(project, "i2v" if req.start_image else None, req.video_model)
+        )
+    result = await get_generation_queue().enqueue_task(
+        project_name=project_name,
+        task_type=AUDITION_VIDEO_TASK_TYPE,
+        media_type="video",
+        resource_id=audition_id,
+        payload=payload,
+        source=client,
+        user_id=user.id,
+        provider_id=provider_id,
+    )
+    return {
+        "success": True,
+        "task_id": result["task_id"],
+        "deduped": result.get("deduped", False),
+        "file_path": f"auditions/{audition_id}.mp4",
     }
 
 

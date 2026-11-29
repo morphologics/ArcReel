@@ -548,18 +548,34 @@ async def resolve_generation_context(
     video_backend: Any = None
     audio_backend: Any = None
 
-    # Director mode (lib/director_hook): the image backend comes from the request's director_call, not from this
-    # studio's model setup; its calls go to the caller's relay, which holds the key
-    director_call = (payload or {}).get("director_call") if image is not None else None
+    # Director mode (lib/director_hook): the backend of the lane named by the call's media comes from the request's
+    # director_call, not from this studio's model setup; its calls go to the caller's relay, which holds the key.
+    # An image call only ever feeds the image lane and a video call the video lane; a call whose media matches no
+    # declared lane is refused (parse_call names the media it expected).
+    director_call = (payload or {}).get("director_call") if (image is not None or video is not None) else None
     if director_call is not None:
         from lib.config.resolver import ProviderModel as _ProviderModel
-        from lib.director_hook import DIRECTOR_PROVIDER, build_image_backend, parse_call
+        from lib.director_hook import DIRECTOR_PROVIDER, build_image_backend, build_video_backend, parse_call
 
-        call = parse_call(director_call, media="image")
-        image_backend = build_image_backend(call)
-        image_provider_model = _ProviderModel(DIRECTOR_PROVIDER, call.model_id)
-        image_resolution = str(call.params.get("resolution") or "") or None
-        image = None   # nothing left for the resolver to do on the image lane
+        call_media = director_call.get("media") if isinstance(director_call, dict) else None
+        if video is not None and (call_media == "video" or image is None):
+            call = parse_call(director_call, media="video")
+            video_backend = build_video_backend(call)
+            video_result = VideoLaneResult(
+                provider_model=_ProviderModel(DIRECTOR_PROVIDER, call.model_id),
+                backend_name=video_backend.name,
+                backend_model=video_backend.model,
+                resolution=str(call.params.get("resolution") or "") or None,
+                request_facts=None,
+                endpoint=None,
+            )
+            video = None   # nothing left for the resolver to do on the video lane
+        else:
+            call = parse_call(director_call, media="image")
+            image_backend = build_image_backend(call)
+            image_provider_model = _ProviderModel(DIRECTOR_PROVIDER, call.model_id)
+            image_resolution = str(call.params.get("resolution") or "") or None
+            image = None   # nothing left for the resolver to do on the image lane
 
     async with resolver.session() as r:
         if image is not None:

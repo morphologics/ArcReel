@@ -56,7 +56,11 @@ from typing import Any
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE, split_derivative_artifact_id
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, asset_name_comparison_key
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, END_FRAME_RESOURCE_TYPE
+from lib.project.resource_paths import (
+    AUDITION_VIDEO_RESOURCE_TYPE,
+    CHARACTER_DERIVATIVE_RESOURCE_TYPE,
+    END_FRAME_RESOURCE_TYPE,
+)
 from lib.references.reference_catalog import build_reference_catalog
 
 #: Shape version of the snapshot; bump when a field changes meaning. / 快照形状版本；字段含义变化时递增。
@@ -75,6 +79,7 @@ RESOURCE_TYPE_BY_TASK_TYPE: dict[str, str] = {
     "reference_video": "reference_videos",
     "grid": "grids",
     "audition": "auditions",   # YouReel G27
+    "audition_video": AUDITION_VIDEO_RESOURCE_TYPE,   # YouReel Director audition videos
     "tts": "audio",
     **{asset_type: spec.subdir for asset_type, spec in ASSET_SPECS.items()},
     DERIVATIVE_TASK_TYPE: CHARACTER_DERIVATIVE_RESOURCE_TYPE,

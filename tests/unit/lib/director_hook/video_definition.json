@@ -1,0 +1,107 @@
+{
+  "kind": "declarative",
+  "schema_version": "1.2.0",
+  "media_type": "video",
+  "meta": {
+    "name": "Runware Video",
+    "author": "YouReel Director",
+    "version": "1.1.0",
+    "description": "Runware native task API (videoInference, async + getResponse). Needs {{ task_uuid }} (our ArcReel image). Model = a Runware AIR id, e.g. minimax:4@1. Base URL: https://api.runware.ai Source: YouReel Director (backend/director/studio_endpoints/video.json, pushed by Admin → Models → Alignment).",
+    "hints": {
+      "base_url": "https://api.runware.ai",
+      "suggested_models": [
+        {
+          "id": "minimax:4@1"
+        }
+      ]
+    }
+  },
+  "auth": {
+    "headers": {
+      "Authorization": "Bearer {{ api_key }}"
+    }
+  },
+  "inputs": {
+    "first_frame": {
+      "source": "start_image",
+      "encoding": "data_uri"
+    },
+    "last_frame": {
+      "source": "end_image",
+      "encoding": "data_uri"
+    }
+  },
+  "submit": {
+    "method": "POST",
+    "url": "{{ base_url }}/v1",
+    "body": [
+      {
+        "taskType": "videoInference",
+        "taskUUID": "{{ task_uuid }}",
+        "deliveryMethod": "async",
+        "model": "{{ model }}",
+        "positivePrompt": "{{ prompt }}",
+        "duration": "{{ duration }}",
+        "width": "{{ width }}",
+        "height": "{{ height }}",
+        "seed": "{{ seed }}",
+        "numberResults": 1,
+        "outputType": "URL",
+        "outputFormat": "MP4",
+        "includeCost": true,
+        "inputs": {
+          "$when": "first_frame",
+          "frameImages": [
+            "{{ inputs.first_frame }}",
+            "{{ inputs.last_frame }}"
+          ]
+        }
+      }
+    ],
+    "extract": {
+      "task_id": [
+        "$.data[0].taskUUID"
+      ],
+      "error": [
+        "$.errors[0].message",
+        "$.error"
+      ]
+    }
+  },
+  "poll": {
+    "method": "POST",
+    "url": "{{ base_url }}/v1",
+    "body": [
+      {
+        "taskType": "getResponse",
+        "taskUUID": "{{ task_id }}"
+      }
+    ],
+    "extract": {
+      "status": [
+        "$.data[0].status"
+      ],
+      "failure": [
+        "$.errors[0].message"
+      ],
+      "video_url": [
+        "$.data[0].videoURL"
+      ],
+      "cost_usd": [
+        "$.data[0].cost"
+      ],
+      "error": [
+        "$.errors[0].message"
+      ]
+    }
+  },
+  "status_map": {
+    "processing": "running",
+    "success": "succeeded",
+    "error": "failed"
+  },
+  "capabilities": {
+    "first_frame": true,
+    "last_frame": true
+  }
+}

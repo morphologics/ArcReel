@@ -97,6 +97,7 @@ class TestResourceTypes:
             "reference_videos",
             "character_derivatives",
             "auditions",   # YouReel G27
+            "audition_videos",   # YouReel Director audition videos
         }
 
 
@@ -112,6 +113,8 @@ class TestResourceOfPath:
             # A path whose shape does not match is not the current file of any resource / 形状对不上的路径不是任何资源的当前文件
             ("characters/derivatives/少年.png", None),
             ("videos/E1S01.mp4", None),
+            ("auditions/a1.mp4", ("audition_videos", "a1")),
+            ("auditions/a1.png", ("auditions", "a1")),
             ("storyboards/scene_E1S01.jpg", None),
             ("notes.txt", None),
         ],

@@ -119,3 +119,41 @@ def build_image_backend(call: DirectorCall):
                 parsed.append((int(w), int(h)))
         sizes = tuple(parsed) or None
     return backend.with_model_capabilities(frozenset(caps), sizes)
+
+
+def build_video_backend(call: DirectorCall):
+    """A CustomVideoBackend for the call: the definition through the declarative engine (the ticket in the key's
+    place, the relay as the base URL), with the definition's video capabilities and the call's ``capabilities`` laid
+    over them through the same override path as a studio model row's capability_overrides (first_frame, last_frame,
+    text_to_video, max_reference_images, ...; unknown keys are ignored)."""
+    from lib.custom_provider.backends import CustomVideoBackend
+    from lib.custom_provider.capabilities import synthesize_video_capabilities_with_overrides
+    from lib.custom_provider.endpoint_resolution import _SPEC_BY_KIND, _dispatch
+    from lib.custom_provider.endpoints import NO_PATH_OVERRIDES
+
+    spec = _dispatch(_SPEC_BY_KIND, call.endpoint)(DIRECTOR_PROVIDER, call.endpoint)
+    provider = SimpleNamespace(api_key=call.key_ticket, base_url=call.base_url, provider_id=DIRECTOR_PROVIDER)
+    backend = spec.build_backend(provider, call.model_id, NO_PATH_OVERRIDES)
+    if not isinstance(backend, CustomVideoBackend):
+        raise DirectorCallError("director_call.endpoint does not build a video backend")
+    merged, applied = synthesize_video_capabilities_with_overrides(
+        endpoint=DIRECTOR_PROVIDER, model_id=call.model_id, overrides=dict(call.capabilities), endpoint_spec=spec
+    )
+    # no endpoint guard: a director video is never resumed after a restart (no checkpoint), it fails cleanly instead
+    return backend.with_video_capabilities(merged, overrides=applied)
+
+
+def allowed_durations(call: DirectorCall) -> tuple[int, ...]:
+    """The clip lengths (seconds) the call allows (``params.durations``), positive integers in order; empty = no list."""
+    raw = call.params.get("durations") or []
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    values: set[int] = set()
+    for item in raw:
+        try:
+            value = int(float(item))
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            values.add(value)
+    return tuple(sorted(values))

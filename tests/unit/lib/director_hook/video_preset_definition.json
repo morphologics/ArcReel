@@ -1,0 +1,148 @@
+{
+  "kind": "declarative",
+  "schema_version": "1.2.0",
+  "media_type": "video",
+  "meta": {
+    "name": "Runware Video · preset size",
+    "author": "YouReel Director",
+    "version": "1.1.0",
+    "description": "Runware videoInference (async + getResponse) for models that refuse width/height next to frame images and take a resolution PRESET instead (Runware schemas 2026-11-10: MiniMax H3 family, HappyHorse 1.1, Wan 2.7, Kling 3.0 Turbo, PixVerse, Grok Imagine Video 1.5 Lite, P-Video). First/last frame OR up to 16 reference images (a model row can lower both). Set the row's resolution to a preset the model accepts (e.g. H3 768p, PixVerse 720p). frameImages is dropped when there is no frame (Runware refuses it next to referenceImages, even empty). Text-only is not supported (most of these allow the preset only with input media). Needs our ArcReel image for {{ task_uuid }}. Base URL: https://api.runware.ai Source: YouReel Director (backend/director/studio_endpoints/video-preset.json, pushed by Admin → Models → Alignment).",
+    "hints": {
+      "base_url": "https://api.runware.ai",
+      "suggested_models": [
+        {
+          "id": "minimax:h3@0"
+        },
+        {
+          "id": "xai:grok-imagine@video-1.5-lite"
+        },
+        {
+          "id": "alibaba:happyhorse@1.1"
+        }
+      ]
+    }
+  },
+  "auth": {
+    "headers": {
+      "Authorization": "Bearer {{ api_key }}"
+    }
+  },
+  "inputs": {
+    "first_frame": {
+      "source": "start_image",
+      "encoding": "data_uri"
+    },
+    "last_frame": {
+      "source": "end_image",
+      "encoding": "data_uri"
+    },
+    "refs": {
+      "source": "reference_images",
+      "encoding": "data_uri"
+    }
+  },
+  "enum_maps": {
+    "resolution": {
+      "360p": "360p",
+      "480p": "480p",
+      "540p": "540p",
+      "720p": "720p",
+      "768p": "768p",
+      "1080p": "1080p",
+      "1440p": "1440p"
+    }
+  },
+  "defaults": {
+    "resolution": "720p"
+  },
+  "submit": {
+    "method": "POST",
+    "url": "{{ base_url }}/v1",
+    "body": [
+      {
+        "taskType": "videoInference",
+        "taskUUID": "{{ task_uuid }}",
+        "deliveryMethod": "async",
+        "model": "{{ model }}",
+        "positivePrompt": "{{ prompt }}",
+        "duration": "{{ duration }}",
+        "resolution": "{{ resolution }}",
+        "seed": "{{ seed }}",
+        "numberResults": 1,
+        "outputType": "URL",
+        "outputFormat": "MP4",
+        "includeCost": true,
+        "inputs": {
+          "frameImages": [
+            "{{ inputs.first_frame }}",
+            "{{ inputs.last_frame }}",
+            {
+              "$when": "first_frame",
+              "$each": {
+                "in": "inputs.refs",
+                "as": "unused",
+                "item": "{{ inputs.first_frame }}"
+              }
+            }
+          ],
+          "referenceImages": [
+            {
+              "$each": {
+                "in": "inputs.refs",
+                "as": "ref",
+                "item": "{{ ref }}"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "extract": {
+      "task_id": [
+        "$.data[0].taskUUID"
+      ],
+      "error": [
+        "$.errors[0].message",
+        "$.error"
+      ]
+    }
+  },
+  "poll": {
+    "method": "POST",
+    "url": "{{ base_url }}/v1",
+    "body": [
+      {
+        "taskType": "getResponse",
+        "taskUUID": "{{ task_id }}"
+      }
+    ],
+    "extract": {
+      "status": [
+        "$.data[0].status"
+      ],
+      "failure": [
+        "$.errors[0].message"
+      ],
+      "video_url": [
+        "$.data[0].videoURL"
+      ],
+      "cost_usd": [
+        "$.data[0].cost"
+      ],
+      "error": [
+        "$.errors[0].message"
+      ]
+    }
+  },
+  "status_map": {
+    "processing": "running",
+    "success": "succeeded",
+    "error": "failed"
+  },
+  "capabilities": {
+    "first_frame": true,
+    "last_frame": true,
+    "max_reference_images": 16,
+    "first_frame_ratio_adaptive_only": true
+  }
+}

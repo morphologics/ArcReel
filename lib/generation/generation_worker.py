@@ -1077,7 +1077,8 @@ class GenerationWorker:
         logger.info("started task %s (type=%s, provider=%s)", task_id, task_type, provider_id)
 
         try:
-            if task_type in ("video", "reference_video"):
+            # audition_video: YouReel Director's audition videos (server/services/tasks/audition_tasks.py)
+            if task_type in ("video", "reference_video", "audition_video"):
                 # At dispatch, write the current global polling timeout into the task dict; both the executor and the resume executor read it from here.
                 # 派发时把当下的全局轮询超时写进任务字典，执行器与续跑执行器都从这里读。
                 task["video_poll_timeout_seconds"] = await read_video_poll_timeout_seconds()
