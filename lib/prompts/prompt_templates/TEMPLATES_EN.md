@@ -20,7 +20,7 @@ The language is chosen in this order (owner 2026-11-29):
    with one logged warning.
 3. **Chinese** (`templates/`), as upstream, when neither is set.
 
-The English registry is loaded the first time it is used. Test: `tests/unit/lib/prompts/prompt_templates/test_template_language.py`.
+Both registries load at start-up. Tests: `tests/unit/lib/prompts/prompt_templates/test_template_language.py`; render run with real projects (Staging only): `test_render_prompts_zh_en.py`, output in `tests/.prompt-renders/`.
 
 How they were made:
 
