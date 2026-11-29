@@ -14,11 +14,12 @@ from .engine import PromptTemplates
 BUILTIN_DIRECTORY = Path(__file__).parent / "templates"
 
 # YouReel (owner 2026-11-29): a template language switch, to compare the output of the Chinese templates (templates/,
-# upstream's) with their English translations (templates_en/, same paths; see TEMPLATES_EN.md beside it). The language comes from
-# use_template_language() when a caller sets one (a comparison run renders both in one process), else from the
-# ARCREEL_PROMPT_TEMPLATE_LANG environment setting, else "zh": unset, the studio behaves exactly as upstream. The
-# English registry is loaded on first use only. Callers keep importing builtin_templates; it hands every call to the
-# registry of the active language.
+# upstream's) with their English translations (templates_en/, same paths; see TEMPLATES_EN.md beside it). In order: the
+# language use_template_language() set for the current request / task (server/prompt_language.py sets it from the
+# request: dynamic, for comparisons without a restart), else the ARCREEL_PROMPT_TEMPLATE_LANG environment setting (the
+# final switch for normal use, owner 2026-11-29; it also covers queued generation, which runs outside any request), else
+# "zh", so unset the studio behaves exactly as upstream. The English registry is loaded on first use only. Callers keep
+# importing builtin_templates; it hands every call to the registry of the active language.
 TEMPLATE_DIRECTORIES = {"zh": BUILTIN_DIRECTORY, "en": Path(__file__).parent / "templates_en"}
 DEFAULT_TEMPLATE_LANGUAGE = "zh"
 TEMPLATE_LANGUAGE_ENV = "ARCREEL_PROMPT_TEMPLATE_LANG"
@@ -31,7 +32,8 @@ _registries_lock = threading.Lock()
 _warned_values: set[str] = set()
 
 
-def _checked(language: str) -> str:
+def checked_template_language(language: str) -> str:
+    """`language` normalised ("EN" → "en"); ValueError when it is not a template language."""
     value = language.strip().lower()
     if value not in TEMPLATE_DIRECTORIES:
         raise ValueError(f"unknown prompt template language {language!r}; expected one of {sorted(TEMPLATE_DIRECTORIES)}")
@@ -39,9 +41,9 @@ def _checked(language: str) -> str:
 
 
 def template_language() -> str:
-    """The active template language: the caller's use_template_language(), else the environment setting, else zh.
-
-    An unknown environment value falls back to zh with one warning, so a typo cannot stop generation."""
+    """The active template language: the one use_template_language() set for this request / task, else the
+    environment setting, else zh. An unknown environment value falls back to zh with one warning, so a typo cannot stop
+    generation."""
     override = _override.get()
     if override is not None:
         return override
@@ -59,7 +61,7 @@ def template_language() -> str:
 
 def templates_for(language: str) -> PromptTemplates:
     """The template registry of one language, loaded on first use."""
-    language = _checked(language)
+    language = checked_template_language(language)
     registry = _registries.get(language)
     if registry is None:
         with _registries_lock:
@@ -72,9 +74,8 @@ def templates_for(language: str) -> PromptTemplates:
 
 @contextmanager
 def use_template_language(language: str) -> Iterator[None]:
-    """Render with `language`'s templates inside the block (this thread / task and what it starts), whatever the
-    environment setting says."""
-    token = _override.set(_checked(language))
+    """Render with `language`'s templates inside the block (this request / task, and what it starts)."""
+    token = _override.set(checked_template_language(language))
     try:
         yield
     finally:

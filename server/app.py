@@ -72,6 +72,7 @@ from server.dependencies import project_reads, require_project_migration_ok, req
 from server.engine_token import EngineTokenMiddleware
 from server.error_handlers import ERROR_RESPONSES, register_error_handlers
 from server.perf_timing import ServerTimingMiddleware
+from server.prompt_language import PromptLanguageMiddleware
 from server.remote_mcp import mount_remote_mcp, remote_mcp_host
 from server.routers import (
     activity,
@@ -637,6 +638,10 @@ app.add_middleware(
 # (server/perf_timing.py; thresholds from DIAGNOSTICS_SERVER_SLOW_* env, off with DIAGNOSTICS_SERVER_SLOW=0). Outside
 # CORS and the engine token, so it times what the client waits for.
 app.add_middleware(ServerTimingMiddleware)
+
+# YouReel: the prompt template language per request (header X-Prompt-Template-Lang / ?prompt_lang=, zh by default;
+# server/prompt_language.py), so zh and en prompts can be compared without a restart.
+app.add_middleware(PromptLanguageMiddleware)
 
 
 def _resolve_listen_addr() -> tuple[str, int]:
