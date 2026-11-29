@@ -1,6 +1,8 @@
-# English prompt templates (reference only)
+# English prompt templates (templates_en/)
 
-English copies of every prompt template in `../templates/`, at the same paths (owner 2026-11-29: "to better
+This file sits beside `templates_en/`, not in it: the loader reads every `.md` in a template folder as a template.
+
+English copies of every prompt template in `templates/`, in `templates_en/` at the same paths (owner 2026-11-29: "to better
 understand the prompt structure and composition … fully translate all the prompt templates … into passive english
 versions stored in templates_en").
 
