@@ -9,11 +9,16 @@ versions stored in templates_en").
 **Not used unless switched on:** by default the studio renders `templates/` only. The template-language switch
 (`builtin.py`, owner 2026-11-29) selects this folder instead:
 
-- `ARCREEL_PROMPT_TEMPLATE_LANG=en` in the studio's environment: every prompt from the English templates (unset or
-  `zh`: Chinese, as upstream; an unknown value falls back to Chinese with one logged warning).
-- `with use_template_language("en"):` in code: the English templates for that block only, whatever the setting, so a
-  comparison run can render the same prompt both ways in one process. `templates_for("zh" | "en")` gives a registry
-  directly.
+The language is chosen in this order (owner 2026-11-29):
+
+1. **Per request** (dynamic, for comparisons without a restart): header `X-Prompt-Template-Lang: en` or query
+   `?prompt_lang=en` (`server/prompt_language.py`). Every prompt rendered while answering that request uses that
+   language. An unknown value is refused with 400 (`prompt_template_language_invalid`). In code:
+   `with use_template_language("en"):` for one block; `templates_for("zh" | "en")` gives a registry directly.
+2. **The environment setting** `ARCREEL_PROMPT_TEMPLATE_LANG=en|zh`: the final switch for normal use (changing it needs a
+   restart). It also decides queued generation, which runs outside any request. An unknown value falls back to Chinese
+   with one logged warning.
+3. **Chinese** (`templates/`), as upstream, when neither is set.
 
 The English registry is loaded the first time it is used. Test: `tests/unit/lib/prompts/prompt_templates/test_template_language.py`.
 
