@@ -99,9 +99,6 @@ def _settlement_from_result(call_type: CallType, result: Any, *, usage: Usage | 
             text_input_tokens=result.text_input_tokens,
             text_output_tokens=result.text_output_tokens,
             usage=(result.usage,) if result.usage is not None else (),
-            # director mode: the provider's reported cost is the cost (no price list entry for such a model)
-            **({"cost_amount": result.provider_cost_usd, "currency": "USD"}
-               if getattr(result, "billed_by_provider", False) and result.provider_cost_usd is not None else {}),
         )
     if call_type == "audio":
         quantities = token_usage(
