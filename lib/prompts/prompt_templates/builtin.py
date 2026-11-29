@@ -14,7 +14,7 @@ from .engine import PromptTemplates
 BUILTIN_DIRECTORY = Path(__file__).parent / "templates"
 
 # YouReel (owner 2026-11-29): a template language switch, to compare the output of the Chinese templates (templates/,
-# upstream's) with their English translations (templates_en/, same paths; see its README). The language comes from
+# upstream's) with their English translations (templates_en/, same paths; see TEMPLATES_EN.md beside it). The language comes from
 # use_template_language() when a caller sets one (a comparison run renders both in one process), else from the
 # ARCREEL_PROMPT_TEMPLATE_LANG environment setting, else "zh": unset, the studio behaves exactly as upstream. The
 # English registry is loaded on first use only. Callers keep importing builtin_templates; it hands every call to the

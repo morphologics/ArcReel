@@ -26,7 +26,7 @@ slots:
   character_names: List of candidate character names
   scene_names: List of candidate scene names
   prop_names: List of candidate prop names
-  units_content: Rendered text of the whole set of video units (projected by code: index + awaiting-authoring marker + duration + body)
+  units_content: Rendered text of the whole set of video units (projected by code - index + awaiting-authoring marker + duration + body)
   pending_count: Number of units awaiting authoring
   episode: Episode number; an ad is always a single video
   instructions: Additional instructions text; missing values passed as null

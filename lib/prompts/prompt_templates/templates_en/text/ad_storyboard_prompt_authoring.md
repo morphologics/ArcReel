@@ -25,7 +25,7 @@ slots:
   scene_names: List of candidate scene names
   prop_names: List of candidate prop names
   products: Product information block (name / brand / description / selling points), rendered by code from the product data; passed as null when there are no products
-  shots_content: Rendered text of the whole storyboard (projected by code: shots awaiting authoring carry a marker, the other shots come with a summary of their existing image and action)
+  shots_content: Rendered text of the whole storyboard (projected by code - shots awaiting authoring carry a marker, the other shots come with a summary of their existing image and action)
   episode: Episode number; an ad is always a single video
   instructions: Additional instructions text; missing values passed as null
 protected: false
