@@ -1,0 +1,1 @@
+The character's facial and head features, hair or hairstyle, clothing or body markings, body shape and accessories are completely consistent across all three panels.

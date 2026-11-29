@@ -1,0 +1,1 @@
+Follow the screenplay's own scene / setting changes: mark a scene change (location / time / setting change) as "yes", and shots within the same scene as "no"; do not re-chop the author's scenes.

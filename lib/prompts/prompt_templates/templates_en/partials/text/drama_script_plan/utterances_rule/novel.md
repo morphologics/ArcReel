@@ -1,0 +1,1 @@
+Produce the voice sequence in the order the spoken lines occur; the speaker of a line of dialogue (dialogue) must appear in characters_in_scene. Content that is not performed through the visuals, such as narration and inner monologue, may be written as voiceover (voiceover) as judged from the story context. If the shot has no spoken lines, leave it empty.

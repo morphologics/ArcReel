@@ -1,0 +1,1 @@
+Keep the original image's three-view layout (front / profile / back arranged horizontally), composition, proportions, framing and pure white background unchanged; apart from the changes above, the character's facial and head features, hair or hairstyle, body markings, body shape and all other aspects of appearance must stay consistent with the original image.

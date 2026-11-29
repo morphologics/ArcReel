@@ -1,0 +1,1 @@
+- Each episode additionally gives story_beats (the list of this episode's story beats, in order) and next_episode_teaser (the teaser line for the next episode; may be null for the last episode if what follows is unknown); where the screenplay already spells out this episode's beats / the next-episode teaser, copy its original text; where it does not, distill them yourself.

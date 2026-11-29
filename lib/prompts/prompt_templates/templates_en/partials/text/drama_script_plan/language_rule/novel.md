@@ -1,0 +1,1 @@
+Exceptions (kept verbatim, not translated): the asset reference fields (`characters_in_scene[]` / `scenes[]` / `props[]`, which must be verbatim equal to the names registered in project.json or the labels in `new_assets`), the speaker reference `utterances[].speaker` (must equal a character name in characters_in_scene) and the verbatim source anchor `source_text`.

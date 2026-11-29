@@ -1,0 +1,1 @@
+Single wide establishing shot of the environment.

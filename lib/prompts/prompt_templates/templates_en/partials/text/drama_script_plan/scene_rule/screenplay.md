@@ -1,0 +1,1 @@
+Transcribe the camera moves, shot sizes, stage directions and visual set pieces the author wrote into a visual description of the frame. **Do not put dialogue / off-screen voice here** -- it goes verbatim into utterances; strip out all formatting symbols (markdown, △, labels of all kinds, tables, emoji), keeping only clean text.

@@ -1,0 +1,1 @@
+No people appear in the frame.

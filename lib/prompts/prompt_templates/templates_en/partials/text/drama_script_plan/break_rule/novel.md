@@ -1,0 +1,1 @@
+Judge for yourself while adapting: mark the first shot after a location / time jump or scene change as "yes", and later shots within the same time and place as "no".

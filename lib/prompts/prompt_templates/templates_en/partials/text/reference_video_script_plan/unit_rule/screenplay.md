@@ -1,0 +1,2 @@
+Each unit corresponds to one coherent video generation clip -- same time, same place, continuous main action.
+  Follow the screenplay's own scenes: a new unit must start at a scene change (location / time / setting change); do not merge two scenes into one unit; within a scene, split further by action and duration.

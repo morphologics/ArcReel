@@ -1,0 +1,1 @@
+Asset sheet for the character "{{ name }}".

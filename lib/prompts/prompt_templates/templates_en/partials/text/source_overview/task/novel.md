@@ -1,0 +1,1 @@
+Analyze the following novel content and extract the key information:

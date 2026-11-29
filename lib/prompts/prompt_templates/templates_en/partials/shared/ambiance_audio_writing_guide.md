@@ -1,0 +1,1 @@
+Describe only in-frame sound (diegetic sound): ambient sound, footsteps, sounds made by objects. Do not write BGM, score, off-screen voice or narration.

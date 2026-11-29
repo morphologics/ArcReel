@@ -1,0 +1,1 @@
+Standard asset sheet for the product "{{ name }}".
