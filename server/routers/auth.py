@@ -64,7 +64,7 @@ async def login_for_access_token(
     LoginPage 即便被打开也能正常跳转主界面。
     """
     if is_auth_enabled() and not check_credentials(form_data.username, form_data.password):
-        logger.warning("登录失败: 用户名或密码错误 (用户: %s)", form_data.username)
+        logger.warning("login failed: wrong username or password (user: %s)", form_data.username)
         raise HTTPException(
             status_code=401,
             detail=_t("unauthorized"),
@@ -72,7 +72,7 @@ async def login_for_access_token(
         )
 
     token = create_token(form_data.username)
-    logger.info("用户登录成功: %s", form_data.username)
+    logger.info("user logged in: %s", form_data.username)
     return TokenResponse(access_token=token, token_type="bearer")
 
 

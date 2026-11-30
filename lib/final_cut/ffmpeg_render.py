@@ -417,7 +417,7 @@ async def accept_final_cut(path: Path, plan: RenderPlan, *, spawn: Spawner | Non
     if video is None or video.duration_seconds is None or audio is None or audio.duration_seconds is None:
         raise FinalCutError(
             "final_cut_acceptance_failed",
-            "成片缺少视频流或音频流",
+            "Final cut is missing its video or audio stream",
             has_video=video is not None,
             has_audio=audio is not None,
         )

@@ -913,7 +913,7 @@ async def confirm_character_voice_sample(
             )
         except Exception:
             logger.exception(
-                "发送试听样本确认项目事件失败 project=%s character=%s",
+                "Failed to send the preview sample confirmation project event project=%s character=%s",
                 project_name,
                 char_name,
             )

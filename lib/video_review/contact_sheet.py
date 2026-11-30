@@ -126,7 +126,7 @@ def _layout(count: int, aspect: float, label_height: int) -> tuple[int, int, int
         if best is None or tile_width * tile_height > best[1] * best[2]:
             best = (cols, tile_width, tile_height)
     if best is None:
-        raise ContactSheetError("画面比例过于极端，无法排版联系表")
+        raise ContactSheetError("Aspect ratio is too extreme to lay out a contact sheet")
     return best
 
 

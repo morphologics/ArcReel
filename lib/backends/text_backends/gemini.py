@@ -149,7 +149,7 @@ class GeminiTextBackend:
             )
         else:
             if not api_key:
-                raise ValueError("Gemini API Key 未提供（API Key is required for AI Studio mode）。")
+                raise ValueError("Gemini API Key not provided (an API Key is required for AI Studio mode).")
             self._base_url = normalize_base_url(base_url)
             self._make_client = partial(genai.Client, api_key=api_key)
 

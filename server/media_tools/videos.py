@@ -95,14 +95,14 @@ from server.tool_runtime import (
 logger = logging.getLogger(__name__)
 
 _RETIRED_PARAMS: dict[str, str] = {
-    "resume": "查询 durable batch，并用 selected scope、force=false 只重发未成功的 ID",
-    "shot_ids": "改用 target.ids，并选择 scene（单个）或 selected（批量）scope",
-    "unit_id": "改用 target.ids——参考生视频项目直接传 unit_id，并选择 scene scope",
-    "unit_ids": "改用 target.ids——参考生视频项目直接传 unit_id 列表，并选择 selected scope",
-    "shots": "视频单元不再有 shots 数组；正文写在剧本的 text 字段里，经 patch_episode_script 修改",
-    "references": "视频单元不再有参考清单；参考图由正文的 @[名称] 提及在执行期派生",
-    "reference_images": "视频单元不再有参考清单；参考图由正文的 @[名称] 提及在执行期派生",
-    "narration_delivery": "视频生成不再按请求选择旁白交付方式；视频一律按剧本计划时长请求，旁白交付方式是项目配置",
+    "resume": "query the durable batch, then resend only the unsuccessful IDs with selected scope and force=false",
+    "shot_ids": "use target.ids instead, with scene (single) or selected (batch) scope",
+    "unit_id": "use target.ids instead: reference-to-video projects pass the unit_id directly, with scene scope",
+    "unit_ids": "use target.ids instead: reference-to-video projects pass the unit_id list directly, with selected scope",
+    "shots": "video units no longer have a shots array; the body lives in the script's text field, edit it via patch_episode_script",
+    "references": "video units no longer have a reference list; reference images are derived at run time from @[name] mentions in the body",
+    "reference_images": "video units no longer have a reference list; reference images are derived at run time from @[name] mentions in the body",
+    "narration_delivery": "video generation no longer picks a narration delivery method per request; videos are always requested at the script's planned duration, and narration delivery is a project setting",
 }
 
 
@@ -200,7 +200,7 @@ class GenerateVideosRequest(BaseModel):
     @model_validator(mode="after")
     def _force_needs_explicit_ids(self) -> Self:
         if self.force and self.target.scope not in ("scene", "selected"):
-            raise ValueError("force=true 只允许用于带显式 ID 的 scene/selected scope")
+            raise ValueError("force=true is only allowed for scene/selected scope with explicit IDs")
         return self
 
 
@@ -332,14 +332,14 @@ def _preview_outcome(
 
 
 def _confirmation_lines(admission: BatchAdmission) -> list[str]:
-    lines = ["以下 unit 将改用不同的视频时长档位，需先向用户确认，本次未入队任何任务："]
+    lines = ["The following units would use a different video duration option and need user confirmation first; no tasks were queued this time:"]
     for tier in admission.confirmation_tiers():
         tier_label = (
-            f"{tier.request_duration_seconds}s 档位" if tier.request_duration_seconds is not None else "档位待定"
+            f"{tier.request_duration_seconds}s 档位" if tier.request_duration_seconds is not None else "option undetermined"
         )
         headline = f"- {tier_label} × {tier.unit_count}：{'、'.join(tier.unit_ids)}"
         if tier.cost_amount is not None:
-            suffix = "（仅含已定价的 unit）" if tier.unpriced_count else ""
+            suffix = " (priced units only)" if tier.unpriced_count else ""
             headline += f"；合计 {tier.cost_amount} {tier.cost_currency}{suffix}"
         if tier.unpriced_count:
             headline += f"；其中 {tier.unpriced_count} 个 unit 未定价，费用未知，须如实告知用户"
@@ -351,9 +351,9 @@ def _confirmation_lines(admission: BatchAdmission) -> list[str]:
         requested = ticket.request_duration_seconds
         delta = ""
         if isinstance(planned, int) and isinstance(requested, int) and requested != planned:
-            direction = "更长" if requested > planned else "更短"
+            direction = "longer" if requested > planned else "shorter"
             delta = f"（成片{direction} {abs(requested - planned)}s）"
-        requested_label = f"{requested}s" if isinstance(requested, int) else "档位待定"
+        requested_label = f"{requested}s" if isinstance(requested, int) else "option undetermined"
         lines.append(f"  · {ticket.unit_id}：剧本时长 {planned}s，将申请 {requested_label}{delta}")
     lines.append(
         "视频费用按上述申请档位计算，确认仅对本次请求有效。用户同意后，带 "
@@ -365,13 +365,13 @@ def _confirmation_lines(admission: BatchAdmission) -> list[str]:
 
 
 def _blocked_lines(admission: BatchAdmission) -> list[str]:
-    lines = ["本次批量请求未通过准入，未入队任何任务。逐 unit 缺口如下："]
+    lines = ["This batch request did not pass admission; no tasks were queued. Gaps per unit:"]
     for ticket in admission.refused_tickets:
         lines.extend(
             f"- {ticket.unit_id}：{problem.code}（下一步：{problem.action.value}）{problem.detail}"
             for problem in ticket.problems
         )
-    lines.append("修复全部缺口后重试即可一次性提交整批。")
+    lines.append("Fix all gaps and retry to submit the whole batch at once.")
     return lines
 
 
@@ -818,7 +818,7 @@ async def _run_reference_units(
 
     selected, unmatched, duplicated = _select_reference_units(script, unit_ids)
     if selected:
-        action = "重新生成（已有成片一律覆盖）" if force else "生成（已有可用成片复用）"
+        action = "Regenerate (existing final cuts are overwritten)" if force else "Generate (usable final cuts are reused)"
         log.append(f"{action} {len(selected)} 个 unit：{', '.join(u['unit_id'] for u in selected)}")
 
     unmatched_tickets = [
@@ -1150,7 +1150,7 @@ async def _generate_episode(call: _VideoCall, request: _VideoRequestContext, log
     refused.extend(spec_refused)
 
     if not specs and not refused and not builder.recorded_ids:
-        raise RuntimeError("没有可生成的分镜")
+        raise RuntimeError("no storyboard shots to generate")
 
     return await batch.admit_and_submit(
         items=items,

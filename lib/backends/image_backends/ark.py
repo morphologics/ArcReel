@@ -120,7 +120,7 @@ class ArkImageBackend:
         if request.seed is not None:
             kwargs["seed"] = request.seed
 
-        logger.info("调用 %s 图片 SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
+        logger.info("Calling %s image SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
         response = await asyncio.to_thread(
             self._client.images.generate,
             **kwargs,

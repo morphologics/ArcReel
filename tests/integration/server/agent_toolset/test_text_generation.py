@@ -582,7 +582,7 @@ async def test_generate_episode_script_without_pending_entries_says_how_to_rewri
     assert problem.code == "operation_not_admitted"
     assert problem.params == {"operation": "author_prompts", "reason": "no_pending_authoring"}
     message = said(out)
-    assert "没有待编写的条目" in message
+    assert "has no entries waiting to be written" in message
     assert "entry_ids" in message
     assert redo_hint in message
 
@@ -676,7 +676,7 @@ async def test_generate_episode_script_unknown_entry_id_is_refused_not_internal(
 
     assert out.problem is not None
     text = said(out)
-    assert "编写范围无效" in text
+    assert "Invalid authoring scope" in text
     assert "generate_episode_script 失败" not in text
 
 
@@ -771,7 +771,7 @@ async def test_generate_episode_script_without_anything_to_write_marks_the_resul
     assert out.value.no_pending_authoring is True
     assert script_path.read_bytes() == original
     assert model.requests == []
-    assert "没有待编写的条目" in out.value.message
+    assert "has no entries waiting to be written" in out.value.message
 
 
 async def test_generate_episode_script_facts_failure_reports_the_real_problem(
@@ -817,7 +817,7 @@ async def test_generate_episode_script_rejects_removed_scope_with_migration_note
     out = await run_declared_tool("generate_episode_script", fake_ctx, {"episode_id": 1, "scope": scope})
     assert problem_of(out).code == "invalid_request"
     text = said(out)
-    assert "scope 参数已取消" in text
+    assert "the scope parameter has been removed" in text
     assert "entry_ids" in text
 
 
@@ -878,7 +878,7 @@ def test_parse_normalized_content_uses_dynamic_duration_schema() -> None:
     assert valid["scenes"][0]["source_text"] == ""
 
     bad = {**base_scene, "duration_seconds": 5}
-    with pytest.raises(ValueError, match="script_plan 规范化内容结构校验失败"):
+    with pytest.raises(ValueError, match="script_plan normalized content: structure validation failed"):
         _parse_normalized_content(json.dumps({"title": "t", "scenes": [bad]}), model)
 
 

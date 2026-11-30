@@ -107,7 +107,7 @@ class LoopStallProbe:
             del self._repeats[key]
             if repeated.count:
                 logger.warning(
-                    "过去 %.0f 秒内，事件循环又在调用栈 %s 上停滞了 %d 次；完整调用栈见该编号的上一条停滞日志",
+                    "In the past %.0f s the event loop stalled again on call stack %s, %d more time(s); see the earlier stall log with that number for the full stack",
                     now - repeated.window_start,
                     repeated.stack_id,
                     repeated.count,

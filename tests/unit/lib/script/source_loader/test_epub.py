@@ -36,8 +36,8 @@ def test_epub_falls_back_to_index_when_no_toc(epub_factory):
     )
     result = EpubExtractor().extract(src)
     assert result.chapter_count == 2
-    assert "# 第 1 章" in result.text
-    assert "# 第 2 章" in result.text
+    assert "# Chapter 1" in result.text
+    assert "# Chapter 2" in result.text
 
 
 def test_epub_excludes_nav_with_nonstandard_id(epub_factory):
@@ -136,7 +136,7 @@ def test_epub_does_not_expand_external_entities(epub_factory, tmp_path):
     )
     result = EpubExtractor().extract(src)
     assert "TOP-SECRET" not in result.text
-    assert "# 第 1 章" in result.text
+    assert "# Chapter 1" in result.text
     assert "正文。" in result.text
 
 
@@ -176,7 +176,7 @@ def test_epub_corrupted_toc_entry_degrades_to_index_titles(epub_factory, tmp_pat
     src = epub_factory([("第一章 起点", "正文一。")], toc="ncx")
     broken = _corrupt_member(src, tmp_path / "bad_ncx.epub", "OEBPS/toc.ncx")
     result = EpubExtractor().extract(broken)
-    assert "# 第 1 章" in result.text
+    assert "# Chapter 1" in result.text
     assert "正文一" in result.text
 
 
@@ -192,7 +192,7 @@ def test_epub_broken_toc_degrades_to_index_titles(epub_factory, tmp_path):
     src = epub_factory([("第一章 起点", "正文一。")], toc="ncx")
     src = _rewrite_members(src, tmp_path / "broken_toc.epub", replace={"</navMap></ncx>": "</navMap>"})
     result = EpubExtractor().extract(src)
-    assert "# 第 1 章" in result.text
+    assert "# Chapter 1" in result.text
     assert "正文一" in result.text
 
 
@@ -237,7 +237,7 @@ def test_epub_toc_with_unknown_xml_encoding_degrades_to_index_titles(epub_factor
         replace={'<?xml version="1.0" encoding="utf-8"?><ncx': '<?xml version="1.0" encoding="bogus"?><ncx'},
     )
     result = EpubExtractor().extract(src)
-    assert "# 第 1 章" in result.text
+    assert "# Chapter 1" in result.text
     assert "正文一" in result.text
 
 

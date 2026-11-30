@@ -88,14 +88,14 @@ PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
         secret_keys=[],
     ),
     "ark": ProviderMeta(
-        display_name="火山方舟",
+        display_name="Volcengine Ark",
         required_keys=["api_key"],
         optional_keys=["base_url", "image_max_workers", "video_max_workers"],
         secret_keys=["api_key"],
         default_base_url=ARK_BASE_URL,
     ),
     "ark-agent-plan": ProviderMeta(
-        display_name="火山方舟 Agent Plan",
+        display_name="Volcengine Ark Agent Plan",
         required_keys=["api_key"],
         optional_keys=["video_max_workers", "image_max_workers", "audio_max_workers"],
         secret_keys=["api_key"],
@@ -120,7 +120,7 @@ PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
         secret_keys=["api_key"],
     ),
     "dashscope": ProviderMeta(
-        display_name="阿里百炼",
+        display_name="Alibaba Model Studio",
         required_keys=["api_key"],
         # wan3_base_url：万相 3.0 走独立 maas 域名，且域名里含地域与 workspace，
         # 无法由通用 base_url 派生，故单列一键。仅 wan3.0-video 的请求消费它（见
@@ -137,7 +137,7 @@ PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
         default_base_url=MINIMAX_BASE_URL,
     ),
     "kling": ProviderMeta(
-        display_name="可灵 Kling",
+        display_name="Kling",
         required_keys=["api_key", "access_key", "secret_key"],
         optional_keys=["base_url", "image_max_workers", "video_max_workers"],
         secret_keys=["api_key", "access_key", "secret_key"],

@@ -52,8 +52,8 @@ ASSETS_DIR = "assets"
 CONTENT_NAME = "draft_content.json"
 INDEX_FORMAT = 1
 
-SUBTITLE_TRACK = "字幕"
-NARRATION_TRACK = "旁白"
+SUBTITLE_TRACK = "Subtitles"
+NARRATION_TRACK = "Narration"
 BGM_TRACK = "BGM"
 SUBTITLE_FONT = FontType.SourceHanSansCN_Bold
 EXTRA_SUBTITLE_TRACK_RAISE = 0.2
@@ -290,9 +290,9 @@ def _read_index(archive: zipfile.ZipFile) -> dict[str, dict[str, object]]:
     try:
         index = json.loads(archive.read(INDEX_NAME).decode("utf-8"))
     except (KeyError, UnicodeDecodeError, ValueError) as exc:
-        raise JianyingDraftArchiveError("剪映草稿产物缺少可读的素材索引") from exc
+        raise JianyingDraftArchiveError("JianYing draft artifact has no readable asset index") from exc
     if not isinstance(index, dict) or index.get("format") != INDEX_FORMAT or not isinstance(index.get("assets"), dict):
-        raise JianyingDraftArchiveError("剪映草稿产物的素材索引格式不受支持")
+        raise JianyingDraftArchiveError("JianYing draft artifact asset index format is not supported")
     return index["assets"]
 
 
@@ -300,9 +300,9 @@ def _read_content(archive: zipfile.ZipFile) -> dict[str, Any]:
     try:
         content = json.loads(archive.read(f"{DRAFT_DIR}/{CONTENT_NAME}").decode("utf-8"))
     except (KeyError, UnicodeDecodeError, ValueError) as exc:
-        raise JianyingDraftArchiveError("剪映草稿产物缺少可读的草稿内容") from exc
+        raise JianyingDraftArchiveError("JianYing draft artifact has no readable draft content") from exc
     if not isinstance(content, dict):
-        raise JianyingDraftArchiveError("剪映草稿产物的草稿内容不是对象")
+        raise JianyingDraftArchiveError("JianYing draft artifact draft content is not an object")
     return content
 
 
@@ -322,7 +322,7 @@ def _material_paths(content: Mapping[str, Any]) -> list[str]:
 def _resolve_project_asset(project_dir: Path, source: Mapping[str, object]) -> Path:
     relative = source.get("project")
     if not isinstance(relative, str):
-        raise JianyingDraftArchiveError("剪映草稿产物的素材来源无效")
+        raise JianyingDraftArchiveError("JianYing draft artifact has an invalid asset source")
     try:
         return safe_join(project_dir, relative, require_file=True)
     except (PathTraversalError, FileNotFoundError) as exc:

@@ -227,7 +227,7 @@ def custom_capability_view(
                 endpoint=endpoint, model_id=model_id, endpoint_spec=spec, entry_binding=entry_binding, overrides=raw
             )
         except ValueError:
-            logger.warning("无法判定系统能力: endpoint=%r model_id=%r", endpoint, model_id)
+            logger.warning("Cannot determine system capabilities: endpoint=%r model_id=%r", endpoint, model_id)
             video = video_model_facts(model_id, None, entry_binding=entry_binding)
             snapshot = resolve_video_model(
                 video_endpoint(VideoCapabilities()),
@@ -300,7 +300,7 @@ def builtin_capability_view(
                 provider_id, model_id, overrides=overrides, official=official, base_model=base_model
             )
         except ValueError:
-            logger.warning("无法读取内置视频能力: provider=%r model_id=%r", provider_id, model_id)
+            logger.warning("Cannot read built-in video capabilities: provider=%r model_id=%r", provider_id, model_id)
             snapshot = resolve_video_model(
                 video_endpoint(VideoCapabilities()),
                 _catalog_video_facts(base_model),

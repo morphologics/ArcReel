@@ -183,7 +183,7 @@ class OptionsAssembler:
         """
         user_id = self._user_id_provider()
         if not is_valid_memory_user_id(user_id):
-            logger.error("user_id 不是单个路径段，用户记忆段省略: %r", user_id)
+            logger.error("user_id is not a single path segment; omitting the user memory section: %r", user_id)
             return ""
 
         memory_dir = self.layout.user_memory_dir(user_id)
@@ -221,7 +221,7 @@ class OptionsAssembler:
         except FileNotFoundError:
             return ""
         except (OSError, UnicodeDecodeError):
-            logger.exception("用户记忆索引读取失败，当前会话按空索引装配: %s", index_path)
+            logger.exception("Failed to read the user memory index; assembling this session with an empty index: %s", index_path)
             return ""
 
     def _build_project_context(self, project_name: str) -> str:
@@ -535,7 +535,7 @@ class OptionsAssembler:
             if tool_name == "Write":
                 simulated = tool_input.get("content")
                 logger.info(
-                    "JSON 校验 hook: tool=Write file=%s content_len=%s",
+                    "JSON validation hook: tool=Write file=%s content_len=%s",
                     file_path,
                     len(simulated) if simulated else 0,
                 )
@@ -544,7 +544,7 @@ class OptionsAssembler:
                 new_string = tool_input.get("new_string", "")
                 if not old_string:
                     logger.info(
-                        "JSON 校验 hook: tool=Edit file=%s skip=old_string为空",
+                        "JSON validation hook: tool=Edit file=%s skip=old_string empty",
                         file_path,
                     )
                     return {}
@@ -557,7 +557,7 @@ class OptionsAssembler:
                 if _has_curly_quotes(new_string):
                     curly_found = [f"U+{ord(ch):04X}" for ch in new_string if ch in _CURLY_QUOTES]
                     logger.warning(
-                        "PreToolUse JSON 校验拦截(弯引号): file=%s curly=%s",
+                        "PreToolUse JSON validation blocked (curly quotes): file=%s curly=%s",
                         file_path,
                         curly_found[:5],
                     )
@@ -579,7 +579,7 @@ class OptionsAssembler:
                     resolved, current = await asyncio.to_thread(_resolve_and_read_text, project_cwd, file_path)
                 except OSError as read_err:
                     logger.info(
-                        "JSON 校验 hook: tool=Edit file=%s skip=读取失败 error=%s",
+                        "JSON validation hook: tool=Edit file=%s skip=read failed error=%s",
                         file_path,
                         read_err,
                     )
@@ -590,7 +590,7 @@ class OptionsAssembler:
 
                 if old_string not in current:
                     logger.info(
-                        "JSON 校验 hook: tool=Edit file=%s skip=old_string未匹配 old_len=%d new_len=%d file_len=%d",
+                        "JSON validation hook: tool=Edit file=%s skip=old_string not matched old_len=%d new_len=%d file_len=%d",
                         file_path,
                         len(old_string),
                         len(new_string),
@@ -620,14 +620,14 @@ class OptionsAssembler:
             try:
                 json.loads(simulated)
                 logger.info(
-                    "JSON 校验 hook: tool=%s file=%s result=valid",
+                    "JSON validation hook: tool=%s file=%s result=valid",
                     tool_name,
                     file_path,
                 )
                 return {}
             except json.JSONDecodeError as exc:
                 logger.warning(
-                    "PreToolUse JSON 校验拦截: file=%s tool=%s error=%s",
+                    "PreToolUse JSON validation blocked: file=%s tool=%s error=%s",
                     file_path,
                     tool_name,
                     exc,
@@ -676,7 +676,7 @@ class OptionsAssembler:
                     tool_use_id,
                 )
             except Exception:
-                logger.exception("PostToolUse JSON 校验 hook 异常")
+                logger.exception("PostToolUse JSON validation hook raised an exception")
                 return {}
 
         async def _json_post_validation_impl(
@@ -700,7 +700,7 @@ class OptionsAssembler:
             try:
                 json.loads(actual)
                 logger.info(
-                    "PostToolUse JSON 校验: tool=%s file=%s result=valid",
+                    "PostToolUse JSON validation: tool=%s file=%s result=valid",
                     tool_name,
                     file_path,
                 )
@@ -713,20 +713,20 @@ class OptionsAssembler:
                         await run_sync_transaction(backup_path.write_text, backup_content, encoding="utf-8")
                         restored = True
                         logger.warning(
-                            "PostToolUse JSON 校验拦截并恢复: file=%s tool=%s error=%s backup_restored=True",
+                            "PostToolUse JSON validation blocked and restored: file=%s tool=%s error=%s backup_restored=True",
                             file_path,
                             tool_name,
                             exc,
                         )
                     except OSError as write_err:
                         logger.error(
-                            "PostToolUse JSON 备份恢复失败: file=%s error=%s",
+                            "PostToolUse JSON backup restore failed: file=%s error=%s",
                             file_path,
                             write_err,
                         )
                 else:
                     logger.warning(
-                        "PostToolUse JSON 校验拦截(无备份): file=%s tool=%s error=%s",
+                        "PostToolUse JSON validation blocked (no backup): file=%s tool=%s error=%s",
                         file_path,
                         tool_name,
                         exc,

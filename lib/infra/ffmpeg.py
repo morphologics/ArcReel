@@ -59,7 +59,7 @@ def inspect_bundled_ffmpeg(binaries_dir: Path, *, run_version: VersionRunner = _
     """
     candidates = sorted(entry for entry in binaries_dir.iterdir() if entry.name.startswith("ffmpeg-"))
     if len(candidates) != 1:
-        return FfmpegStatus(None, None, "imageio-ffmpeg 未附带当前平台的 ffmpeg 可执行文件")
+        return FfmpegStatus(None, None, "imageio-ffmpeg does not ship an ffmpeg executable for this platform")
     executable = candidates[0]
     try:
         result = run_version(executable)
@@ -88,7 +88,7 @@ def ffmpeg_executable() -> str:
     """
     status = ffmpeg_status()
     if status.executable is None or status.unavailable_reason is not None:
-        raise FfmpegUnavailableError(status.unavailable_reason or "随包 ffmpeg 不可用")
+        raise FfmpegUnavailableError(status.unavailable_reason or "Bundled ffmpeg is unavailable")
     return str(status.executable)
 
 
@@ -105,9 +105,9 @@ def log_ffmpeg_status() -> FfmpegStatus:
     """执行自检并记录结论，供服务启动时调用。"""
     status = ffmpeg_status()
     if status.available:
-        logger.info("随包 ffmpeg 可用：%s（%s）", status.version, status.executable)
+        logger.info("bundled ffmpeg available: %s (%s)", status.version, status.executable)
     else:
-        logger.warning("随包 ffmpeg 不可用：%s", status.unavailable_reason)
+        logger.warning("bundled ffmpeg unavailable: %s", status.unavailable_reason)
     return status
 
 

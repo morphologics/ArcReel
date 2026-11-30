@@ -235,10 +235,10 @@ class _Batch:
                 return position
         raise _invalid(
             index,
-            "剪辑片段不存在（或已在本批前面的操作中删除）",
+            "edit clip does not exist (or was deleted by an earlier operation in this batch)",
             clip_id=clip_id,
             field=field,
-            allowed="当前修订里的片段 ID",
+            allowed="a clip ID in the current revision",
         )
 
     def _insertion_point(self, index: int, after: str | None) -> int:
@@ -262,7 +262,7 @@ class _Batch:
                 f"视频单元 {unit_id} 已从脚本删除，不能截取",
                 clip_id=clip_id,
                 field="trim",
-                allowed="引用脚本中现有视频单元的片段",
+                allowed="a clip that references a video unit still in the script",
             )
         if media.video_version is None or media.video_duration_us is None:
             raise _invalid(
@@ -270,7 +270,7 @@ class _Batch:
                 f"视频单元 {unit_id} 还没有可用视频，不能截取",
                 clip_id=clip_id,
                 field="trim",
-                allowed="视频单元已有可用视频的片段",
+                allowed="a clip whose video unit already has a usable video",
             )
         return media.video_version, media.video_duration_us
 
@@ -354,10 +354,10 @@ class _Batch:
         if transition is not None and position == len(self.clips) - 1:
             raise _invalid(
                 index,
-                "它是最后一个剪辑片段，后面没有下一片段，不能设置转场",
+                "it is the last edit clip; there is no next clip, so a transition cannot be set",
                 clip_id=self.clips[position].id,
                 field="transition",
-                allowed="不是最后一个的片段",
+                allowed="any clip except the last one",
             )
 
     def _next_ids(self) -> dict[str, str | None]:
@@ -448,7 +448,7 @@ class _Batch:
                 f"视频单元 {unit_id} 不是脚本里的画外音单位，没有旁白可挂",
                 clip_id=operation.clip,
                 field="clip",
-                allowed="画外音单位的剪辑片段",
+                allowed="an edit clip of a voice-over unit",
             )
         for other, clip in enumerate(self.clips):
             if clip.unit_id == unit_id and other != position:
@@ -470,7 +470,7 @@ class _Batch:
         position = self._position(index, operation.clip)
         if operation.after == operation.clip:
             raise _invalid(
-                index, "不能放到自己之后", clip_id=operation.clip, field="after", allowed="其他片段的 ID 或 null"
+                index, "cannot be placed after itself", clip_id=operation.clip, field="after", allowed="another clip's ID or null"
             )
         before = self._next_ids()
         moving = self.clips.pop(position)
@@ -486,10 +486,10 @@ class _Batch:
                 return position
         raise _invalid(
             index,
-            "BGM 片段不存在（或已在本批前面的操作中删除）",
+            "BGM clip does not exist (or was deleted by an earlier operation in this batch)",
             clip_id=clip_id,
             field="clip",
-            allowed="当前修订里的 BGM 片段 ID",
+            allowed="a BGM clip ID in the current revision",
         )
 
     def _touch_bgm(self, index: int, clip: BgmClip) -> BgmClip:
@@ -504,7 +504,7 @@ class _Batch:
                 f"BGM {bgm_id} 不在项目里（或文件已不在）",
                 clip_id=clip_id,
                 field="bgm_id",
-                allowed="list_bgm 列出的 BGM ID",
+                allowed="a BGM ID listed by list_bgm",
             )
         return media.duration_us
 

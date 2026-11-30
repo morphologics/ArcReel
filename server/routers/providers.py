@@ -441,7 +441,7 @@ async def get_model_video_capabilities(
     except ModelNotInCatalogError:
         raise
     except ValueError as exc:
-        logger.warning("视频模型 '%s' 能力解析失败: %s", video_backend, exc)
+        logger.warning("Failed to resolve capabilities of video model '%s': %s", video_backend, exc)
         raise HTTPException(
             status_code=422, detail=_t("video_model_capabilities_unresolved", value=video_backend)
         ) from exc
@@ -676,9 +676,9 @@ async def delete_credential(
             try:
                 # hard-delete: out-of-scope -- 供应商凭证，不属于项目
                 cred_file.unlink()  # noqa: ASYNC240 -- 删除单个凭证文件，本地元数据
-                logger.info("已删除凭证文件: %s", cred_file)
+                logger.info("Deleted credential file: %s", cred_file)
             except OSError:
-                logger.warning("删除凭证文件失败: %s", cred_file, exc_info=True)
+                logger.warning("Failed to delete credential file: %s", cred_file, exc_info=True)
     return Response(status_code=204)
 
 
@@ -710,13 +710,13 @@ def _write_vertex_credential_file(dest: Path, contents: bytes) -> None:
         try:
             os.chmod(tmp_path, 0o600)
         except OSError:
-            logger.warning("无法设置临时凭证文件权限: %s", tmp_path, exc_info=True)
+            logger.warning("Could not set permissions on the temporary credential file: %s", tmp_path, exc_info=True)
     os.replace(tmp_path, dest)
     if os.name == "posix":
         try:
             os.chmod(dest, 0o600)
         except OSError:
-            logger.warning("无法设置凭证文件权限: %s", dest, exc_info=True)
+            logger.warning("Could not set credential file permissions: %s", dest, exc_info=True)
 
 
 @router.post("/gemini-vertex/credentials/upload", status_code=201, response_model=CredentialResponse)
@@ -1069,7 +1069,7 @@ async def check_provider_connectivity(
         err_msg = str(exc)
         if len(err_msg) > 200:
             err_msg = err_msg[:200] + "..."
-        logger.warning("连通性检查失败 [%s]: %s", provider_id, err_msg)
+        logger.warning("Connectivity check failed [%s]: %s", provider_id, err_msg)
         return ConnectivityCheckResponse(
             success=False,
             available_models=[],

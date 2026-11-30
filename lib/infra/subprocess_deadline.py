@@ -87,7 +87,7 @@ def _remove(paths: Iterable[Path]) -> None:
         try:
             path.unlink(missing_ok=True)  # hard-delete: temp -- 超时被杀的子进程留下的输出
         except OSError:
-            logger.warning("未能删除子进程输出 %s", path, exc_info=True)
+            logger.warning("could not delete subprocess output %s", path, exc_info=True)
 
 
 async def run_with_deadline(

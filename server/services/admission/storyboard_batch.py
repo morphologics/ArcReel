@@ -156,7 +156,7 @@ def load_episode_storyboard_script(
 
     project = projects.load_project(project_name)
     if is_reference_video_project(project):
-        raise StoryboardBatchRouteMismatch("参考生视频项目没有分镜图步骤")
+        raise StoryboardBatchRouteMismatch("Reference-video projects have no storyboard image step")
     entry = find_episode(project, episode_id)
     recorded = entry.get("script_file") if entry is not None else None
     if not isinstance(recorded, str) or not recorded:
@@ -680,7 +680,7 @@ async def submit_storyboard_video_batch(
     """把整批准入通过的规划作为一个持久批次提交，不等待结果。"""
 
     if not plan.admission.admitted:
-        raise ValueError("整批准入未通过的规划不能提交")
+        raise ValueError("A plan that did not pass whole-batch admission cannot be submitted")
     builder = GenerationResultBuilder(VIDEO_BATCH_OPERATION, GenerationSelectionMode.MISSING_ONLY)
     for state in plan.selection.skipped:
         builder.skip(state)

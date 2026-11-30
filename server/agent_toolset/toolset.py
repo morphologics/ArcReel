@@ -54,6 +54,6 @@ MIGRATION_BLOCKED_TOOL_IDS: frozenset[str] = frozenset(
 )
 
 if len(set(ARCREEL_MCP_TOOL_IDS)) != len(ARCREEL_MCP_TOOL_IDS):
-    raise RuntimeError("Agent 工具集中存在重名声明")
+    raise RuntimeError("The agent toolset contains duplicate-name declarations")
 
 __all__ = ["AGENT_TOOLSET", "ARCREEL_MCP_TOOL_IDS", "MIGRATION_BLOCKED_TOOL_IDS"]

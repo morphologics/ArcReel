@@ -154,7 +154,7 @@ _DURATION_ADAPTER = TypeAdapter(int)
 _DRAMA_DEFAULT_DURATION = DramaSceneContent.model_fields["duration_seconds"].default
 
 _NO_ENTRY_TO_AUTHOR_NOTE = (
-    "本次没有要编写的条目：运行时不会调用文本模型；要覆盖已有视觉层，请用 entry_ids 点名条目并传 rewrite=true。"
+    "No entries to write this time: the text model is not called. To overwrite existing visual layers, name the entries with entry_ids and pass rewrite=true."
 )
 
 _AD_UNIT_REPLAN_CODES = frozenset({"mixed_speech", "empty_speaker", "parse_failed"})
@@ -238,7 +238,7 @@ class AdScriptOverwriteRequired(ValueError):
 
     def __init__(self, overwrite: FormalScriptOverwrite) -> None:
         self.overwrite = overwrite
-        super().__init__("整份重做会替换已有的正式脚本，需要用户确认覆盖")
+        super().__init__("a full redo would replace the existing final script; the user must confirm the overwrite")
 
 
 @dataclass(frozen=True, slots=True)
@@ -482,7 +482,7 @@ class ScriptGenerator:
             正式剧本 JSON 文件路径
         """
         if self.generator is None:
-            raise RuntimeError("TextGenerator 未初始化，请使用 ScriptGenerator.create() 工厂方法")
+            raise RuntimeError("TextGenerator is not initialized; use the ScriptGenerator.create() factory method")
 
         if output_filename is not None and (
             not output_filename or Path(output_filename).name != output_filename or "\\" in output_filename
@@ -496,9 +496,9 @@ class ScriptGenerator:
         filename, formal_baseline = await asyncio.to_thread(self._formal_script_baseline, episode, output_filename)
         if regenerate:
             if self.content_mode != "ad":
-                raise PromptAuthoringTargetError("整份重做只适用于广告/短片；其他创作类型请重跑脚本规划并重新确认")
+                raise PromptAuthoringTargetError("a full redo applies to ad/short projects only; for other project types re-run script planning and confirm again")
             if entry_ids or rewrite:
-                raise PromptAuthoringTargetError("整份重做不能与 entry_ids / rewrite 同时使用")
+                raise PromptAuthoringTargetError("a full redo cannot be combined with entry_ids / rewrite")
             overwrite = await asyncio.to_thread(formal_script_overwrite, self.project_path, self.project_json, episode)
             if overwrite is not None and fingerprint_of_revision(overwrite_revision) != overwrite.fingerprint:
                 raise AdScriptOverwriteRequired(overwrite)
@@ -539,7 +539,7 @@ class ScriptGenerator:
             skipped_entry_ids[:] = targets.selection.skipped
         output_path = self.project_path / "scripts" / filename
         if not targets.entries:
-            logger.info("第 %d 集没有待编写条目，未调用文本模型", episode)
+            logger.info("Episode %d has no entries to write, text model not called", episode)
             return output_path
 
         if targets.kind == "video_units":
@@ -565,7 +565,7 @@ class ScriptGenerator:
             for scene in targets.entries:
                 require_script_unit_admitted("scenes", scene, ignore_marker=True)
         logger.info(
-            "正在为第 %d 集编写提示词（%s，%d/%d 个条目）...",
+            "Writing prompts for episode %d (%s, %d/%d entries)...",
             episode,
             targets.kind,
             len(targets.entries),
@@ -587,7 +587,7 @@ class ScriptGenerator:
             expected_fingerprint=formal_baseline,
         )
         self._quality_probe(script_data, episode)
-        logger.info("剧本已保存至 %s", saved_path)
+        logger.info("Script saved to %s", saved_path)
         return saved_path
 
     async def _build_visual_prompt(
@@ -705,7 +705,7 @@ class ScriptGenerator:
         """
         gen_mode = self.generation_mode
         if self.content_mode == "ad":
-            raise ValueError("广告/短片项目没有脚本规划步骤，不适用内容确认转换")
+            raise ValueError("ad/short projects have no script planning step; content confirmation conversion does not apply")
         if gen_mode == "reference_video":
             facts = await self._fetch_video_request_facts()
             units = await run_sync_transaction(
@@ -803,7 +803,7 @@ class ScriptGenerator:
         entry_ids = tuple(str(item[id_field]) for item in script_data[items_key])
         removed = tuple(entry_id for entry_id in previous_ids if entry_id not in entry_ids)
         logger.info(
-            "第 %d 集已在内容确认时按脚本规划整份转为正式剧本（%d 条，移出旧条目 %d 条）",
+            "Episode %d converted in full from the script plan to the formal script on content confirmation (%d entries, %d old entries removed)",
             episode,
             len(entry_ids),
             len(removed),
@@ -893,7 +893,7 @@ class ScriptGenerator:
                 formal_script_filename, self.project_path, self.project_json, episode
             )
             formal_baseline = previous.fingerprint
-        logger.info("正在生成第 %d 集剧本...", episode)
+        logger.info("Generating script for episode %d...", episode)
         result = await self._generate_text(
             TextGenerationRequest(
                 prompt=prompt,
@@ -930,7 +930,7 @@ class ScriptGenerator:
         if registered_assets is not None:
             registered_assets[:] = new_assets.registered()
         self._quality_probe(script_data, episode)
-        logger.info("剧本已保存至 %s", output_path)
+        logger.info("Script saved to %s", output_path)
         return output_path
 
     def _settle_ad_new_assets(
@@ -1282,7 +1282,7 @@ class ScriptGenerator:
 
         units = [u.model_dump() for u in draft.units]
         if not units:
-            raise ValueError("script_plan_reference_units.json units 为空")
+            raise ValueError("script_plan_reference_units.json units is empty")
 
         ids = [u["unit_id"] for u in units]
         dupes = sorted(uid for uid, count in Counter(ids).items() if count > 1)
@@ -1342,7 +1342,7 @@ class ScriptGenerator:
 
         segments = [s.model_dump() for s in draft.segments]
         if not segments:
-            raise ValueError("script_plan_segments.json segments 为空")
+            raise ValueError("script_plan_segments.json segments is empty")
 
         ids = [s["segment_id"] for s in segments]
         dupes = sorted(sid for sid, count in Counter(ids).items() if count > 1)
@@ -1382,7 +1382,7 @@ class ScriptGenerator:
         self._script_plan_new_assets = data.get(NEW_ASSETS_FIELD)
         scenes = data.get("scenes")
         if not isinstance(scenes, list) or not scenes:
-            raise ValueError("脚本规划内容文件结构异常：scenes 必须是非空的分镜对象数组")
+            raise ValueError("script planning content file has an invalid structure: scenes must be a non-empty array of shot objects")
         scene_ids: list[str] = []
         for idx, scene in enumerate(scenes):
             if not isinstance(scene, dict):
@@ -1493,7 +1493,7 @@ class ScriptGenerator:
         """
         source_language = self.project_json.get("source_language")
         speech_rate_override = project_speech_rate_override(self.project_json)
-        hint = "这段正文来自正式脚本，提示词编写会逐字保留其中的台词，请先在时间线上修正该单元的正文或时长"
+        hint = "this text comes from the final script and prompt authoring keeps its dialogue verbatim; fix this unit's text or duration on the timeline first"
         for unit in units:
             label = f"正式脚本 的 unit {unit['unit_id']}"
             text = str(unit.get("text") or "")
@@ -1827,7 +1827,7 @@ class ScriptGenerator:
         违约直接报错。
         """
         logger.info(
-            "正在为第 %d 集编写提示词（ad video_units，%d/%d 个单元）...",
+            "Writing prompts for episode %d (ad video_units, %d/%d units)...",
             episode,
             len(targets.entries),
             len(targets.items),
@@ -1857,7 +1857,7 @@ class ScriptGenerator:
                     continue
             authored.append({**unit, "text": flat_unit.text})
         if problems:
-            raise ValueError("提示词编写产出的单元正文不合规：" + "；".join(problems))
+            raise ValueError("prompt authoring returned invalid unit text: " + "；".join(problems))
         script_data = self._authored_script(episode, targets, authored)
         output_path = await run_sync_transaction(
             self._save_script,
@@ -1867,7 +1867,7 @@ class ScriptGenerator:
             expected_fingerprint=formal_baseline,
         )
         self._quality_probe(script_data, episode)
-        logger.info("剧本已保存至 %s", output_path)
+        logger.info("Script saved to %s", output_path)
         return output_path
 
     def _ad_prompt_common(self, episode: int, instructions: str | None) -> dict[str, Any]:
@@ -1935,7 +1935,7 @@ class ScriptGenerator:
         try:
             parsed = schema.model_validate(data).model_dump()
         except ValidationError as e:
-            logger.warning("数据验证警告: %s", e)
+            logger.warning("Data validation warning: %s", e)
             return data
         if NEW_ASSETS_FIELD in data:
             parsed[NEW_ASSETS_FIELD] = data[NEW_ASSETS_FIELD]
@@ -2054,7 +2054,7 @@ class ScriptGenerator:
                 if isinstance(s, dict) and id_field in s
             ]
             if facts is None:
-                raise ValueError("reference_video 取档校验需要视频请求事实")
+                raise ValueError("reference_video duration tier check requires video request facts")
             for s, hydration in zip(authored, self._hydrate_reference_units(authored), strict=True):
                 target_duration = reference_unit_durations[s[id_field]]
                 bucket = hydration.hydrated_generation_type
@@ -2087,7 +2087,7 @@ class ScriptGenerator:
                     )
                 if s.get("duration_seconds") != target_duration:
                     logger.warning(
-                        "unit %s 时长与 script_plan 确认值不一致（LLM 输出 %s，已按 script_plan 确认值 %s 覆盖）",
+                        "unit %s duration differs from the confirmed script_plan value (LLM output %s, overwritten with the confirmed value %s)",
                         s[id_field],
                         s.get("duration_seconds"),
                         target_duration,

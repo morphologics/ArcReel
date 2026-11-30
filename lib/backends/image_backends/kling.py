@@ -65,7 +65,7 @@ class KlingImageBackend(KlingBackendBase):
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = None
 
-    _media_label = "图像"
+    _media_label = "image"
 
     def __init__(
         self,
@@ -146,10 +146,10 @@ class KlingImageBackend(KlingBackendBase):
 
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         payload = await asyncio.to_thread(self._build_payload, request)
-        logger.info("调用 Kling 图像 API payload=%s", self._safe_log_view(payload))
+        logger.info("Calling Kling image API payload=%s", self._safe_log_view(payload))
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
             task_id = await self._submit_task(client, _IMAGE_ENDPOINT, payload)
-            logger.info("Kling 图像任务已创建: task_id=%s model=%s", task_id, self._model)
+            logger.info("Kling image task created: task_id=%s model=%s", task_id, self._model)
 
             final = await self._poll_until_terminal(
                 lambda: self._poll_query(client, f"{_IMAGE_ENDPOINT}/{task_id}"),
@@ -159,7 +159,7 @@ class KlingImageBackend(KlingBackendBase):
             download_url = extract_kling_image_urls(final)[0]
 
         await download_image_to_path(download_url, request.output_path)
-        logger.info("Kling 图像下载完成: %s", request.output_path)
+        logger.info("Kling image downloaded: %s", request.output_path)
 
         images = payload.get("image")
         return ImageGenerationResult(

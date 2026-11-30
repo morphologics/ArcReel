@@ -60,7 +60,7 @@ try:
         genai.errors.ServerError,
     )
 except ImportError:
-    logger.debug("google.genai 未安装，跳过对应可重试错误，沿用基础集合")
+    logger.debug("google.genai is not installed, skipping its retryable errors and keeping the base set")
 
 
 class RateLimiter:
@@ -168,7 +168,7 @@ GEMINI_DEFAULT_VIDEO_MODEL = "veo-3.1-fast-generate-001"
 
 def resolve_gemini_api_key(api_key: str | None = None) -> str:
     if api_key is None or not api_key.strip():
-        raise ValueError("请到系统配置页填写 Gemini API Key")
+        raise ValueError("Enter the Gemini API Key on the settings page")
     return api_key.strip()
 
 

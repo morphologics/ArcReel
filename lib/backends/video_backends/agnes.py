@@ -290,14 +290,14 @@ class AgnesVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Provi
             raise VideoCapabilityError("video_reference_audio_unsupported", provider=self.name, model=self._model)
         payload = await asyncio.to_thread(self._build_payload, request)
         logger.info(
-            "调用 %s 视频 API model=%s body=%s",
+            "Calling %s video API model=%s body=%s",
             self.name,
             self._model,
             format_kwargs_for_log(_safe_body_for_log(payload)),
         )
         async with artifact_http_client(timeout=self._http_timeout) as client:
             task_id = await self._create_task(client, payload, request)
-            logger.info("Agnes 视频任务已创建: task_id=%s model=%s", task_id, self._model)
+            logger.info("Agnes video task created: task_id=%s model=%s", task_id, self._model)
             await self._persist_provider_job_id(request, task_id, provider=PROVIDER_AGNES)
             return await self._poll_and_build(client, task_id, request, is_resume=False)
 
@@ -571,7 +571,7 @@ class AgnesVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Provi
             retry_if=should_retry_poll,
             label="Agnes",
             on_progress=lambda v, elapsed: logger.info(
-                "Agnes 视频生成中... status=%s progress=%s elapsed=%ds",
+                "Agnes video generating... status=%s progress=%s elapsed=%ds",
                 v.get("status"),
                 v.get("progress"),
                 int(elapsed),
@@ -581,7 +581,7 @@ class AgnesVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Provi
         video_url, queried = await self._resolve_video_url(client, final, request)
 
         await self._download_with_retry(video_url, request.output_path)
-        logger.info("Agnes 视频下载完成: %s", request.output_path)
+        logger.info("Agnes video download complete: %s", request.output_path)
 
         return VideoGenerationResult(
             video_path=request.output_path,

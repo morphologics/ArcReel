@@ -93,5 +93,5 @@ async def stream_project_events(
         # Race: project deleted between the Depends check and stream start. The
         # EventSourceResponse has already begun, so we cannot raise HTTP — log and
         # close the stream cleanly.
-        logger.info("项目在订阅前被删除，关闭事件流: %s", project_name)
+        logger.info("Project deleted before subscription, closing the event stream: %s", project_name)
         return

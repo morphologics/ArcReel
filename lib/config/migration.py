@@ -127,7 +127,7 @@ async def migrate_json_to_db(session: AsyncSession, data_root: Path) -> None:
 
     for key, value in overrides.items():
         if key not in _HANDLED_KEYS:
-            logger.warning("迁移未知配置项: %s=%s", key, value)
+            logger.warning("Migrating unknown config item: %s=%s", key, value)
             await setting_repo.set(key, str(value))
 
     await session.commit()

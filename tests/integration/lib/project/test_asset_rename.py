@@ -655,11 +655,11 @@ class TestRenameAssetCascade:
     def test_missing_old_name_hints_idempotency(self, pm_with_assets: ProjectManager) -> None:
         with pytest.raises(AssetRenameNotFoundError) as exc_info:
             pm_with_assets.rename_asset("demo", "characters", "不存在", "角色A")
-        assert "可能上次重命名已成功" in str(exc_info.value)
+        assert "the previous rename may have succeeded" in str(exc_info.value)
 
         with pytest.raises(AssetRenameNotFoundError) as plain:
             pm_with_assets.rename_asset("demo", "characters", "不存在", "全新名字")
-        assert "可能上次重命名已成功" not in str(plain.value)
+        assert "the previous rename may have succeeded" not in str(plain.value)
 
     def test_dry_run_previews_without_writing(self, pm_with_assets: ProjectManager) -> None:
         pm_with_assets.save_script("demo", narration_script(), "episode_1.json")

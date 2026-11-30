@@ -48,8 +48,8 @@ def model_fact_value_matches(key: str, value: object) -> bool:
 _TYPE_NAMES: Mapping[str, str] = {
     "max_output_tokens": "int > 0",
     "max_reference_images": "int >= 0",
-    "durations": "list[int > 0]（非空）",
-    "resolutions": "list[str]（非空）",
+    "durations": "list[int > 0] (non-empty)",
+    "resolutions": "list[str] (non-empty)",
     "duration_constraints": "{by_resolution: {str: list[int > 0]}, with_reference_images: list[int > 0], with_end_frame: list[int > 0]}",
 }
 
@@ -69,7 +69,7 @@ def model_fact_overrides(overrides: object | None, media_type: str, *, model_id:
         if key not in keys:
             continue
         if not model_fact_value_matches(key, value):
-            logger.warning("忽略 %s 的能力覆盖 %s=%r：值不合法，该维度回到条目或回落值", model_id, key, value)
+            logger.warning("Ignoring %s capability override %s=%r: invalid value; this dimension uses the entry or fallback value", model_id, key, value)
             continue
         applied[key] = value
     return applied
@@ -211,7 +211,7 @@ def text_model_facts(model_id: str, overrides: object | None, *, entry_binding: 
         text_keys = MODEL_FACT_OVERRIDE_KEYS["text"]
         for key, value in overrides.items():
             if key in text_keys and not model_fact_value_matches(key, value):
-                logger.warning("忽略 %s 的能力覆盖 %s=%r：值不合法，该维度回到条目或回落值", model_id, key, value)
+                logger.warning("Ignoring %s capability override %s=%r: invalid value; this dimension uses the entry or fallback value", model_id, key, value)
     snapshot = text_capability_snapshot(model_id, overrides, entry_binding=entry_binding)
     image_input = snapshot.effective.get("image_input")
     structured_output = snapshot.effective.get("structured_output")
@@ -277,7 +277,7 @@ def comfyui_duration_override(overrides: object | None, *, model_id: str = "") -
     if value is None:
         return None
     if not isinstance(value, list) or not model_fact_value_matches("durations", value):
-        logger.warning("忽略 %s 的可选时长覆盖 %r：值不合法，回到端点推导的档位", model_id, value)
+        logger.warning("Ignoring %s duration override %r: invalid value; using endpoint options", model_id, value)
         return None
     return sorted({int(d) for d in value})
 

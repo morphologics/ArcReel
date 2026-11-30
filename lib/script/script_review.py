@@ -755,7 +755,7 @@ def migrate_script_plan_draft_in_place(
     changed, warnings = migrate_unit_durations(content.get("units"), supported_durations=supported_durations)
     for message in warnings:
         logger.warning(
-            "script_plan 草稿 %s 时长收编迁移: %s",
+            "script_plan draft %s duration consolidation migration: %s",
             REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME,
             message.render(default_translate),
         )

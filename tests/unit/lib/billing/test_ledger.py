@@ -165,7 +165,7 @@ class TestRecordBracket:
 
     async def test_missing_success_declaration_raises_runtime_error(self, db_factory: async_sessionmaker) -> None:
         ledger = Ledger(session_factory=db_factory)
-        with pytest.raises(RuntimeError, match=re.escape("未调用 call.success")):
+        with pytest.raises(RuntimeError, match=re.escape("without calling call.success")):
             async with ledger.record(project_name="demo", call_type="text", model="m", provider="anthropic"):
                 pass
 
@@ -385,15 +385,15 @@ class TestRecordBracket:
 
     async def test_unrecognised_failure_leaves_code_and_params_empty(self, db_factory: async_sessionmaker) -> None:
         ledger = Ledger(session_factory=db_factory)
-        with pytest.raises(ValueError, match="API 未返回图片"):
+        with pytest.raises(ValueError, match="The API returned no image"):
             async with ledger.record(project_name="demo", call_type="image", model="m", provider="gemini-aistudio"):
-                raise ValueError("API 未返回图片")
+                raise ValueError("The API returned no image")
 
         row = await _only_row(db_factory)
         assert row.status == "failed"
         assert row.error_code is None
         assert row.error_params is None
-        assert row.error_message == "API 未返回图片"
+        assert row.error_message == "The API returned no image"
 
     async def test_accounting_failure_does_not_swallow_original_exception(
         self, monkeypatch: pytest.MonkeyPatch
@@ -696,7 +696,7 @@ class TestSettlementEvents:
         publisher = _RecordingPublisher()
         ledger = Ledger(session_factory=db_factory, publish_change=publisher)
 
-        with pytest.raises(RuntimeError, match=re.escape("未调用 call.success")):
+        with pytest.raises(RuntimeError, match=re.escape("without calling call.success")):
             async with ledger.record(project_name="demo", call_type="text", model="m", provider="anthropic"):
                 pass
 

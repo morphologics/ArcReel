@@ -334,7 +334,7 @@ async def read_resource_versions(project_name: str, resource_type: str, resource
         return result
 
     except ValueError as e:
-        logger.warning("版本查询请求非法: %s", e)
+        logger.warning("invalid version query request: %s", e)
         raise BadRequestError("request_invalid") from e
 
 
@@ -349,7 +349,7 @@ async def _attach_generations(
         async with async_session_factory() as session:
             calls = await UsageRepository(session).list_successful_calls_for_output(project_name, output_path)
     except Exception:
-        logger.warning("版本生成记录读取失败 %s/%s/%s", project_name, resource_type, resource_id, exc_info=True)
+        logger.warning("failed to read version generation records %s/%s/%s", project_name, resource_type, resource_id, exc_info=True)
         calls = []
     attach_version_generations(versions, calls)
 
@@ -429,7 +429,7 @@ async def restore_version_reference_image(
     except KeyError as e:
         raise NotFoundError(f"{asset_type}_not_found", name=resource_id) from e
     except ValueError as e:
-        logger.warning("参考图还原请求非法: %s", e)
+        logger.warning("invalid reference image restore request: %s", e)
         raise BadRequestError("request_invalid") from e
 
 
@@ -495,5 +495,5 @@ async def restore_resource_version(
                 return await run_sync_transaction(_sync)
 
     except ValueError as e:
-        logger.warning("版本还原请求非法: %s", e)
+        logger.warning("invalid version restore request: %s", e)
         raise BadRequestError("request_invalid") from e

@@ -94,7 +94,7 @@ def load_standards(root: Path, out: list[Violation]) -> list[Standard]:
                     "STANDARDS-FRONTMATTER",
                     path,
                     1,
-                    "文件开头补 YAML frontmatter，`paths` 列出本规范适用的源码 glob（至少一项）",
+                    "Add YAML frontmatter at the top of the file; `paths` lists the source globs this standard applies to (at least one)",
                 )
             )
             continue
@@ -162,7 +162,7 @@ def check_generated_blocks(root: Path, standards: list[Standard], fix: bool, out
                         rule,
                         path,
                         line,
-                        "与 docs/standards/*.md 的 frontmatter 不一致，运行 `uv run python scripts/audit_conventions.py --fix`",
+                        "Out of sync with the frontmatter of docs/standards/*.md; run `uv run python scripts/audit_conventions.py --fix`",
                     )
                 )
 
@@ -215,7 +215,7 @@ def _ecosystem_groups(config: dict[str, object], ecosystem: str, directory: str)
 
 def check_dependabot_groups(root: Path, out: list[Violation]) -> None:
     config = yaml.safe_load((root / DEPENDABOT_CONFIG).read_text(encoding="utf-8"))
-    guidance = "只落进 `.github/dependabot.yml` 的兜底分组，把它加进语义对应的具名分组"
+    guidance = "Only lands in the catch-all group of `.github/dependabot.yml`; add it to the matching named group"
 
     pyproject_path = Path("pyproject.toml")
     pyproject = tomllib.loads((root / pyproject_path).read_text(encoding="utf-8"))
@@ -346,7 +346,7 @@ def _python_suppressions(rel: Path, source: str, out: list[Violation]) -> None:
         if last["tool"] is None:
             if re.match(r"\s*--\s*\S", rest):
                 continue
-            guidance = "`# noqa: <规则>` 后接 ` -- 理由`，写明这里为什么是工具误报"
+            guidance = "Follow `# noqa: <rule>` with ` -- reason`, explaining why this is a tool false positive"
         else:
             if re.match(r"\s*#\s*\S", rest):
                 continue
@@ -389,15 +389,15 @@ def _inside_literal_or_comment(line: str, start: int, end: int, *, yaml: bool) -
 def _text_suppressions(rel: Path, source: str, out: list[Violation]) -> None:
     yaml = rel.suffix in YAML_SUFFIXES
     if yaml:
-        checks = [(_ZIZMOR_DIRECTIVE, r"\S", "`# zizmor: ignore[<规则>]` 后接理由，写明这里为什么是工具误报")]
+        checks = [(_ZIZMOR_DIRECTIVE, r"\S", "Follow `# zizmor: ignore[<rule>]` with a reason, explaining why this is a tool false positive")]
     else:
         checks = [
             (
                 _ESLINT_DIRECTIVE,
                 r"\s--\s*\S",
-                "`eslint-disable*` 指令的规则名后接 ` -- 理由`，写明这里为什么是工具误报",
+                "Follow the rule names of an `eslint-disable*` directive with ` -- reason`, explaining why this is a tool false positive",
             ),
-            (_KNIP_PUBLIC, r"\S", "`@public` 后接理由，写明这个导出为什么要保留"),
+            (_KNIP_PUBLIC, r"\S", "Follow `@public` with a reason, explaining why this export must be kept"),
         ]
     for n, line in enumerate(source.split("\n"), 1):
         for pattern, reason, guidance in checks:
@@ -490,11 +490,11 @@ HARD_DELETE_EXEMPT: frozenset[Path] = frozenset(
     {Path("lib/project/project_trash.py"), Path("lib/project/deleted_projects.py")}
 )
 HARD_DELETE_CATEGORIES = {
-    "temp": "本流程自己创建的临时、暂存文件",
-    "rollback": "失败时撤销未完成的写入",
-    "derived": "可由账本或其他源数据重新生成的派生文件",
-    "infra": "锁、缓存、数据库、日志、迁移备份等基础设施文件",
-    "out-of-scope": "项目数据之外的文件（全局资产库、用户记忆、应用配置、供应商数据等）",
+    "temp": "temporary or staging files created by this flow itself",
+    "rollback": "undoing unfinished writes on failure",
+    "derived": "derived files that can be regenerated from the ledger or other source data",
+    "infra": "infrastructure files such as locks, caches, databases, logs and migration backups",
+    "out-of-scope": "files outside project data (global asset library, user memory, app config, provider data, etc.)",
 }
 _HARD_DELETE_TAG = re.compile(r"#\s*hard-delete:\s*(?P<category>[\w-]*)(?P<rest>.*)")
 _ANY_DELETE_ATTRS = frozenset({"unlink", "rmdir", "rmtree"})
@@ -605,11 +605,11 @@ def check_hard_deletes(root: Path, out: list[Violation]) -> None:
             elif tag["category"] not in HARD_DELETE_CATEGORIES:
                 guidance = f"`hard-delete` 类别 `{tag['category']}` 不存在，取 {categories}"
             elif not re.match(r"\s*--\s*\S", tag["rest"]):
-                guidance = "`# hard-delete: <类别>` 后接 ` -- 理由`，写明这次删除为什么属于该类别"
+                guidance = "Follow `# hard-delete: <category>` with ` -- reason`, explaining why this deletion belongs to that category"
             else:
                 continue
             out.append(Violation("HARD-DELETE", rel, line, guidance))
-        orphan = "这行没有删除调用，`hard-delete` 标注随删除调用一起移走或删掉"
+        orphan = "This line has no delete call; move the `hard-delete` tag along with the delete call or remove it"
         out.extend(Violation("HARD-DELETE", rel, line, orphan) for line in sorted(tags.keys() - covered))
 
 
@@ -725,8 +725,8 @@ def audit(root: Path = ROOT, *, fix: bool = False) -> list[Violation]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--check", action="store_true", help="列出全部违规，有违规时退出码 1")
-    mode.add_argument("--fix", action="store_true", help="重新生成规范索引与 CodeRabbit 映射，再检查其余规则")
+    mode.add_argument("--check", action="store_true", help="List all violations; exit code 1 if there are any")
+    mode.add_argument("--fix", action="store_true", help="Regenerate the standards index and CodeRabbit mapping, then check the remaining rules")
     args = parser.parse_args(argv)
     violations = audit(ROOT, fix=args.fix)
     for violation in violations:

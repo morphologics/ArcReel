@@ -77,7 +77,7 @@ def emit_project_change_hint(
         try:
             listener(project_name, resolved_source, paths)
         except Exception:
-            logger.exception("项目变更 hint listener 执行失败")
+            logger.exception("project change hint listener failed")
 
 
 def register_project_change_listener(
@@ -115,7 +115,7 @@ def emit_project_change_batch(
         try:
             listener(project_name, resolved_source, payload)
         except Exception:
-            logger.exception("项目变更 batch listener 执行失败")
+            logger.exception("project change batch listener failed")
 
 
 def register_project_change_batch_listener(
@@ -157,7 +157,7 @@ def emit_project_signal_batch(project_name: str, changes: Iterable[ProjectChange
         try:
             listener(project_name, payload)
         except Exception:
-            logger.exception("项目信号 listener 执行失败")
+            logger.exception("project signal listener failed")
 
 
 def register_project_signal_listener(listener: ProjectSignalListener) -> Callable[[], None]:

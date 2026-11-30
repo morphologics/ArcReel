@@ -96,7 +96,7 @@ RETRY_PROJECT_MIGRATION = ToolDeclaration(
         "problem，params.details 中含结构化明细（episode / file / violation）。"
     ),
     request_model=NoArguments,
-    migration=Exempt("修复入口本身：重跑升级链正是解除迁移阻断的途径。"),
+    migration=Exempt("The repair entry itself: rerunning the upgrade chain is how the migration block is lifted."),
     domain_key="migration_retry",
     handler=retry_project_migration,
 )

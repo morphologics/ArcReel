@@ -219,7 +219,7 @@ def _parse_items(raw_items: object) -> tuple[list[PlanNewAsset | None], list[New
     if raw_items is None:
         return [], []
     if not isinstance(raw_items, list):
-        return [], [NewAssetProblem("new_asset_invalid", "new_assets 必须是数组", -1, {"label": "new_assets"})]
+        return [], [NewAssetProblem("new_asset_invalid", "new_assets must be an array", -1, {"label": "new_assets"})]
     items: list[PlanNewAsset | None] = []
     problems: list[NewAssetProblem] = []
     for index, raw in enumerate(raw_items):
@@ -302,7 +302,7 @@ class _Resolver:
                 )
                 continue
             if item.decision == "derivative" and item.type != "character":
-                self._problem("new_asset_derivative_not_character", index, "只有角色可以登记衍生")
+                self._problem("new_asset_derivative_not_character", index, "only characters can register variants")
                 continue
             if item.asset_name and not self._valid_name(item.asset_name, index, "asset_name"):
                 continue
@@ -465,9 +465,9 @@ class _Resolver:
             return
         derivative = validate_asset_name(item.asset_name or item.name)
         existing = find_derivative_name(_derivatives_of(self.project, base), derivative)
-        owner = "已有的"
+        owner = "existing"
         if existing is None:
-            owner = "本集新增的"
+            owner = "newly added"
             claimed = self.claimed_derivatives.setdefault(base, {})
             existing = find_derivative_name(claimed, derivative)
             if existing is None:

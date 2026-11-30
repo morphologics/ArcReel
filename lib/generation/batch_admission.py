@@ -314,7 +314,7 @@ def batch_admission_withheld_problem(holding_unit_ids: Sequence[str]) -> Generat
     return GenerationProblem(
         code=GenerationProblemCode.BATCH_ADMISSION_WITHHELD,
         detail=(
-            "本次批量请求未创建任何任务：同批的 "
+            "No tasks were created for this batch request: "
             f"{'、'.join(holding_unit_ids)} 未通过准入。修复后重试即可连同本 unit 一起提交。"
         ),
         action=GenerationAction.RETRY,

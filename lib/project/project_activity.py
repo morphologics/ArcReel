@@ -30,7 +30,7 @@ def record_project_activity(project_dir: Path) -> None:
     try:
         atomic_write_bytes(project_dir / ACTIVITY_FILENAME, stamp.encode("utf-8"), journal=False)
     except OSError as exc:
-        logger.warning("记录项目活动时间失败 dir=%s err=%s", project_dir, exc)
+        logger.warning("Failed to record project activity time dir=%s err=%s", project_dir, exc)
 
 
 def recorded_project_activity(project_dir: Path) -> datetime | None:

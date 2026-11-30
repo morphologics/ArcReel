@@ -104,7 +104,7 @@ class RunResult:
 def render_report(results: list[RunResult], *, generated_at: datetime | None = None) -> str:
     ts = (generated_at or datetime.now()).isoformat(sep=" ", timespec="seconds")
     lines: list[str] = [
-        "# Reference-to-Video SDK 验证报告",
+        "# Reference-to-Video SDK verification report",
         "",
         f"生成时间：{ts}",
         "",

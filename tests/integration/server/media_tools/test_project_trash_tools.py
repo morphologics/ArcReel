@@ -115,5 +115,5 @@ def test_restore_summary_names_a_new_entry_id_and_stays_quiet_when_nothing_chang
     }
     unchanged = {"object": {"kind": "file"}, "original_object": {"kind": "file"}, "restored": []}
 
-    assert "编号已换：E1S03 → E1S04" in restore_trash_record_summary(renumbered)
-    assert restore_trash_record_summary(unchanged).strip() == "已恢复："
+    assert "Number changed: E1S03 → E1S04" in restore_trash_record_summary(renumbered)
+    assert restore_trash_record_summary(unchanged).strip() == "Restored:"

@@ -190,7 +190,7 @@ class TestAssistantService:
         }
         assert sm.sent == [("s1", "world")]
 
-        with pytest.raises(ValueError, match=r"消息内容不能为空"):
+        with pytest.raises(ValueError, match=r"Message content must not be empty"):
             await service.send_or_create("demo", "   ")
 
         with pytest.raises(FileNotFoundError):

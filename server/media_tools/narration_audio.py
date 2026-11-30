@@ -66,11 +66,11 @@ _OPERATION = "generate_narration_audio"
 
 _NARRATION_CONFIG_DETAILS = {
     "narration_delivery_post_production": (
-        "项目的旁白交付方式是后期配音，ArcReel 不为它生成旁白配音；用户要 TTS 配音时请其在项目设置里改为 TTS 配音"
+        "the project's narration delivery is post-production dubbing, so ArcReel does not generate narration audio; if the user wants TTS narration, ask them to switch to TTS in the project settings"
     ),
-    "narration_tts_model_required": "项目选了 TTS 配音但没有 TTS 模型，请用户在项目设置里选择 TTS 模型",
-    "narration_tts_voice_required": "项目选了 TTS 配音但没有旁白音色，请用户在项目设置里填写音色",
-    "narration_tts_speed_invalid": "项目的配音语速无效，请用户在项目设置里改正或清空",
+    "narration_tts_model_required": "TTS narration is selected but no TTS model is set; ask the user to pick one in project settings",
+    "narration_tts_voice_required": "TTS narration is selected but no narrator voice is set; ask the user to set one in project settings",
+    "narration_tts_speed_invalid": "the narration speed is invalid; ask the user to fix or clear it in project settings",
 }
 
 
@@ -177,7 +177,7 @@ async def generate_narration_audio(
         ensure_route_skeleton(script, content_mode, project.get("generation_mode"))
         items, id_field, kind = resolve_items(script)
         if not items:
-            raise ValueError("剧本没有可配音的单元")
+            raise ValueError("the script has no units to narrate")
         episode = (
             resolve_artifact_episode(
                 project=project,

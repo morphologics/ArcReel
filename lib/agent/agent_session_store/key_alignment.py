@@ -67,7 +67,7 @@ async def align_session_keys(
         )
     if alignment.rewritten or alignment.moved:
         logger.info(
-            "会话存储键对齐：%d 个会话的数据库记录、%d 个会话的本地记录改到 %s 下项目目录的键",
+            "session storage key alignment: moved database records of %d sessions and local records of %d sessions to the project directory keys under %s",
             len(alignment.rewritten),
             len(alignment.moved),
             projects_dir,
@@ -108,7 +108,7 @@ async def _align_store_records(
                 continue
             if len(keys) > 1:
                 logger.warning(
-                    "会话 %s 在多个存储键下都有记录（%s），保持原样，未改到 %s", session_id, sorted(keys), target
+                    "session %s has records under several storage keys (%s), leaving it as is, not moved to %s", session_id, sorted(keys), target
                 )
                 continue
             [source] = keys

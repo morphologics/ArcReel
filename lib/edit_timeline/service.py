@@ -164,7 +164,7 @@ def _normalized_name(name: str) -> str:
     try:
         return _TIMELINE_NAME.validate_python(name)
     except ValidationError as exc:
-        raise EditTimelineError("timeline_name_invalid", "剪辑时间线显示名须为 1–40 个字符", name=name) from exc
+        raise EditTimelineError("timeline_name_invalid", "the edit timeline display name must be 1–40 characters", name=name) from exc
 
 
 def _ensure_name_free(store: EditTimelineStore, episode: int, name: str, *, excluding: str | None = None) -> None:
@@ -462,7 +462,7 @@ class EditTimelineService:
                 allowed=f"1–{REVISION_SUMMARY_MAX_LENGTH}",
             )
         if not operations:
-            raise EditTimelineError("operation_invalid", "operations 至少要有一条操作", allowed="1 条及以上")
+            raise EditTimelineError("operation_invalid", "operations must contain at least one operation", allowed="1 or more")
         document = await asyncio.to_thread(lambda: self._store(project_name).find(timeline_id))
         base = self._base_revision(document, base_revision)
         script = await asyncio.to_thread(load_episode_script_units, self._projects, project_name, document.episode)

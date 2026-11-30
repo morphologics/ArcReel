@@ -259,7 +259,7 @@ class TestListProviders:
             return_value=[
                 ProviderStatus(
                     name="kling",
-                    display_name="可灵 Kling",
+                    display_name="Kling",
                     status="ready",
                     media_types=["video"],
                     capabilities=["text_to_video"],

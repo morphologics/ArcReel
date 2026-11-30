@@ -44,7 +44,7 @@ LIST_TRASH_RECORDS = ToolDeclaration(
         "只读，无副作用。"
     ),
     request_model=NoArguments,
-    migration=Exempt("只读：删除记录在项目私有区，不读写产物清单、不签发写入凭据；迁移失败时仍须可查。"),
+    migration=Exempt("Read-only: deletion records live in the project private area, it does not read or write the artifact manifest or issue write credentials; must stay queryable when migration fails."),
     domain_key="trash_records",
     handler=list_trash_records,
 )

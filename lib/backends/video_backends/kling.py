@@ -161,7 +161,7 @@ class KlingVideoBackend(
     ``ProviderJobIdPersistenceMixin`` 收口。本类只填视频侧差异：子路径派生、能力位查表、resume 与下载。
     """
 
-    _media_label = "视频"
+    _media_label = "video"
     endpoint_key = "kling-video-pro-silent"
     endpoint = KLING_PRO_SILENT
 
@@ -404,10 +404,10 @@ class KlingVideoBackend(
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
         subpath, payload = await asyncio.to_thread(self._build_payload, request)
         generate_audio = self._effective_audio(request, subpath=subpath)
-        logger.info("调用 Kling 视频 API payload=%s", self._safe_log_view(subpath, payload))
+        logger.info("Calling Kling video API payload=%s", self._safe_log_view(subpath, payload))
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
             task_id = await self._submit_task(client, f"videos/{subpath}", payload, request)
-            logger.info("Kling 视频任务已创建: task_id=%s model=%s", task_id, self._model)
+            logger.info("Kling video task created: task_id=%s model=%s", task_id, self._model)
             await self._persist_provider_job_id(
                 request,
                 _encode_job_id(subpath, task_id, generate_audio=generate_audio),
@@ -456,7 +456,7 @@ class KlingVideoBackend(
 
         download_url = extract_kling_video_url(final)
         await self._download_with_retry(download_url, request.output_path)
-        logger.info("Kling 视频下载完成: %s", request.output_path)
+        logger.info("Kling video download complete: %s", request.output_path)
 
         return VideoGenerationResult(
             video_path=request.output_path,

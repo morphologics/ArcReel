@@ -527,7 +527,7 @@ class TestGenerationWorker:
 
         async def _raise_script_edit_error(_task, **_kwargs):
             raise ScriptEditError(
-                "segments 必须是列表，当前为 dict",
+                "segments must be a list, got dict",
                 key="script_edit_items_not_list",
                 kind="segments",
                 type_name="dict",
@@ -610,7 +610,7 @@ class TestGenerationWorker:
             circular: dict[str, Any] = {}
             circular["self"] = circular
             raise ScriptEditError(
-                "generated_assets 必须是 dict",
+                "generated_assets must be a dict",
                 key="script_edit_generated_assets_invalid",
                 circular=circular,
             )

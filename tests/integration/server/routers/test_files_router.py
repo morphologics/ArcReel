@@ -1294,7 +1294,7 @@ class TestFilesRouter:
 
     def test_upload_spec_host_fields_must_be_paired(self):
         """登记宿主约束却漏配 404 文案时，构造期即失败，而非拒收时取到空翻译 key。"""
-        with pytest.raises(ValueError, match=r"host_bucket 与 host_not_found_key 必须成对登记"):
+        with pytest.raises(ValueError, match=r"host_bucket and host_not_found_key must be registered together"):
             files.UploadSpec(
                 allowed_exts=(".png",),
                 subdir=("x",),
@@ -1302,7 +1302,7 @@ class TestFilesRouter:
                 content_check="validate_image",
                 host_bucket="products",
             )
-        with pytest.raises(ValueError, match=r"host_bucket 与 host_not_found_key 必须成对登记"):
+        with pytest.raises(ValueError, match=r"host_bucket and host_not_found_key must be registered together"):
             files.UploadSpec(
                 allowed_exts=(".png",),
                 subdir=("x",),
@@ -1311,7 +1311,7 @@ class TestFilesRouter:
                 host_not_found_key="product_not_found",
             )
 
-        with pytest.raises(ValueError, match=r"tracks_stale_audio 必须登记宿主约束"):
+        with pytest.raises(ValueError, match=r"tracks_stale_audio requires a host constraint"):
             files.UploadSpec(
                 allowed_exts=(".wav",),
                 subdir=("x",),

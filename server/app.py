@@ -339,10 +339,10 @@ def _log_profile_sync_outcome(stats: dict, *, log: logging.Logger = logger) -> N
     类型相等）仅统计真正的整数计数。
     """
     if stats.get("aborted"):
-        log.warning("agent_runtime profile 物化已中止: %s", stats)
+        log.warning("agent_runtime profile materialization aborted: %s", stats)
         return
     if any(type(v) is int and v > 0 for v in stats.values()):
-        log.info("agent_runtime profile 物化完成: %s", stats)
+        log.info("agent_runtime profile materialization complete: %s", stats)
 
 
 async def _migrate_source_encoding_on_startup(
@@ -419,7 +419,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     failed_total = sum(len(s.get("failed") or []) for s in source_migration_summary.values())
     if migrated_total or failed_total:
         logger.info(
-            "源文件编码迁移完成：migrated=%d failed=%d projects=%d",
+            "Source file encoding migration complete: migrated=%d failed=%d projects=%d",
             migrated_total,
             failed_total,
             len(source_migration_summary),
@@ -478,7 +478,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
             store_enabled=session_store_enabled(),
         )
     except Exception:
-        logger.exception("会话存储键对齐失败（不阻塞启动）")
+        logger.exception("Session store key alignment failed (does not block startup)")
 
     if session_store_enabled():
         try:
@@ -532,21 +532,21 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     session_manager.reset_streams()
     session_manager.start_patrol()
 
-    logger.info("启动 GenerationWorker...")
+    logger.info("Starting GenerationWorker...")
     worker = create_generation_worker()
     app.state.generation_worker = worker
     shutdown.on_shutdown(worker.stop_admission)
     shutdown.on_shutdown(session_manager.stop_streams)
     await worker.start()
-    logger.info("GenerationWorker 已启动")
+    logger.info("GenerationWorker started")
 
-    logger.info("启动 ProjectEventService...")
+    logger.info("Starting ProjectEventService...")
     project_event_service = ProjectEventService(PROJECT_ROOT, data_root=layout.root)
     app.state.project_event_service = project_event_service
     shutdown.on_shutdown(project_event_service.stop_streams)
     worker.text_progress.publish = project_event_service.publish_task_progress
     await project_event_service.start()
-    logger.info("ProjectEventService 已启动")
+    logger.info("ProjectEventService started")
     assistant.assistant_service.session_manager.set_autonomous_turn_listener(
         project_event_service.publish_assistant_session_resumed
     )
@@ -583,9 +583,9 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         await stop_loop_stall_probe(stall_probe)
 
         assistant.assistant_service.session_manager.set_autonomous_turn_listener(None)
-        logger.info("正在停止 ProjectEventService...")
+        logger.info("Stopping ProjectEventService...")
         await project_event_service.shutdown()
-        logger.info("ProjectEventService 已停止")
+        logger.info("ProjectEventService stopped")
 
         logger.info("正在停止 Agent 会话与 GenerationWorker...")
         results = await asyncio.gather(
@@ -710,112 +710,112 @@ async def request_logging_middleware(
     return response
 
 
-app.include_router(projects.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["项目管理"])
-app.include_router(characters.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["角色管理"])
-app.include_router(scenes.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["场景管理"])
-app.include_router(props.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["道具管理"])
-app.include_router(products.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["商品管理"])
-app.include_router(presentations.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["成片演示"])
+app.include_router(projects.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Projects"])
+app.include_router(characters.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Characters"])
+app.include_router(scenes.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Scenes"])
+app.include_router(props.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Props"])
+app.include_router(products.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Products"])
+app.include_router(presentations.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Presentations"])
 app.include_router(
-    edit_timelines.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["剪辑时间线"]
+    edit_timelines.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Edit timelines"]
 )
-app.include_router(files.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["文件管理"])
+app.include_router(files.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Files"])
 app.include_router(
     file_view.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["文件视图"],
+    tags=["File view"],
 )
 app.include_router(
     project_trash.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["项目回收站"],
+    tags=["Project trash"],
 )
-app.include_router(episodes_view.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["分集视图"])
+app.include_router(episodes_view.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Episodes view"])
 app.include_router(
-    episode_management.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["集管理"]
+    episode_management.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Episode management"]
 )
 app.include_router(
     generate.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["生成"],
+    tags=["Generation"],
 )
 app.include_router(
     storyboard_batches.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["生成"],
+    tags=["Generation"],
 )
 app.include_router(
     asset_sheets.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["资产图"],
+    tags=["Asset sheets"],
 )
 app.include_router(
     script_review.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["内容确认"],
+    tags=["Content review"],
 )
 app.include_router(
     prompt_authoring.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["提示词编写"],
+    tags=["Prompt authoring"],
 )
 app.include_router(
     episode_planning.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["分集规划"],
+    tags=["Episode planning"],
 )
 app.include_router(
     script_plan.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["脚本规划"],
+    tags=["Script planning"],
 )
 app.include_router(
     ad_script.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["广告/短片脚本"],
+    tags=["Ad / short scripts"],
 )
 app.include_router(
     shot_uploads.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["分镜上传"],
+    tags=["Shot uploads"],
 )
 app.include_router(
     derivative_uploads.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["衍生资产图上传"],
+    tags=["Derivative sheet uploads"],
 )
 app.include_router(
     end_frames.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["分镜尾帧"],
+    tags=["Shot end frames"],
 )
 app.include_router(
-    project_migration.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["项目数据升级"]
+    project_migration.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Project migration"]
 )
-app.include_router(versions.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["版本管理"])
-app.include_router(usage.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["费用统计"])
-app.include_router(auth_router.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["认证"])
+app.include_router(versions.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Versions"])
+app.include_router(usage.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Usage"])
+app.include_router(auth_router.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Auth"])
 app.include_router(
     assistant.router,
     prefix="/api/v1/projects/{project_name}/assistant",
     dependencies=[Depends(get_current_user)],
-    tags=["Agent 会话"],
+    tags=["Agent sessions"],
 )
 app.include_router(
-    project_events.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["项目变更流"]
+    project_events.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Project events"]
 )
 app.include_router(
     project_reads_router.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Projects"]
@@ -829,9 +829,9 @@ app.include_router(
 )
 app.include_router(providers.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Providers"])
 app.include_router(
-    provider_models.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["供应商管理"]
+    provider_models.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Providers"]
 )
-app.include_router(catalog.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["模型目录"])
+app.include_router(catalog.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Model catalog"])
 app.include_router(object_storage.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["对象存储"])
 app.include_router(
     asset_library.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["供应商素材库"]
@@ -839,10 +839,10 @@ app.include_router(
 app.include_router(
     provider_asset_links.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["供应商素材库"]
 )
-app.include_router(system_config.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["系统配置"])
-app.include_router(system.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["系统"])
-app.include_router(api_keys.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["API Key 管理"])
-app.include_router(agent_config.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Agent 配置"])
+app.include_router(system_config.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["System config"])
+app.include_router(system.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["System"])
+app.include_router(api_keys.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["API keys"])
+app.include_router(agent_config.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Agent config"])
 # The studio agent's model for the editor's AI chat (OpenReel next to the studio)
 app.include_router(agent_llm.router, prefix="/api/v1", dependencies=[Depends(get_current_user)])
 app.include_router(activity.router, prefix="/api/v1", dependencies=[Depends(get_current_user)])
@@ -851,57 +851,57 @@ app.include_router(
     diagnostics.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Diagnostics"]
 )
 app.include_router(
-    custom_providers.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["自定义供应商"]
+    custom_providers.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Custom providers"]
 )
 app.include_router(
-    custom_endpoints.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["自定义调用端点"]
+    custom_endpoints.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Custom endpoints"]
 )
-app.include_router(market.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["市场"])
-app.include_router(market_submissions.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["市场"])
+app.include_router(market.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Market"])
+app.include_router(market_submissions.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Market"])
 app.include_router(
-    official_service.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["官方服务"]
+    official_service.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Official service"]
 )
 app.include_router(
-    cost_estimation.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["费用估算"]
+    cost_estimation.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Cost estimation"]
 )
 app.include_router(
     grids.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["多宫格分镜图"],
+    tags=["Grid storyboards"],
 )
 app.include_router(
     reference_videos.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["参考生视频"],
+    tags=["Reference video"],
 )
-app.include_router(assets.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["全局资产库"])
+app.include_router(assets.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Global asset library"])
 app.include_router(
-    agent_memory.user_router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Agent 记忆"]
+    agent_memory.user_router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Agent memory"]
 )
 app.include_router(
     agent_memory.project_router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["Agent 记忆"],
+    tags=["Agent memory"],
 )
-app.include_router(onboarding.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["首次使用引导"])
+app.include_router(onboarding.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Onboarding"])
 app.include_router(user_options.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["User options"])
 app.include_router(editor_text_templates.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["User options"])
 app.include_router(
-    prompt_templates.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["提示词模版"]
+    prompt_templates.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Prompt templates"]
 )
 # YouReel: prompt template overrides pushed from Director's admin (PROMPT-TEMPLATE-EDITOR.md)
 app.include_router(
     prompt_overrides.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Prompt templates"]
 )
 
-app.include_router(auth_router.public_router, prefix="/api/v1", tags=["认证"])
-app.include_router(files.public_router, prefix="/api/v1", tags=["文件管理"])
+app.include_router(auth_router.public_router, prefix="/api/v1", tags=["Auth"])
+app.include_router(files.public_router, prefix="/api/v1", tags=["Files"])
 
-app.include_router(projects.self_auth_router, prefix="/api/v1", tags=["项目管理"])
-app.include_router(edit_timelines.self_auth_router, prefix="/api/v1", tags=["剪辑时间线"])
+app.include_router(projects.self_auth_router, prefix="/api/v1", tags=["Projects"])
+app.include_router(edit_timelines.self_auth_router, prefix="/api/v1", tags=["Edit timelines"])
 
 
 mount_remote_mcp(app, remote_mcp_host)
@@ -954,7 +954,7 @@ async def serve_agent_installation_guide(request: Request) -> Response:
 
     exists, template = await asyncio.to_thread(_read)
     if not exists:
-        return PlainTextResponse("Agent 安装指引不存在", status_code=404)
+        return PlainTextResponse("Agent install guide not found", status_code=404)
 
     forwarded_proto = request.headers.get("x-forwarded-proto")
     scheme = forwarded_proto or request.url.scheme or "http"
@@ -1058,7 +1058,7 @@ if (frontend_dist_dir / "index.html").is_file():
 
     app.frontend("/", directory=frontend_dist_dir, fallback="index.html")
 else:
-    logger.warning("frontend/dist/index.html 不存在，跳过前端页面挂载（API 不受影响）")
+    logger.warning("frontend/dist/index.html does not exist, skipping the frontend mount (the API is unaffected)")
 
 
 def _main_uvicorn_args(platform_name: str = sys.platform) -> tuple[str | FastAPI, dict[str, Any]]:

@@ -138,7 +138,7 @@ class MiniMaxImageBackend:
 
         data = await self._submit(payload)
         image_uri = await self._persist_image(data, request.output_path)
-        logger.info("MiniMax 图片生成完成: %s", request.output_path)
+        logger.info("MiniMax image generated: %s", request.output_path)
 
         return ImageGenerationResult(
             image_path=request.output_path,
@@ -162,7 +162,7 @@ class MiniMaxImageBackend:
         交 should_retry_submit 按状态码分流。
         """
         logger.info(
-            "调用 %s 图片 API model=%s body=%s",
+            "Calling %s image API model=%s body=%s",
             self.name,
             self._model,
             format_kwargs_for_log(safe_body_for_log(payload)),
@@ -231,8 +231,8 @@ class MiniMaxImageBackend:
             await _write_base64_image(b64, output_path)
             return None
 
-        logger.error("MiniMax 图像响应缺少 image_urls/image_base64: %s", data)
-        raise RuntimeError("MiniMax 图像响应缺少 image_urls/image_base64")
+        logger.error("MiniMax image response is missing image_urls/image_base64: %s", data)
+        raise RuntimeError("MiniMax image response is missing image_urls/image_base64")
 
     async def _download_result(self, url: str, output_path: Path) -> None:
         """下载已签发的结果图 URL（幂等 GET），走共用的产物下载预算。
@@ -241,7 +241,7 @@ class MiniMaxImageBackend:
         可重试：终态刚签发的产物地址可能尚未在对象存储侧传播。其余 4xx 确定性失败。
         下载比生成更宽容——失败不浪费生成额度，故预算比生成阶段大得多。
         """
-        await with_artifact_retry(lambda: download_image_to_path(url, output_path), label="MiniMax 图像")
+        await with_artifact_retry(lambda: download_image_to_path(url, output_path), label="MiniMax image")
 
 
 H3_ENDPOINT = "minimax-h3-image"

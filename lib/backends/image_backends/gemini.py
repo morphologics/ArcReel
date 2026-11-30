@@ -76,7 +76,7 @@ class GeminiImageBackend:
             credentials_file = Path(credentials_path) if credentials_path else resolve_vertex_credentials_path()
 
             if credentials_file is None:
-                raise ValueError("未找到 Vertex AI 凭证文件")
+                raise ValueError("Vertex AI credentials file not found")
 
             with open(credentials_file, encoding="utf-8") as f:
                 creds_data = json_module.load(f)
@@ -149,7 +149,7 @@ class GeminiImageBackend:
         )
 
         logger.info(
-            "调用 %s 图片 SDK payload=%s",
+            "Calling %s image SDK payload=%s",
             self.name,
             format_kwargs_for_log(
                 {"model": self._image_model, "contents": contents, "image_config": image_config_kwargs}

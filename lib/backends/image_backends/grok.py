@@ -49,7 +49,7 @@ _SUPPORTED_ASPECT_RATIOS = {
 def _validate_aspect_ratio(aspect_ratio: str) -> str:
     """校验 aspect_ratio 是否在 Grok 支持列表中，不支持则 warning 并透传。"""
     if aspect_ratio not in _SUPPORTED_ASPECT_RATIOS:
-        logger.warning("Grok 可能不支持 aspect_ratio=%s，将透传给 API", aspect_ratio)
+        logger.warning("Grok may not support aspect_ratio=%s, passing it through to the API", aspect_ratio)
     return aspect_ratio
 
 
@@ -118,16 +118,16 @@ class GrokImageBackend:
             generate_kwargs["image_urls"] = data_uris
             reference_count = len(data_uris)
 
-        logger.info("Grok 图片生成开始: model=%s", self._model)
-        logger.info("调用 %s 图片 SDK kwargs=%s", self.name, format_kwargs_for_log(generate_kwargs))
+        logger.info("Grok image generation started: model=%s", self._model)
+        logger.info("Calling %s image SDK kwargs=%s", self.name, format_kwargs_for_log(generate_kwargs))
         response = await self._client.image.sample(**generate_kwargs)
 
         if not response.respect_moderation:
-            raise RuntimeError("Grok 图片生成被内容审核拒绝")
+            raise RuntimeError("Grok image generation was rejected by content moderation")
 
         await download_image_to_path(response.url, request.output_path)
 
-        logger.info("Grok 图片下载完成: %s", request.output_path)
+        logger.info("Grok image download complete: %s", request.output_path)
 
         return ImageGenerationResult(
             image_path=request.output_path,

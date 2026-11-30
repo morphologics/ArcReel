@@ -91,7 +91,7 @@ logger = logging.getLogger(__name__)
 _OPERATION = "generate_grid"
 _SPLIT_OPERATION = "split_grids"
 
-_SPLIT_CONSENT_HINT = "请用户在宫格面板审阅联合图；用户明确同意切分后，再以这些 grid_id 调用 split_grids 切分落格"
+_SPLIT_CONSENT_HINT = "Ask the user to review the combined image in the grid panel; only after the user explicitly agrees to the split, call split_grids with these grid_ids to split it into the shot images"
 
 
 def _gate_problem(exc: ApiError) -> ToolOutcome[Any]:
@@ -154,15 +154,15 @@ def _record_label(grid: GridGeneration) -> str:
         return f"{grid.id} 生成中"
     if grid.status == "failed":
         return f"{grid.id} 生成失败"
-    return f"{grid.id} {'已切分' if grid.split_at else '联合图已就绪、未切分'}"
+    return f"{grid.id} {'split' if grid.split_at else 'combined image ready, not split'}"
 
 
 _ACTION_LABELS = {
-    GridChunkAction.GENERATE: "本次将生成",
-    GridChunkAction.IN_FLIGHT: "正在生成，本次沿用、不重复提交",
-    GridChunkAction.UNSPLIT: "等待切分落格，本次不重生成",
-    GridChunkAction.SKIPPED: "本次无需生成",
-    GridChunkAction.BLOCKED: "受阻",
+    GridChunkAction.GENERATE: "will be generated now",
+    GridChunkAction.IN_FLIGHT: "already generating, reused and not submitted again",
+    GridChunkAction.UNSPLIT: "waiting to be split, not regenerated now",
+    GridChunkAction.SKIPPED: "no generation needed now",
+    GridChunkAction.BLOCKED: "blocked",
 }
 
 
@@ -188,7 +188,7 @@ def _render_plan(plan: GridSubmissionPlan) -> str:
         lines.append(f"  组 {position}: {ids[0]}..{ids[-1]} ({len(ids)} 分镜) → {_describe_layouts(layouts)}")
         lines.extend(_chunk_line(chunk) for chunk in chunks)
     if plan.refused:
-        lines.append("按当前状态提交会整批受阻、不建任何任务：")
+        lines.append("Submitting in the current state would block the whole batch and create no tasks:")
     if plan.blocked:
         lines.extend(f"  - {b.scene_id}：{b.problem.code} {b.problem.detail}" for b in plan.blocked)
     if plan.unsplit:
@@ -351,7 +351,7 @@ def _commit_submission(
                 continue
             _report_in_flight_in_refused_batch(builder, chunk.grid, chunk.report_ids, episode, resolver)
             log.append(f"宫格 {chunk.grid.id}（{'、'.join(chunk.report_ids)}）已在生成中，不受本次受阻影响")
-        log.append("本次请求整批受阻，未创建任何宫格任务；修复全部缺口后重试即可一次性提交。")
+        log.append("This request was blocked as a whole and no grid tasks were created; fix all the gaps and retry to submit everything at once.")
         if unsplit_ids:
             log.append(_SPLIT_CONSENT_HINT + "：" + "、".join(unsplit_ids))
         return generation_result_outcome(builder.build(), log, grid_ids_awaiting_split=unsplit_ids)
@@ -471,7 +471,7 @@ def _collect_results(
                 warnings=grid_warnings,
             )
         ready.append(grid_id)
-        reused_note = "沿用已在生成中的任务（未重复提交），" if grid_id in reused_grid_ids else ""
+        reused_note = "reused the task already generating (not submitted again), " if grid_id in reused_grid_ids else ""
         log.append(f"宫格 {grid_id}（{'、'.join(report_ids)}）{reused_note}联合图已就绪、未切分")
     awaiting_split = [*ready, *unsplit_ids]
     if awaiting_split:
@@ -575,7 +575,7 @@ async def split_grids(
             for r in results
         ]
         if all(r["status"] != "split" for r in results):
-            return tool_problem("\n".join(["没有宫格被切分落格：", *lines]), params={"results": results})
+            return tool_problem("\n".join(["No grids were split:", *lines]), params={"results": results})
         return ToolOutcome(value={"results": results, "summary": "\n".join(lines)})
     except Exception as exc:
         return tool_error(_SPLIT_OPERATION, exc)
@@ -596,27 +596,27 @@ async def _split_one(
             if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError):
                 grid = None
             else:
-                logger.exception("宫格记录读取失败: grid_id=%s", grid_id)
-                return {"grid_id": grid_id, "status": "failed", "detail": "宫格记录无法读取，分镜图未改动"}
+                logger.exception("Failed to read grid record: grid_id=%s", grid_id)
+                return {"grid_id": grid_id, "status": "failed", "detail": "The grid record could not be read; shot images unchanged"}
         if grid is None:
-            return {"grid_id": grid_id, "status": "not_found", "detail": "宫格不存在"}
+            return {"grid_id": grid_id, "status": "not_found", "detail": "Grid does not exist"}
         if await grid_is_in_flight(grid, queue=queue, project_name=project_name, user_id=user_id):
             return {
                 "grid_id": grid_id,
                 "status": "in_progress",
-                "detail": "联合图仍在生成，等它完成并经用户审阅后再切分",
+                "detail": "The combined image is still generating; split it after it finishes and the user has reviewed it",
             }
         try:
             with project_change_source("worker"):
                 split = await apply_grid_split(project_name, grid)
         except GridImageNotReadyError:
-            return {"grid_id": grid_id, "status": "not_ready", "detail": "尚无可用的联合图，先生成或在面板上传"}
+            return {"grid_id": grid_id, "status": "not_ready", "detail": "No combined image available yet; generate one or upload it in the panel first"}
         except Exception:
-            logger.exception("宫格切分落格失败: grid_id=%s", grid_id)
+            logger.exception("Grid split failed: grid_id=%s", grid_id)
             return {
                 "grid_id": grid_id,
                 "status": "failed",
-                "detail": "切分落格失败，分镜图未改动；可在宫格面板重试切分",
+                "detail": "Split failed, shot images unchanged; you can retry the split in the grid panel",
             }
     return {
         "grid_id": grid_id,

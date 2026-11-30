@@ -168,7 +168,7 @@ def reference_script_units(projects: ProjectManager, project_name: str, project:
         except FileNotFoundError:
             continue
         except (OSError, ValueError) as exc:
-            logger.warning("能力标注跳过无法读取的剧本 %s/%s：%s", project_name, script_file, exc)
+            logger.warning("Capability annotation skipped unreadable script %s/%s: %s", project_name, script_file, exc)
             continue
         units.extend(unit for unit in script.get("video_units") or [] if isinstance(unit, dict))
     return units
@@ -261,12 +261,12 @@ async def project_video_caps(
             config_resolver=resolver,
         )
     except (ValueError, SQLAlchemyError) as exc:
-        logger.info("无法解析 video_capabilities，%s：%s", degraded_to, exc)
+        logger.info("Could not resolve video_capabilities, %s: %s", degraded_to, exc)
         caps: dict = {}
         try:
             caps["requested_generate_audio"] = await resolver.video_generate_audio_for_project(project)
         except (ValueError, SQLAlchemyError) as inner_exc:
-            logger.info("video_generate_audio 独立解析也失败，%s：%s", degraded_to, inner_exc)
+            logger.info("Separate resolution of video_generate_audio also failed, %s: %s", degraded_to, inner_exc)
             caps["requested_generate_audio"] = False
         return caps
 
@@ -343,5 +343,5 @@ async def resolve_project_is_silent(project: dict) -> bool:
     ``project_video_caps`` 独立解析（双重失败才落 ``False``）——即解析全线失败时按无声处理，
     宁可少注入声音风格也不把用户已关闭的音频当成有声。
     """
-    caps = await project_video_caps(project, degraded_to="Voice_Profiles 按无声兜底不注入")
+    caps = await project_video_caps(project, degraded_to="Voice_Profiles not injected (silent fallback)")
     return VoiceRenderSettings.from_caps(caps).is_silent

@@ -82,5 +82,5 @@ def register_derivative_status_routes(
         except HTTPException:
             raise
         except Exception as exc:
-            logger.exception("请求处理失败")
+            logger.exception("request handling failed")
             raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc

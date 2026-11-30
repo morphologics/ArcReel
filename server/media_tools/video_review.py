@@ -179,7 +179,7 @@ async def inspect_video_units(
                     version = current if current > 0 else None
                 elif version not in available:
                     return tool_problem(
-                        f"视频单元「{unit_id}」没有版本 v{version}；现有版本：{', '.join(map(str, available)) or '无'}",
+                        f"视频单元「{unit_id}」没有版本 v{version}；现有版本：{', '.join(map(str, available)) or 'none'}",
                         code="version_not_found",
                         params={"unit_id": unit_id, "available_versions": available},
                     )

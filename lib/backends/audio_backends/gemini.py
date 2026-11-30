@@ -93,7 +93,7 @@ class GeminiAudioBackend:
 
             credentials_file = Path(credentials_path) if credentials_path else resolve_vertex_credentials_path()
             if credentials_file is None:
-                raise ValueError("未找到 Vertex AI 凭证文件")
+                raise ValueError("Vertex AI credentials file not found")
             with open(credentials_file, encoding="utf-8") as f:
                 project_id = json_module.load(f).get("project_id")
             credentials = service_account.Credentials.from_service_account_file(
@@ -128,11 +128,11 @@ class GeminiAudioBackend:
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
         self._profile().validate(request.voice, None)
         if request.speed is not None:
-            logger.debug("Gemini TTS 不支持语速参数 speed=%s，已忽略", request.speed)
+            logger.debug("Gemini TTS does not support the speed parameter speed=%s, ignored", request.speed)
         data, mime_type, usage = await self._request_speech(request)
         await run_noninterruptible_sync(_write_audio, data, mime_type, request.output_path)
 
-        logger.info("Gemini 语音合成完成: %s", request.output_path)
+        logger.info("Gemini speech synthesis done: %s", request.output_path)
         return AudioSynthesisResult(
             provider=self._provider_name,
             model=self._model,
@@ -157,7 +157,7 @@ class GeminiAudioBackend:
             ),
         )
         logger.info(
-            "调用 %s 语音合成 API model=%s voice=%s chars=%d",
+            "Calling %s speech synthesis API model=%s voice=%s chars=%d",
             self.name,
             self._model,
             request.voice,
@@ -170,4 +170,4 @@ class GeminiAudioBackend:
             for part in (candidate.content.parts if candidate.content else None) or []:
                 if part.inline_data is not None and part.inline_data.data:
                     return part.inline_data.data, part.inline_data.mime_type, response.usage_metadata
-        raise RuntimeError("Gemini 语音合成未返回音频")
+        raise RuntimeError("Gemini speech synthesis returned no audio")

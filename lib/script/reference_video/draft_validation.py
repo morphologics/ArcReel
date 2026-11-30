@@ -352,8 +352,8 @@ def assert_dialogue_preserved(label: str, script_plan_text: str, prompt_authorin
     for index, (old, new) in enumerate(zip(before, after, strict=True), start=1):
         if old != new:
             raise DraftViolation(
-                f"{label} 第 {index} 条台词被改写（原：{old[1] or '画外音'}「{old[2]}」，"
-                f"现：{new[1] or '画外音'}「{new[2]}」）；prompt_authoring 只做提示词编写，台词须逐字保留",
+                f"{label} 第 {index} 条台词被改写（原：{old[1] or 'voiceover'}「{old[2]}」，"
+                f"现：{new[1] or 'voiceover'}「{new[2]}」）；prompt_authoring 只做提示词编写，台词须逐字保留",
                 code="dialogue_rewritten",
                 label=label,
                 params={"label": label, "index": index, "before": _speech_syntax(old), "after": _speech_syntax(new)},

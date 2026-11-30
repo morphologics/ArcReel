@@ -924,7 +924,7 @@ class GenerateEpisodeScriptRequest(BaseModel):
     @model_validator(mode="after")
     def _regenerate_is_whole_script(self) -> Self:
         if self.regenerate and (self.entry_ids or self.rewrite):
-            raise ValueError("regenerate 整份重做全部条目，不与 entry_ids / rewrite 同用")
+            raise ValueError("regenerate redoes every entry and cannot be combined with entry_ids / rewrite")
         return self
 
     def text_request(self) -> TextGenerationRequest:
@@ -1160,11 +1160,11 @@ _SCRIPT_PLAN_BUSINESS_FILENAMES = frozenset(
 
 def _business_path_parts(value: str) -> tuple[str, ...]:
     if not is_str(value) or not value or "\\" in value or "\x00" in value:
-        raise ValueError("path 必须是项目内业务文件的 POSIX 相对路径")
+        raise ValueError("path must be a POSIX relative path to a business file inside the project")
     pure = PurePosixPath(value)
     parts = pure.parts
     if pure.is_absolute() or ".." in parts or any(part.startswith(".") for part in parts):
-        raise ValueError("path 不在业务文件白名单内")
+        raise ValueError("path is not in the business file allowlist")
     allowed = (
         parts == ("project.json",)
         or (len(parts) == 2 and parts[0] == "source" and pure.suffix.lower() in {".txt", ".md"})
@@ -1177,7 +1177,7 @@ def _business_path_parts(value: str) -> tuple[str, ...]:
         )
     )
     if not allowed:
-        raise ValueError("path 不在业务文件白名单内")
+        raise ValueError("path is not in the business file allowlist")
     return parts
 
 
@@ -1204,9 +1204,9 @@ def _read_business_file(project_dir: Path, relative: str) -> tuple[bytes, Path]:
             opened = os.fstat(handle.fileno())
             current = os.lstat(resolved)
             if not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(current.st_mode):
-                raise ValueError("path 必须指向普通文件")
+                raise ValueError("path must point to a regular file")
             if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
-                raise ValueError("path 在安全校验后发生变化")
+                raise ValueError("path changed after the safety check")
             raw = handle.read(BUSINESS_FILE_MAX_BYTES + 1)
     else:
         directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW  # noqa: TID251 -- 仅在支持 dir_fd 的 POSIX 分支执行，常量必然存在
@@ -1219,7 +1219,7 @@ def _read_business_file(project_dir: Path, relative: str) -> tuple[bytes, Path]:
             file_fd = os.open(parts[-1], os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory_fd)  # noqa: TID251 -- 仅在支持 dir_fd 的 POSIX 分支执行，常量必然存在
             try:
                 if not stat.S_ISREG(os.fstat(file_fd).st_mode):
-                    raise ValueError("path 必须指向普通文件")
+                    raise ValueError("path must point to a regular file")
                 with os.fdopen(file_fd, "rb", closefd=False) as handle:
                     raw = handle.read(BUSINESS_FILE_MAX_BYTES + 1)
             finally:
@@ -1227,7 +1227,7 @@ def _read_business_file(project_dir: Path, relative: str) -> tuple[bytes, Path]:
         except FileNotFoundError:
             raise
         except OSError as exc:
-            raise ValueError("path 必须指向无 symlink 的普通文件") from exc
+            raise ValueError("path must point to a regular file without symlinks") from exc
         finally:
             os.close(directory_fd)
     if len(raw) > BUSINESS_FILE_MAX_BYTES:
@@ -1318,7 +1318,7 @@ async def get_episode_script(
     """读一集剧本并签发 revision；迁移失败的项目不签发 revision，返回完整的迁移 problem。"""
     filename = request.value.script
     if not filename or "/" in filename or "\\" in filename or filename in {".", ".."}:
-        return ToolOutcome(problem=ToolProblem("invalid_request", "script 必须是纯文件名"))
+        return ToolOutcome(problem=ToolProblem("invalid_request", "script must be a bare file name"))
     try:
         failure = await asyncio.to_thread(project_migration_failure, scope.project_name, services.projects)
         if failure is not None:
@@ -1356,7 +1356,7 @@ async def get_prompt_preview(
     """
     filename = request.value.script
     if "/" in filename or "\\" in filename or filename in {".", ".."}:
-        return ToolOutcome(problem=ToolProblem("invalid_request", "script 必须是纯文件名"))
+        return ToolOutcome(problem=ToolProblem("invalid_request", "script must be a bare file name"))
     try:
         if problem := await migration_gate(scope, services):
             return ToolOutcome(problem=problem)
@@ -1400,10 +1400,10 @@ async def get_source_text(
     try:
         project_dir = await asyncio.to_thread(services.projects.get_project_path, scope.project_name)
         if not path.startswith("source/"):
-            raise ValueError("path 必须指向 source/ 下的文本文件")
+            raise ValueError("path must point to a text file under source/")
         content, revision, etag, _size = await asyncio.to_thread(_decode_business_file, project_dir, path)
         if not isinstance(content, str):
-            raise ValueError("source 文件必须是文本")
+            raise ValueError("source file must be text")
         return ToolOutcome(value=SourceTextContent(revision=revision, etag=etag, path=path, text=content))
     except Exception as exc:
         return ToolOutcome(problem=_file_problem("get_source_text", exc))
@@ -1443,7 +1443,7 @@ async def get_script_plan_content(
             lambda path, project: _get_script_plan_content_sync(path, project, episode),
         )
         if result is None:
-            return ToolOutcome(problem=ToolProblem("script_plan_not_applicable", "当前项目没有 script_plan 中间态"))
+            return ToolOutcome(problem=ToolProblem("script_plan_not_applicable", "The current project has no script_plan intermediate state"))
         return ToolOutcome(value=result)
     except ScriptReviewError as exc:
         return ToolOutcome(problem=ToolProblem(exc.code, exc.message))
@@ -1527,11 +1527,11 @@ class CreateProjectToolRequest(BaseModel):
     def validate_mode_fields(self) -> CreateProjectToolRequest:
         if self.content_mode == "ad":
             if self.default_duration is not None:
-                raise ValueError("广告/短片项目不持有 default_duration")
+                raise ValueError("Ad/short projects do not have default_duration")
             if self.grid_storyboard:
-                raise ValueError("广告/短片项目不支持宫格分镜")
+                raise ValueError("Ad/short projects do not support grid storyboards")
         elif self.target_duration is not None or self.brief is not None:
-            raise ValueError("target_duration 与 brief 仅广告/短片项目可用")
+            raise ValueError("target_duration and brief are only available for ad/short projects")
         return self
 
 
@@ -1597,9 +1597,9 @@ async def list_projects(
 
 _NARRATION_CONFIG_PROBLEMS = {
     "narration_tts_model_required": "设置项目配音覆盖时，请先传 audio_backend（provider/model）",
-    "narration_tts_model_invalid": "audio_backend 不是可用的 TTS 模型，需为音频供应商下的 provider/model",
-    "narration_tts_voice_required": "use_tts 需要非空的 narration_voice",
-    "narration_tts_speed_invalid": "narration_speed 必须是正的有限数值或 null",
+    "narration_tts_model_invalid": "audio_backend is not an available TTS model; use an audio provider's provider/model",
+    "narration_tts_voice_required": "use_tts needs a non-empty narration_voice",
+    "narration_tts_speed_invalid": "narration_speed must be a positive finite number or null",
 }
 
 
@@ -1691,9 +1691,9 @@ class EditSourceTextRequest(BaseModel):
     @model_validator(mode="after")
     def _one_target_one_change(self) -> EditSourceTextRequest:
         if (self.filename is None) == (self.episode_id is None):
-            raise ValueError("filename 与 episode_id 须且只能给一个")
+            raise ValueError("Give exactly one of filename and episode_id")
         if (self.replacements is None) == (self.text is None):
-            raise ValueError("replacements 与 text 须且只能给一个")
+            raise ValueError("Give exactly one of replacements and text")
         return self
 
 
@@ -1758,7 +1758,7 @@ async def upload_source(
 
     def _validate() -> None:
         if Path(value.filename).name != value.filename or "\\" in value.filename or value.filename.startswith("."):
-            raise ValueError("filename 必须是不含路径的非隐藏文件名")
+            raise ValueError("filename must be a non-hidden file name without a path")
         suffix = Path(value.filename).suffix.lower()
         if suffix not in {".txt", ".md"}:
             raise UnsupportedFormatError(ext=suffix)
@@ -1892,7 +1892,7 @@ def _apply_replacements(current: str, replacements: Sequence[SourceReplacement])
     for item in replacements:
         count = text.count(item.old_text)
         if count != 1:
-            where = "没有找到" if count == 0 else f"出现了 {count} 次"
+            where = "was not found" if count == 0 else f"出现了 {count} 次"
             raise ValueError(f"片段「{item.old_text}」在当前原文里{where}，须恰好出现一次；请带上更多上下文")
         text = text.replace(item.old_text, item.new_text, 1)
     return text
@@ -1933,7 +1933,7 @@ async def edit_source_text(
             )
         filename = value.filename or ""
         if Path(filename).name != filename or "\\" in filename:
-            raise ValueError("filename 必须是 source/ 下的纯文件名")
+            raise ValueError("filename must be a bare file name under source/")
         rel = f"source/{filename}"
         if rel not in whole_source_files(project_before):
             raise SourceFileChangeError("source_file_not_found", f"整本源文里没有这个文件：{filename}")
@@ -2484,7 +2484,7 @@ class PatchEpisodeMetaRequest(BaseModel):
     @classmethod
     def _validate_value(cls, value: str) -> str:
         if not value.strip():
-            raise ValueError("title 必须是非空字符串")
+            raise ValueError("title must be a non-empty string")
         return value.strip()
 
 
@@ -2635,12 +2635,12 @@ def _render_ledger_stats(stats: LedgerStats, project: Mapping[str, Any]) -> list
     if (volume := stats.target_volume) is not None:
         derived = f"（按单集目标时长 {volume.seconds} 秒折算）" if volume.source == "duration" else ""
         lines.append(f"每集目标体量设置：约 {volume.units}{derived}")
-    lines.append("若用户给过总集数、按章节对齐等结构性偏好，请对照以上分布核实，有偏差须向用户明确说明。")
+    lines.append("If the user gave structural preferences such as a total episode count or chapter alignment, check them against the distribution above and tell the user clearly about any deviation.")
     return lines
 
 
 def _format_plan(result: PlanResult, project: Mapping[str, Any], *, gap: bool = False) -> str:
-    done = "这段未切分的原文已全部规划完毕" if gap else "源文已全部规划完毕"
+    done = "This unsplit stretch of source text is fully planned" if gap else "The source text is fully planned"
     if not result.episodes and result.source_exhausted:
         lines = [f"{done}，没有可规划的新内容。"]
         if result.ledger_stats is not None:
@@ -2648,7 +2648,7 @@ def _format_plan(result: PlanResult, project: Mapping[str, Any], *, gap: bool = 
         return "\n".join(lines)
     lines = [f"✅ 已规划 {len(result.episodes)} 集："]
     for episode in result.episodes:
-        status_note = "（stale，需重做下游产物）" if episode.ledger_status == "stale" else ""
+        status_note = " (stale, downstream artifacts must be redone)" if episode.ledger_status == "stale" else ""
         lines.append(
             f"- {describe_episode_for_agent(project, episode.episode)}{status_note}"
             f"｜体量约 {episode.reading_units}｜钩子：{episode.hook}"
@@ -3066,7 +3066,7 @@ async def _draft_replan_window(
         except Exception as exc:
             outcome = ToolOutcome(problem=ToolProblem("episode_planning_failed", str(exc) or type(exc).__name__))
         else:
-            done = "，已覆盖到整本源文结尾" if result.source_exhausted else ""
+            done = ", reaching the end of the whole source" if result.source_exhausted else ""
             outcome = ToolOutcome(
                 value=ReplanWindowResult(
                     message=f"新的分集方案追加了 {len(result.episodes)} 集，共 {result.total} 集{done}。",
@@ -3252,12 +3252,12 @@ async def reset_episode_planning(
 
     partial = value.episode_id is not None and value.episode_id != first_cut_episode_id(project_before)
     start = describe_episode_for_agent(project_before, value.episode_id) if value.episode_id is not None else ""
-    retired_note = "转为无原文的集并标 stale（原文已重新规划），移到播出顺序末尾，剧本、媒体等产物与产物登记都保留"
+    retired_note = "become episodes without source text marked stale (the source text was replanned), moved to the end of the airing order; scripts, media and other artifacts and their registrations are kept"
     if isinstance(result, ResetConfirmationRequired):
         scope_note = (
             f"从 {start} 起的切出集退回未规划，播出顺序中它之前的集保留不动"
             if partial
-            else "全部切出集退回未规划，接续规划从整本源文开头读起"
+            else "all cut episodes return to unplanned, continued planning reads from the start of the whole source"
         )
         lines = [f"⚠️ 本次重置波及已有产物的集，尚未执行任何改动。确认后{scope_note}："]
         if result.retired_episodes:
@@ -3268,7 +3268,7 @@ async def reset_episode_planning(
             lines.append(f"- 删除可按原文范围重造的集文件：{'、'.join(result.deleted_files)}")
         if result.archived_files:
             lines.append(f"- 没有原文范围记录的集文件改名留底：{'、'.join(result.archived_files)}")
-        lines.append("请把以上清单如实告知用户；用户确认后带 confirm_consumed=true 重新调用。")
+        lines.append("Tell the user this list as is; after the user confirms, call again with confirm_consumed=true.")
         return ToolOutcome(
             value=ResetEpisodePlanningResult(
                 message="\n".join(lines),
@@ -3299,9 +3299,9 @@ async def reset_episode_planning(
         archived = "、".join(f"{src} → {dst}" for src, dst in result.archived_files)
         lines.append(f"无原文范围记录的集文件已改名留底（内容保留）：{archived}")
     lines.append(
-        "请调用 plan_episodes 继续规划；新规划的集分配新的集 ID，不复用被清除的集 ID。"
+        "Call plan_episodes to continue planning; newly planned episodes get new IDs, cleared IDs are not reused."
         if partial
-        else "自带原文与无原文的集保留不动，请调用 plan_episodes 从头重新规划；新规划的集分配新的集 ID，不复用被清除的集 ID。"
+        else "Episodes with their own source text or without source text stay untouched. Call plan_episodes to replan from the start; newly planned episodes get new episode IDs, cleared IDs are not reused."
     )
     return ToolOutcome(
         value=ResetEpisodePlanningResult(
@@ -3392,13 +3392,13 @@ def _format_settings(changes: dict[str, tuple[str, Any]]) -> str:
     unchanged = [key for key, (operation, _) in changes.items() if operation == "noop"]
     parts = []
     if set_items:
-        parts.append("已更新 " + ", ".join(f"{key}={value}" for key, value in set_items))
+        parts.append("updated " + ", ".join(f"{key}={value}" for key, value in set_items))
     if cleared:
-        parts.append("已清除 " + ", ".join(cleared))
+        parts.append("cleared " + ", ".join(cleared))
     if unchanged:
-        parts.append("无变更 " + ", ".join(unchanged))
+        parts.append("unchanged " + ", ".join(unchanged))
     icon = "ℹ️" if not set_items and not cleared else "✅"
-    return f"{icon} settings: {'; '.join(parts) if parts else '无变更'}"
+    return f"{icon} settings: {'; '.join(parts) if parts else 'no changes'}"
 
 
 def _format_overview(changes: dict[str, str]) -> str:
@@ -3406,10 +3406,10 @@ def _format_overview(changes: dict[str, str]) -> str:
     unchanged = [key for key, operation in changes.items() if operation == "noop"]
     parts = []
     if updated:
-        parts.append("已更新 " + ", ".join(updated))
+        parts.append("updated " + ", ".join(updated))
     if unchanged:
-        parts.append("无变更 " + ", ".join(unchanged))
-    return f"{'ℹ️' if not updated else '✅'} overview: {'; '.join(parts) if parts else '无变更'}"
+        parts.append("unchanged " + ", ".join(unchanged))
+    return f"{'ℹ️' if not updated else '✅'} overview: {'; '.join(parts) if parts else 'no changes'}"
 
 
 def _format_upsert(table: str, result: dict[str, Any]) -> str:
@@ -3426,14 +3426,14 @@ def _format_upsert(table: str, result: dict[str, Any]) -> str:
     if noop:
         parts.append(f"无可写字段已跳过 {len(noop)} 个: {', '.join(noop)}")
     lines = [
-        f"{'ℹ️' if not added and not merged else '✅'} {table}: {'; '.join(parts) if parts else '无变更（所有条目均无可写字段）'}"
+        f"{'ℹ️' if not added and not merged else '✅'} {table}: {'; '.join(parts) if parts else 'no changes (no entry has writable fields)'}"
     ]
     if dropped_fields:
         detail = "; ".join(f"{name}: {', '.join(fields)}" for name, fields in sorted(dropped_fields.items()))
         lines += [
             f"⚠️  以下字段不在 Agent 可编辑范围,已忽略 → {detail}",
-            "   说明: reference_image 由用户上传/系统管理;",
-            "   character_sheet / scene_sheet / prop_sheet 由资产生成流水线回写,不可手动设置。",
+            "   Note: reference_image is uploaded by the user / managed by the system;",
+            "   character_sheet / scene_sheet / prop_sheet are written back by the asset pipeline, not set by hand.",
         ]
     if dropped_legacy:
         detail = "; ".join(f"{name}: {', '.join(fields)}" for name, fields in sorted(dropped_legacy.items()))
@@ -3481,7 +3481,7 @@ def _patch_project_sync(
 
             def mutate_settings(project_data: dict[str, Any]) -> None:
                 if "brief" in coerced and project_data.get("content_mode") != "ad":
-                    raise ValueError("brief 仅广告/短片项目（content_mode=ad）可用")
+                    raise ValueError("brief is only available for ad/short projects (content_mode=ad)")
                 if EPISODE_TARGET_DURATION_FIELD in coerced and project_data.get("content_mode") == "ad":
                     raise ValueError(
                         f"{EPISODE_TARGET_DURATION_FIELD} 不适用广告/短片项目（整集体量按 target_duration 预算规划）"
@@ -3571,11 +3571,11 @@ async def patch_episode_meta(
 
 def _merge_episode_line(project: Mapping[str, Any], impact: AssetMergeEpisodeImpact) -> str:
     counts = (
-        ("脚本规划", impact.script_plan),
-        ("正式脚本", impact.script),
-        ("草稿", impact.draft),
-        ("提示词正文", impact.prompt_text),
-        ("说话人", impact.speaker),
+        ("script plan", impact.script_plan),
+        ("final script", impact.script),
+        ("draft", impact.draft),
+        ("prompt text", impact.prompt_text),
+        ("speaker", impact.speaker),
     )
     references = "、".join(f"{label} {count} 处" for label, count in counts if count) or "无引用改写"
     return (
@@ -3593,17 +3593,17 @@ def _merge_asset_message(project: Mapping[str, Any], report: AssetMergeReport) -
     )
     lines = [head, *(_merge_episode_line(project, impact) for impact in report.episodes)]
     if report.aliases_added:
-        lines.append("追加为保留方别名：" + "、".join(report.aliases_added))
+        lines.append("Added as aliases of the kept asset: " + "、".join(report.aliases_added))
     if report.derivative_created is not None:
         lines.append(f"新建衍生 {report.derivative_created!r}，资产图待生成")
     if report.derivatives_moved:
-        lines.append("迁到保留方名下的衍生：" + "、".join(report.derivatives_moved))
+        lines.append("Derivatives moved under the kept asset: " + "、".join(report.derivatives_moved))
     if report.derivatives_folded:
-        lines.append("与保留方已有衍生同名、并入已有衍生：" + "、".join(report.derivatives_folded))
+        lines.append("Folded into an existing derivative of the kept asset with the same name: " + "、".join(report.derivatives_folded))
     lines.append(
-        "被并方的描述、资产图及版本历史、声音设置、原图与参考音频不并入保留方，将移入项目回收站。"
+        "The merged asset's description, asset images and version history, voice settings, original images and reference audio are not merged into the kept asset; they will be moved to the project trash."
         if report.dry_run
-        else "被并方的描述、资产图及版本历史、声音设置、原图与参考音频已移入项目回收站。"
+        else "The merged asset's description, asset images and version history, voice settings, original images and reference audio were moved to the project trash."
     )
     return "\n".join(lines)
 

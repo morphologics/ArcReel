@@ -104,10 +104,10 @@ def migrate_project(project_dir: Path, dry_run: bool = False) -> dict:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="清理项目中的冗余字段")
-    parser.add_argument("--dry-run", action="store_true", help="仅预览不修改")
+    parser = argparse.ArgumentParser(description="Clean up redundant fields in projects")
+    parser.add_argument("--dry-run", action="store_true", help="Preview only, change nothing")
     parser.add_argument(
-        "--projects-root", "--data-root", dest="data_root", default=None, help="数据根（默认按当前配置解析）"
+        "--projects-root", "--data-root", dest="data_root", default=None, help="Data root (resolved from the current config by default)"
     )
     args = parser.parse_args()
 
@@ -137,9 +137,9 @@ def main():
             for field in stats["fields_removed"]:
                 print(f"  - 移除: {field}")
         else:
-            print("  - 无需清理")
+            print("  - Nothing to clean")
 
-    print(f"\n{'预览' if args.dry_run else '迁移'}完成:")
+    print(f"\n{'Preview' if args.dry_run else 'Migration'}完成:")
     print(f"  - 处理项目: {total_stats['projects_processed']}")
     print(f"  - 清理项目: {total_stats['projects_cleaned']}")
     print(f"  - 清理剧本: {total_stats['scripts_cleaned']}")

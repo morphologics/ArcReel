@@ -1063,7 +1063,7 @@ class TestProjectEventService:
         assert "demo" not in service._channels
         assert not any(record.levelno >= logging.ERROR for record in caplog.records)
         info_records = [
-            record for record in caplog.records if record.levelno == logging.INFO and "已被删除" in record.message
+            record for record in caplog.records if record.levelno == logging.INFO and "Project was deleted" in record.message
         ]
         assert len(info_records) == 1
 
@@ -1087,7 +1087,7 @@ class TestProjectEventService:
                 assert "demo" in service._channels
 
         assert any(record.levelno >= logging.ERROR for record in caplog.records)
-        assert not any("已被删除" in record.message for record in caplog.records)
+        assert not any("Project was deleted" in record.message for record in caplog.records)
 
         await service.shutdown()
 

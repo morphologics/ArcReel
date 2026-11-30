@@ -199,11 +199,11 @@ async def _migrate(dry_run: bool) -> dict[str, int]:
 
 def main():
     parser = argparse.ArgumentParser(description="Migrate old SQLite DBs to new ORM DB")
-    parser.add_argument("--dry-run", action="store_true", help="只读取，不写入")
+    parser.add_argument("--dry-run", action="store_true", help="Read only, do not write")
     args = parser.parse_args()
 
     print("=== SQLite → ORM 数据迁移 ===\n")
-    print(f"模式: {'DRY RUN' if args.dry_run else '实际迁移'}\n")
+    print(f"模式: {'DRY RUN' if args.dry_run else 'actual migration'}\n")
 
     stats = asyncio.run(_migrate(args.dry_run))
 

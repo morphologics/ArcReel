@@ -203,7 +203,7 @@ class AgentAccessPolicy:
             logical_norm = Path(os.path.normpath(str(logical)))
             resolved = logical.resolve()
         except (ValueError, OSError):
-            return False, "访问被拒绝：无效的文件路径"
+            return False, "Access denied: invalid file path"
 
         if self.is_sensitive_path(resolved):
             return False, f"访问被拒绝：敏感文件不可访问 ({resolved})"
@@ -285,12 +285,12 @@ class AgentAccessPolicy:
             try:
                 system_dir.mkdir(parents=True, exist_ok=True)
             except OSError:
-                logger.warning("数据根系统目录建不出来,sandbox deny 可能被 CLI 跳过: %s", system_dir)
+                logger.warning("Could not create data-root system directory, the CLI may skip the sandbox deny: %s", system_dir)
         entries: set[Path] = set(layout.system_dirs)
         try:
             entries.update(self.data_root.iterdir())
         except OSError:
-            logger.warning("数据根无法列出,sandbox deny 只含布局登记的系统目录: %s", self.data_root)
+            logger.warning("Could not list the data root, sandbox deny only covers the layout's registered system dirs: %s", self.data_root)
         entries.discard(layout.projects_dir)
         return sorted(str(entry) for entry in entries)
 
@@ -301,7 +301,7 @@ class AgentAccessPolicy:
         范围扩到任意路径，宁可不放行记忆目录。记 warning 保留诊断信号。
         """
         if not is_valid_memory_user_id(user_id):
-            logger.warning("user_id 不是合法路径段,记忆目录放行被跳过: %r", user_id)
+            logger.warning("user_id is not a valid path segment, skipping the memory directory allowance: %r", user_id)
             return None
         return self._layout.user_memory_dir(user_id)
 
@@ -644,7 +644,7 @@ class AgentAccessPolicy:
             if resolved_cwd != project_cwd:
                 bases.append(resolved_cwd)
         except (OSError, RuntimeError) as exc:
-            logger.warning("project_cwd 解析失败,路径围栏降级为仅 raw base: %s (%s)", project_cwd, exc)
+            logger.warning("Failed to resolve project_cwd, path fence falls back to raw base only: %s (%s)", project_cwd, exc)
         return bases
 
     @classmethod
@@ -830,7 +830,7 @@ AgentAccessPolicy.PROTECTED_WRITE_RULES = (
         name="media",
         matches=AgentAccessPolicy._is_protected_media,
         deny_message=(
-            "访问被拒绝：媒体目录（"
+            "Access denied: files in the media directories ("
             + "、".join(f"{name}/" for name in AGENT_PROTECTED_MEDIA_DIRS)
             + "）下的文件与根目录的 style_reference 风格参考图不可直接写入、覆盖或删除，媒体只经生成与编辑工具写入。"
             "删除未引用文件走 mcp__arcreel__delete_project_file，文件移入项目回收站，可用 "

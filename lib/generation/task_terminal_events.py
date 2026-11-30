@@ -81,4 +81,4 @@ def emit_task_terminal_events(
         try:
             emit_project_change_batch(project_name, changes)
         except Exception:
-            logger.exception("发送任务终态项目事件失败 project=%s count=%d", project_name, len(changes))
+            logger.exception("Failed to send task terminal-state project events project=%s count=%d", project_name, len(changes))

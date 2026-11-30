@@ -83,7 +83,7 @@ ASSET_SPECS: dict[str, AssetSpec] = {
         bucket_key="characters",
         sheet_field="character_sheet",
         subdir="characters",
-        label_zh="角色",
+        label_zh="character",
         namespace_priority=0,
         reference_list_fields=("characters_in_segment", "characters_in_scene", "characters_in_shot"),
         original_image_fields=("reference_image",),
@@ -97,7 +97,7 @@ ASSET_SPECS: dict[str, AssetSpec] = {
         bucket_key="scenes",
         sheet_field="scene_sheet",
         subdir="scenes",
-        label_zh="场景",
+        label_zh="scene",
         namespace_priority=1,
         reference_list_fields=("scenes",),
         extra_string_fields=(),
@@ -109,7 +109,7 @@ ASSET_SPECS: dict[str, AssetSpec] = {
         bucket_key="props",
         sheet_field="prop_sheet",
         subdir="props",
-        label_zh="道具",
+        label_zh="prop",
         namespace_priority=2,
         reference_list_fields=("props",),
         # reference_image: an uploaded picture of the prop, sent with its description when its sheet is generated
@@ -124,7 +124,7 @@ ASSET_SPECS: dict[str, AssetSpec] = {
         bucket_key="products",
         sheet_field="product_sheet",
         subdir="products",
-        label_zh="商品",
+        label_zh="product",
         namespace_priority=3,
         reference_list_fields=("products_in_shot",),
         original_image_fields=("reference_images",),
@@ -181,7 +181,7 @@ class ProjectAssetNameConflictError(ValueError):
         requested = (
             f"新增/改名后的{ASSET_SPECS[requested_asset_type].label_zh}"
             if requested_asset_type in ASSET_SPECS
-            else "待写入资产"
+            else "Pending asset"
         )
         super().__init__(
             f"{requested}名称 {name!r} 与项目内已有{ASSET_SPECS[existing.asset_type].label_zh} "
@@ -456,7 +456,7 @@ def validate_asset_name(name: object) -> str:
         raise ValueError(f"资产名称必须是字符串，当前为 {type(name).__name__}")
     cleaned = normalize_asset_name(name.strip())
     if not cleaned:
-        raise ValueError("资产名称不能为空或仅含空白字符")
+        raise ValueError("Asset name must not be empty or whitespace only")
     if (
         ".." in cleaned
         or any(c in cleaned for c in ILLEGAL_ASSET_NAME_CHARS)

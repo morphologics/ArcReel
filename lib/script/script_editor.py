@@ -77,15 +77,15 @@ def _set_nested(obj: dict[str, Any], field_path: str, value: Any) -> None:
     if not parts or any(not p for p in parts):
         raise ScriptEditError(f"非法字段路径: {field_path!r}")
     if parts[0] == "generated_assets":
-        raise ScriptEditError("patch_episode_script 不可改 generated_assets；资产的生成/重生是独立的显式动作")
+        raise ScriptEditError("patch_episode_script cannot change generated_assets; generating/regenerating assets is a separate explicit action")
     if parts[0] == "needs_replan":
-        raise ScriptEditError("patch_episode_script 不可直接改重规划标记；修改 unit 规划内容后由系统重算")
+        raise ScriptEditError("patch_episode_script cannot change the replan markers directly; the system recomputes them after the unit plan changes")
     if parts[0] == PENDING_AUTHORING_FIELD:
         raise ScriptEditError(
             f"patch_episode_script 不可改 {PENDING_AUTHORING_FIELD}；它由新增条目置位，写齐视觉层或提示词编写写回时清除"
         )
     if parts[0] == "end_frame_image":
-        raise ScriptEditError("patch_episode_script 不可改 end_frame_image；尾帧的设置/清除是独立的显式动作")
+        raise ScriptEditError("patch_episode_script cannot change end_frame_image; setting/clearing the end frame is a separate explicit action")
     if value is None and parts in (["image_prompt"], ["video_prompt"]):
         raise ScriptEditError(
             f"patch_episode_script 不可把 {parts[0]} 清成 null；待生成态只由脚本规划机械转换写入，"
@@ -204,7 +204,7 @@ def split_segment(
     unit 独立字段、不由 ``shots`` 派生，故各新 part 须自行给出，本函数不代算。
     """
     if len(parts) < 2:
-        raise ScriptEditError("split 至少需要 2 个部分")
+        raise ScriptEditError("split needs at least 2 parts")
     items, id_field, _ = resolve_items(script)
     idx = _find_index(items, id_field, item_id)
     anchor_assets = items[idx].get("generated_assets")
@@ -221,7 +221,7 @@ def split_segment(
             else:
                 if anchor_assets is not None:
                     logger.warning(
-                        "split_segment: 锚点 %r generated_assets 形态异常(%s),退化为空 dict",
+                        "split_segment: anchor %r generated_assets has an unexpected shape (%s), falling back to an empty dict",
                         item_id,
                         type(anchor_assets).__name__,
                     )

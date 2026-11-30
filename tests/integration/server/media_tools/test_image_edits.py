@@ -76,7 +76,7 @@ async def test_edit_images_failure_preserves_the_untouched_source_path(fake_ctx:
 
 async def test_edit_images_i2i_unavailable(fake_ctx: ToolHarness) -> None:
     """i2i 不可用时不创建任何任务（复用服务端 fail-fast 判断点）。"""
-    use_fake_caps(fake_ctx, image_backend_error=ValueError("未找到可用的 image 供应商"))
+    use_fake_caps(fake_ctx, image_backend_error=ValueError("No available image provider"))
     fake_ctx.pm.mirror_to_disk()
     enqueue = AsyncMock(return_value=([], []))
 
@@ -312,8 +312,8 @@ async def test_edit_images_build_specs_warnings(fake_ctx: ToolHarness) -> None:
 
     assert isinstance(out.value, dict)
     summary = out.value["summary"]
-    assert "缺少 id 的条目" in summary
-    assert "重复出现" in summary
+    assert "entry without an id" in summary
+    assert "appears more than once" in summary
 
     result = read_generation_result(out)
     assert result.succeeded == ["张三"]
@@ -385,7 +385,7 @@ async def test_i2i_unavailable_problem_none_when_available() -> None:
 async def test_i2i_unavailable_problem_on_value_error() -> None:
     from server.media_tools import image_edits as mod
 
-    resolver = fake_caps_resolver(image_backend_error=ValueError("未找到可用的 image 供应商"))
+    resolver = fake_caps_resolver(image_backend_error=ValueError("No available image provider"))
     problem = await mod._i2i_unavailable_problem({}, config_resolver=resolver)
     assert problem is not None
     assert problem.code == "image_capability_missing_i2i"

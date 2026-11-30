@@ -80,7 +80,7 @@ class OpenAIAudioBackend:
         audio_bytes = await self._request_speech(request)
         await run_noninterruptible_sync(request.output_path.write_bytes, audio_bytes)
 
-        logger.info("OpenAI 兼容语音合成完成: %s", request.output_path)
+        logger.info("OpenAI-compatible speech synthesis done: %s", request.output_path)
 
         return AudioSynthesisResult(
             provider=self._provider_name,
@@ -102,7 +102,7 @@ class OpenAIAudioBackend:
             kwargs["speed"] = request.speed
 
         logger.info(
-            "调用 %s 语音合成 API model=%s voice=%s format=%s chars=%d",
+            "calling %s speech synthesis API model=%s voice=%s format=%s chars=%d",
             self.name,
             self._model,
             request.voice,
@@ -112,5 +112,5 @@ class OpenAIAudioBackend:
         async with self._client.audio.speech.with_streaming_response.create(**kwargs) as response:
             content = await read_body_capped(response.http_response, max_bytes=AUDIO_ARTIFACT_MAX_BYTES)
         if not content:
-            raise RuntimeError("OpenAI 兼容语音合成返回空响应体")
+            raise RuntimeError("OpenAI-compatible speech synthesis returned an empty response body")
         return content

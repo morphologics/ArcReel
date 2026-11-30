@@ -65,14 +65,14 @@ class CreateTimelineRequest(BaseModel):
     def _arguments_match_source(self) -> CreateTimelineRequest:
         if self.source == "script":
             if self.episode is None:
-                raise ValueError("from=script 时必须给出 episode")
+                raise ValueError("episode is required when from=script")
             if self.timeline is not None or self.revision is not None:
-                raise ValueError("timeline、revision 只用于 from=timeline")
+                raise ValueError("timeline and revision are only used with from=timeline")
         else:
             if self.timeline is None:
-                raise ValueError("from=timeline 时必须给出 timeline")
+                raise ValueError("timeline is required when from=timeline")
             if self.episode is not None:
-                raise ValueError("from=timeline 时集取自源时间线，省略 episode")
+                raise ValueError("with from=timeline the episode comes from the source timeline; omit episode")
         return self
 
 
@@ -278,9 +278,9 @@ async def restore_revision(
 
 
 _SEVERITY_LABELS = {
-    IssueSeverity.BLOCKING: "阻断",
-    IssueSeverity.WARNING: "警告",
-    IssueSeverity.INFO: "提示",
+    IssueSeverity.BLOCKING: "blocking",
+    IssueSeverity.WARNING: "warning",
+    IssueSeverity.INFO: "info",
 }
 
 
@@ -301,7 +301,7 @@ def timeline_readout_summary(readout: EditTimelineReadout) -> str:
 
 
 def timeline_write_summary(result: EditTimelineWriteResult) -> str:
-    changed = "、".join([*(clip.id for clip in result.clips), *(item.id for item in result.bgm)]) or "无"
+    changed = "、".join([*(clip.id for clip in result.clips), *(item.id for item in result.bgm)]) or "none"
     deleted = f"；删除 {'、'.join(result.deleted_clip_ids)}" if result.deleted_clip_ids else ""
     return (
         f"{result.message}\n受影响片段 {changed}{deleted}；总时长 {result.duration} 秒；"
@@ -311,7 +311,7 @@ def timeline_write_summary(result: EditTimelineWriteResult) -> str:
 
 def timeline_list_summary(timelines: tuple[TimelineSummary, ...]) -> str:
     if not timelines:
-        return "还没有剪辑时间线；用 create_timeline 按脚本新建一条"
+        return "There are no edit timelines yet; use create_timeline to create one from the script"
     return "\n".join(
         f"- {item.id} 集（id={item.episode}）「{item.name}」修订 {item.revision}，{item.clip_count} 个剪辑片段，"
         f"最近修改 {item.updated_at}"

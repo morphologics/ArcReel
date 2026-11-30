@@ -106,7 +106,7 @@ def jianying_draft_summary(value: JianyingDraftToolValue) -> str | None:
     if isinstance(value, GenerationBatchReadModel):
         return None
     draft = value.jianying_draft
-    label = "带旁白" if draft.narration == WITH_NARRATION else "不带旁白"
+    label = "with narration" if draft.narration == WITH_NARRATION else "without narration"
     warnings = f"；警告 {len(draft.warnings)} 条" if draft.warnings else ""
     return (
         f"剪映草稿已导出：剪辑时间线 {draft.timeline_id} 修订 {draft.revision}，{label}版本，第 {draft.version} 版，"

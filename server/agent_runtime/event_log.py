@@ -884,7 +884,7 @@ class EventLogService:
             try:
                 subagent_groups = await self._adapter.read_subagent_timelines(session_id, project_cwd)
             except Exception:
-                logger.exception("subagent 子时间线读取失败，跳过合并 session_id=%s", session_id)
+                logger.exception("Failed to read subagent sub-timeline, skipping merge session_id=%s", session_id)
                 subagent_groups = {}
             normalizer = SdkMessageNormalizer(capture_failures=False)
             entries: list[dict[str, Any]] = []
@@ -903,7 +903,7 @@ class EventLogService:
                             continue
                         entries.append(entry)
                 except Exception:
-                    logger.exception("历史消息规范化失败，跳过该条 session_id=%s", session_id)
+                    logger.exception("Failed to normalize history message, skipping it session_id=%s", session_id)
 
             for message in raw_messages:
                 _consume(message)
@@ -917,7 +917,7 @@ class EventLogService:
                         session_id, project_cwd, list(subagent_groups)
                     )
                 except Exception:
-                    logger.exception("子代理调用描述读取失败，改用子时间线推断 session_id=%s", session_id)
+                    logger.exception("Failed to read subagent call description, inferring from the sub-timeline session_id=%s", session_id)
             for tool_use_id, group in subagent_groups.items():
                 for sub_message in group:
                     _consume(sub_message, tool_use_id)

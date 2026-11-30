@@ -122,10 +122,10 @@ def _parse_lane_max(config: dict[str, str], key: str, default: int, provider_id:
     try:
         parsed = int(raw)
     except ValueError:
-        logger.warning("供应商 %s 的 %s 配置值非法（%r），回退默认值 %d", provider_id, key, raw, default)
+        logger.warning("provider %s config value %s is invalid (%r), falling back to default %d", provider_id, key, raw, default)
         return default
     if parsed < 0:
-        logger.warning("供应商 %s 的 %s 配置值为负（%r），按 0 处理（该 lane 关闭）", provider_id, key, raw)
+        logger.warning("provider %s config value %s is negative (%r), treating it as 0 (lane closed)", provider_id, key, raw)
     return max(0, parsed)
 
 
@@ -259,7 +259,7 @@ class CapacityTable:
                         try:
                             media_type = (await resolve_endpoint_spec(m.endpoint, get_custom_endpoint)).media_type
                         except ValueError:
-                            logger.warning("无法解析模型 endpoint，容量表跳过该行: endpoint=%r", m.endpoint)
+                            logger.warning("cannot resolve model endpoint, capacity table skips this row: endpoint=%r", m.endpoint)
                             continue
                         media_type_by_endpoint[m.endpoint] = media_type
                     media_types.add(media_type)
@@ -268,7 +268,7 @@ class CapacityTable:
                 audio_max = cls._custom_lane_default(provider, provider.audio_max_workers, default_audio)
                 limits[pid] = cls._lane_limits(media_types, image_max, video_max, audio_max)
 
-        logger.info("从 DB 加载供应商容量表: %s", limits)
+        logger.info("loaded provider capacity table from DB: %s", limits)
         return cls(
             _limits=limits,
             _defaults={
@@ -438,7 +438,7 @@ async def _extract_provider(task: dict[str, Any]) -> str:
     except ModelNotInCatalogError as exc:
         return exc.provider_id
     except Exception:
-        logger.debug("provider 解析失败，回退 DEFAULT_PROVIDER 仅供限流路由", exc_info=True)
+        logger.debug("provider resolution failed, falling back to DEFAULT_PROVIDER for rate-limit routing only", exc_info=True)
         return DEFAULT_PROVIDER
     return resolved.provider_id or DEFAULT_PROVIDER
 
@@ -474,7 +474,7 @@ class GenerationWorker:
 
         self._capacity: CapacityTable = capacity or CapacityTable.from_env()
         self._slots: SlotTable = slots or SlotTable()
-        logger.info("Worker 初始容量表: %s", self._capacity._limits)
+        logger.info("worker initial capacity table: %s", self._capacity._limits)
         self.lease_ttl = max(1.0, float(TASK_WORKER_LEASE_TTL_SEC))
         self.heartbeat_interval = max(0.5, float(TASK_WORKER_HEARTBEAT_SEC))
         self.poll_interval = max(0.1, float(TASK_POLL_INTERVAL_SEC))
@@ -527,10 +527,10 @@ class GenerationWorker:
             try:
                 new = await CapacityTable.from_db()
             except Exception:
-                logger.warning("从 DB 加载供应商配置失败，保持当前配置", exc_info=True)
+                logger.warning("failed to load provider config from DB, keeping current config", exc_info=True)
                 return
             self._capacity.replace(new._limits)
-            logger.info("已更新供应商容量表: %s", self._capacity._limits)
+            logger.info("updated provider capacity table: %s", self._capacity._limits)
 
     async def start(self) -> None:
         if self._main_task and not self._main_task.done():
@@ -590,9 +590,9 @@ class GenerationWorker:
         )
 
         if self._owns_lease and not had_lease:
-            logger.info("获得 worker lease (owner=%s)", self.owner_id)
+            logger.info("acquired worker lease (owner=%s)", self.owner_id)
         if had_lease and not self._owns_lease:
-            logger.warning("失去 worker lease (owner=%s)", self.owner_id)
+            logger.warning("lost worker lease (owner=%s)", self.owner_id)
 
         await self._drain_finished_tasks()
 
@@ -602,7 +602,7 @@ class GenerationWorker:
             lost_duration = time.monotonic() - self._lease_lost_monotonic
             if lost_duration > self.lease_ttl * _ORPHAN_RESCAN_LEASE_LOST_MULT:
                 logger.info(
-                    "lease 丢失 %.1fs（> %d×ttl=%.1fs），认为另一进程曾持过 lease，重扫 orphan",
+                    "lease lost for %.1fs (> %d×ttl=%.1fs), assuming another process held the lease, rescanning orphans",
                     lost_duration,
                     _ORPHAN_RESCAN_LEASE_LOST_MULT,
                     self.lease_ttl * _ORPHAN_RESCAN_LEASE_LOST_MULT,
@@ -701,7 +701,7 @@ class GenerationWorker:
 
                         if cap <= 0:
                             logger.warning(
-                                "供应商 %s 不支持 %s 生成，任务 %s 标记失败",
+                                "provider %s does not support %s generation, marking task %s failed",
                                 provider_id,
                                 media_type,
                                 task["task_id"],
@@ -719,7 +719,7 @@ class GenerationWorker:
 
                         if not self._slots.has_room(provider_id, media_type, cap):
                             logger.info(
-                                "供应商 %s 的 %s 池满，task %s 回队等待下一 cycle",
+                                "provider %s %s pool full, task %s requeued for the next cycle",
                                 provider_id,
                                 media_type,
                                 task["task_id"],
@@ -773,7 +773,7 @@ class GenerationWorker:
         try:
             await self.queue.persist_execution_provider_id(task_id, provider_id)
         except Exception:
-            logger.warning("provider 记录写回失败 task_id=%s provider=%s", task_id, provider_id, exc_info=True)
+            logger.warning("failed to write back provider record task_id=%s provider=%s", task_id, provider_id, exc_info=True)
             return False
         return True
 
@@ -804,7 +804,7 @@ class GenerationWorker:
             if affected == 0:
                 logger.info("任务 %s 不再符合回队条件", task_id)
                 return False
-            logger.debug("回队任务 %s (供应商池已满)", task_id)
+            logger.debug("requeued task %s (provider pool full)", task_id)
             return True
 
         requeued = await self._writes.retry(task_id, write)
@@ -822,12 +822,12 @@ class GenerationWorker:
                 try:
                     await self.queue.mark_task_interrupted(task_id)
                 except Exception:
-                    logger.warning("drain 兜底落终态失败 task_id=%s", task_id, exc_info=True)
+                    logger.warning("drain fallback failed to set terminal state task_id=%s", task_id, exc_info=True)
                 continue
             try:
                 finished_task.result()
             except Exception:
-                logger.debug("已处理的任务异常已在 _process_task 中记录")
+                logger.debug("handled task exception was already logged in _process_task")
 
     async def _wait_inflight_completion(self) -> None:
         if self._handoffs:
@@ -881,7 +881,7 @@ class GenerationWorker:
         task_type = task.get("task_type", "unknown")
         provider_id = claimed_provider_id
         if lifecycle is None:
-            logger.info("开始处理任务 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
+            logger.info("started task %s (type=%s, provider=%s)", task_id, task_type, provider_id)
 
         try:
             # audition_video: YouReel Director's audition videos (server/services/tasks/audition_tasks.py)
@@ -904,7 +904,7 @@ class GenerationWorker:
                 return
             reason = encode_task_failure_message(exc)
             if lifecycle is None:
-                logger.exception("任务失败 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
+                logger.exception("task failed %s (type=%s, provider=%s)", task_id, task_type, provider_id)
             affected = await run_noninterruptible_async(self._writes.failed(task_id, reason))
             if lifecycle and affected:
                 if isinstance(exc, QueuedGenerationError):
@@ -924,7 +924,7 @@ class GenerationWorker:
             if written:
                 lifecycle.log("succeeded")
             return
-        logger.info("任务完成 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
+        logger.info("task done %s (type=%s, provider=%s)", task_id, task_type, provider_id)
 
     async def _requeue_changed_provider(
         self, task: dict[str, Any], claim: TaskProjectClaim, exc: DispatchProviderChanged
@@ -934,7 +934,7 @@ class GenerationWorker:
             await run_noninterruptible_async(self.queue.persist_execution_provider_id(task_id, exc.actual_provider_id))
         except Exception:
             logger.warning(
-                "执行 provider 漂移后的投影刷新失败 task_id=%s provider=%s",
+                "projection refresh after execution provider drift failed task_id=%s provider=%s",
                 task_id,
                 exc.actual_provider_id,
                 exc_info=True,
@@ -951,7 +951,7 @@ class GenerationWorker:
                 await fail_task_of_deleted_project(self._writes, task)
                 return
             logger.error(
-                "任务 %s 执行 provider 从 %s 变为 %s，但回队失败",
+                "task %s execution provider changed from %s to %s, but the requeue failed",
                 task_id,
                 exc.claimed_provider_id,
                 exc.actual_provider_id,
@@ -969,7 +969,7 @@ class GenerationWorker:
             return
         emit_task_lifecycle_events([{**task, "status": "queued", "started_at": None, "requeued": True}])
         logger.info(
-            "任务 %s 执行 provider 从 %s 变为 %s，已回队等待新槽",
+            "task %s execution provider changed from %s to %s, requeued to wait for a new slot",
             task_id,
             exc.claimed_provider_id,
             exc.actual_provider_id,

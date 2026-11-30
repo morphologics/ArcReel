@@ -211,7 +211,7 @@ def screen_script_entries(
             else:
                 unit_id = (raw_id or "").strip()
                 if not unit_id:
-                    detail = "该 unit 没有可用的 unit_id"
+                    detail = "This unit has no usable unit_id"
         if detail is not None:
             if named is None:
                 tickets.append(
@@ -291,15 +291,15 @@ def screen_storyboard_items(
         detail: str | None = None
         item_id = ""
         if not isinstance(item, dict):
-            detail = "该条目不是对象"
+            detail = "This entry is not an object"
         else:
             raw_id = storyboard_item_id(item, id_field)
             if raw_id is not None and not isinstance(raw_id, str):
-                detail = "该条目的 ID 不是字符串"
+                detail = "This entry's ID is not a string"
             else:
                 item_id = (raw_id or "").strip()
                 if not item_id:
-                    detail = "该条目没有可用的 ID"
+                    detail = "This entry has no usable ID"
         if detail is not None:
             if named is None:
                 tickets.append(
@@ -399,7 +399,7 @@ def reference_unit_task_spec(unit: object, script_file: str) -> TaskSpec:
     """
 
     if not isinstance(unit, dict):
-        raise ValueError("unit 必须是对象")
+        raise ValueError("unit must be an object")
     unit_id = str(unit.get("unit_id") or "")
     if unit.get("needs_replan") is True:
         require_script_unit_admitted("video_units", unit)
@@ -407,7 +407,7 @@ def reference_unit_task_spec(unit: object, script_file: str) -> TaskSpec:
     if not isinstance(text, str):
         raise ValueError(f"text 必须是字符串，当前为 {type(text).__name__}")
     if not text.strip():
-        raise ValueError("正文为空")
+        raise ValueError("text is empty")
     spec = TaskSpec.from_request(
         task_type="reference_video",
         media_type="video",
@@ -605,7 +605,7 @@ async def admit_reference_video_batch(
                 refused_ticket(
                     f"video_units[{index}]",
                     code=GenerationProblemCode.UNIT_REQUEST_INVALID,
-                    detail="该 unit 没有可用的 unit_id",
+                    detail="This unit has no usable unit_id",
                     action=GenerationAction.FIX_INPUT,
                 )
             )
@@ -883,7 +883,7 @@ def build_storyboard_video_specs(
     在任何入口都会在建任务之前扣住整批，计划预告的准入结论也与真正提交时一致。
     """
 
-    item_type = "分镜"
+    item_type = "Shot"
     skip_set = set(skip_ids or [])
 
     specs: list[TaskSpec] = []
@@ -912,7 +912,7 @@ def build_storyboard_video_specs(
                 resolver=resolver,
             )
         except (OSError, ValueError) as exc:
-            advice = "，请先运行 generate_storyboards" if isinstance(exc, StoryboardImageUnavailable) else ""
+            advice = "; run generate_storyboards first" if isinstance(exc, StoryboardImageUnavailable) else ""
             refused.append(
                 refused_ticket(
                     str(item_id),

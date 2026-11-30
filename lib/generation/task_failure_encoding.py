@@ -122,7 +122,7 @@ def _try_encode_failure(code: str, params: dict[str, Any]) -> str | None:
     try:
         return encode_failure(code, **params)
     except KeyError:
-        logger.warning("失败 code 未登记进 FAILURE_CODE_KEYS，降级为通用失败原因: code=%s", code)
+        logger.warning("Failure code not registered in FAILURE_CODE_KEYS, falling back to the generic failure reason: code=%s", code)
     except (TypeError, ValueError, RecursionError):
-        logger.warning("失败 params 无法序列化，降级为通用失败原因: code=%s", code)
+        logger.warning("Failure params could not be serialized, falling back to the generic failure reason: code=%s", code)
     return None

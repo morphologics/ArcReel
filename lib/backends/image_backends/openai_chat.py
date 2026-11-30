@@ -66,7 +66,7 @@ def _extract_image_url(message: Any) -> str | None:
 
 async def _save_image(url: str, output_path: Path) -> None:
     if not url.startswith("data:"):
-        await with_artifact_retry(lambda: download_image_to_path(url, output_path), label="Chat Completions 图像")
+        await with_artifact_retry(lambda: download_image_to_path(url, output_path), label="Chat Completions image")
         return
 
     def _decode_and_save() -> None:
@@ -131,7 +131,7 @@ class OpenAIChatImageBackend:
                 f"Chat Completions 出图响应中没有图片 (model={self._model})，可能触发内容安全过滤或模型不支持出图"
             )
         await _save_image(url, request.output_path)
-        logger.info("Chat Completions 出图完成: %s", request.output_path)
+        logger.info("Chat Completions image output complete: %s", request.output_path)
 
         usage = response.usage
         return ImageGenerationResult(

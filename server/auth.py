@@ -131,7 +131,7 @@ def _load_or_create_persisted_token_secret() -> str:
     except FileNotFoundError:
         existing = ""
     except OSError:
-        logger.warning("无法读取 JWT 签名密钥文件 %s，本次启动改用临时密钥；请修复后重启或设置 AUTH_TOKEN_SECRET", path)
+        logger.warning("Cannot read JWT signing key file %s; using a temporary key for this run. Fix it and restart, or set AUTH_TOKEN_SECRET", path)
         return secrets.token_hex(32)
 
     if existing:
@@ -142,11 +142,11 @@ def _load_or_create_persisted_token_secret() -> str:
         _write_owner_only(path, secret)
     except OSError:
         logger.warning(
-            "无法写入 JWT 签名密钥文件 %s，本次启动改用临时密钥，重启后需重新登录；请检查数据目录权限或设置 AUTH_TOKEN_SECRET",
+            "Cannot write JWT signing key file %s; using a temporary key for this run, so a restart will require logging in again. Check the data directory permissions or set AUTH_TOKEN_SECRET",
             path,
         )
         return secret
-    logger.info("未设置 AUTH_TOKEN_SECRET，已生成 JWT 签名密钥并保存到 %s", path)
+    logger.info("AUTH_TOKEN_SECRET is not set; generated a JWT signing key and saved it to %s", path)
     return secret
 
 
@@ -240,9 +240,9 @@ def verify_download_token(token: str, project_name: str) -> dict:
         }
     payload = jwt.decode(token, get_token_secret(), algorithms=["HS256"])
     if payload.get("purpose") != "download":
-        raise ValueError("token purpose 不匹配")
+        raise ValueError("token purpose mismatch")
     if payload.get("project") != project_name:
-        raise ValueError("token project 不匹配")
+        raise ValueError("token project mismatch")
     return payload
 
 
@@ -332,9 +332,9 @@ def ensure_auth_password(env_path: str | None = None) -> str:
         else:
             env_file.write_text(f"AUTH_PASSWORD={password}\n", encoding="utf-8")
     except OSError:
-        logger.warning("无法写入 .env 文件: %s", env_path)
+        logger.warning("Cannot write .env file: %s", env_path)
 
-    logger.warning("已自动生成认证密码，请查看 .env 文件中的 AUTH_PASSWORD 字段")
+    logger.warning("An authentication password was generated automatically; see the AUTH_PASSWORD field in the .env file")
     return password
 
 
@@ -424,7 +424,7 @@ async def verify_api_key(token: str) -> dict | None:
             remaining_secs = (exp_dt - datetime.now(UTC)).total_seconds()
             expires_at_monotonic = time.monotonic() + remaining_secs
         except (ValueError, TypeError):
-            logger.warning("API Key expires_at 值格式无法解析，忽略过期检查: %r", expires_at)
+            logger.warning("Cannot parse the API key expires_at value; skipping the expiry check: %r", expires_at)
 
     payload = {"sub": f"apikey:{row['name']}", "via": "apikey"}
     _set_api_key_cache(key_hash, payload, expires_at_ts=expires_at_monotonic)
@@ -436,7 +436,7 @@ async def verify_api_key(token: str) -> dict | None:
             async with async_session_factory() as s, s.begin():
                 await ApiKeyRepository(s).touch_last_used(key_hash)
         except Exception:
-            logger.exception("更新 API Key last_used_at 失败（非致命）")
+            logger.exception("Failed to update API key last_used_at (non-fatal)")
 
     _touch_task = asyncio.create_task(_touch())
     _touch_task.add_done_callback(lambda _: None)
@@ -450,7 +450,7 @@ def _verify_and_get_payload(token: str) -> dict:
     if payload is None:
         raise HTTPException(
             status_code=401,
-            detail="token 无效或已过期",
+            detail="Token is invalid or expired",
             headers={"WWW-Authenticate": "Bearer"},
         )
     return payload
@@ -463,7 +463,7 @@ async def _verify_and_get_payload_async(token: str) -> dict:
         if payload is None:
             raise HTTPException(
                 status_code=401,
-                detail="API Key 无效、已过期或不存在",
+                detail="API key is invalid, expired or does not exist",
                 headers={"WWW-Authenticate": "Bearer"},
             )
         return payload
@@ -491,7 +491,7 @@ async def get_current_user(
     if not token:
         raise HTTPException(
             status_code=401,
-            detail="未认证",
+            detail="Not authenticated",
             headers={"WWW-Authenticate": "Bearer"},
         )
     payload = await _verify_and_get_payload_async(token)

@@ -195,7 +195,7 @@ async def quote_video_request(
         return quote_video_request_from_price(facts, source)
     except (SQLAlchemyError, ValueError):
         logger.warning(
-            "无法为 current video request 计算精确费用 provider=%s model=%s duration=%s",
+            "Cannot compute the exact cost of the current video request provider=%s model=%s duration=%s",
             facts.provider_id,
             facts.model_id,
             facts.duration_seconds,
@@ -243,7 +243,7 @@ def _quote_image(
             )
             usage = estimate_builtin_image_usage(provider, facts)
         except ValueError:
-            logger.debug("无法推出 image 预估用量 provider=%s model=%s", provider, model, exc_info=True)
+            logger.debug("Cannot derive the estimated image usage provider=%s model=%s", provider, model, exc_info=True)
             return None
         cost = price_builtin_call(
             provider=provider,
@@ -578,7 +578,7 @@ class CostEstimationService:
             try:
                 raw_segments, id_key, _, _, _ = get_storyboard_items(script)
             except ScriptEditError as exc:
-                logger.warning("费用估算跳过脏脚本 %s: %s", script_file, exc)
+                logger.warning("Cost estimate skipped invalid script %s: %s", script_file, exc)
                 raw_segments, id_key = [], "segment_id"
 
             grid_cost_per_index: dict[int, tuple[float, str]] = {}
@@ -657,7 +657,7 @@ class CostEstimationService:
                         else:
                             _add_cost(est_video, video_quote.amount, video_quote.currency)
                     except ValueError:
-                        logger.debug("无法计算 video 预估 for %s", seg_id, exc_info=True)
+                        logger.debug("Cannot compute the video estimate for %s", seg_id, exc_info=True)
 
                 novel_text = seg.get("novel_text")
                 narration_text = novel_text.strip() if isinstance(novel_text, str) else ""
@@ -903,7 +903,7 @@ class CostEstimationService:
                         catalog=expansion.catalog if expansion is not None else None,
                     )
                 except (ValueError, TypeError):
-                    logger.warning("费用估算跳过时长非法的 unit %s", unit_id, exc_info=True)
+                    logger.warning("Cost estimate skipped unit %s with an invalid duration", unit_id, exc_info=True)
                 hydrations.append(hydration)
             return candidates, hydrations
 
@@ -923,7 +923,7 @@ class CostEstimationService:
                             options=ReferenceRequestOptions(),
                         )
                     except (ValueError, TypeError):
-                        logger.warning("费用估算跳过时长非法的 unit %s", unit_id, exc_info=True)
+                        logger.warning("Cost estimate skipped unit %s with an invalid duration", unit_id, exc_info=True)
                         projection = None
                 if projection is not None:
                     projection_problems = projection.problem_payloads()
@@ -942,7 +942,7 @@ class CostEstimationService:
                             priced_quote = quote_video_request_from_price(cost, price)
                         except ValueError:
                             logger.warning(
-                                "无法为 reference unit %s 计算精确费用 provider=%s model=%s duration=%s",
+                                "Cannot compute the exact cost of reference unit %s provider=%s model=%s duration=%s",
                                 unit_id,
                                 cost.provider_id,
                                 cost.model_id,
@@ -1116,5 +1116,5 @@ async def _quote_image_lane(
                 stored_quality=project_image_quality(project, provider, model),
             )
     except (ValueError, SQLAlchemyError):
-        logger.debug("无法估算这批图片的费用 lane=%s", lane, exc_info=True)
+        logger.debug("Cannot estimate the cost of this image batch lane=%s", lane, exc_info=True)
         return None

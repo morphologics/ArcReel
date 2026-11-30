@@ -106,7 +106,7 @@ def resolve_kling_jwt_credentials(access_key: str | None, secret_key: str | None
     ak = (access_key or "").strip()
     sk = (secret_key or "").strip()
     if not ak or not sk:
-        raise ValueError("请到系统配置页填写可灵 Kling 的 Access Key 与 Secret Key")
+        raise ValueError("Enter the Kling Access Key and Secret Key on the settings page")
     return ak, sk
 
 
@@ -118,7 +118,7 @@ def resolve_kling_api_key(api_key: str | None) -> str:
     """
     key = (api_key or "").strip()
     if not key:
-        raise ValueError("请填写可灵 Kling 的 API Key")
+        raise ValueError("Enter the Kling API Key")
     return key
 
 

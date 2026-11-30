@@ -244,7 +244,7 @@ class ViduVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
         return self.video_capabilities_for_model(self._model, self._catalog_entry)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
-        raise NotImplementedError("ViduVideoBackend 暂不支持 resume_video")
+        raise NotImplementedError("ViduVideoBackend does not support resume_video yet")
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
         endpoint, body = await asyncio.to_thread(self._build_request, request)
@@ -259,7 +259,7 @@ class ViduVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
                 request.on_provider_resubmit_unsafe()
             credits = payload.get("credits")
             logger.info(
-                "Vidu 视频任务已创建: endpoint=%s task_id=%s credits=%s model=%s",
+                "Vidu video task created: endpoint=%s task_id=%s credits=%s model=%s",
                 endpoint,
                 task_id,
                 credits,
@@ -274,7 +274,7 @@ class ViduVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
                 retryable_errors=VIDU_RETRYABLE_ERRORS,
                 label="Vidu",
                 on_progress=lambda v, elapsed: logger.info(
-                    "Vidu 视频生成中... state=%s elapsed=%ds", v.get("state"), int(elapsed)
+                    "Vidu video generating... state=%s elapsed=%ds", v.get("state"), int(elapsed)
                 ),
             )
             url = extract_vidu_url(final)
@@ -282,7 +282,7 @@ class ViduVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
             actual_credits = final_credits if final_credits is not None else credits
 
         await self._download_video(url, request.output_path)
-        logger.info("Vidu 视频下载完成: %s", request.output_path)
+        logger.info("Vidu video download done: %s", request.output_path)
 
         return VideoGenerationResult(
             video_path=request.output_path,
@@ -432,7 +432,7 @@ class ViduVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
     ) -> dict:
         assert_vidu_body_size(body)
         logger.info(
-            "调用 Vidu 视频 API endpoint=%s kwargs=%s",
+            "calling Vidu video API endpoint=%s kwargs=%s",
             endpoint,
             format_kwargs_for_log(safe_body_for_log(body)),
         )
@@ -472,7 +472,7 @@ def _coerce_duration(profile: ViduEndpoint, endpoint: str, requested: int | None
     duration = profile.duration_correction.correct(endpoint, requested)
     if requested is not None and duration != requested:
         logger.warning(
-            "Vidu duration %s 不在 model=%s endpoint=%s 合法集合 %s，使用最近值 %s",
+            "Vidu duration %s is not in the valid set for model=%s endpoint=%s %s, using the nearest value %s",
             requested,
             profile.key,
             endpoint,

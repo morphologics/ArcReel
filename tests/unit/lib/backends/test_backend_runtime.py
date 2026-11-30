@@ -154,7 +154,7 @@ class TestPollWithRetry:
         poll_fn = AsyncMock(return_value="pending")
         clock = _FakeClock([0.0, 0.0, 100.0])
 
-        with pytest.raises(TimeoutError, match="超时"):
+        with pytest.raises(TimeoutError, match="timed out"):
             await poll_with_retry(
                 poll_fn=poll_fn,
                 is_done=lambda r: False,
@@ -335,7 +335,7 @@ class TestPollWithRetry:
         poll_fn = AsyncMock(side_effect=[ConnectionError("a"), ConnectionError("b"), ConnectionError("c")])
         clock = _FakeClock([0.0, 0.0, 55.0, 60.0])
 
-        with pytest.raises(TimeoutError, match="超时"):
+        with pytest.raises(TimeoutError, match="timed out"):
             await poll_with_retry(
                 poll_fn=poll_fn,
                 is_done=lambda r: r == "done",
@@ -628,7 +628,7 @@ class TestSubmitPost:
             await submit_post(_post, provider="newapi")
         msg = str(excinfo.value)
         assert "[create_ambiguous]" in msg
-        assert "手动重试" in msg
+        assert "retry manually" in msg
         assert isinstance(excinfo.value.__cause__, httpx.ReadTimeout)
 
     async def test_http_status_error_propagates_for_status_gate(self):
@@ -881,7 +881,7 @@ class TestPersistJobIdRetry:
             await persist_provider_job_id("task-1", "job-1", provider="openai")
 
         assert attempts == 3
-        assert any("provider_job_id 已持久化" in r.message for r in caplog.records)
+        assert any("provider_job_id persisted" in r.message for r in caplog.records)
 
     async def test_terminal_failure_logs_structured(self, caplog):
         """全部重试失败 → logger.error 记录 task_id / provider / job_id 三键 + 重抛。"""

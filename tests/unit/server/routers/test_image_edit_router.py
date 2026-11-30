@@ -125,7 +125,7 @@ def _client(monkeypatch, fake_pm, fake_queue, *, i2i_ready=True, resolve_error: 
         if resolve_error is not None:
             raise resolve_error
         if not i2i_ready:
-            raise ValueError("未找到可用的 image 供应商")
+            raise ValueError("No available image provider")
         return ProviderModel("gemini-aistudio", "gemini-image"), None
 
     from tests.fakes import use_image_read_identity

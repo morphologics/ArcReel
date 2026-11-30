@@ -154,7 +154,7 @@ def _filename_rel(project: Mapping[str, Any], filename: str) -> str:
 def _entries(project: Mapping[str, Any]) -> list[dict[str, Any]]:
     entries = well_formed_ledger_entries(project)
     if entries is None:
-        raise SourceFileChangeError("ledger_invalid", "分集账本的形状异常，不能改动整本源文的文件")
+        raise SourceFileChangeError("ledger_invalid", "Episode ledger has an invalid shape; whole-source files cannot be changed")
     return entries
 
 
@@ -187,7 +187,7 @@ def _check_fingerprint(project_dir: Path, project: Mapping[str, Any], doc: Sourc
 def _require_text(text: str) -> str:
     normalized = normalize_source_text(text)
     if not normalized.strip():
-        raise SourceFileChangeError("source_text_empty", "源文件不能为空；要去掉这个文件请删除它")
+        raise SourceFileChangeError("source_text_empty", "Source file cannot be empty; delete the file to remove it")
     return normalized
 
 
@@ -382,7 +382,7 @@ def _run(
             return SourceFileChangeOutcome(applied=False, impact=impact, revision=current)
         change.commit(project, undo)
         _apply(project_dir, project, entries, change, impact, order, undo)
-    logger.info("整本源文文件已改动：项目 %s，%s，受影响 %s", project_name, dict(operation), impact.to_dict())
+    logger.info("Whole-book source file changed: project %s, %s, affected %s", project_name, dict(operation), impact.to_dict())
     return SourceFileChangeOutcome(applied=True, impact=impact, revision=current)
 
 
@@ -513,7 +513,7 @@ def move_whole_source_file(
         other = index - 1 if direction == "up" else index + 1
         if not 0 <= other < len(files):
             raise SourceFileChangeError(
-                "move_out_of_range", f"{filename} 已经在整本源文的{'最前' if direction == 'up' else '最后'}"
+                "move_out_of_range", f"{filename} 已经在整本源文的{'first' if direction == 'up' else '最后'}"
             )
         docs = discover_sources(project_dir, project)
         for doc in docs:

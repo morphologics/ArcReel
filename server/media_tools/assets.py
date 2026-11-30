@@ -55,7 +55,7 @@ ALL_TYPES: tuple[str, ...] = tuple(ASSET_SPECS.keys())
 
 AssetType = Literal["character", "scene", "prop", "product"]
 if get_args(AssetType) != ALL_TYPES:
-    raise RuntimeError("AssetType 须与 ASSET_SPECS 的资产类型逐项一致")
+    raise RuntimeError("AssetType must match the asset types in ASSET_SPECS one for one")
 
 _EPISODE_ID_DESCRIPTION = (
     "集 ID；给出时只覆盖这一集正式脚本引用的资产（含商品与衍生，衍生连带其本体），与 Web 集层的批量生成同一范围。"
@@ -72,13 +72,13 @@ class ListPendingAssetsRequest(BaseModel):
     @model_validator(mode="after")
     def _episode_excludes_type(self) -> Self:
         if self.episode_id is not None and self.type is not None:
-            raise ValueError("episode_id 不能与 type 同时使用")
+            raise ValueError("episode_id cannot be used together with type")
         return self
 
 
 def _preview(description: str | None) -> str:
     if description is None:
-        return "（缺描述，补上前不会生成）"
+        return "(no description; it will not be generated until one is added)"
     return description[:60] + "..." if len(description) > 60 else description
 
 
@@ -114,7 +114,7 @@ async def list_pending_assets(
             for unit_id in of_type:
                 unit = plan.units[unit_id]
                 kind = f"（{unit.owner} 的衍生）" if unit.is_derivative else ""
-                generating = "（生成中）" if unit_id in plan.generating else ""
+                generating = " (generating)" if unit_id in plan.generating else ""
                 lines.append(f"  {_EMOJI[asset_type]} {unit.name}{kind}{generating} — {_preview(unit.description)}")
         if not value.type and not pending:
             lines.append(f"\n✅ 项目 '{scope.project_name}' {where}资产均已有资产图")
@@ -147,11 +147,11 @@ class GenerateAssetsRequest(BaseModel):
     @model_validator(mode="after")
     def _names_need_one_type(self) -> Self:
         if self.names is not None and self.type is None:
-            raise ValueError("names 必须配合 type 使用")
+            raise ValueError("names must be used together with type")
         if self.names is not None and self.all:
-            raise ValueError("all 与 names 互斥，不能同时使用")
+            raise ValueError("all and names are mutually exclusive and cannot be used together")
         if self.episode_id is not None and (self.type is not None or self.names is not None):
-            raise ValueError("episode_id 不能与 type / names 同时使用")
+            raise ValueError("episode_id cannot be used together with type / names")
         return self
 
 

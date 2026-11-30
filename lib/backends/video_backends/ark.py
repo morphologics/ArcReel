@@ -226,7 +226,7 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
         self._api_key = api_key
         self._base_url = ark_base_url(base_url)
         if not model:
-            raise ValueError("ArkVideoBackend 需要指定模型")
+            raise ValueError("ArkVideoBackend requires a model")
         self._model = model
         self._inference_credential = inference_credential
 
@@ -386,13 +386,13 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
             create_params["seed"] = request.seed
 
         logger.info(
-            "调用 %s 视频 SDK kwargs=%s", self.name, format_kwargs_for_log(_safe_create_params_for_log(create_params))
+            "Calling %s video SDK kwargs=%s", self.name, format_kwargs_for_log(_safe_create_params_for_log(create_params))
         )
         create_result = await asyncio.to_thread(
             self._client.content_generation.tasks.create,
             **create_params,
         )
-        logger.info("Ark 任务已创建: %s", create_result.id)
+        logger.info("Ark task created: %s", create_result.id)
         return create_result.id
 
     @staticmethod
@@ -453,7 +453,7 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
                 max_wait=request.poll_timeout_seconds,
                 label="Ark",
                 on_progress=lambda r, elapsed: logger.info(
-                    "Ark 视频生成中... 状态: %s, 已等待 %d 秒", r.status, int(elapsed)
+                    "Ark video generating... status: %s, waited %d s", r.status, int(elapsed)
                 ),
             )
 

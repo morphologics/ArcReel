@@ -240,7 +240,7 @@ class KlingModelPathVideoBackend(
         logger.info("调用 Kling 新版视频 API payload=%s", self._safe_log_view(path, payload))
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
             task_id = await self._submit_task(client, path, payload, request)
-            logger.info("Kling 视频任务已创建: task_id=%s model=%s", task_id, self._model)
+            logger.info("Kling video task created: task_id=%s model=%s", task_id, self._model)
             await self._persist_provider_job_id(
                 request, encode_job_id(task_id), provider=PROVIDER_KLING, endpoint=self._base_url
             )
@@ -275,7 +275,7 @@ class KlingModelPathVideoBackend(
 
         download_url = extract_kling_model_path_video_url(final)
         await download_resumable_video(download_url, request.output_path, label="Kling")
-        logger.info("Kling 视频下载完成: %s", request.output_path)
+        logger.info("Kling video download complete: %s", request.output_path)
 
         billed_seconds = kling_model_path_output_duration(final)
         return VideoGenerationResult(

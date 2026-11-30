@@ -53,7 +53,7 @@ _IMAGE_MIME_TYPES: dict[str, str] = {
 
 def resolve_minimax_api_key(api_key: str | None = None) -> str:
     if api_key is None or not api_key.strip():
-        raise ValueError("请到系统配置页填写 MiniMax API Key")
+        raise ValueError("Enter the MiniMax API Key on the settings page")
     return api_key.strip()
 
 

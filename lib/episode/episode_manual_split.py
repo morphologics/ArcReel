@@ -223,7 +223,7 @@ class _Layout:
 def _layout(project_dir: Path, project: Mapping[str, Any]) -> _Layout:
     entries = well_formed_ledger_entries(project)
     if entries is None:
-        raise ManualSplitError("ledger_invalid", "分集账本的形状异常，不能手工切分")
+        raise ManualSplitError("ledger_invalid", "Episode ledger has an unexpected shape; cannot split manually")
     docs = discover_sources(project_dir, project)
     kinds = [whole_source_file_kind(project, doc.rel_path) for doc in docs]
     walls: list[int] = []
@@ -248,7 +248,7 @@ def _language(project: Mapping[str, Any]) -> str | None:
 
 def _require_text(layout: _Layout, start: int, end: int) -> None:
     if not layout.text[start:end].strip():
-        raise ManualSplitError("empty_range", "分出的集没有正文")
+        raise ManualSplitError("empty_range", "The split-off episode has no text")
 
 
 def _require_inside(at: int, low: int, high: int) -> None:
@@ -260,7 +260,7 @@ def _require_same_kind(layout: _Layout, new: tuple[int, int], *old: tuple[int, i
     """改动后的原文范围不能新跨过源文件类型的切换处。"""
     allowed = set().union(*(layout.walls_inside(*span) for span in old))
     if layout.walls_inside(*new) - allowed:
-        raise ManualSplitError("crosses_source_kind", "一集的原文不能跨过源文件类型不同的两个文件")
+        raise ManualSplitError("crosses_source_kind", "An episode's source text cannot span two files of different source kinds")
 
 
 def _plan_cut(layout: _Layout, *, source_file: str, end: int, title: str) -> _Edit:
@@ -270,7 +270,7 @@ def _plan_cut(layout: _Layout, *, source_file: str, end: int, title: str) -> _Ed
     at = layout.to_global(source_file, end)
     spans = [layout.span(p) for p in layout.ordered()]
     if any(low < at < high for low, high in spans):
-        raise ManualSplitError("inside_episode", "这个位置在一集的原文里，应当拆分这一集")
+        raise ManualSplitError("inside_episode", "This position is inside an episode's source text; split that episode instead")
     start = max([high for _low, high in spans if high <= at] + [wall for wall in layout.kind_walls if wall < at] + [0])
     _require_text(layout, start, at)
     insert_before = cut_insert_index(layout.entries, layout.placements, (index, end))
@@ -310,7 +310,7 @@ def _plan_move(layout: _Layout, *, episode: int, at: int, source_file: str | Non
     point = layout.to_global(source_file or layout.docs[left.end_file_index].rel_path, at)
     _require_inside(point, left_span[0], right_span[1])
     if point == left_span[1]:
-        raise ManualSplitError("position_invalid", "分界没有移动")
+        raise ManualSplitError("position_invalid", "The boundary did not move")
     _require_text(layout, left_span[0], point)
     _require_text(layout, point, right_span[1])
     _require_same_kind(layout, (left_span[0], point), left_span)
@@ -501,7 +501,7 @@ def _run(
             or locked_new_ids != new_ids
             or not set(whole_source_files(p)) <= set(source_files)
         ):
-            raise ManualSplitError("conflict", "分集账本刚被改动，本次调整没有执行")
+            raise ManualSplitError("conflict", "The episode ledger just changed; this adjustment was not applied")
         archives.apply()
         committed["episode"] = _apply(project_dir, p, locked_layout, locked_edit, locked_impact)
         committed["impact"] = locked_impact
@@ -512,7 +512,7 @@ def _run(
         return ManualSplitConfirmationRequired(impact=exc.impact)
     result_impact: ManualSplitImpact = committed["impact"]
     logger.info(
-        "手工切分已写入账本：项目 %s，标 stale %s，退下 %s，移除 %s",
+        "manual split written to the ledger: project %s, marked stale %s, retired %s, removed %s",
         project_name,
         result_impact.restaled,
         result_impact.retired,

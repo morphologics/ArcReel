@@ -51,11 +51,11 @@ def _decode_audio(payload: object) -> bytes:
     data = data if isinstance(data, dict) else {}
     audio_hex = data.get("audio")
     if not isinstance(audio_hex, str) or not audio_hex:
-        raise RuntimeError("MiniMax 语音合成响应缺少 data.audio")
+        raise RuntimeError("MiniMax speech synthesis response is missing data.audio")
     try:
         return bytes.fromhex(audio_hex)
     except ValueError as exc:
-        raise RuntimeError("MiniMax 语音合成响应的 data.audio 不是合法 hex") from exc
+        raise RuntimeError("MiniMax speech synthesis response data.audio is not valid hex") from exc
 
 
 class MiniMaxAudioBackend:
@@ -97,7 +97,7 @@ class MiniMaxAudioBackend:
         endpoint_profile("minimax-tts", self._model).validate(request.voice, request.speed)
         audio = await self._request_speech(request)
         await run_noninterruptible_sync(request.output_path.write_bytes, audio)
-        logger.info("MiniMax 语音合成完成: %s", request.output_path)
+        logger.info("MiniMax speech synthesis complete: %s", request.output_path)
         return AudioSynthesisResult(
             provider=self._provider_name,
             model=self._model,
@@ -119,7 +119,7 @@ class MiniMaxAudioBackend:
             "audio_setting": {"format": _format_for(request.output_path)},
         }
         logger.info(
-            "调用 %s 语音合成 API model=%s voice=%s format=%s chars=%d",
+            "Calling %s speech synthesis API model=%s voice=%s format=%s chars=%d",
             self.name,
             self._model,
             request.voice,

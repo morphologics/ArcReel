@@ -170,7 +170,7 @@ async def send_message(
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail=_t("sdk_session_timeout")) from exc
     except ValueError as exc:
-        logger.warning("会话发送请求非法: %s", exc)
+        logger.warning("Invalid session send request: %s", exc)
         raise BadRequestError("request_invalid") from exc
     except AgentStartupError as exc:
         raise HTTPException(
@@ -183,7 +183,7 @@ async def send_message(
             ),
         ) from exc
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -224,7 +224,7 @@ async def rewrite_message(
     except InterruptSettleTimeoutError as exc:
         raise HTTPException(status_code=504, detail=_t("rewrite_interrupt_timeout")) from exc
     except SessionBranchError as exc:
-        logger.warning("分支会话建立失败: %s", exc)
+        logger.warning("Failed to create branch session: %s", exc)
         raise HTTPException(status_code=500, detail=_t("rewrite_failed")) from exc
     except SessionCapacityError as exc:
         raise ServiceUnavailableError("session_capacity_exceeded") from exc
@@ -233,7 +233,7 @@ async def rewrite_message(
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail=_t("sdk_session_timeout")) from exc
     except ValueError as exc:
-        logger.warning("会话改写请求非法: %s", exc)
+        logger.warning("Invalid session rewrite request: %s", exc)
         raise BadRequestError("request_invalid") from exc
     except AgentStartupError as exc:
         raise HTTPException(
@@ -246,7 +246,7 @@ async def rewrite_message(
             ),
         ) from exc
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -266,7 +266,7 @@ async def list_sessions(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -279,7 +279,7 @@ async def get_session(project_name: str, session_id: str, _t: Translator):
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -295,7 +295,7 @@ async def delete_session(project_name: str, session_id: str, _t: Translator):
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -332,7 +332,7 @@ async def list_entries(
     except FileNotFoundError as exc:
         raise NotFoundError("session_not_found", session_id=session_id) from exc
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -357,7 +357,7 @@ async def stream_entries(
         try:
             cursor = int(last_event_id)
         except ValueError:
-            logger.debug("忽略无效的 Last-Event-ID: %r，回退到游标 %s", last_event_id, cursor)
+            logger.debug("Ignoring invalid Last-Event-ID: %r, falling back to cursor %s", last_event_id, cursor)
     try:
         async for event in service.stream_entry_events(session_id, meta=meta, request=request, after_seq=cursor):
             yield event
@@ -373,7 +373,7 @@ async def stream_entries(
         async for event in service.stream_startup_failure_events(session_id, detail["failure"]):
             yield event
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -388,10 +388,10 @@ async def interrupt_session(project_name: str, session_id: str, _t: Translator):
     except FileNotFoundError as exc:
         raise NotFoundError("session_not_found", session_id=session_id) from exc
     except ValueError as exc:
-        logger.warning("会话中断请求非法: %s", exc)
+        logger.warning("Invalid session interrupt request: %s", exc)
         raise BadRequestError("request_invalid") from exc
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -423,7 +423,7 @@ async def _act_on_queued_message(
             ),
         ) from exc
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -502,10 +502,10 @@ async def answer_question(
     except FileNotFoundError as exc:
         raise NotFoundError("session_not_found", session_id=session_id) from exc
     except ValueError as exc:
-        logger.warning("会话回答请求非法: %s", exc)
+        logger.warning("Invalid session answer request: %s", exc)
         raise BadRequestError("session_question_unavailable") from exc
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -527,5 +527,5 @@ async def list_skills(project_name: str, _t: Translator):
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc

@@ -430,7 +430,7 @@ def register_error_handlers(
 
     @app.exception_handler(FileNotFoundError)
     async def _handle_file_not_found(request: Request, exc: FileNotFoundError) -> JSONResponse:
-        logger.warning("资源不存在: %s %s (%s)", request.method, request.url.path, exc)
+        logger.warning("resource not found: %s %s (%s)", request.method, request.url.path, exc)
         _t = get_translator(request)
         return JSONResponse(status_code=404, content=error_body(_t("resource_not_found"), "resource_not_found"))
 

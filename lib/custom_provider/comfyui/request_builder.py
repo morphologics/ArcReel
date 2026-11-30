@@ -166,7 +166,7 @@ def _write_one(workflow: dict[str, Any], target: Mapping[str, Any], value: objec
     node_id = str(target["node"])
     name = target.get("input")
     if node_id not in workflow or not isinstance(name, str):
-        logger.debug("跳过填值：节点 %s 的 %r 已不在实发 workflow 中", node_id, name)
+        logger.debug("Skipping fill: node %s input %r is no longer in the submitted workflow", node_id, name)
         return
     _mutable_inputs(workflow[node_id])[name] = value
 
@@ -244,7 +244,7 @@ def _literal_short_edge(
         if (value := _int_literal(workflow, target)) is not None and value > 0
     ]
     if not literals:
-        logger.info("分辨率未选且 workflow 字面宽高读不出整数，短边取兜底 %d", DEFAULT_SHORT_EDGE)
+        logger.info("No resolution chosen and the workflow's literal width/height are not integers, using fallback short edge %d", DEFAULT_SHORT_EDGE)
         return DEFAULT_SHORT_EDGE
     return min(literals)
 
@@ -287,7 +287,7 @@ def _write_frames(
     for target in targets:
         fps = bound_fps if bound_fps is not None else _positive_number(target.get("fps"))
         if fps is None:
-            logger.info("帧数未写：既无 fps 只读绑定，条目也未手填帧率")
+            logger.info("Frame count not written: no read-only fps binding and no frame rate entered for the entry")
             continue
         step = step_of(target)
         written = align_frames(round(duration_seconds * fps) + 1, step)
@@ -365,7 +365,7 @@ def _apply_reference_images(
     if not spare:
         return []
     if any(not _adjustable(target, rules) for target in spare):
-        logger.info("参考图格子 %d 个、本次 %d 张，但有格子的 consumer 改不动图，改图跳过", len(targets), len(values))
+        logger.info("%d reference image slots and %d images this time, but a slot's consumer cannot take a changed image, skipping", len(targets), len(values))
         if values:
             _write_all(workflow, spare, values[-1])
         return []

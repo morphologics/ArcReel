@@ -148,7 +148,7 @@ class AgnesImageBackend:
 
         data = await self._submit(payload)
         image_uri = await self._persist_image(data, request.output_path)
-        logger.info("Agnes 图片生成完成: %s", request.output_path)
+        logger.info("Agnes image generation complete: %s", request.output_path)
 
         return ImageGenerationResult(
             image_path=request.output_path,
@@ -171,7 +171,7 @@ class AgnesImageBackend:
         >=400 落 body 日志 + 抛 HTTPStatusError，交 should_retry_submit 按状态码分流。
         """
         logger.info(
-            "调用 %s 图片 API model=%s body=%s",
+            "Calling %s image API model=%s body=%s",
             self.name,
             self._model,
             format_kwargs_for_log(_safe_body_for_log(payload)),
@@ -213,7 +213,7 @@ class AgnesImageBackend:
             except Exception:
                 if not b64:
                     raise
-                logger.warning("Agnes 结果 URL 下载失败，改用响应内 b64_json 落盘")
+                logger.warning("Agnes result URL download failed; saving the b64_json from the response instead")
 
         if b64:
             await _write_base64_image(b64, output_path)
@@ -221,11 +221,11 @@ class AgnesImageBackend:
 
         data_items = data.get("data")
         logger.error(
-            "Agnes 图像响应缺少 url/b64_json: keys=%s data_count=%s",
+            "Agnes image response is missing url/b64_json: keys=%s data_count=%s",
             sorted(str(key) for key in data),
             len(data_items) if isinstance(data_items, list) else None,
         )
-        raise RuntimeError("Agnes 图像响应缺少 url/b64_json")
+        raise RuntimeError("Agnes image response is missing url/b64_json")
 
     async def _download_result(self, url: str, output_path: Path) -> None:
         """下载已签发的结果图 URL（幂等 GET），走共用的产物下载预算。
@@ -233,7 +233,7 @@ class AgnesImageBackend:
         瞬态失败在本层重试，绝不回退到重跑非幂等的生成 POST。共用谓词把 403/404 也算作
         可重试：终态刚签发的产物地址可能尚未在对象存储侧传播。其余 4xx 确定性失败。
         """
-        await with_artifact_retry(lambda: download_image_to_path(url, output_path), label="Agnes 图像")
+        await with_artifact_retry(lambda: download_image_to_path(url, output_path), label="Agnes image")
 
 
 async def _write_base64_image(b64: str, output_path: Path) -> None:

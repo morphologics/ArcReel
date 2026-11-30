@@ -44,7 +44,7 @@ def parse_aspect_ratio(aspect_ratio: str) -> tuple[int, int]:
         if aw <= 0 or ah <= 0:
             raise ValueError(aspect_ratio)
     except (AttributeError, ValueError, IndexError):
-        logger.warning("无法解析 aspect_ratio=%r，回退默认 %d:%d", aspect_ratio, *_DEFAULT_ASPECT)
+        logger.warning("Could not parse aspect_ratio=%r, falling back to the default %d:%d", aspect_ratio, *_DEFAULT_ASPECT)
         return _DEFAULT_ASPECT
     g = math.gcd(aw, ah)
     return aw // g, ah // g
@@ -77,7 +77,7 @@ def aspect_size(
         ratio = max(aw / ah, ah / aw)
         if ratio > max_ratio + 1e-9:
             logger.warning(
-                "aspect_ratio=%s 比例 %.2f 超出后端支持上限 %.2f，可能被 API 拒绝或裁剪",
+                "aspect_ratio=%s ratio %.2f exceeds the backend maximum %.2f; the API may reject or crop it",
                 aspect_ratio,
                 ratio,
                 max_ratio,
@@ -133,7 +133,7 @@ def resolution_to_short_edge(
     if s.isdigit():
         return int(s)
 
-    logger.warning("无法解析 resolution=%r，回退默认短边 %d", resolution, default_short)
+    logger.warning("Could not parse resolution=%r, falling back to the default short side %d", resolution, default_short)
     return default_short
 
 

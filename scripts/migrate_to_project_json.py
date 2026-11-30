@@ -53,7 +53,7 @@ def migrate_project(pm: ProjectManager, project_name: str, dry_run: bool = False
     script_files = list(scripts_dir.glob("*.json")) if scripts_dir.exists() else []
 
     if not script_files:
-        print("  ⚠️  未找到剧本文件")
+        print("  ⚠️  No script files found")
 
     for script_file in sorted(script_files):
         print(f"\n  📖 处理剧本: {script_file.name}")
@@ -149,18 +149,18 @@ def migrate_project(pm: ProjectManager, project_name: str, dry_run: bool = False
             json.dump(project_data, f, ensure_ascii=False, indent=2)
         print("\n  ✅ 已创建 project.json")
 
-        print("  ℹ️  保留剧本中的 characters 字段以保持向后兼容")
+        print("  ℹ️  Keeping the characters field in scripts for backward compatibility")
 
     return True
 
 
 def main():
-    parser = argparse.ArgumentParser(description="迁移项目数据到 project.json")
-    parser.add_argument("project", nargs="?", help="项目名称，或使用 --all 迁移所有项目")
-    parser.add_argument("--all", action="store_true", help="迁移所有项目")
-    parser.add_argument("--dry-run", action="store_true", help="预览模式，不实际执行")
+    parser = argparse.ArgumentParser(description="Migrate project data to project.json")
+    parser.add_argument("project", nargs="?", help="Project name, or use --all to migrate all projects")
+    parser.add_argument("--all", action="store_true", help="Migrate all projects")
+    parser.add_argument("--dry-run", action="store_true", help="Preview mode, do not actually run")
     parser.add_argument(
-        "--projects-root", "--data-root", dest="data_root", default=None, help="数据根（默认按当前配置解析）"
+        "--projects-root", "--data-root", dest="data_root", default=None, help="Data root (resolved from the current config by default)"
     )
 
     args = parser.parse_args()
@@ -172,11 +172,11 @@ def main():
 
     pm = ProjectManager(args.data_root or DataRootLayout.current().root)
 
-    print("🚀 开始迁移...")
+    print("🚀 Starting migration...")
     print(f"   项目目录: {pm.projects_dir}")
 
     if args.dry_run:
-        print("   📋 预览模式已启用")
+        print("   📋 Preview mode enabled")
 
     success_count = 0
     fail_count = 0
@@ -208,7 +208,7 @@ def main():
             fail_count = 1
 
     print("\n" + "=" * 50)
-    print("迁移完成!")
+    print("Migration complete!")
     print(f"   ✅ 成功: {success_count}")
     print(f"   ❌ 失败: {fail_count}")
     print("=" * 50)

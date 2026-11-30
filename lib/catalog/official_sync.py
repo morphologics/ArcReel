@@ -99,7 +99,7 @@ async def load_synced_data(session: AsyncSession) -> None:
     try:
         data = await asyncio.to_thread(_parse_stored, row.catalog)
     except ValueError:
-        logger.warning("已存的官方同步数据无法读入，暂用出厂快照", exc_info=True)
+        logger.warning("Stored official sync data cannot be loaded; using the factory snapshot for now", exc_info=True)
         return
     catalog.install_synced_data(data)
 
@@ -160,14 +160,14 @@ async def sync_once(
         content = await _fetch(http_client(), CATALOG_URL, _CATALOG_MAX_BYTES, proxy_prefix)
         data, stored = await asyncio.to_thread(_with_retained, manifest, content, current)
     except (MarketTransportError, MarketPayloadTooLargeError, ValueError) as exc:
-        logger.info("官方同步检查失败，等下一轮：%s", exc)
+        logger.info("Official sync check failed; waiting for the next round: %s", exc)
         await _record(session_factory, error=str(exc)[:_ERROR_MAX_CHARS] or type(exc).__name__)
         return
     await _record(session_factory, error=None, applied=(data.dataset_version, stored))
     catalog.install_synced_data(data)
     if on_applied is not None:
         await on_applied()
-    logger.info("官方同步已应用数据集 %s", data.dataset_version)
+    logger.info("Official sync applied dataset %s", data.dataset_version)
 
 
 async def _sync_loop(
@@ -179,7 +179,7 @@ async def _sync_loop(
         try:
             await sync_once(session_factory, http_client, on_applied)
         except Exception as exc:
-            logger.warning("官方同步异常，等下一轮", exc_info=True)
+            logger.warning("Official sync raised an exception; waiting for the next round", exc_info=True)
             _status[0] = replace(_status[0], last_error=(str(exc) or type(exc).__name__)[:_ERROR_MAX_CHARS])
         # 抓取建立连接时，关停的取消可能被 anyio 吞掉、这一轮照常跑完；在这里生效，免得带着取消请求睡满一整天
         raise_if_cancel_absorbed()

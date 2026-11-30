@@ -701,7 +701,7 @@ class TestMultipleArtifacts:
                 result = await _backend().generate(_request(tmp_path))
 
         assert only_request(view).url.params["filename"] == "final_00001.mp4"
-        assert "共 2 个" in caplog.text
+        assert "produced 2 artifacts" in caplog.text
         assert result.warnings == (
             {"key": "comfyui_multiple_outputs", "params": {"count": 2, "filename": "final_00001.mp4"}},
         )

@@ -21,7 +21,7 @@ def _script_patch_summary(result: ScriptPatchResult) -> str:
     if result.success:
         lines = [
             f"✅ patch_episode_script 已原子提交；revision={result.revision}；"
-            f"affected_ids={', '.join(result.affected_ids) or '无'}",
+            f"affected_ids={', '.join(result.affected_ids) or 'none'}",
             *(f"⚠️ {line}" for line in render_storyboard_mention_warnings(result.warnings, translate)),
         ]
         if result.regeneration_required_ids:
@@ -76,7 +76,7 @@ def _plan_patch_summary(result: ScriptPlanPatchResult) -> str:
         )
     return (
         f"patch_script_plan 已原子提交。revision={result.revision}，"
-        f"affected_ids={', '.join(result.affected_ids) or '无'}，"
+        f"affected_ids={', '.join(result.affected_ids) or 'none'}，"
         f"确认阻断项 {len(result.blocking_issues)} 条，软违约 {len(result.soft_violations)} 条。"
     )
 

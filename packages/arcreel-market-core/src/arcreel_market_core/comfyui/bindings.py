@@ -123,6 +123,6 @@ def align_frames(frames: int, step: int) -> int:
     """
     aligned = frames - (frames - 1) % step
     if aligned < 1 + step:
-        logger.info("帧数 %d 低于步长 %d 的最小合法值，按 %d 提交", frames, step, 1 + step)
+        logger.info("Frame count %d is below the minimum valid value for step %d; submitting %d", frames, step, 1 + step)
         return 1 + step
     return aligned

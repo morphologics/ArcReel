@@ -105,7 +105,7 @@ class DashScopeAudioBackend:
         """请求体 ``input`` 段。multimodal 端点只收文本、音色与语种。"""
         endpoint_profile("dashscope-tts", self._model).validate(request.voice, None)
         if request.speed is not None:
-            logger.debug("DashScope 同步 TTS 不支持语速参数 speed=%s，已忽略", request.speed)
+            logger.debug("DashScope sync TTS does not support the speed parameter speed=%s, ignored", request.speed)
         return {
             "text": request.text,
             "voice": request.voice,
@@ -121,7 +121,7 @@ class DashScopeAudioBackend:
         input_tokens, audio_output_tokens = self._usage_tokens(response)
         await self._download_audio(extract_audio_url(response), request.output_path)
 
-        logger.info("DashScope 语音合成完成: %s", request.output_path)
+        logger.info("DashScope speech synthesis done: %s", request.output_path)
 
         return AudioSynthesisResult(
             provider=PROVIDER_DASHSCOPE,
@@ -137,7 +137,7 @@ class DashScopeAudioBackend:
         """提交合成请求（计费段），返回响应体；响应缺 output.audio.url 时在此抛错。"""
         payload = {"model": self._model, "input": self._synthesis_input(request)}
         logger.info(
-            "调用 %s 语音合成 API model=%s voice=%s language=%s chars=%d body=%s",
+            "calling %s speech synthesis API model=%s voice=%s language=%s chars=%d body=%s",
             self.name,
             self._model,
             request.voice,
@@ -168,7 +168,7 @@ class DashScopeAudioBackend:
         """
         content = await with_artifact_retry(
             lambda: self._fetch_audio(url),
-            label="DashScope 音频",
+            label="DashScope audio",
             retry_if=lambda e: isinstance(e, _EmptyDownloadError) or should_retry_signed_download(e),
         )
         await run_noninterruptible_sync(_write_audio, output_path, content)
@@ -180,7 +180,7 @@ class DashScopeAudioBackend:
             client.stream("GET", url) as resp,
         ):
             if resp.status_code >= 400:
-                logger.warning("DashScope 音频下载返回 %s: %s", resp.status_code, safe_url)
+                logger.warning("DashScope audio download returned %s: %s", resp.status_code, safe_url)
                 raise httpx.HTTPStatusError(
                     f"DashScope 音频下载返回 {resp.status_code}: {safe_url}",
                     request=resp.request,

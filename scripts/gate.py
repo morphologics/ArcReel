@@ -428,15 +428,15 @@ def main(argv: list[str] | None = None) -> int:
         nargs="?",
         const="origin/main",
         metavar="BASE",
-        help="按相对 BASE（默认 origin/main）的改动选域，可与点名的域合并",
+        help="Pick domains from the changes relative to BASE (default origin/main); can be combined with named domains",
     )
-    parser.add_argument("--list", action="store_true", help="列出各域的触发路径与步骤后退出")
+    parser.add_argument("--list", action="store_true", help="List each domain's trigger paths and steps, then exit")
     parser.add_argument("--full", action="store_true", help="完整运行所有命中域")
     args = parser.parse_args(argv)
     if args.list:
         for name, steps in DOMAINS.items():
             triggers = TRIGGERS.get(name)
-            print(f"{name}    # {' '.join(triggers) if triggers else '按改动选域时总是跑'}")
+            print(f"{name}    # {' '.join(triggers) if triggers else 'always runs when picking domains by changes'}")
             for step in steps:
                 print(f"  {step.describe()}")
         return 0

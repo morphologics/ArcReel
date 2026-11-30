@@ -106,7 +106,7 @@ def ensure_image_thumbnail(
         target.parent.mkdir(parents=True, exist_ok=True)
         _atomic_write(target, encoded, mtime_ns=source_stat.st_mtime_ns)
     except OSError:
-        logger.warning("写入图片缩略图缓存失败，回退原图: %s", target, exc_info=True)
+        logger.warning("Failed to write the thumbnail cache; using the original image: %s", target, exc_info=True)
         return None
     _remove_stale_versions(target.parent, keep={version, _current_version(source)})
 
@@ -155,7 +155,7 @@ def _encode_thumbnail(source: Path, width: int) -> bytes | None:
             thumbnail.save(buffer, format="WEBP", quality=_WEBP_QUALITY)
             return buffer.getvalue()
     except (OSError, UnidentifiedImageError, Image.DecompressionBombError, ValueError):
-        logger.warning("生成图片缩略图失败，回退原图: %s", source, exc_info=True)
+        logger.warning("Failed to generate the thumbnail; using the original image: %s", source, exc_info=True)
         return None
 
 

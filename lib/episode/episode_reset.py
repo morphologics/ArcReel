@@ -107,7 +107,7 @@ class _ResetPlan:
     archives: list[Path]
 
 
-_FULL_RESET_HINT = "请改用不带 episode_id 的全量重置"
+_FULL_RESET_HINT = "use a full reset without episode_id instead"
 
 
 def _matches_derived_bytes(path: Path, expected: bytes | None) -> bool:
@@ -190,7 +190,7 @@ def _assert_source_directory_safe(project_dir: Path) -> None:
 
     source_dir = project_dir / "source"
     if source_dir.is_symlink() or source_dir.is_junction():
-        raise EpisodeResetError("source/ 不能是符号链接或目录联接，拒绝处置派生集文件")
+        raise EpisodeResetError("source/ must not be a symlink or directory junction; refusing to handle derived episode files")
 
 
 def _apply_files(
@@ -421,7 +421,7 @@ def reset_episode_planning(
         retained = _retained(p, locked_boundary)
         current = _scan(project_dir, p, retained=retained)
         if any(num not in plan.consumed for num in current.consumed):
-            raise EpisodeResetConflictError("重置期间出现新的已消费集，需重新确认后再执行")
+            raise EpisodeResetConflictError("new consumed episodes appeared during the reset; confirm again before running it")
         raw_episodes = p.get("episodes")
         consumed = set(current.consumed)
         kept: list[Any] = []
@@ -450,7 +450,7 @@ def reset_episode_planning(
 
     def _commit_side_effects(_project_file: Path) -> None:
         if commit_plan is None:  # pragma: no cover - update_project calls mutate before on_commit
-            raise EpisodeResetError("重置未执行：文件处置计划未生成")
+            raise EpisodeResetError("reset not performed: the file handling plan was not generated")
         _assert_source_directory_safe(project_dir)
         archive_targets = {path: archive_episode_file_path(path) for path in commit_plan.archives}
         remaining = project_dir / "source" / "_remaining.txt"
@@ -478,11 +478,11 @@ def reset_episode_planning(
 
     pm.update_project(project_name, _commit, on_commit=_commit_side_effects)
     if not committed:  # pragma: no cover - update_project 必然调用 mutate_fn
-        raise EpisodeResetError("重置未执行：账本更新回调未被调用")
+        raise EpisodeResetError("reset not performed: the ledger update callback was not called")
     result = committed[0]
     logger.info(
-        "分集规划已%s重置：项目 %s，移出 %d 集，转为无原文 %d 集，删除派生文件 %d 个，留底 %d 个",
-        "全量" if partial_from is None else f"部分（从集 ID {partial_from} 起）",
+        "episode plan %s reset: project %s, removed %d episodes, %d episodes left without source text, deleted %d derived files, archived %d",
+        "fully" if partial_from is None else f"部分（从集 ID {partial_from} 起）",
         project_name,
         len(result.removed_episodes),
         len(result.retired_episodes),

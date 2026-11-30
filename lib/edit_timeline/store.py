@@ -90,7 +90,7 @@ class EditTimelineStore:
                 except EditTimelineError:
                     if strict:
                         raise
-                    logger.warning("跳过无法解析的剪辑时间线文件: %s", path, exc_info=True)
+                    logger.warning("skipping unparseable edit timeline file: %s", path, exc_info=True)
                     continue
                 if document.episode == number:
                     documents.append(document)

@@ -141,7 +141,7 @@ class DashScopeImageBackend:
         }
 
         logger.info(
-            "调用 %s 图片 API model=%s body=%s",
+            "Calling %s image API model=%s body=%s",
             self.name,
             self._model,
             format_kwargs_for_log(safe_body_for_log(payload)),
@@ -159,7 +159,7 @@ class DashScopeImageBackend:
 
         url = extract_image_url(data)
         await download_image_to_path(url, request.output_path)
-        logger.info("DashScope 图片生成完成: %s", request.output_path)
+        logger.info("DashScope image generation complete: %s", request.output_path)
 
         return ImageGenerationResult(
             image_path=request.output_path,

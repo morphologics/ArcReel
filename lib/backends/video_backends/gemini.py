@@ -101,7 +101,7 @@ class GeminiVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
 
             credentials_file = Path(credentials_path) if credentials_path else resolve_vertex_credentials_path()
             if credentials_file is None:
-                raise ValueError("未找到 Vertex AI 凭证文件")
+                raise ValueError("Vertex AI credentials file not found")
 
             with open(credentials_file, encoding="utf-8") as f:
                 creds_data = json_module.load(f)
@@ -201,7 +201,7 @@ class GeminiVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
         operation = await self._create_task(request)
         op_name = getattr(operation, "name", None)
         if not op_name:
-            raise RuntimeError("Gemini 提交成功但未返回 operation.name，无法持久化 provider_job_id")
+            raise RuntimeError("Gemini submit succeeded but returned no operation.name, so provider_job_id cannot be persisted")
         await self._persist_provider_job_id(request, op_name, provider=PROVIDER_GEMINI, endpoint=self._request_base_url)
         done_operation = await self._poll_until_done(operation, request)
         return await self._collect_video(done_operation, request)
@@ -294,7 +294,7 @@ class GeminiVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
         )
 
         logger.info(
-            "调用 %s 视频 SDK payload=%s",
+            "Calling %s video SDK payload=%s",
             self.name,
             format_kwargs_for_log(
                 {
@@ -308,13 +308,13 @@ class GeminiVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
         )
         operation = await self._client.aio.models.generate_videos(model=self._video_model, source=source, config=config)
         op_name = getattr(operation, "name", "unknown")
-        logger.info("视频生成已提交, operation=%s", op_name)
+        logger.info("Video generation submitted, operation=%s", op_name)
         return operation
 
     async def _poll_until_done(self, operation: Any, request: VideoGenerationRequest) -> Any:
         """轮询任务状态直到完成并返回完成态 operation，瞬态错误仅重试当次轮询请求。"""
         op_name = getattr(operation, "name", "unknown")
-        logger.info("开始轮询 operation=%s ...", op_name)
+        logger.info("Start polling operation=%s ...", op_name)
 
         if not operation.done:
             operation = await poll_with_retry(
@@ -325,11 +325,11 @@ class GeminiVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
                 label="Gemini",
                 retry_if=_should_retry_gemini_poll,
                 on_progress=lambda op, elapsed: logger.info(
-                    "视频生成中... 已等待 %.0f 秒 (operation=%s)", elapsed, op_name
+                    "Video generating... waited %.0f s (operation=%s)", elapsed, op_name
                 ),
             )
 
-        logger.info("视频生成完成 (operation=%s)", op_name)
+        logger.info("Video generation complete (operation=%s)", op_name)
         return operation
 
     async def _collect_video(self, operation: Any, request: VideoGenerationRequest) -> VideoGenerationResult:
@@ -339,14 +339,14 @@ class GeminiVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
             error_detail = getattr(operation, "error", None)
             metadata = getattr(operation, "metadata", None)
             logger.error(
-                "视频生成返回空结果: operation=%s, error=%s, metadata=%s",
+                "Video generation returned an empty result: operation=%s, error=%s, metadata=%s",
                 op_name,
                 error_detail,
                 metadata,
             )
             if error_detail:
                 raise RuntimeError(f"视频生成失败: {error_detail}")
-            raise RuntimeError("视频生成失败: API 返回空结果")
+            raise RuntimeError("Video generation failed: the API returned an empty result")
 
         generated_video = operation.response.generated_videos[0]
         video_ref = generated_video.video
@@ -401,7 +401,7 @@ class GeminiVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
                 uri = video_ref.uri
                 write_atomically(output_path, lambda target: _fetch_uri(uri, target, deadline))
             else:
-                raise RuntimeError("视频生成成功但无法获取视频数据")
+                raise RuntimeError("Video generation succeeded but the video data could not be retrieved")
         else:
 
             def write(target: Path) -> None:
@@ -434,7 +434,7 @@ class _DeadlineWriter(io.RawIOBase):
 
     def write(self, b: Buffer, /) -> int:
         if time.monotonic() >= self._deadline:
-            raise TimeoutError("Gemini 成片下载超出取件预算")
+            raise TimeoutError("Gemini video download exceeded the fetch budget")
         written = self._handle.write(b)
         self.written += written
         return written
@@ -444,7 +444,7 @@ def _io_timeout(deadline: float) -> float:
     """单次网络读写的超时：不超过 I/O 超时上限，也不越过期限；期限已过则直接抛 ``TimeoutError``。"""
     remaining = deadline - time.monotonic()
     if remaining <= 0:
-        raise TimeoutError("Gemini 成片下载超出取件预算")
+        raise TimeoutError("Gemini video download exceeded the fetch budget")
     return min(_DOWNLOAD_IO_TIMEOUT_SECONDS, remaining)
 
 

@@ -189,7 +189,7 @@ class TestSessionManagerUserInput:
             await asyncio.wait_for(session_manager.send_new_session("demo", "你好"), timeout=2.0)
 
         assert "disconnect" in seen_commands
-        assert any("超时" in r.getMessage() for r in caplog.records)
+        assert any("timed out" in r.getMessage() for r in caplog.records)
         assert cancelled == [True]
         assert session_manager.sessions == {}
 
@@ -289,7 +289,7 @@ class TestSessionManagerUserInput:
     async def test_answer_user_question_raises_for_unknown_question(self, session_manager, meta_store):
         meta, managed, _client = await _seed(session_manager, meta_store, status="running")
         try:
-            with pytest.raises(ValueError, match=r"未找到待回答的问题"):
+            with pytest.raises(ValueError, match=r"pending question not found"):
                 await session_manager.answer_user_question(
                     session_id=meta.id,
                     question_id="missing-question-id",

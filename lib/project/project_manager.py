@@ -253,7 +253,7 @@ def _resolve_items_or_warn(script: dict, *, script_filename: str | None = None) 
         return items
     except ScriptEditError as e:
         logger.warning(
-            "剧本 %s 数据损坏（%s），读取降级为空列表——请人工修复",
+            "Script %s is corrupted (%s); reading it as an empty list. Please repair it by hand",
             script_filename or "<unknown>",
             e,
         )
@@ -365,9 +365,9 @@ class ProjectManager:
         """Validate and normalize a project identifier."""
         normalized = str(name).strip()
         if not normalized:
-            raise ValueError("项目标识不能为空")
+            raise ValueError("Project identifier must not be empty")
         if not PROJECT_NAME_PATTERN.fullmatch(normalized):
-            raise ValueError("项目标识仅允许英文字母、数字和中划线")
+            raise ValueError("Project identifier may only contain English letters, digits and hyphens")
         return normalized
 
     @staticmethod
@@ -1349,7 +1349,7 @@ class ProjectManager:
                 max_item_number((item.get(id_field) for item in items if isinstance(item, Mapping)), episode_num),
             )
 
-        logger.info("已同步剧集信息: Episode %d - %s", episode_num, episode_title)
+        logger.info("Synced episode info: Episode %d - %s", episode_num, episode_title)
 
     def item_id_floor(self, project: Mapping[str, Any], script: Mapping[str, Any], episode: int) -> int:
         """本集条目编号已用过的最大主序号：账本记录的最大号与剧本现存编号取大。"""
@@ -1450,7 +1450,7 @@ class ProjectManager:
     def _migrate_read_script(script: dict, filename: str) -> tuple[dict, bool]:
         migrated, warnings = migrate_script_unit_durations(script)
         for message in warnings:
-            logger.warning("剧本 %s 时长收编迁移: %s", filename, message.render(default_translate))
+            logger.warning("Script %s duration migration: %s", filename, message.render(default_translate))
         return script, migrated
 
     def list_scripts(self, project_name: str) -> list[str]:
@@ -1726,10 +1726,10 @@ class ProjectManager:
                     except KeyError:
                         continue
                     except ScriptEditError as exc:
-                        logger.warning("跨集同步元数据跳过脏脚本 %s: %s", name, exc)
+                        logger.warning("Cross-episode metadata sync skipped invalid script %s: %s", name, exc)
                         continue
                     except OSError as exc:
-                        logger.warning("跨集同步元数据 sibling 集 %s IO 失败: %s", name, exc)
+                        logger.warning("Cross-episode metadata sync: I/O failed for sibling episode %s: %s", name, exc)
                         continue
                     self._write_script_unlocked(
                         project_name,
@@ -1938,7 +1938,7 @@ class ProjectManager:
         with self._project_lock(project_name):
             source_dir = project_path / "source"
             if source_dir.is_symlink() or source_dir.is_junction():
-                raise ValueError("source 目录不得是符号链接或 junction")
+                raise ValueError("The source directory must not be a symlink or junction")
             source_dir.mkdir(parents=True, exist_ok=True)
             yield source_dir
 
@@ -1968,7 +1968,7 @@ class ProjectManager:
                 try:
                     undo.close()
                 except Exception:
-                    logger.exception("撤销源文改动失败: %s", project_name)
+                    logger.exception("Failed to undo source text changes: %s", project_name)
                 raise
             undo.pop_all()
         if changed:
@@ -2319,7 +2319,7 @@ class ProjectManager:
                     destination for _content, destination in writes
                 ]
                 if len(set(replacement_destinations)) != len(replacement_destinations):
-                    raise ValueError("项目文件事务包含重复目标路径")
+                    raise ValueError("The project file transaction contains duplicate target paths")
                 for index, (source, destination) in enumerate(copies):
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     temporary = destination.with_name(f".{destination.name}.{token}-{index}.tmp")
@@ -2351,14 +2351,14 @@ class ProjectManager:
                         if backup is not None:
                             os.replace(backup, destination)
                     except OSError:
-                        logger.exception("恢复项目文件事务失败: %s", destination)
+                        logger.exception("Failed to restore project file transaction: %s", destination)
                 raise
             finally:
                 for temporary, _destination in staged:
                     try:
                         temporary.unlink(missing_ok=True)  # hard-delete: temp -- 写入暂存文件
                     except OSError:
-                        logger.warning("清理项目文件事务暂存失败: %s", temporary)
+                        logger.warning("Failed to clean up project file transaction staging file: %s", temporary)
                 if committed:
                     for _destination, backup in installed:
                         if backup is None:
@@ -2366,7 +2366,7 @@ class ProjectManager:
                         try:
                             backup.unlink(missing_ok=True)  # hard-delete: temp -- 提交后的 .bak 备份
                         except OSError:
-                            logger.warning("清理项目文件事务备份失败: %s", backup)
+                            logger.warning("Failed to clean up project file transaction backup: %s", backup)
 
         emit_project_change_hint(
             project_name,
@@ -2461,18 +2461,18 @@ class ProjectManager:
 
         if resolved_mode == "ad":
             if default_duration is not None:
-                raise ValueError("广告/短片项目不持有 default_duration（分镜时长按 target_duration 预算逐个分镜规划）")
+                raise ValueError("Ad/short projects do not hold default_duration (shot durations are planned per shot from the target_duration budget)")
             if episode_target_duration is not None:
-                raise ValueError("广告/短片项目不持有 episode_target_duration（整集体量按 target_duration 预算规划）")
+                raise ValueError("Ad/short projects do not hold episode_target_duration (the episode size is planned from the target_duration budget)")
             if target_duration is not None and not is_int(target_duration, minimum=1):
                 raise ValueError(f"target_duration 必须为正整数秒，当前为 {target_duration!r}")
             if brief is not None and not is_str(brief):
                 raise ValueError(f"brief 必须是字符串，当前为 {brief!r}")
         else:
             if target_duration is not None:
-                raise ValueError("target_duration 仅广告/短片项目（content_mode=ad）可用")
+                raise ValueError("target_duration is only available for ad/short projects (content_mode=ad)")
             if brief is not None:
-                raise ValueError("brief 仅广告/短片项目（content_mode=ad）可用")
+                raise ValueError("brief is only available for ad/short projects (content_mode=ad)")
 
         from lib.project.project_migrations import CURRENT_SCHEMA_VERSION
 
@@ -2518,7 +2518,7 @@ class ProjectManager:
             project["style_template_id"] = style_template_id
         if extras:
             if "image_backend" in extras:
-                raise ValueError("image_backend 已废弃，请改用 image_provider_t2i / image_provider_i2i")
+                raise ValueError("image_backend is deprecated; use image_provider_t2i / image_provider_i2i instead")
             reserved = set(project) | {
                 "default_duration",
                 EPISODE_TARGET_DURATION_FIELD,
@@ -2538,7 +2538,7 @@ class ProjectManager:
         if not isinstance(grid_storyboard, bool):
             raise ValueError(f"grid_storyboard 必须是布尔值，当前为 {grid_storyboard!r}")
         if resolved_mode == "ad" and grid_storyboard:
-            raise ValueError("广告/短片项目不支持宫格分镜（grid_storyboard）")
+            raise ValueError("Ad/short projects do not support grid storyboards (grid_storyboard)")
 
         from lib.artifacts.version_manager import VersionManager
 
@@ -2590,7 +2590,7 @@ class ProjectManager:
         import warnings
 
         warnings.warn(
-            "sync_project_status() 已废弃。status 等统计字段现由项目摘要读时计算。",
+            "sync_project_status() is deprecated. status and other statistics fields are now computed when the project summary is read.",
             DeprecationWarning,
             stacklevel=2,
         )
@@ -2613,7 +2613,7 @@ class ProjectManager:
             nonlocal added
             bucket = project.setdefault(spec.bucket_key, {})
             if resolve_asset_key(bucket, name) is not None:
-                logger.debug("%s '%s' 已存在于 project.json，跳过", spec.label_zh, name)
+                logger.debug("%s '%s' already exists in project.json, skipping", spec.label_zh, name)
                 return
             ensure_project_asset_name_available(project, name, requested_asset_type=asset_type)
             bucket[name] = entry
@@ -2621,7 +2621,7 @@ class ProjectManager:
 
         self.update_project(project_name, _mutate)
         if added:
-            logger.info("添加%s: %s", spec.label_zh, name)
+            logger.info("Added %s: %s", spec.label_zh, name)
         return added
 
     def _add_assets_batch(self, asset_type: str, project_name: str, entries: dict[str, dict]) -> int:
@@ -2653,12 +2653,12 @@ class ProjectManager:
             bucket = project.setdefault(spec.bucket_key, {})
             for name, entry in entries.items():
                 if resolve_asset_key(bucket, name) is not None:
-                    logger.debug("%s '%s' 已存在，跳过", spec.label_zh, name)
+                    logger.debug("%s '%s' already exists, skipping", spec.label_zh, name)
                     continue
                 ensure_project_asset_name_available(project, name, requested_asset_type=asset_type)
                 bucket[name] = entry
                 added += 1
-                logger.info("添加%s: %s", spec.label_zh, name)
+                logger.info("Added %s: %s", spec.label_zh, name)
 
         if entries:
             self.update_project(project_name, _mutate)
@@ -2688,7 +2688,7 @@ class ProjectManager:
         if not is_shape(entries, dict):
             raise ValueError(f"entries 必须是对象（dict），当前为 {type(entries).__name__}")
         if not entries:
-            raise ValueError("entries 不能为空（至少需要一个 name → attrs 条目）")
+            raise ValueError("entries must not be empty (at least one name → attrs entry is required)")
         normalized_entries: dict[str, dict] = {}
         raw_keys_by_normalized: dict[str, str] = {}
         for raw_name, attrs in entries.items():
@@ -2724,7 +2724,7 @@ class ProjectManager:
                 else:
                     non_allowed.append(k)
                     logger.debug(
-                        "upsert_assets: %s '%s' 的字段 %r 不在 Agent 可编辑白名单 %s,已忽略",
+                        "upsert_assets: %s '%s': field %r is not in the agent-editable allowlist %s, ignored",
                         table,
                         name,
                         k,
@@ -2770,7 +2770,7 @@ class ProjectManager:
             after_errors = set(validator.validate_project_payload(project).errors)
             new_errors = after_errors - before_errors
             if new_errors:
-                raise ValueError("project.json 结构校验失败: " + "; ".join(sorted(new_errors)))
+                raise ValueError("project.json structure validation failed: " + "; ".join(sorted(new_errors)))
 
         self.update_project(project_name, _mutate)
         return {
@@ -3063,7 +3063,7 @@ class ProjectManager:
                             dry_run=dry_run,
                         )
                 hint = (
-                    "；新名已存在于资产表——可能上次重命名已成功（级联重命名可安全重试）"
+                    "; the new name already exists in the asset table - the previous rename may have succeeded (cascading rename is safe to retry)"
                     if completed_key is not None
                     else ""
                 )
@@ -3113,7 +3113,7 @@ class ProjectManager:
             after_errors = _rename_agnostic_errors(validator.validate_project_payload(mutated), old_key, new_clean)
             new_errors = {after_errors[fingerprint] for fingerprint in after_errors.keys() - before_errors.keys()}
             if new_errors:
-                raise ValueError("project.json 结构校验失败: " + "; ".join(sorted(new_errors)))
+                raise ValueError("project.json structure validation failed: " + "; ".join(sorted(new_errors)))
 
             manifest_rekey_plan = None
             if manifest_adapter is not None:
@@ -3509,7 +3509,7 @@ class ProjectManager:
             after_errors = _rename_agnostic_errors(validator.validate_project_payload(mutated), target, target)
             new_errors = {after_errors[fingerprint] for fingerprint in after_errors.keys() - before_errors.keys()}
             if new_errors:
-                raise ValueError("project.json 结构校验失败: " + "; ".join(sorted(new_errors)))
+                raise ValueError("project.json structure validation failed: " + "; ".join(sorted(new_errors)))
 
             report = AssetMergeReport(
                 table=table,
@@ -4070,7 +4070,7 @@ class ProjectManager:
 
         source_content = await asyncio.to_thread(self._read_source_files, project_name)
         if not source_content:
-            raise EmptySourceError("source 目录为空，无法生成概述")
+            raise EmptySourceError("The source directory is empty; cannot generate an overview")
 
         generator = await TextGenerator.create(
             TextTaskType.OVERVIEW, project_name, purpose=CallPurpose.PROJECT_OVERVIEW
@@ -4103,7 +4103,7 @@ class ProjectManager:
 
         await run_sync_transaction(self.update_project, project_name, _mutate)
 
-        logger.info("项目概述已生成并保存")
+        logger.info("Project overview generated and saved")
         return overview_dict
 
 

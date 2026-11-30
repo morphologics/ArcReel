@@ -38,7 +38,7 @@ _Instructions = Annotated[str, Field(max_length=MAX_INSTRUCTIONS_LEN)]
 class PromptAuthoringInstructions(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    instructions: _Instructions | None = Field(default=None, description="附加指令原文；空白视同清除")
+    instructions: _Instructions | None = Field(default=None, description="Raw extra instructions; blank clears them")
 
 
 class AuthorPromptsRequest(PromptAuthoringInstructions):

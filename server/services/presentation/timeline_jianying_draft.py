@@ -88,7 +88,7 @@ def draft_folder_name(
     if base is None:
         raw_title = project.get("title")
         base = raw_title if isinstance(raw_title, str) and raw_title.strip() else project_name
-    name = f"{base}_{timeline_name}" + ("_带旁白" if narration == WITH_NARRATION else "")
+    name = f"{base}_{timeline_name}" + ("jianying_draft_with_narration_suffix" if narration == WITH_NARRATION else "")
     safe = name.translate(_WINDOWS_UNSAFE_NAME_CHARACTERS).replace("..", "_").strip().rstrip(".")
     return safe or project_name
 
@@ -183,19 +183,19 @@ class TimelineJianyingDraftService:
         narration = narration or default_draft_narration(project)
         if narration == WITH_NARRATION and project_narration_delivery(project) != USE_TTS:
             raise JianyingDraftError(
-                "jianying_draft_narration_unavailable", "只有 TTS 配音项目可以导出带旁白版本", narration=narration
+                "jianying_draft_narration_unavailable", "Only TTS voice-over projects can export a narrated version", narration=narration
             )
         applicable = _applicable_issues(readout.issues, narration)
         blocking = [issue for issue in applicable if issue.severity is IssueSeverity.BLOCKING]
         if blocking:
             raise JianyingDraftError(
                 "jianying_draft_blocked",
-                "剪辑时间线有阻断导出的问题：" + "、".join(f"{issue.code}({issue.unit_id})" for issue in blocking),
+                "The edit timeline has issues that block export: " + "、".join(f"{issue.code}({issue.unit_id})" for issue in blocking),
                 issues=[issue.model_dump(mode="json") for issue in blocking],
             )
         if not any(clip.status != "unit_deleted" for clip in readout.clips):
             raise JianyingDraftError(
-                "jianying_draft_empty", "剪辑时间线没有可导出的剪辑片段", timeline_id=readout.timeline.id
+                "jianying_draft_empty", "The edit timeline has no clips to export", timeline_id=readout.timeline.id
             )
         check = JianyingDraftCheck(
             episode=readout.timeline.episode,
@@ -262,7 +262,7 @@ class TimelineJianyingDraftService:
         if missing_bgm := bgm_missing_issues(target.content, bgm_sources):
             raise JianyingDraftError(
                 "jianying_draft_blocked",
-                "BGM 不在项目里或文件已不在："
+                "BGM is not in the project or its file is gone: "
                 + "、".join(dict.fromkeys(issue.params["bgm_id"] for issue in missing_bgm)),
                 issues=[issue.model_dump(mode="json") for issue in missing_bgm],
             )

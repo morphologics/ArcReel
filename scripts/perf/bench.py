@@ -538,7 +538,7 @@ def summarize(idle: dict[str, Any], peak: dict[str, Any]) -> str:
         return "-" if x is None or x != x else f"{x:.2f}s"
 
     lines = [
-        "| 接口 | 重启后首开 | 空闲 p95 | 高峰 p95 | 高峰/空闲 | 同时在算最大份数 | 高峰请求数（放弃/未完成） |",
+        "| Endpoint | First open after restart | Idle p95 | Peak p95 | Peak/idle | Max computing at once | Peak requests (abandoned/unfinished) |",
         "|---|---|---|---|---|---|---|",
     ]
     for name in ENDPOINTS:
@@ -613,7 +613,7 @@ def cmd_all(a: argparse.Namespace) -> None:
 def _sample_hz(value: str) -> float:
     hz = float(value)
     if hz != 0 and not (math.isfinite(hz) and hz > 0):
-        raise argparse.ArgumentTypeError("采样频率须为 0 或有限正数")
+        raise argparse.ArgumentTypeError("sampling rate must be 0 or a finite positive number")
     return hz
 
 
@@ -631,22 +631,22 @@ def main() -> None:
     common.add_argument("--video-ratio", type=float, default=0.9)
     common.add_argument("--rebuild", action="store_true")
     common.add_argument("--no-racy-wait", action="store_true", help="构建完成后跳过内容指纹 racy 窗口等待（仅测试用）")
-    common.add_argument("--ep", type=int, default=45, help="单元列表等按集请求使用的集号")
+    common.add_argument("--ep", type=int, default=45, help="Episode number used by per-episode requests such as the unit list")
     common.add_argument("--only", nargs="+", choices=ENDPOINTS)
-    common.add_argument("--tag", default="default", help="输出文件名后缀")
+    common.add_argument("--tag", default="default", help="Output file name suffix")
     idle_opts = argparse.ArgumentParser(add_help=False)
     idle_opts.add_argument("--tracemalloc", action="store_true")
     idle_opts.add_argument("--reps", type=int, default=5)
     peak_opts = argparse.ArgumentParser(add_help=False)
     peak_opts.add_argument("--duration", type=float, default=240)
-    peak_opts.add_argument("--interval", type=float, nargs=2, default=[2.0, 5.0], help="两次视频完成的间隔范围（秒）")
-    peak_opts.add_argument("--drain", type=float, default=300, help="排空等待上限（秒）")
+    peak_opts.add_argument("--interval", type=float, nargs=2, default=[2.0, 5.0], help="Interval range between two video completions (seconds)")
+    peak_opts.add_argument("--drain", type=float, default=300, help="Maximum drain wait (seconds)")
     peak_opts.add_argument("--clients", type=int, default=1)
     peak_opts.add_argument(
         "--sample-hz",
         type=_sample_hz,
         default=0,
-        help="高峰期栈采样频率，0 为关闭；折叠栈写入 out/peak-<tag>.stacks.txt",
+        help="Stack sampling rate at peak, 0 to disable; folded stacks are written to out/peak-<tag>.stacks.txt",
     )
     sub.add_parser("build", parents=[common])
     sub.add_parser("idle", parents=[common, idle_opts])

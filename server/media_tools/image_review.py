@@ -39,12 +39,12 @@ MAX_IMAGE_EDGE = 2000
 _JPEG_QUALITY = 85
 
 LABEL_ZH: dict[str, str] = {
-    "character": "角色资产图",
-    "scene": "场景资产图",
-    "prop": "道具资产图",
-    "product": "商品资产图",
-    "storyboard": "分镜图",
-    "character_derivative": "角色衍生资产图",
+    "character": "character asset",
+    "scene": "scene asset",
+    "prop": "prop asset",
+    "product": "product asset",
+    "storyboard": "storyboard",
+    "character_derivative": "character derivative asset",
 }
 
 type ImageStatus = Literal["ok", "image_missing", "image_unreadable"]
@@ -93,7 +93,7 @@ def _storyboard_images(services: Services, project_name: str) -> dict[str, str |
             script = services.projects.load_script_readonly(project_name, script_name)
             items, id_field, *_ = get_storyboard_items(script)
         except (ScriptEditError, ValueError, OSError):
-            logger.warning("查找分镜时跳过无法读取的剧本: %s", script_name, exc_info=True)
+            logger.warning("Skipping unreadable script while looking up storyboard shots: %s", script_name, exc_info=True)
             continue
         for item in items:
             if isinstance(item, dict) and item.get(id_field):
@@ -137,7 +137,7 @@ def _read_image(path: Path) -> tuple[bytes | None, str | None]:
     except OSError as exc:
         return None, f"读取失败：{exc}"
     except ValueError:
-        return None, "图片无法解码"
+        return None, "image cannot be decoded"
 
 
 async def inspect_images(
@@ -178,7 +178,7 @@ async def inspect_images(
                     version = current if current > 0 else None
                 elif version not in available:
                     return tool_problem(
-                        f"{label}「{item_id}」没有版本 v{version}；现有版本：{', '.join(map(str, available)) or '无'}",
+                        f"{label}「{item_id}」没有版本 v{version}；现有版本：{', '.join(map(str, available)) or 'none'}",
                         code="version_not_found",
                         params={"id": item_id, "available_versions": available},
                     )

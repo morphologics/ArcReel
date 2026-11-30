@@ -84,7 +84,7 @@ def _count(source: Mapping[str, Any], key: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
         return 0
     if value < 0:
-        logger.warning("Agent usage 的 %s 为负（%s），按 0 计", key, value)
+        logger.warning("Agent usage %s is negative (%s), counting it as 0", key, value)
         return 0
     return int(value)
 
@@ -190,7 +190,7 @@ class TurnUsageMeter:
     def _turn_delta(name: str, total: RequestTokens, baseline: RequestTokens) -> RequestTokens:
         if total.covers(baseline):
             return total.surplus_over(baseline)
-        logger.info("Agent model_usage 的累计值回落，本轮值按单轮值计 model=%s", name)
+        logger.info("Agent model_usage cumulative value dropped, counting this round's value as a single round model=%s", name)
         return total
 
     def _model_key(self, model: str) -> object:

@@ -126,7 +126,7 @@ def write_episode_source_file(
 def _require_text(text: str) -> str:
     normalized = normalize_source_text(text)
     if not normalized.strip():
-        raise EpisodeSourceError("episode_source_empty", "集原文不能为空")
+        raise EpisodeSourceError("episode_source_empty", "Episode source text cannot be empty")
     return normalized
 
 
@@ -328,7 +328,7 @@ def set_whole_source_file_kind(
     rel = f"source/{filename}"
     with pm.locked_source_registration(project_name) as (_source_dir, project, _undo):
         if not source_kind_applies(project):
-            raise EpisodeSourceError("source_kind_not_applicable", "只有剧情演绎项目有源文件类型")
+            raise EpisodeSourceError("source_kind_not_applicable", "Only drama projects have source file kinds")
         if rel not in whole_source_files(project):
             raise EpisodeSourceError("source_file_not_found", f"整本源文里没有这个文件：{filename}")
         if whole_source_file_kind(project, rel) == source_kind:

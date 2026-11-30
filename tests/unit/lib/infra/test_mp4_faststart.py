@@ -120,7 +120,7 @@ def _ffmpeg() -> str:
 
 
 def _ffmpeg_unavailable() -> str:
-    raise FfmpegUnavailableError("imageio-ffmpeg 未附带当前平台的 ffmpeg 可执行文件")
+    raise FfmpegUnavailableError("imageio-ffmpeg does not ship an ffmpeg executable for this platform")
 
 
 def _siblings(path: Path) -> list[Path]:

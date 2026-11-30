@@ -103,7 +103,7 @@ class GrokVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
         )
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
-        raise NotImplementedError("GrokVideoBackend 不支持 resume_video（同步型 API）")
+        raise NotImplementedError("GrokVideoBackend does not support resume_video (synchronous API)")
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
         """生成视频；黑盒生成不重试，只有已取得 URL 后的下载可以独立重试。"""
@@ -126,10 +126,10 @@ class GrokVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
                     if rounded > 0:
                         actual_duration = rounded
         except (TypeError, ValueError, OverflowError):
-            logger.debug("Grok 回报的 duration 无法解析: %r，回落请求时长 %s 秒", raw_duration, actual_duration)
+            logger.debug("Cannot parse the duration Grok reported: %r, falling back to the requested %s seconds", raw_duration, actual_duration)
 
         await download_video(video_url, request.output_path, label="Grok")
-        logger.info("Grok 视频下载完成: %s", request.output_path)
+        logger.info("Grok video downloaded: %s", request.output_path)
 
         return VideoGenerationResult(
             video_path=request.output_path,
@@ -177,8 +177,8 @@ class GrokVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
 
         generate_kwargs.update(await asyncio.to_thread(self._encode_image_inputs, request))
 
-        logger.info("Grok 视频生成开始: model=%s, duration=%ds", self._model, request.duration_seconds)
-        logger.info("调用 %s 视频 SDK kwargs=%s", self.name, format_kwargs_for_log(generate_kwargs))
+        logger.info("Grok video generation started: model=%s, duration=%ds", self._model, request.duration_seconds)
+        logger.info("Calling %s video SDK kwargs=%s", self.name, format_kwargs_for_log(generate_kwargs))
         return await self._client.video.generate(**generate_kwargs)
 
     def _encode_image_inputs(self, request: VideoGenerationRequest) -> dict[str, Any]:

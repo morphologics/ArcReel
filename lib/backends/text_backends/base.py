@@ -515,7 +515,7 @@ def structured_fallback_reason(text: str, response_schema: dict | type | None, *
             return f"返回内容不满足 response_schema（供应商可能未强制 schema）：{summarize_validation_error(exc, model=response_schema)}"
         return None
     if not is_valid_json(text):
-        return "返回非 JSON 内容（供应商可能未支持结构化输出）"
+        return "returned non-JSON content (provider may not support structured output)"
     return None
 
 
@@ -586,7 +586,7 @@ def _validate_fallback_text(text: str, schema_model: type | None) -> tuple[str |
             return None, summarize_validation_error(exc, model=schema_model)
     if is_valid_json(text):
         return text, ""
-    return None, "输出不是合法 JSON"
+    return None, "output is not valid JSON"
 
 
 class TextBackend(Protocol):

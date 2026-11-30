@@ -202,7 +202,7 @@ class ComfyuiClient:
         prompt_id = str(body.get("prompt_id") or "").strip() if isinstance(body, Mapping) else ""
         if not prompt_id:
             raise ComfyuiError(NODE_ERRORS, nodes=0, summary="submit response did not contain a prompt_id")
-        logger.info("ComfyUI 已提交: %s", format_kwargs_for_log({"prompt_id": prompt_id, "client_id": client_id}))
+        logger.info("ComfyUI submitted: %s", format_kwargs_for_log({"prompt_id": prompt_id, "client_id": client_id}))
         return prompt_id
 
     async def fetch_history(self, http: httpx.AsyncClient, prompt_id: str) -> Mapping[str, Any] | None:

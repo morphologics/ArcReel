@@ -168,11 +168,11 @@ class TestDownloadFailed:
 
 class TestUnclassified:
     def test_unknown_exception_keeps_only_its_text(self) -> None:
-        failure = classify_call_failure(ValueError("API 未返回图片"))
+        failure = classify_call_failure(ValueError("The API returned no image"))
 
         assert failure.error_code is None
         assert failure.error_params is None
-        assert failure.error_message == "API 未返回图片"
+        assert failure.error_message == "The API returned no image"
 
     def test_failure_text_keeps_only_itself(self) -> None:
         failure = classify_call_failure("provider ark has no video capacity")

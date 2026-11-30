@@ -305,7 +305,7 @@ class DataValidator:
         if ledger_status is not None and not isinstance(ledger_status, str):
             errors.append(_m("val_ledger_status_type", prefix=prefix, value=repr(ledger_status)))
         elif isinstance(ledger_status, str) and ledger_status not in LEDGER_STATUSES:
-            logger.debug("%s: ledger_status 取值 %r 不在当前状态集内，按无状态处理", prefix, ledger_status)
+            logger.debug("%s: ledger_status value %r is not in the current status set, treating it as no status", prefix, ledger_status)
 
         source_origin = episode.get(SOURCE_ORIGIN_FIELD)
         if source_origin is not None and source_origin not in SOURCE_ORIGINS:
@@ -1627,9 +1627,9 @@ if __name__ == "__main__":
     import sys
 
     if len(sys.argv) < 2:
-        print("用法: python data_validator.py <project_name> [episode_file]")
-        print("  验证 project.json: python data_validator.py my_project")
-        print("  验证 episode JSON: python data_validator.py my_project episode_1.json")
+        print("Usage: python data_validator.py <project_name> [episode_file]")
+        print("  Validate project.json: python data_validator.py my_project")
+        print("  Validate episode JSON: python data_validator.py my_project episode_1.json")
         sys.exit(1)
 
     project_name = sys.argv[1]

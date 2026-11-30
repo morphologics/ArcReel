@@ -96,7 +96,7 @@ def validate_script_filename(value: str) -> str:
     including a ``scripts/`` prefix or ``..`` segments — is rejected.
     """
     if not is_str(value) or not value:
-        raise ValueError("script 文件名不能为空")
+        raise ValueError("script filename cannot be empty")
     if "/" in value or "\\" in value or value in (".", ".."):
         raise ValueError(f"script 必须是纯文件名，禁止路径分隔符: {value!r}")
     return value

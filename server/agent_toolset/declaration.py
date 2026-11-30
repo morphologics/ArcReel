@@ -45,7 +45,7 @@ class Exempt:
 
     def __post_init__(self) -> None:
         if not self.reason.strip():
-            raise ValueError("豁免迁移阻断必须写明理由")
+            raise ValueError("An exemption from the migration block must state a reason")
 
 
 @dataclass(frozen=True, slots=True)

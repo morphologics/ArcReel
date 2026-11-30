@@ -13,8 +13,8 @@ def is_legacy_audio_mode(value: object) -> bool:
 
 VIDEO_CHANNEL_FLAG_KEYS = frozenset({"first_frame_ratio_adaptive_only", "reference_audio_per_image"})
 _EXPECTED_TYPE_NAMES: Mapping[str, str] = {
-    "durations": "list[int > 0]（非空）",
-    "resolutions": "list[str]（非空）",
+    "durations": "list[int > 0] (non-empty)",
+    "resolutions": "list[str] (non-empty)",
     "duration_constraints": "{by_resolution: {str: list[int > 0]}, with_reference_images: list[int > 0], with_end_frame: list[int > 0]}",
     "reference_audio_mode": "none | direct",
     "max_reference_audio_total_seconds": "float | None",
@@ -22,7 +22,7 @@ _EXPECTED_TYPE_NAMES: Mapping[str, str] = {
     "max_output_tokens": "int > 0",
     "max_reference_images": "int",
     "max_reference_audio_count": "int",
-    "sizes": 'list["<width>x<height>"]（非空）',
+    "sizes": 'list["<width>x<height>"] (non-empty)',
 }
 
 

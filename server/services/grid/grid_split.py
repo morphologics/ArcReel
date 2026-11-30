@@ -226,7 +226,7 @@ async def _apply_grid_split(
 
             if missing_ids:
                 logger.warning(
-                    "grid %s: frame_chain 中以下分镜在剧本 %s 已不存在,跳过 cell 保存: %s",
+                    "grid %s: these frame_chain shots no longer exist in script %s, skipping cell save: %s",
                     grid.id,
                     script_file,
                     sorted(set(missing_ids)),

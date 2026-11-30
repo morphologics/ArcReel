@@ -232,7 +232,7 @@ async def test_split_narration_segments_reports_blank_novel_text(
 
     out = await run_declared_tool("generate_script_plan", fake_ctx, {"episode_id": 1})
     assert out.problem is None
-    assert "novel_text 为空白" in said(out)
+    assert "blank novel_text" in said(out)
     assert "E1S03" in said(out)
     assert (fake_ctx.project_path / "drafts" / "episode_1" / "script_plan_segments.json").exists()
 
@@ -260,7 +260,7 @@ async def test_split_narration_segments_rejects_missing_field(
 
     out = await run_declared_tool("generate_script_plan", fake_ctx, {"episode_id": 1})
     assert out.problem is not None
-    assert "script_plan 拆分内容结构校验失败" in said(out)
+    assert "script_plan split content: structure validation failed" in said(out)
     assert not (fake_ctx.project_path / "drafts" / "episode_1" / "script_plan_segments.json").exists()
 
 
@@ -274,7 +274,7 @@ async def test_split_narration_segments_reports_unregistered_asset_reference(
 
     out = await run_declared_tool("generate_script_plan", fake_ctx, {"episode_id": 1})
     assert out.problem is None
-    assert "未登记的资产名" in said(out)
+    assert "unregistered asset names" in said(out)
     assert "王五" in said(out)
     assert (fake_ctx.project_path / "drafts" / "episode_1" / "script_plan_segments.json").exists()
 
@@ -323,7 +323,7 @@ async def test_split_narration_segments_reports_truncated_novel_text(
         [nr_segment("E1S01", 4, "张三走向村口。")],
     )
     assert out.problem is None
-    assert "未按序、逐字、完整覆盖小说原文" in said(out)
+    assert "does not cover the novel source in order, verbatim and completely" in said(out)
     assert (fake_ctx.project_path / "drafts" / "episode_1" / "script_plan_segments.json").exists()
 
 
@@ -340,7 +340,7 @@ async def test_split_narration_segments_reports_rewritten_novel_text(
         ],
     )
     assert out.problem is None
-    assert "未按序、逐字、完整覆盖小说原文" in said(out)
+    assert "does not cover the novel source in order, verbatim and completely" in said(out)
     assert (fake_ctx.project_path / "drafts" / "episode_1" / "script_plan_segments.json").exists()
 
 
@@ -357,7 +357,7 @@ async def test_split_narration_segments_reports_reordered_novel_text(
         ],
     )
     assert out.problem is None
-    assert "未按序、逐字、完整覆盖小说原文" in said(out)
+    assert "does not cover the novel source in order, verbatim and completely" in said(out)
     assert (fake_ctx.project_path / "drafts" / "episode_1" / "script_plan_segments.json").exists()
 
 
@@ -371,7 +371,7 @@ async def test_split_narration_segments_reports_dropped_word_space(
         [nr_segment("E1S01", 4, "Helloworld, this is fine.")],
     )
     assert out.problem is None
-    assert "未按序、逐字、完整覆盖小说原文" in said(out)
+    assert "does not cover the novel source in order, verbatim and completely" in said(out)
     assert (fake_ctx.project_path / "drafts" / "episode_1" / "script_plan_segments.json").exists()
 
 
@@ -440,7 +440,7 @@ async def test_split_narration_segments_reports_dropped_space_after_punctuation(
         [nr_segment("E1S01", 4, "Hello,world. This is fine.")],
     )
     assert out.problem is None
-    assert "未按序、逐字、完整覆盖小说原文" in said(out)
+    assert "does not cover the novel source in order, verbatim and completely" in said(out)
     assert (fake_ctx.project_path / "drafts" / "episode_1" / "script_plan_segments.json").exists()
 
 

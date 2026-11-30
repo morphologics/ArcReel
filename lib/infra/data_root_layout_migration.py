@@ -121,7 +121,7 @@ async def _move_projects_into_projects_dir(context: DataRootMigrationContext) ->
         await asyncio.to_thread(_move_entry, entry, projects_dir / entry.name)
         moved.append(entry.name)
     if moved:
-        logger.info("数据根布局迁移：%d 个目录移入 %s：%s", len(moved), projects_dir, ", ".join(moved))
+        logger.info("Data root layout migration: moved %d directories into %s: %s", len(moved), projects_dir, ", ".join(moved))
 
 
 def _rename_sdk_session_dir(sdk_projects_dir: Path, legacy_key: str, current_key: str) -> None:
@@ -132,11 +132,11 @@ def _rename_sdk_session_dir(sdk_projects_dir: Path, legacy_key: str, current_key
         if not legacy_dir.is_dir():
             return
         if target.exists():
-            logger.warning("数据根布局迁移：SDK 会话目录 %s 已存在，%s 保持原样", target, legacy_dir)
+            logger.warning("Data root layout migration: SDK session dir %s already exists, leaving %s as is", target, legacy_dir)
             return
         legacy_dir.rename(target)
     except OSError:
-        logger.warning("数据根布局迁移：SDK 会话目录 %s 改名失败", legacy_dir, exc_info=True)
+        logger.warning("Data root layout migration: failed to rename SDK session dir %s", legacy_dir, exc_info=True)
 
 
 def _moved_project_names(projects_dir: Path) -> set[str]:
@@ -184,7 +184,7 @@ async def _rewrite_session_store_keys(context: DataRootMigrationContext) -> None
                 )
                 if conflicting:
                     logger.warning(
-                        "数据根布局迁移：会话 %s 在新旧存储键下都有记录，旧键 %s 下的记录保持原样",
+                        "Data root layout migration: session %s has records under both the old and new storage keys; leaving the records under old key %s as is",
                         sorted(conflicting),
                         legacy_key,
                     )
@@ -199,7 +199,7 @@ async def _rewrite_session_store_keys(context: DataRootMigrationContext) -> None
     for legacy_key, current_key in key_pairs:
         await asyncio.to_thread(_rename_sdk_session_dir, sdk_projects_dir, legacy_key, current_key)
     if rewritten:
-        logger.info("数据根布局迁移：%d 个 Agent 会话改用新项目目录的存储键", len(rewritten))
+        logger.info("Data root layout migration: %d agent sessions switched to the new project dir storage key", len(rewritten))
 
 
 _ABSOLUTE_PATH_PREFIX = re.compile(r"^(?:[\\/]|[A-Za-z]:[\\/])")
@@ -256,13 +256,13 @@ async def _relativize_call_output_paths(context: DataRootMigrationContext) -> No
                 project_dirs=(layout.projects_dir / project_name, layout.root / project_name),
             )
             if relative is None:
-                logger.warning("调用记录 %s 的产物路径无法还原为项目内路径，保持原值：%s", call_id, stored)
+                logger.warning("Output path of call record %s cannot be mapped to a project-relative path, keeping it: %s", call_id, stored)
                 continue
             await session.execute(update(ApiCall).where(ApiCall.id == call_id).values(output_path=relative))
             rewritten += 1
         await session.commit()
     if rewritten:
-        logger.info("数据根布局迁移：%d 条调用记录的产物路径改为项目内相对路径", rewritten)
+        logger.info("Data root layout migration: output paths of %d call records changed to project-relative paths", rewritten)
 
 
 _LEGACY_GLOBAL_ASSETS_DIRNAME = "_global_assets"
@@ -278,7 +278,7 @@ def _merge_dir_into(source: Path, target: Path) -> None:
         elif entry.is_dir() and not entry.is_symlink() and destination.is_dir():
             _merge_dir_into(entry, destination)
         else:
-            logger.warning("数据根布局迁移：%s 已存在，保留旧位置的 %s", destination, entry)
+            logger.warning("Data root layout migration: %s already exists, keeping %s in its old location", destination, entry)
     if not any(source.iterdir()):
         source.rmdir()  # hard-delete: infra -- 数据根布局迁移：合并后的空目录
 
@@ -298,7 +298,7 @@ async def _rename_global_assets_dir(context: DataRootMigrationContext) -> None:
         if not target_dir.exists() and not target_dir.is_symlink():
             legacy_dir.rename(target_dir)
         elif legacy_dir.is_symlink():
-            logger.warning("数据根布局迁移：%s 已存在，符号链接 %s 保持原样", target_dir, legacy_dir)
+            logger.warning("Data root layout migration: %s already exists, leaving symlink %s as is", target_dir, legacy_dir)
         else:
             _merge_dir_into(legacy_dir, target_dir)
 
@@ -326,7 +326,7 @@ async def _rename_global_assets_dir(context: DataRootMigrationContext) -> None:
                 rewritten += 1
         await session.commit()
     if rewritten:
-        logger.info("数据根布局迁移：%d 处全局资产路径改到 %s", rewritten, current_prefix)
+        logger.info("Data root layout migration: %d global asset paths moved to %s", rewritten, current_prefix)
 
 
 _LEGACY_INTERNAL_DIR = ".arcreel"
@@ -344,7 +344,7 @@ async def _move_user_data_to_users_dir(context: DataRootMigrationContext) -> Non
     _merge_dir_into(legacy_users, layout.users_dir)
     with contextlib.suppress(OSError):
         legacy_users.parent.rmdir()  # hard-delete: infra -- 数据根布局迁移：迁走后的空 .arcreel/
-    logger.info("数据根布局迁移：用户数据移入 %s", layout.users_dir)
+    logger.info("Data root layout migration: user data moved into %s", layout.users_dir)
 
 
 async def _move_runtime_state_to_runtime_dir(context: DataRootMigrationContext) -> None:
@@ -373,7 +373,7 @@ async def _move_runtime_state_to_runtime_dir(context: DataRootMigrationContext) 
         else:
             legacy_error_log.rename(layout.project_migration_error_log_path)
     shutil.rmtree(legacy_locks, ignore_errors=True)  # hard-delete: infra -- 数据根布局迁移：旧的生成准入锁目录
-    logger.info("数据根布局迁移：运行时状态收进 %s", layout.runtime_dir)
+    logger.info("Data root layout migration: runtime state moved into %s", layout.runtime_dir)
 
 
 def _copy_into_place(source: Path, dest: Path) -> None:
@@ -396,7 +396,7 @@ def _discard_legacy_file(source: Path) -> None:
     try:
         source.unlink(missing_ok=True)  # hard-delete: infra -- 数据根布局迁移：已复制到新位置的旧凭证文件
     except OSError:
-        logger.warning("Vertex 凭证旧文件删除失败，保留在原位置：%s", source, exc_info=True)
+        logger.warning("Failed to delete old Vertex credential file, left in place: %s", source, exc_info=True)
 
 
 def _place_recorded_vertex_credentials(
@@ -425,7 +425,7 @@ def _place_recorded_vertex_credentials(
         )
         if not dest.is_file():
             if source is None:
-                logger.warning("Vertex 凭证 %s 的文件找不到，保持记录路径：%s", cred_id, recorded)
+                logger.warning("File of Vertex credential %s not found, keeping the recorded path: %s", cred_id, recorded)
                 continue
             _copy_into_place(source, dest)
         if source is not None and source.resolve().is_relative_to(legacy_resolved):
@@ -446,7 +446,7 @@ def _move_legacy_vertex_keys(legacy_dir: Path, keys_dir: Path) -> int:
             continue
         target = keys_dir / source.name
         if target.exists():
-            logger.warning("数据根里已有同名 Vertex 凭证文件，保留旧位置的文件：%s", source)
+            logger.warning("The data root already has a Vertex credential file of this name, keeping the old file: %s", source)
             continue
         _copy_into_place(source, target)
         _discard_legacy_file(source)
@@ -485,7 +485,7 @@ async def _move_vertex_credentials_into_data_root(context: DataRootMigrationCont
         await session.commit()
     moved = await asyncio.to_thread(_move_legacy_vertex_keys, legacy_dir, layout.vertex_keys_dir)
     if placed or moved:
-        logger.info("数据根布局迁移：%d 条 Vertex 凭证记录、%d 个旧目录凭证文件移入数据根", len(placed), moved)
+        logger.info("Data root layout migration: %d Vertex credential records and %d old-dir credential files moved into the data root", len(placed), moved)
 
 
 _STEPS: tuple[MigrationStep, ...] = (
@@ -513,14 +513,14 @@ async def migrate_data_root_layout(
     context = DataRootMigrationContext(layout=layout, session_factory=session_factory, sdk_config_dir=sdk_config_dir)
     for step in _STEPS:
         name = getattr(step, "__name__", repr(step))
-        logger.info("数据根布局迁移：执行 %s", name)
+        logger.info("Data root layout migration: running %s", name)
         try:
             await step(context)
         except Exception:
-            logger.exception("数据根布局迁移在 %s 失败，未写完成标记，下次启动从头续跑", name)
+            logger.exception("Data root layout migration failed at %s; done marker not written, reruns from the start", name)
             raise
     await asyncio.to_thread(_write_marker, marker)
-    logger.info("数据根布局迁移完成：%s", marker)
+    logger.info("Data root layout migration complete: %s", marker)
 
 
 def _write_marker(marker: Path) -> None:

@@ -209,7 +209,7 @@ class TestVideoResumeRunner:
         )
 
         async def _raise_script_edit_error(_task, *, job_id):
-            raise ScriptEditError("generated_assets 必须是 dict", key="script_edit_generated_assets_invalid")
+            raise ScriptEditError("generated_assets must be a dict", key="script_edit_generated_assets_invalid")
 
         monkeypatch.setattr(stub_executors, "resume", _raise_script_edit_error)
         staged = stage_task_dir(staged_project, "resume_script_edit")

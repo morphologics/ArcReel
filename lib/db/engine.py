@@ -35,14 +35,14 @@ def _adopt_legacy_sqlite_db(db_path: Path, legacy: Path) -> None:
     if not legacy.exists():
         return
     if db_path.exists():
-        logger.warning("默认数据库 %s 已存在，旧库 %s 保持原位未启用", db_path, legacy)
+        logger.warning("Default database %s already exists, the old database %s stays in place and is not used", db_path, legacy)
         return
     for suffix in _SQLITE_SIDECAR_SUFFIXES:
         with contextlib.suppress(FileNotFoundError):
             legacy.with_name(legacy.name + suffix).replace(db_path.with_name(db_path.name + suffix))
     with contextlib.suppress(FileNotFoundError):
         legacy.rename(db_path)
-    logger.info("默认数据库文件 %s 已改名为 %s", legacy, db_path)
+    logger.info("Default database file %s was renamed to %s", legacy, db_path)
 
 
 def get_database_url() -> str:

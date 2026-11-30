@@ -184,9 +184,9 @@ class UploadSpec:
 
     def __post_init__(self) -> None:
         if (self.host_bucket is None) != (not self.host_not_found_key):
-            raise ValueError("host_bucket 与 host_not_found_key 必须成对登记")
+            raise ValueError("host_bucket and host_not_found_key must be registered together")
         if self.tracks_stale_audio and self.host_bucket is None:
-            raise ValueError("tracks_stale_audio 必须登记宿主约束")
+            raise ValueError("tracks_stale_audio requires a host constraint")
 
 
 UPLOAD_SPECS: dict[str, UploadSpec] = {
@@ -587,7 +587,7 @@ async def upload_file(
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -658,7 +658,7 @@ async def _clear_reference_image(project_name: str, asset_type: str, name: str, 
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -697,7 +697,7 @@ async def delete_character_reference_audio(project_name: str, name: str, _t: Tra
     except (HTTPException, ApiError):
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -956,7 +956,7 @@ async def list_project_files(project_name: str, _t: Translator):
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -988,7 +988,7 @@ async def get_source_file(project_name: str, filename: str, _t: Translator):
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1067,7 +1067,7 @@ async def update_source_file(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1119,7 +1119,7 @@ async def delete_source_file(project_name: str, filename: str, _t: Translator, r
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
@@ -1211,5 +1211,5 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
     except ModelNotInCatalogError:
         raise
     except Exception as exc:
-        logger.exception("请求处理失败")
+        logger.exception("request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc

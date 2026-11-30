@@ -148,7 +148,7 @@ class AssistantService:
         interrupted_count = await self.meta_store.interrupt_running_sessions()
         if interrupted_count > 0:
             logger.warning(
-                "服务启动时中断遗留运行中会话 count=%s",
+                "Interrupted leftover running sessions at service startup count=%s",
                 interrupted_count,
             )
 
@@ -229,7 +229,7 @@ class AssistantService:
         try:
             await self.event_log_store.delete_session(session_id)
         except Exception:
-            logger.warning("删除会话事件日志失败 session_id=%s", session_id, exc_info=True)
+            logger.warning("Failed to delete session event log session_id=%s", session_id, exc_info=True)
 
         return await self.meta_store.delete(session_id)
 
@@ -241,7 +241,7 @@ class AssistantService:
         """送入 CLI 的消息内容：纯文本为字符串，带图片时为图片块在前、文本块在后的列表。"""
         text = content.strip()
         if not text and not images:
-            raise ValueError("消息内容不能为空")
+            raise ValueError("Message content must not be empty")
         if not images:
             return text
         blocks: list[dict[str, Any]] = [self._image_block(img) for img in images]
@@ -550,15 +550,15 @@ class AssistantService:
             if new_session_id in self.session_manager.sessions:
                 await self.session_manager.close_session(new_session_id, reason="message rewrite dispatch failed")
         except Exception:
-            logger.exception("关闭未完成分支会话失败 session_id=%s", new_session_id)
+            logger.exception("Failed to close unfinished branch session session_id=%s", new_session_id)
         try:
             await self.event_log_store.delete_session(new_session_id)
         except Exception:
-            logger.exception("删除未完成分支会话事件日志失败 session_id=%s", new_session_id)
+            logger.exception("Failed to delete event log of unfinished branch session session_id=%s", new_session_id)
         try:
             await self.session_branch.discard(origin_session_id, new_session_id)
         except Exception:
-            logger.exception("撤回未完成分支失败 origin=%s new=%s", origin_session_id, new_session_id)
+            logger.exception("Failed to withdraw unfinished branch origin=%s new=%s", origin_session_id, new_session_id)
 
     @staticmethod
     def _image_block(img: "ImageAttachment") -> dict[str, Any]:
@@ -994,14 +994,14 @@ class AssistantService:
         common = skill_dir / "SKILL.md"
         if common.is_file():
             if existing:
-                logger.warning("skill %s 同时存在 common 与 content_mode 变体，跳过", skill_dir.name)
+                logger.warning("skill %s has both common and content_mode variants, skipping", skill_dir.name)
                 return None
             return common
         if not existing:
             return None
         if len(existing) != len(variants):
             missing = [path.name for path in variants if path not in existing]
-            logger.warning("skill %s 的 content_mode 变体不完整，缺少 %s，跳过", skill_dir.name, missing)
+            logger.warning("skill %s content_mode variants are incomplete, missing %s, skipping", skill_dir.name, missing)
             return None
         try:
             metadata = [AssistantService._load_skill_metadata(v, skill_dir.name) for v in existing]

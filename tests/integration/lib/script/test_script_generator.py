@@ -303,7 +303,7 @@ class TestScriptGenerator:
         _write(project_path / "drafts" / "episode_1" / "script_plan_normalized_script.json", "[]")
         _activate_project_artifacts(project_path)
         generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="顶层应为对象"):
+        with pytest.raises(ValueError, match="top level must be an object"):
             generator._load_drama_script_plan_content(1)
 
     async def test_load_drama_script_plan_content_rejects_non_list_scenes(self, tmp_path):
@@ -319,7 +319,7 @@ class TestScriptGenerator:
             {"title": "第一集", "scenes": {}},
         )
         generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="scenes 必须是非空"):
+        with pytest.raises(ValueError, match="scenes must be a non-empty"):
             generator._load_drama_script_plan_content(1)
 
     async def test_load_drama_script_plan_content_rejects_empty_scenes(self, tmp_path):
@@ -335,7 +335,7 @@ class TestScriptGenerator:
             {"title": "第一集", "scenes": []},
         )
         generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="scenes 必须是非空"):
+        with pytest.raises(ValueError, match="scenes must be a non-empty"):
             generator._load_drama_script_plan_content(1)
 
     async def test_load_drama_script_plan_content_rejects_non_dict_scene_item(self, tmp_path):
@@ -351,7 +351,7 @@ class TestScriptGenerator:
             {"title": "第一集", "scenes": [{"scene_id": "E1S01"}, 42]},
         )
         generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="必须是分镜对象"):
+        with pytest.raises(ValueError, match="must be a shot object"):
             generator._load_drama_script_plan_content(1)
 
     async def test_load_drama_script_plan_content_rejects_empty_scene_id(self, tmp_path):
@@ -367,7 +367,7 @@ class TestScriptGenerator:
             {"title": "第一集", "scenes": [{"scene_id": ""}]},
         )
         generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="scene_id 必须是非空字符串"):
+        with pytest.raises(ValueError, match="scene_id must be a non-empty string"):
             generator._load_drama_script_plan_content(1)
 
     async def test_load_drama_script_plan_content_rejects_rewritten_scene_id_collision(self, tmp_path):
@@ -384,7 +384,7 @@ class TestScriptGenerator:
             {"title": "第二集", "scenes": [{"scene_id": "E1S02_1"}, {"scene_id": "E2S02_1"}]},
         )
         generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="改写到 episode=2 后重复"):
+        with pytest.raises(ValueError, match="duplicates after rewriting to episode=2"):
             generator._load_drama_script_plan_content(2)
 
     async def test_drama_prompt_authoring_rejects_script_plan_duration_out_of_constrained_set(
@@ -401,7 +401,7 @@ class TestScriptGenerator:
         content = _drama_script_plan_content()
         content["scenes"][0]["duration_seconds"] = 4
         generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="script_plan 已定分镜时长非法"):
+        with pytest.raises(ValueError, match="script_plan has invalid fixed shot durations"):
             await generator._assert_drama_script_plan_durations(content["scenes"])
 
     @pytest.mark.parametrize(
@@ -422,7 +422,7 @@ class TestScriptGenerator:
         content = _drama_script_plan_content()
         content["scenes"][0]["duration_seconds"] = raw
         generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="script_plan 已定分镜时长非法"):
+        with pytest.raises(ValueError, match="script_plan has invalid fixed shot durations"):
             await generator._assert_drama_script_plan_durations(content["scenes"])
 
     async def test_drama_prompt_authoring_checks_declared_default_when_duration_absent(
@@ -445,7 +445,7 @@ class TestScriptGenerator:
         content = _drama_script_plan_content()
         del content["scenes"][0]["duration_seconds"]
         generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="script_plan 已定分镜时长非法"):
+        with pytest.raises(ValueError, match="script_plan has invalid fixed shot durations"):
             await generator._assert_drama_script_plan_durations(content["scenes"])
 
     async def test_drama_prompt_authoring_checks_declared_default_when_duration_null(
@@ -469,7 +469,7 @@ class TestScriptGenerator:
         content = _drama_script_plan_content()
         content["scenes"][0]["duration_seconds"] = None
         generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="script_plan 已定分镜时长非法"):
+        with pytest.raises(ValueError, match="script_plan has invalid fixed shot durations"):
             await generator._assert_drama_script_plan_durations(content["scenes"])
 
     async def test_drama_prompt_authoring_accepts_script_plan_duration_within_constrained_set(
@@ -553,7 +553,7 @@ class TestScriptGenerator:
         _write_json(project_path / "project.json", {"title": "项目"})
 
         generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match=r"JSON 解析失败"):
+        with pytest.raises(ValueError, match=r"JSON parse failed"):
             generator._parse_response("not-json", 1)
 
     async def test_parse_response_validation_error_returns_raw_data(self, tmp_path):
@@ -881,7 +881,7 @@ class TestScriptGenerator:
 
         fake = _FakeTextGenerator(json.dumps({"foo": "bar"}))
         generator = ScriptGenerator(project_path, generator=fake, config_resolver=_resolver())
-        with pytest.raises(ValueError, match="视觉层结构校验失败"):
+        with pytest.raises(ValueError, match="visual layer: structure validation failed"):
             await generator.generate(1)
 
         assert fake.backend.last_request.max_output_tokens is None
@@ -893,7 +893,7 @@ class TestScriptGenerator:
         _write(project_path / "drafts" / "episode_1" / "script_plan_segments.md", "content")
 
         generator = ScriptGenerator(project_path)
-        with pytest.raises(RuntimeError, match="TextGenerator 未初始化"):
+        with pytest.raises(RuntimeError, match="TextGenerator is not initialized"):
             await generator.generate(1)
 
     @pytest.mark.parametrize(
@@ -916,7 +916,7 @@ class TestScriptGenerator:
 
         fake = _FakeTextGenerator(json.dumps(_valid_narration_response(), ensure_ascii=False))
         generator = ScriptGenerator(project_path, generator=fake)
-        with pytest.raises(ValueError, match="只接受纯文件名"):
+        with pytest.raises(ValueError, match="accepts a bare file name only"):
             await generator.generate(1, output_filename=bad_filename)
 
 
@@ -1595,14 +1595,14 @@ class TestLoadNarrationScriptPlan:
     def test_duplicate_segment_id_raises(self, tmp_path):
         sg = _bare_generator(tmp_path)
         self._write(sg, 1, {"segments": [_script_plan_seg("E1S01", "甲"), _script_plan_seg("E1S01", "乙")]})
-        with pytest.raises(ValueError, match=r"segment_id 重复"):
+        with pytest.raises(ValueError, match=r"duplicate segment_id"):
             sg._load_narration_script_plan(1, [4, 6, 8])
 
     def test_post_rewrite_collision_raises(self, tmp_path):
         """原始 id 互异但改写 episode 前缀后相撞（E1S02 与 E2S02 在 ep2 都成 E2S02）→ fail-loud。"""
         sg = _bare_generator(tmp_path)
         self._write(sg, 2, {"segments": [_script_plan_seg("E1S02", "甲"), _script_plan_seg("E2S02", "乙")]})
-        with pytest.raises(ValueError, match=r"segment_id 改写到 episode=2 后重复"):
+        with pytest.raises(ValueError, match=r"segment_id duplicates after rewriting to episode=2"):
             sg._load_narration_script_plan(2, [4, 6, 8])
 
     def test_duration_outside_supported_raises(self, tmp_path):
@@ -1663,7 +1663,7 @@ class TestLoadReferenceScriptPlan:
     def test_duplicate_unit_id_raises(self, tmp_path):
         sg = self._generator(tmp_path)
         self._write(sg, 1, {"units": [self._unit("E1U01"), self._unit("E1U01")]})
-        with pytest.raises(ValueError, match=r"unit_id 重复"):
+        with pytest.raises(ValueError, match=r"duplicate unit_id"):
             sg._load_reference_script_plan(1, [4, 6, 8])
 
     def test_post_rewrite_collision_raises(self, tmp_path):
@@ -1675,7 +1675,7 @@ class TestLoadReferenceScriptPlan:
         """
         sg = self._generator(tmp_path)
         self._write(sg, 2, {"units": [self._unit("E1U01"), self._unit("E2U01")]})
-        with pytest.raises(ValueError, match=r"unit_id 改写到 episode=2 后重复"):
+        with pytest.raises(ValueError, match=r"unit_id duplicates after rewriting to episode=2"):
             sg._load_reference_script_plan(2, [4, 6, 8])
 
     def test_loading_preserves_duration_for_per_unit_admission(self, tmp_path):
@@ -1733,7 +1733,7 @@ class TestLoadReferenceScriptPlan:
         with caplog.at_level(logging.WARNING):
             units = sg._load_reference_script_plan(1, [4, 6, 8])
         assert units[0]["duration_seconds"] == 8
-        assert any("时长收编迁移" in r.message for r in caplog.records)
+        assert any("duration consolidation migration" in r.message for r in caplog.records)
 
         on_disk = json.loads(self._script_plan_path(sg, 1).read_text(encoding="utf-8"))
         assert on_disk["units"][0]["duration_seconds"] == 8
@@ -1945,7 +1945,7 @@ class TestAdScriptGeneration:
         fake = _FakeTextGenerator(json.dumps({"foo": "bar"}))
         generator = ScriptGenerator(project_path, generator=fake)
 
-        with pytest.raises(ValueError, match="广告参考剧本结构校验失败"):
+        with pytest.raises(ValueError, match="ad reference script: structure validation failed"):
             await generator.generate(1)
 
         schema = fake.backend.last_request.response_schema

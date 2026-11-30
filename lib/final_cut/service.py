@@ -197,7 +197,7 @@ class FinalCutService:
         variant = resolve_final_cut_variant(project, narration=narration, subtitles=subtitles)
         if variant.with_narration and project_narration_delivery(project) != USE_TTS:
             raise FinalCutError(
-                "final_cut_narration_unavailable", "只有 TTS 配音项目可以渲染带旁白版本", narration=variant.narration
+                "final_cut_narration_unavailable", "Only TTS voice-over projects can render a narrated version", narration=variant.narration
             )
         document = await asyncio.to_thread(lambda: EditTimelineStore(self._projects, project_name).find(timeline_id))
         number = revision if revision is not None else document.latest.number
@@ -220,12 +220,12 @@ class FinalCutService:
         if blocking:
             raise FinalCutError(
                 "final_cut_blocked",
-                "剪辑时间线有阻断出片的问题："
+                "The edit timeline has issues that block rendering: "
                 + "、".join(f"{issue.code}({issue.unit_id or '、'.join(issue.clip_ids)})" for issue in blocking),
                 issues=[issue.model_dump(mode="json") for issue in blocking],
             )
         if not any(clip.status != "unit_deleted" for clip in readout.clips):
-            raise FinalCutError("final_cut_empty", "剪辑时间线没有可渲染的剪辑片段", timeline_id=document.id)
+            raise FinalCutError("final_cut_empty", "The edit timeline has no clips to render", timeline_id=document.id)
         try:
             await asyncio.to_thread(ffmpeg_executable)
         except FfmpegUnavailableError as exc:
@@ -270,7 +270,7 @@ class FinalCutService:
         if missing_bgm := bgm_missing_issues(checked.revision.content, bgm_sources):
             raise FinalCutError(
                 "final_cut_blocked",
-                "BGM 不在项目里或文件已不在："
+                "BGM is not in the project or its file is gone: "
                 + "、".join(dict.fromkeys(issue.params["bgm_id"] for issue in missing_bgm)),
                 issues=[issue.model_dump(mode="json") for issue in missing_bgm],
             )
@@ -292,7 +292,7 @@ class FinalCutService:
         if inputs.missing_video_units:
             raise FinalCutError(
                 "final_cut_blocked",
-                "视频单元还没有可用视频：" + "、".join(inputs.missing_video_units),
+                "Video units have no usable video yet: " + "、".join(inputs.missing_video_units),
                 issues=[{"code": "video_missing", "unit_id": unit_id} for unit_id in inputs.missing_video_units],
             )
         _verify_snapshots(
@@ -439,7 +439,7 @@ class FinalCutService:
         media = await self._render_media(inputs)
         plan = plan_render(render_clips([item.clip for item in inputs.clips], media), inputs.profile)
         if not plan.segments:
-            raise FinalCutError("final_cut_empty", "剪辑时间线没有可渲染的剪辑片段", timeline_id=inputs.timeline_id)
+            raise FinalCutError("final_cut_empty", "The edit timeline has no clips to render", timeline_id=inputs.timeline_id)
         placement = self._placement(checked, materials, media) if materials is not None else None
         burned: tuple[BurnedSubtitle, ...] | None = None
         if placement is not None and variant.burns_subtitles:

@@ -33,7 +33,7 @@ async def resolve_image_resolution(r: ConfigResolver, project: dict) -> str | No
         resolved, default_resolution = await ImageRuntime(r).read_identity(project, "t2i")
         return project_resolution(project, resolved.provider_id, resolved.model_id) or default_resolution
     except Exception as exc:
-        logger.warning("取不到 T2I 图像分辨率档，宫格门控按未配置收紧、计价按保底档: %s", exc)
+        logger.warning("cannot get the T2I image resolution option; grid gating treats it as unconfigured, pricing uses the minimum option: %s", exc)
         return None
 
 

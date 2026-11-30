@@ -214,7 +214,7 @@ class CustomProviderRepository(BaseRepository):
             async with self.session.begin_nested():
                 row = await self.get_model_by_ids(parse_provider_id(provider), model or "")
         except Exception:
-            logger.debug("自定义供应商模型查询失败 provider=%s model=%s", provider, model, exc_info=True)
+            logger.debug("Custom provider model lookup failed provider=%s model=%s", provider, model, exc_info=True)
             return _DEFAULT_PRICING
         if row is None:
             return _DEFAULT_PRICING

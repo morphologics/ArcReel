@@ -585,7 +585,7 @@ def select_observed_targets(
 ) -> GenerationSelection:
     """Select targets without observing the same batch a second time."""
     if requested_ids is not None and not requested_ids:
-        raise ValueError("显式 ID 集合不能为空：省略该参数表示只补缺失项")
+        raise ValueError("The explicit ID set cannot be empty: omit the parameter to fill in only the missing items")
     if requested_ids is not None:
         wanted = list(dict.fromkeys(str(value) for value in requested_ids))
         by_id = {state.unit_id: state for state in states if state.unit_id}
@@ -1049,38 +1049,38 @@ _STATE_MARKS: dict[GenerationItemState, str] = {
 }
 
 _ACTION_LABELS: dict[GenerationAction, str] = {
-    GenerationAction.RETRY: "可重试",
-    GenerationAction.FIX_INPUT: "需修正输入",
-    GenerationAction.GENERATE_DEPENDENCY: "需先生成依赖",
-    GenerationAction.WAIT_FOR_TASK: "等待进行中任务完成",
-    GenerationAction.REPLAN_UNIT: "需重新规划内容",
-    GenerationAction.CONFIRM_REQUEST_DURATION: "需确认时长档位",
-    GenerationAction.CONFIGURE_PROVIDER: "需配置供应商",
+    GenerationAction.RETRY: "can be retried",
+    GenerationAction.FIX_INPUT: "fix the input",
+    GenerationAction.GENERATE_DEPENDENCY: "generate the dependency first",
+    GenerationAction.WAIT_FOR_TASK: "wait for the running task to finish",
+    GenerationAction.REPLAN_UNIT: "replan the content",
+    GenerationAction.CONFIRM_REQUEST_DURATION: "confirm the duration option",
+    GenerationAction.CONFIGURE_PROVIDER: "configure a provider",
     GenerationAction.CONFIGURE_DEFAULT_MODEL: "需设置默认模型",
-    GenerationAction.REPAIR_ARTIFACT_STATE: "需修复产物状态",
-    GenerationAction.RETRY_ARTIFACT_DOWNLOAD: "需重试下载，不必重新生成",
-    GenerationAction.RETRY_PROJECT_MIGRATION: "需重试项目迁移",
+    GenerationAction.REPAIR_ARTIFACT_STATE: "repair the output state",
+    GenerationAction.RETRY_ARTIFACT_DOWNLOAD: "retry the download, no need to regenerate",
+    GenerationAction.RETRY_PROJECT_MIGRATION: "retry the project migration",
     GenerationAction.NONE: "",
 }
 
 _ARTIFACT_STATUS_LABELS: dict[ArtifactStatus, str] = {
-    ArtifactStatus.CURRENT: "与当前内容一致",
-    ArtifactStatus.STALE: "比当前内容旧",
-    ArtifactStatus.MISSING: "缺失",
-    ArtifactStatus.BLOCKED: "不可用",
+    ArtifactStatus.CURRENT: "matches the current content",
+    ArtifactStatus.STALE: "older than the current content",
+    ArtifactStatus.MISSING: "missing",
+    ArtifactStatus.BLOCKED: "unavailable",
 }
 
 _OPERATION_LABELS: dict[str, str] = {
-    "generate_assets": "资产图生成",
-    "generate_storyboards": "分镜图生成",
-    "generate_grid": "多宫格分镜生成",
-    "generate_narration_audio": "旁白配音生成",
-    "edit_images": "图片编辑",
-    "generate_videos": "视频生成",
-    "render_final_cut": "成片渲染",
-    "export_jianying_draft": "剪映草稿导出",
+    "generate_assets": "Asset image generation",
+    "generate_storyboards": "Storyboard image generation",
+    "generate_grid": "Grid storyboard generation",
+    "generate_narration_audio": "Narration voice-over generation",
+    "edit_images": "Image editing",
+    "generate_videos": "Video generation",
+    "render_final_cut": "Final cut rendering",
+    "export_jianying_draft": "Jianying draft export",
 }
-_FALLBACK_OPERATION_LABEL = "生成"
+_FALLBACK_OPERATION_LABEL = "Generation"
 
 
 def render_generation_result(
@@ -1116,7 +1116,7 @@ def render_generation_result(
             if item.artifact_path:
                 line += f" → {item.artifact_path}"
             if item.artifact_status is ArtifactStatus.STALE:
-                line += "（任务成功，但产物已不匹配当前依据）"
+                line += " (task succeeded, but the output no longer matches its current inputs)"
         else:
             problem = item.problem
             assert problem is not None
@@ -1125,7 +1125,7 @@ def render_generation_result(
             if action_label:
                 line += f" → {action_label}"
             if item.provider_checkpoint is not None and item.provider_checkpoint.submitted:
-                line += "（供应商已提交，可恢复）"
+                line += " (submitted to the provider, recoverable)"
         for warning in item.warnings:
             line += f"\n    ⚠️ {translate(warning.key, **warning.params)}"
         lines.append(line)

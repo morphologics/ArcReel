@@ -216,7 +216,7 @@ def clear_migration_failure(project_dir: Path) -> None:
     try:
         path.unlink(missing_ok=True)  # hard-delete: infra -- 迁移失败判定记录
     except OSError as exc:
-        logger.error("无法清除迁移失败记录，该项目仍被阻断：%s（%s）", path, exc)
+        logger.error("Cannot clear the migration failure record; the project stays blocked: %s (%s)", path, exc)
         raise
 
 
@@ -234,12 +234,12 @@ def load_migration_failure(project_dir: Path) -> MigrationFailureRecord | None:
     except FileNotFoundError:
         return None
     except OSError as exc:
-        logger.warning("无法读取迁移失败记录：%s（%s）", path, exc)
+        logger.warning("Cannot read the migration failure record: %s (%s)", path, exc)
         return _project_relative(_unreadable_record(str(exc)), project_dir)
     try:
         record = MigrationFailureRecord.model_validate_json(raw)
     except ValueError as exc:
-        logger.warning("迁移失败记录损坏：%s（%s）", path, exc)
+        logger.warning("Migration failure record is corrupted: %s (%s)", path, exc)
         record = _unreadable_record(str(exc))
     return _project_relative(record, project_dir)
 
@@ -262,7 +262,7 @@ def _write_atomically(path: Path, record: MigrationFailureRecord) -> None:
             handle.write(payload)
         os.replace(tmp_name, path)
     except OSError as exc:
-        logger.error("无法写入迁移失败记录，该项目不会被阻断：%s（%s）", path, exc)
+        logger.error("Cannot write the migration failure record; the project will not be blocked: %s (%s)", path, exc)
         Path(tmp_name).unlink(missing_ok=True)  # hard-delete: temp -- 原子写的临时文件
         raise
 

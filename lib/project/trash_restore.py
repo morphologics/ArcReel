@@ -161,9 +161,9 @@ def restore_structural(project_dir: Path, record: TrashRecord) -> RestoreResult:
             if isinstance(exc, OSError) and not isinstance(exc, FileNotFoundError):
                 raise
             if not record.files:
-                logger.warning("删除记录 %s 无法按原结构恢复，记录保留", record.id, exc_info=True)
+                logger.warning("Deletion record %s cannot be restored with its original structure, keeping the record", record.id, exc_info=True)
                 raise ConflictError("trash_restore_unsupported") from exc
-            logger.warning("删除记录 %s 无法按原结构恢复，降级为只恢复文件", record.id, exc_info=True)
+            logger.warning("Deletion record %s cannot be restored with its original structure, falling back to restoring files only", record.id, exc_info=True)
             return _restore_files_only(project_dir, record, staged)
         landing = Landing(project_dir)
         with restoration.locks(), project_metadata_lock(project_dir):

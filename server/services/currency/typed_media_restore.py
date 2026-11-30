@@ -154,7 +154,7 @@ async def restore_typed_media_resource(
             return await run_noninterruptible_sync(_sync)
 
     except ValueError as e:
-        logger.warning("版本还原请求非法: %s", e)
+        logger.warning("Invalid version restore request: %s", e)
         raise BadRequestError("request_invalid") from e
 
 

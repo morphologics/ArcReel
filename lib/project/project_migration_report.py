@@ -311,19 +311,19 @@ def load_migration_report(project_dir: Path) -> MigrationReport | None:
     except FileNotFoundError:
         return None
     except (OSError, UnicodeDecodeError) as exc:
-        logger.warning("无法读取迁移报告：%s（%s）", path, exc)
+        logger.warning("Cannot read the migration report: %s (%s)", path, exc)
         return None
     try:
         payload = json.loads(raw)
     except ValueError as exc:
-        logger.warning("迁移报告无法解析：%s（%s）", path, exc)
+        logger.warning("Cannot parse the migration report: %s (%s)", path, exc)
         return None
     if isinstance(payload, dict) and payload.get("schema_version") == 1:
         return None
     try:
         return MigrationReport.model_validate(payload)
     except ValidationError as exc:
-        logger.warning("迁移报告无法解析：%s（%s）", path, exc)
+        logger.warning("Cannot parse the migration report: %s (%s)", path, exc)
         return None
 
 

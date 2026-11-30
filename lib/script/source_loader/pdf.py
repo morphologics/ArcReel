@@ -47,7 +47,7 @@ class PdfOxideExtractor:
         if chars_indicates_scanned or len(full) / page_count < _SCANNED_CHARS_PER_PAGE:
             raise CorruptFileError(
                 filename=path.name,
-                reason="疑似扫描版 PDF，需 OCR，本次不支持",
+                reason="PDF appears to be scanned and needs OCR, which is not supported",
             )
 
         return ExtractedText(text=full, used_encoding=None, chapter_count=0)

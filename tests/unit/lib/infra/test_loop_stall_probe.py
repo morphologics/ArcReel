@@ -121,7 +121,7 @@ async def test_a_stall_is_measured_from_when_the_next_heartbeat_was_due(stall_lo
         await stop_loop_stall_probe(probe)
 
     assert len(stall_log.records) == 1
-    assert "停滞至少 2.5 秒" in stall_log.records[0].getMessage()
+    assert "stalled for at least 2.5 s" in stall_log.records[0].getMessage()
 
 
 async def test_one_stall_is_logged_once_however_many_checks_see_it(stall_log: _StallLog) -> None:
@@ -166,7 +166,7 @@ async def test_repeated_stalls_on_the_same_stack_are_merged_into_a_count(
 
     assert len(stall_log.records) == 2
     full, summary = (record.getMessage() for record in stall_log.records)
-    stack_id = re.search(r"调用栈 ([0-9a-f]{8})", full)
+    stack_id = re.search(r"call stack ([0-9a-f]{8})", full)
     assert stack_id is not None
     assert f"调用栈 {stack_id.group(1)} 上停滞了 2 次" in summary
 

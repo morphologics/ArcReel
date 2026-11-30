@@ -301,7 +301,7 @@ def delete_episode(
     project_dir = pm.get_project_path(project_name)
     project = pm.load_project(project_name)
     if project.get("content_mode") == "ad":
-        raise EpisodeManagementError("ad_episode_locked", "广告/短片项目只有一集，不能新建或删除集")
+        raise EpisodeManagementError("ad_episode_locked", "Ad / short-film projects have exactly one episode; episodes cannot be added or deleted")
     impact = episode_deletion_impact(project_dir, project, episode)
     if revision != impact.revision:
         return EpisodeDeletionConfirmationRequired(impact=impact)
@@ -370,7 +370,7 @@ def delete_episode(
     except _StaleConfirmation as exc:
         return EpisodeDeletionConfirmationRequired(impact=exc.impact)
     result_impact: EpisodeDeletionImpact = committed["impact"]
-    logger.info("已删除集：项目 %s，集 ID %s，%s", project_name, episode, result_impact.to_dict())
+    logger.info("Deleted episode: project %s, episode ID %s, %s", project_name, episode, result_impact.to_dict())
     return EpisodeDeletionResult(impact=result_impact)
 
 

@@ -82,7 +82,7 @@ def resolve_project_cover(
         try:
             scripts.append(manager.load_script(project_name, script_file))
         except (OSError, ValueError) as e:
-            logger.debug("加载剧本失败 project=%s script=%s err=%s", project_name, script_file, e)
+            logger.debug("Failed to load script project=%s script=%s err=%s", project_name, script_file, e)
             continue
 
     def _iter_items(script: dict) -> list[dict]:

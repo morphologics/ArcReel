@@ -96,7 +96,7 @@ async def test_with_narration_draft_maps_trim_volume_hold_narration_and_subtitle
     hold_material = videos[main[1]["material_id"]]
     assert hold_material["path"] == f"{PLACEHOLDER}hold_c1.png"
 
-    narration = _track(content, "audio", "旁白")["segments"]
+    narration = _track(content, "audio", "Narration")["segments"]
     audios = _materials(content, "audios")
     assert [_timing(segment) for segment in narration] == [(0, 1_200_000), (1_500_000, 1_500_000)]
     assert audios[narration[0]["material_id"]]["path"].startswith(PLACEHOLDER)
@@ -107,7 +107,7 @@ async def test_with_narration_draft_maps_trim_volume_hold_narration_and_subtitle
         ("旁白一句", 0, 1_200_000, "7265596643066516029"),
         ("第二段", 1_500_000, 1_500_000, "7265596643066516029"),
     ]
-    assert _track(content, "text")["name"] == "字幕"
+    assert _track(content, "text")["name"] == "Subtitles"
     assert all(material["path"].startswith(PLACEHOLDER) for material in [*videos.values(), *audios.values()])
 
 
@@ -140,8 +140,8 @@ async def test_overlapping_narrations_and_subtitles_get_extra_tracks_and_extra_s
         for track in content["tracks"]
         if track["type"] == "audio"
     ] == [
-        ("旁白", [((0, 1_200_000), "E1S01")]),
-        ("旁白 2", [((1_000_000, 1_500_000), "E1S02")]),
+        ("Narration", [((0, 1_200_000), "E1S01")]),
+        ("Narration 2", [((1_000_000, 1_500_000), "E1S02")]),
     ]
     texts = _materials(content, "texts")
     assert [
@@ -156,8 +156,8 @@ async def test_overlapping_narrations_and_subtitles_get_extra_tracks_and_extra_s
         for track in content["tracks"]
         if track["type"] == "text"
     ] == [
-        ("字幕", [("旁白一句", 0, 1_200_000)], [-0.75]),
-        ("字幕 2", [("第二段", 1_000_000, 1_500_000)], [-0.55]),
+        ("Subtitles", [("旁白一句", 0, 1_200_000)], [-0.75]),
+        ("Subtitles 2", [("第二段", 1_000_000, 1_500_000)], [-0.55]),
     ]
     assert {issue.code for issue in result.warnings} == {"narration_overrun"}
 

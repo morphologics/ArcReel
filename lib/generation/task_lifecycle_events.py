@@ -150,7 +150,7 @@ def emit_task_lifecycle_events(events: Iterable[Mapping[str, Any]]) -> None:
         try:
             emit_project_signal_batch(project_name, changes)
         except Exception:
-            logger.exception("发送任务生命周期事件失败 project=%s count=%d", project_name, len(changes))
+            logger.exception("Failed to send task lifecycle events project=%s count=%d", project_name, len(changes))
 
 
 def coalesce_task_signals(changes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:

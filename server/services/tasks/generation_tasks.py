@@ -282,7 +282,7 @@ def compute_affected_fingerprints(project_name: str, task_type: str, resource_id
                     continue
                 candidate = try_safe_join(project_root, frame.image_path)
                 if candidate is None:
-                    logger.warning("跳过越出项目目录的宫格 cell 路径: %s", frame.image_path)
+                    logger.warning("skipping grid cell path outside the project directory: %s", frame.image_path)
                     continue
                 rel = candidate.relative_to(project_root).as_posix()
                 paths.append((rel, candidate))
@@ -406,7 +406,7 @@ def emit_generation_success_batch(
         emit_project_change_batch(project_name, [change])
     except Exception:
         logger.exception(
-            "发送生成完成项目事件失败 project=%s task_type=%s resource_id=%s",
+            "failed to send generation-done project event project=%s task_type=%s resource_id=%s",
             project_name,
             task_type,
             resource_id,
@@ -631,7 +631,7 @@ async def execute_tts_task(
 
         legacy_text = payload.get("text") or payload.get("prompt")
         if not isinstance(legacy_text, str) or not legacy_text.strip():
-            raise ValueError("tts task 需要 payload.text 或 payload.script_file 之一")
+            raise ValueError("tts task requires either payload.text or payload.script_file")
         return current_project, project_path, legacy_text.strip(), None, None, reference_video_route, ()
 
     (
@@ -866,7 +866,7 @@ async def execute_tts_task(
             records[-1].get("created_at") if records else None,
         )
     except Exception:
-        logger.warning("读取 TTS 版本入库时间失败 resource_id=%s", resource_id, exc_info=True)
+        logger.warning("failed to read TTS version stored time resource_id=%s", resource_id, exc_info=True)
         created_at = None
 
     return {
@@ -930,11 +930,11 @@ async def execute_character_voice_sample_task(
     text = payload.get("prompt")
     voice = payload.get("voice")
     if not isinstance(text, str) or not text.strip():
-        raise ValueError("voice sample 任务需要非空 payload.prompt（待合成文本）")
+        raise ValueError("voice sample task requires a non-empty payload.prompt (text to synthesize)")
     if not isinstance(voice, str) or not voice.strip():
-        raise ValueError("voice sample 任务需要 payload.voice（音色 id）")
+        raise ValueError("voice sample task requires payload.voice (voice id)")
     if not task_id:
-        raise ValueError("voice sample 任务需要 task_id")
+        raise ValueError("voice sample task requires task_id")
 
     project = await asyncio.to_thread(get_project_manager().load_project, project_name)
     if resolve_asset_key(project.get("characters"), character_name) is None:
@@ -1607,7 +1607,7 @@ async def execute_grid_task(
         )
         if not comparison.usable:
             raise ValueError(f"grid {resource_id} is completed but its composite is not usable")
-        logger.info("宫格已完成，跳过重复入队的生成任务: grid_id=%s task_id=%s", resource_id, task_id)
+        logger.info("grid already completed, skipping the duplicate queued generation task: grid_id=%s task_id=%s", resource_id, task_id)
         return {"file_path": grid_path, "resource_type": "grids", "resource_id": resource_id}
     script = await run_sync_transaction(get_project_manager().load_script, project_name, grid.script_file)
     script_input = await asyncio.to_thread(

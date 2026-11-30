@@ -44,7 +44,7 @@ MUTATION_BATCH = 20
 def gql(query: str, variables: dict[str, Any] | None = None) -> dict[str, Any]:
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if not token:
-        sys.exit("GH_TOKEN 未设置")
+        sys.exit("GH_TOKEN is not set")
     payload = json.dumps({"query": query, "variables": variables or {}}).encode()
     req = urllib.request.Request(
         API,
@@ -285,9 +285,9 @@ def sync_all() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--issue", type=int, nargs="+", help="同步指定 issue")
-    group.add_argument("--pr", type=int, help="同步该 PR closing reference 指向的 issue")
-    group.add_argument("--all", action="store_true", help="全量对账")
+    group.add_argument("--issue", type=int, nargs="+", help="Sync the given issues")
+    group.add_argument("--pr", type=int, help="Sync the issues this PR's closing references point to")
+    group.add_argument("--all", action="store_true", help="Full reconciliation")
     args = parser.parse_args()
 
     if args.all:

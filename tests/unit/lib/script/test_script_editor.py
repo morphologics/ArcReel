@@ -159,22 +159,22 @@ class TestPatchField:
 
     @pytest.mark.parametrize("id_field", ["segment_id", "scene_id", "unit_id"])
     def test_patch_id_field_rejected(self, id_field):
-        with pytest.raises(ScriptEditError, match="不可改分镜 id"):
+        with pytest.raises(ScriptEditError, match="cannot change the shot id field"):
             patch_field(_narration(), "E1S01", id_field, "X")
 
     def test_patch_end_frame_image_rejected(self):
-        with pytest.raises(ScriptEditError, match="不可改 end_frame_image"):
+        with pytest.raises(ScriptEditError, match="cannot change end_frame_image"):
             patch_field(_narration(), "E1S01", "end_frame_image", "../../../etc/passwd")
 
     def test_patch_pending_authoring_rejected(self):
-        with pytest.raises(ScriptEditError, match="不可改 pending_authoring"):
+        with pytest.raises(ScriptEditError, match="cannot change pending_authoring"):
             patch_field(_narration(), "E1S01", "pending_authoring", False)
 
     @pytest.mark.parametrize("field", ["image_prompt", "video_prompt"])
     def test_patch_cannot_clear_a_prompt_to_none(self, field):
-        with pytest.raises(ScriptEditError, match="清成 null"):
+        with pytest.raises(ScriptEditError, match="to null"):
             patch_field(_narration(), "E1S01", field, None)
-        with pytest.raises(ScriptEditError, match="清成 null"):
+        with pytest.raises(ScriptEditError, match="to null"):
             patch_field(_drama(), "E1S01", field, None)
 
     def test_patch_does_not_touch_generated_assets(self):

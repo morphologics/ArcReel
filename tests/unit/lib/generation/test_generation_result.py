@@ -132,7 +132,7 @@ def test_explicit_selection_takes_named_ids_regardless_of_state(tmp_path: Path) 
 def test_explicit_empty_collection_is_invalid_not_everything(tmp_path: Path) -> None:
     """显式空集合是调用方错误：既不等于「全部」，也不静默变成空批次。"""
 
-    with pytest.raises(ValueError, match="不能为空"):
+    with pytest.raises(ValueError, match="cannot be empty"):
         select_generation_targets(
             candidates=[_candidate("A")],
             requested_ids=[],
@@ -143,9 +143,9 @@ def test_explicit_empty_collection_is_invalid_not_everything(tmp_path: Path) -> 
 def test_normalize_requested_ids_is_the_single_gate_for_selection_intent() -> None:
     assert normalize_requested_ids(None, field="names") is None
     assert normalize_requested_ids(["B", "A", "B"], field="names") == ["B", "A"]
-    with pytest.raises(ValueError, match="不能为空数组"):
+    with pytest.raises(ValueError, match="cannot be an empty array"):
         normalize_requested_ids([], field="names")
-    with pytest.raises(ValueError, match="必须是 ID 数组"):
+    with pytest.raises(ValueError, match="must be an array of IDs"):
         normalize_requested_ids("A", field="names")
 
 
@@ -658,7 +658,7 @@ def test_the_rendered_text_is_only_a_projection_of_the_payload() -> None:
 
     text = render_generation_result(result, log=["注意"])
 
-    assert "成功 1 件、失败 1 件、受阻 0 件、复用 1 件" in text
+    assert "1 succeeded, 1 failed, 0 blocked, 1 reused" in text
     assert "注意" in text
     for unit_id in ("A", "B", "C"):
         assert unit_id in text
@@ -695,10 +695,10 @@ def test_rendered_summary_uses_product_language_not_raw_enums() -> None:
     assert "GenerationProblemCode" not in text
     assert "GenerationAction" not in text
 
-    assert "需修正输入" in text
-    assert "等待进行中任务完成" in text
-    assert "比当前内容旧" in text
-    assert "视频生成" in text
+    assert "fix the input" in text
+    assert "wait for the running task to finish" in text
+    assert "older than the current content" in text
+    assert "Video generation" in text
 
 
 def test_every_machine_identifier_has_a_product_language_label() -> None:
@@ -747,4 +747,4 @@ def test_the_summary_header_names_the_operation_in_product_language() -> None:
     text = render_generation_result(builder.build())
 
     assert "generate_videos" not in text
-    assert text.startswith("视频生成：")
+    assert text.startswith("Video generation: ")

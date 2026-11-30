@@ -232,7 +232,7 @@ def _write_signals_cache(cache_file: Path, fingerprint: list[int], signals: Vide
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_json(cache_file, {"schema": SIGNALS_SCHEMA, "video": fingerprint, "signals": signals.to_json()})
     except OSError:
-        logger.warning("视频信号缓存写入失败：%s", cache_file, exc_info=True)
+        logger.warning("Failed to write video signal cache: %s", cache_file, exc_info=True)
 
 
 def frame_index_at(frame_times: Sequence[float], time_seconds: float) -> int:

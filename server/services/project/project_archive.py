@@ -2180,7 +2180,7 @@ class ProjectArchiveService:
                 _raise_malformed_history(exc)
         for key in unknown:
             records = sum(len(history) for _, history in self._iter_version_histories(payload.pop(key)))
-            logger.info("导入包的版本历史含未知资源类型桶 %r（%d 条版本记录），已剔除", key, records)
+            logger.info("Import package history has unknown resource type bucket %r (%d version records); removed", key, records)
 
         errors: list[ValidationMessage] = []
         for resource_type, bucket in payload.items():
@@ -2393,7 +2393,7 @@ class ProjectArchiveService:
     def _load_json_file(self, path: Path) -> dict[str, Any] | None:
         real = self._resolve_json_path(path)
         if real is None:
-            logger.warning("路径越界，拒绝读取: %s", path)
+            logger.warning("Path is out of bounds, refusing to read: %s", path)
             return None
         try:
             return load_json(real)
@@ -2655,7 +2655,7 @@ class ProjectArchiveService:
         记录回滚，旧目录原样还原；还原也只用改名，不会因删不净新目录而卡在已删除项目里。
         """
         if self._retire_project is None:
-            raise RuntimeError("覆盖导入需要收尾现有项目的记录")
+            raise RuntimeError("Overwrite import needs a way to retire the existing project record")
         deleted_dir: Path | None = None
 
         try:

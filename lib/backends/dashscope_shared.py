@@ -58,7 +58,7 @@ _KNOWN_SUFFIXES = ("/compatible-mode/v1", "/api/v1")
 
 def resolve_dashscope_api_key(api_key: str | None = None) -> str:
     if api_key is None or not api_key.strip():
-        raise ValueError("请到系统配置页填写 DashScope API Key")
+        raise ValueError("Enter the DashScope API Key on the settings page")
     return api_key.strip()
 
 

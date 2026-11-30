@@ -57,7 +57,7 @@ def _translated_errors(script_file: str, _t: Translator) -> Generator[None]:
     except (HTTPException, ApiError):
         raise
     except Exception as e:
-        logger.exception("请求处理失败")
+        logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from e
 
 

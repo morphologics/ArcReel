@@ -160,13 +160,13 @@ class RestartRecovery:
         try:
             settled = await self._settle_interrupted_calls(taskless_started_before=taskless_started_before)
         except Exception:
-            logger.warning("启动收口 pending 调用行失败", exc_info=True)
+            logger.warning("startup wrap-up of pending call rows failed", exc_info=True)
             return
         if settled:
             logger.info(
-                "启动收口：%d 条无存活任务的 pending 调用行已结算（%s）",
+                "startup wrap-up: settled %d pending call rows without a live task (%s)",
                 settled,
-                "仅绑定任务的行" if taskless_started_before is None else "含启动前发起的无任务行",
+                "task-bound rows only" if taskless_started_before is None else "including taskless rows started before startup",
             )
 
     async def handle_orphans(self) -> None:
@@ -192,7 +192,7 @@ class RestartRecovery:
         orphans = await self._queue.list_orphan_tasks_on_start()
         if not orphans:
             return
-        logger.info("等待 lease 获取后开始扫孤儿（待处理 %d 个）", len(orphans))
+        logger.info("waiting for the lease before scanning orphans (%d pending)", len(orphans))
 
         resumable_by_provider: dict[str, list[dict[str, Any]]] = {}
         for task in orphans:
@@ -229,7 +229,7 @@ class RestartRecovery:
             media_type = "image"
 
         if media_type == "image":
-            logger.warning("孤儿 image running → [restart_lost]: %s", task_id)
+            logger.warning("orphan image running → [restart_lost]: %s", task_id)
             await self._writes.failed(
                 task_id,
                 encode_failure("restart_lost_image"),
@@ -237,7 +237,7 @@ class RestartRecovery:
             return None
 
         if media_type == "audio":
-            logger.warning("孤儿 audio running → [restart_lost]: %s", task_id)
+            logger.warning("orphan audio running → [restart_lost]: %s", task_id)
             await self._writes.failed(
                 task_id,
                 encode_failure("restart_lost_audio"),
@@ -245,17 +245,17 @@ class RestartRecovery:
             return None
 
         if media_type == "text":
-            logger.warning("孤儿 text running → [restart_lost]: %s", task_id)
+            logger.warning("orphan text running → [restart_lost]: %s", task_id)
             await self._writes.failed(task_id, encode_failure("restart_lost_text"))
             return None
 
         if media_type == RENDER_MEDIA_TYPE:
-            logger.warning("孤儿 render running → [restart_lost]: %s", task_id)
+            logger.warning("orphan render running → [restart_lost]: %s", task_id)
             if not self._slots.occupied_providers(RENDER_MEDIA_TYPE):
                 try:
                     await run_sync_transaction(_cleanup_orphan_render_staging, task["project_name"])
                 except Exception:
-                    logger.warning("清理孤儿 render 临时文件失败: %s", task_id, exc_info=True)
+                    logger.warning("failed to clean up orphan render temp files: %s", task_id, exc_info=True)
             await self._writes.failed(task_id, encode_failure("restart_lost_render"))
             return None
 
@@ -283,7 +283,7 @@ class RestartRecovery:
         )
         if provider_id in NON_RESUMABLE_VIDEO_PROVIDERS:
             logger.warning(
-                "孤儿 video running (provider=%s 不支持 resume) → [resume_unsupported]: %s",
+                "orphan video running (provider=%s does not support resume) → [resume_unsupported]: %s",
                 provider_id,
                 task_id,
             )
@@ -296,7 +296,7 @@ class RestartRecovery:
 
         job_id = task.get("provider_job_id")
         if not job_id:
-            logger.warning("孤儿 running 无 job_id → [restart_lost]: %s", task_id)
+            logger.warning("orphan running without job_id → [restart_lost]: %s", task_id)
             await self._writes.failed(task_id, encode_failure("restart_lost_no_job_id"))
             await cleanup_video_staging(task)
             return None
@@ -326,7 +326,7 @@ class RestartRecovery:
             for provider_id, tasks in resumable_by_provider.items()
         ]
         await asyncio.gather(*sub_tasks, return_exceptions=True)
-        logger.info("孤儿后台 dispatcher 完成")
+        logger.info("orphan background dispatcher finished")
 
     def retry_artifact_download(
         self, task: dict[str, Any], *, poll_timeout_seconds: int, lease: TaskLease | None = None
@@ -371,7 +371,7 @@ class RestartRecovery:
                 try:
                     await self._reload_limits()
                 except Exception:
-                    logger.warning("reload_limits 兜底失败", exc_info=True)
+                    logger.warning("reload_limits fallback failed", exc_info=True)
                 cap = self._capacity.get(provider_id, "video")
             sem = asyncio.Semaphore(max(cap, 1))
 
@@ -397,7 +397,7 @@ class RestartRecovery:
                         await cleanup_video_staging(t)
                         return
                     self._slots.promote(provider_id, "video", task_id)
-                    logger.info("已派发 resume video orphan: task_id=%s provider=%s", task_id, provider_id)
+                    logger.info("dispatched resume video orphan: task_id=%s provider=%s", task_id, provider_id)
                     await self._resume.run(t)
                 except asyncio.CancelledError:
                     try:
@@ -405,7 +405,7 @@ class RestartRecovery:
                         await run_noninterruptible_async(self._resume.settle_unresumable_call(t, cancelled=True))
                         await run_noninterruptible_async(cleanup_video_staging(t))
                     except Exception:
-                        logger.exception("resume dispatch 打断后落终态失败 task_id=%s", task_id)
+                        logger.exception("failed to set terminal state after resume dispatch was interrupted task_id=%s", task_id)
                     raise
                 except Exception:
                     logger.exception("视频任务收尾失败 task_id=%s", task_id)

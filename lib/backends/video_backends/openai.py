@@ -110,7 +110,7 @@ def _resolve_size(
     legal = _SORA_SIZES_1080P if achieved_short == _SORA_1080P_MIN_SHORT else _SORA_SIZES_720P
     if short > achieved_short:
         logger.warning(
-            "OpenAI video: model=%s 无法满足分辨率请求 %s（短边 %d），输出封顶到 %dp 档（清晰度让位比例）",
+            "OpenAI video: model=%s cannot meet resolution request %s (short edge %d), output capped at %dp (aspect ratio wins over sharpness)",
             model,
             resolution,
             short,
@@ -125,7 +125,7 @@ def _resolve_size(
     cw, ch = (int(x) for x in chosen.split("x"))
     if abs(cw / ch - target) > 0.01:
         logger.warning(
-            "OpenAI video: aspect_ratio=%s 无精确 sora 档，吸附到 %s（比例偏差，输出非项目设定比例）",
+            "OpenAI video: aspect_ratio=%s has no exact sora option, snapping to %s (ratio differs from the project setting)",
             aspect_ratio,
             chosen,
         )
@@ -146,7 +146,7 @@ class OpenAIVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
     ):
         self._client = create_openai_client(api_key=api_key, base_url=base_url, transport_layer=transport_layer)
         if not model:
-            raise ValueError("OpenAIVideoBackend 需要指定模型")
+            raise ValueError("OpenAIVideoBackend requires a model")
         self._model = model
 
     @property
@@ -256,8 +256,8 @@ class OpenAIVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
         if refs:
             (kwargs["input_reference"],) = refs
 
-        logger.info("OpenAI 视频生成开始: model=%s, seconds=%s", self._model, kwargs["seconds"])
-        logger.info("调用 %s 视频 SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
+        logger.info("OpenAI video generation started: model=%s, seconds=%s", self._model, kwargs["seconds"])
+        logger.info("calling %s video SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
 
         video = await self._create_video(**kwargs)
         await self._persist_provider_job_id(
@@ -301,7 +301,7 @@ class OpenAIVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
         await run_noninterruptible_sync(_write)
         await faststart_video_artifact(request.output_path)
 
-        logger.info("OpenAI 视频下载完成: %s", request.output_path)
+        logger.info("OpenAI video download done: %s", request.output_path)
 
         return VideoGenerationResult(
             video_path=request.output_path,
@@ -336,7 +336,7 @@ class OpenAIVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
             retryable_errors=OPENAI_RETRYABLE_ERRORS,
             label="OpenAI",
             on_progress=lambda v, elapsed: logger.info(
-                "OpenAI 视频生成中... 状态: %s, 已等待 %d 秒", v.status, int(elapsed)
+                "OpenAI video generating... status: %s, waited %d seconds", v.status, int(elapsed)
             ),
         )
 

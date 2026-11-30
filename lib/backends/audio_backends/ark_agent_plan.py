@@ -256,7 +256,7 @@ class ArkAgentPlanAudioBackend:
             "X-Control-Require-Usage-Tokens-Return": "text_words",
         }
         logger.info(
-            "调用 %s 语音合成 API model=%s voice=%s format=%s chars=%d",
+            "Calling %s speech synthesis API model=%s voice=%s format=%s chars=%d",
             self.name,
             self._model,
             request.voice,

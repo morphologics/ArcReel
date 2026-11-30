@@ -46,7 +46,7 @@ def project_video_unit_ids(projects: ProjectManager, project_name: str, project:
             script = projects.load_script_readonly(project_name, script_name)
             items, id_field, _kind = resolve_items(script, kind=kind)
         except (ScriptEditError, ValueError, OSError):
-            logger.warning("查找视频单元时跳过无法读取的剧本: %s", script_name, exc_info=True)
+            logger.warning("Skipping unreadable script while looking up video units: %s", script_name, exc_info=True)
             continue
         found.update(str(item.get(id_field)) for item in items if isinstance(item, dict) and item.get(id_field))
     return found
@@ -63,7 +63,7 @@ def _api_problem(exc: ApiError, *, unit_id: str, versions: VersionManager, resou
             if isinstance(record, dict) and isinstance(record.get("version"), int)
         ]
         params = {"available_versions": available}
-        detail = f"{detail}；该视频单元现有版本：{', '.join(map(str, available)) or '无'}"
+        detail = f"{detail}；该视频单元现有版本：{', '.join(map(str, available)) or 'none'}"
     return tool_problem(detail, code=exc.key, params=params)
 
 

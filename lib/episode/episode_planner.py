@@ -285,7 +285,7 @@ _PUNCT_FOLD: dict[str, str] = {
     "＂": '"',
     "＇": "'",
 }
-assert all(len(dst) == 1 for dst in _PUNCT_FOLD.values()), "折叠表的值必须是单字符以保证等长映射"
+assert all(len(dst) == 1 for dst in _PUNCT_FOLD.values()), "fold table values must be single characters to keep the mapping length-preserving"
 
 
 def _fold_for_match(text: str) -> str:
@@ -444,7 +444,7 @@ def _language_of(project: Mapping[str, Any]) -> str | None:
     return language if isinstance(language, str) else None
 
 
-_REPLAN_FROM_FIRST = "在「分集」视图选中第一个切出集，选「从这一集开始重新规划」；或由 Agent 调用 reset_episode_planning（不带 episode_id）"
+_REPLAN_FROM_FIRST = "in the \"Episodes\" view select the first cut episode and choose \"Replan from this episode\"; or have the Agent call reset_episode_planning (without episode_id)"
 
 
 def _source_changed_error(paths: list[str]) -> EpisodePlanningError:
@@ -612,7 +612,7 @@ class EpisodePlanner:
                 self._effective_start(p, current_sources) if gap is None else _gap_start(p, current_sources, gap)
             )
             if locked_start != start_ref:
-                raise PlanningConflictError("规划期间账本进度被并发修改，本次结果作废；请重新调用规划")
+                raise PlanningConflictError("Ledger progress was changed concurrently during planning; result discarded, run planning again")
             current_fingerprints = compute_source_fingerprints(current_sources)
             changed = sorted(rel for rel, fp in used_fingerprints.items() if current_fingerprints.get(rel) != fp)
             if changed:
@@ -635,7 +635,7 @@ class EpisodePlanner:
             new_entries: list[dict[str, Any]] = []
             new_ids = allocate_episode_ids(p, len(drafts))
             if new_ids != protected_ids:
-                raise PlanningConflictError("规划期间有并发写入分配了新的集 ID，本次结果作废；请重新调用规划")
+                raise PlanningConflictError("A concurrent write allocated new episode IDs during planning; result discarded, run planning again")
             prev = start
             for num, draft_ep, rel_end in zip(new_ids, drafts, ends, strict=True):
                 abs_end = start + rel_end
@@ -798,7 +798,7 @@ class EpisodePlanner:
         def _commit(p: dict) -> None:
             locked = _require_candidate(p, candidate_id)
             if _candidate_cursor(locked) != cursor:
-                raise PlanningConflictError("新的分集方案在生成期间被并发追加，本批结果作废")
+                raise PlanningConflictError("The new episode plan was appended to concurrently during generation; this batch is discarded")
             current = compute_source_fingerprints(discover_sources(self.project_path, p))
             if locked.get("source_fingerprints") != current or current != dict(fingerprints):
                 raise _candidate_source_changed_error()
@@ -825,7 +825,7 @@ class EpisodePlanner:
         窗口内找不到剧情弧完整的切分点时抛 :class:`NoCutPointError`。``on_more_to_plan`` 的调用时机见 :meth:`plan`。
         """
         if self.generator is None:
-            raise RuntimeError("TextGenerator 未初始化，请使用 EpisodePlanner.create() 工厂方法")
+            raise RuntimeError("TextGenerator is not initialized; use the EpisodePlanner.create() factory method")
         content_mode = "drama" if project.get("content_mode") == "drama" else "narration"
         max_episodes = episodes_per_batch(self.generator.planning_output_budget, content_mode)
         window_end = window.end(self.window_chars)
@@ -894,7 +894,7 @@ class EpisodePlanner:
         话术而非后端内部异常原文。
         """
         if self.generator is None:
-            raise RuntimeError("TextGenerator 未初始化，请使用 EpisodePlanner.create() 工厂方法")
+            raise RuntimeError("TextGenerator is not initialized; use the EpisodePlanner.create() factory method")
         failure: list[str] | None = None
         halved = False
         for attempt in range(1, self.max_attempts + 1):
@@ -922,7 +922,7 @@ class EpisodePlanner:
                     return [], []
                 if len(drafts) > max_episodes:
                     logger.warning(
-                        "规划输出 %d 集超过每批上限 %d，截断保留前 %d 集（其余留给下一批）",
+                        "planning output of %d episodes exceeds the per-batch limit %d, keeping the first %d (the rest go to the next batch)",
                         len(drafts),
                         max_episodes,
                         max_episodes,
@@ -959,7 +959,7 @@ class EpisodePlanner:
         """下一批规划起点：由账本推导，见 :func:`lib.episode.episode_sources.planning_start`。"""
         start = planning_start(project, sources)
         if start is None:
-            raise EpisodePlanningError("整本源文还没有文件，请先上传小说原文")
+            raise EpisodePlanningError("The whole source has no files yet; upload the novel text first")
         return start
 
     @staticmethod
@@ -1064,7 +1064,7 @@ class EpisodePlanner:
         """
         source_dir = self.project_path / "source"
         if source_dir.is_symlink():
-            raise EpisodePlanningError("source/ 不能是符号链接，拒绝派生集文件")
+            raise EpisodePlanningError("source/ must not be a symlink; refusing to derive episode files")
         writes: list[tuple[Path, str]] = []
         order = whole_source_files(project)
         for entry in project.get("episodes") or []:
@@ -1098,7 +1098,7 @@ class EpisodePlanner:
             try:
                 remaining.unlink()  # hard-delete: derived -- 未切分原文的派生文件，可由分集账本重新生成
             except OSError as exc:
-                logger.warning("余文文件清理失败（不阻断提交）：%s: %s", remaining, exc)
+                logger.warning("failed to clean up the remaining-text file (does not block the commit): %s: %s", remaining, exc)
 
     def _compute_ledger_stats(self, project: Mapping[str, Any]) -> LedgerStats:
         """账本现算全局体量分布：累计集数、最小 5 集、体量中位数（供偏差核对用）。
@@ -1159,7 +1159,7 @@ def _gap_start(project: Mapping[str, Any], sources: list[SourceDoc], gap: tuple[
         raise EpisodePlanningError(f"未切分原文的终点越界：{rel} 长度 {len(sources[index].text)}，终点 {end}")
     found = unsplit_range_ending_at(cut_episode_placements(project, sources), file_index=index, end=end)
     if found is None:
-        raise EpisodePlanningError("这段原文已经切成集，不再是未切分的原文；请刷新后重试")
+        raise EpisodePlanningError("This source text is already cut into episodes and no longer unsplit; refresh and try again")
     return rel, found[0]
 
 
@@ -1179,13 +1179,13 @@ def _gap_context_entries(
 
 
 def _candidate_source_changed_error() -> EpisodePlanningError:
-    return EpisodePlanningError("整本源文在生成新的分集方案后有改动，这份方案已过时；请放弃后重新规划")
+    return EpisodePlanningError("The whole source changed after the new episode plan was generated; the plan is stale, discard it and replan")
 
 
 def _require_candidate(project: Mapping[str, Any], candidate_id: str) -> dict[str, Any]:
     candidate = replan_candidate(project)
     if candidate is None or candidate.get("id") != candidate_id:
-        raise PlanningConflictError("这份新的分集方案已经被采纳或放弃，本批结果作废")
+        raise PlanningConflictError("This new episode plan was already adopted or discarded; this batch is discarded")
     return candidate
 
 

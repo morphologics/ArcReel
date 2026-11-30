@@ -255,7 +255,7 @@ class TestAssetWritebackExemption:
         把任务标为失败，让运维看到「数据损坏」而不是「成功但空」。"""
         pm = _pm(tmp_path)
         self._seed_corrupted_null_segments(pm, tmp_path)
-        with pytest.raises(ScriptEditError, match="必须是列表"):
+        with pytest.raises(ScriptEditError, match="must be a list"):
             pm.update_scene_asset("demo", "episode_1.json", "E1S01", "storyboard_image", "x.png")
 
     def test_batch_update_scene_assets_fails_loud_on_corrupted_list_key(self, tmp_path: Path):
@@ -263,7 +263,7 @@ class TestAssetWritebackExemption:
         no-op 危害更大：worker 写完 N 个 clip 全被丢、SSE 仍然广播「all updated」、UI 永远 pending。"""
         pm = _pm(tmp_path)
         self._seed_corrupted_null_segments(pm, tmp_path)
-        with pytest.raises(ScriptEditError, match="必须是列表"):
+        with pytest.raises(ScriptEditError, match="must be a list"):
             pm.batch_update_scene_assets("demo", "episode_1.json", [("E1S01", "video_clip", "videos/E1S01.mp4")])
 
     def test_writeback_preserves_old_metadata_on_corrupted_list_key(self, tmp_path: Path):
@@ -290,7 +290,7 @@ class TestAssetWritebackExemption:
         with caplog.at_level(logging.WARNING, logger="lib.project.project_manager"):
             result = pm.get_pending_scenes("demo", "episode_1.json", "storyboard_image")
         assert result == []
-        assert any("segments" in rec.message and "数据损坏" in rec.message for rec in caplog.records)
+        assert any("segments" in rec.message and "corrupted" in rec.message for rec in caplog.records)
 
     def test_get_scenes_needing_storyboard_warns_and_returns_empty_on_corrupted_list_key(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -301,7 +301,7 @@ class TestAssetWritebackExemption:
         with caplog.at_level(logging.WARNING, logger="lib.project.project_manager"):
             result = pm.get_scenes_needing_storyboard("demo", "episode_1.json")
         assert result == []
-        assert any("segments" in rec.message and "数据损坏" in rec.message for rec in caplog.records)
+        assert any("segments" in rec.message and "corrupted" in rec.message for rec in caplog.records)
 
     def test_get_pending_scenes_handles_item_without_generated_assets(self, tmp_path: Path):
         """读取侧容错：列表内 item 缺 generated_assets 字段（结构脏数据但列表本身完好）时

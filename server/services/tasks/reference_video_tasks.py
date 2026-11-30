@@ -730,13 +730,13 @@ def apply_unit_video_assets(
     """
     units = script.get("video_units")
     if not isinstance(units, list):
-        raise ScriptEditError("video_units 必须是 list", key="script_edit_unit_lists_invalid")
+        raise ScriptEditError("video_units must be a list", key="script_edit_unit_lists_invalid")
     for u in units:
         if not isinstance(u, dict) or u.get("unit_id") != resource_id:
             continue
         ga = u.setdefault("generated_assets", {})
         if not isinstance(ga, dict):
-            raise ScriptEditError("generated_assets 必须是 dict", key="script_edit_generated_assets_invalid")
+            raise ScriptEditError("generated_assets must be a dict", key="script_edit_generated_assets_invalid")
         ga["video_clip"] = f"reference_videos/{resource_id}.mp4"
         ga["video_generated_at"] = generated_at or datetime.now(UTC).isoformat()
         if video_uri:
@@ -791,7 +791,7 @@ async def finalize_reference_video_unit(
         try:
             history = versions.get_versions("reference_videos", resource_id) or {}
         except Exception:
-            logger.warning("读取版本记录取入库时间失败 resource_id=%s", resource_id, exc_info=True)
+            logger.warning("Failed to read the version record for the ingest time resource_id=%s", resource_id, exc_info=True)
             return None
         records = history.get("versions") or []
         if not records:

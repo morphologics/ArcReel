@@ -42,7 +42,7 @@ def extract_value(spec: object, response_body: object) -> object | None:
         elif isinstance(item, Mapping):
             hit = _decode_then(item, response_body, accept)
         else:
-            raise TypeError("提取路径项必须是字符串或对象")
+            raise TypeError("Extraction path items must be strings or objects")
         if hit is not None:
             return hit
     return None
@@ -76,10 +76,10 @@ def normalize_extract_spec(spec: object) -> tuple[Sequence[object], str]:
     if isinstance(spec, list):
         return spec, "string"
     if not isinstance(spec, Mapping):
-        raise TypeError("提取规则必须是路径数组或对象")
+        raise TypeError("Extraction rule must be an array of paths or an object")
     paths = spec.get("paths")
     if not isinstance(paths, list):
-        raise TypeError("提取规则缺少 paths 数组")
+        raise TypeError("Extraction rule is missing the paths array")
     accept = spec.get("accept", "string")
     if accept not in {"string", "scalar"}:
         raise ValueError(f"未知 accept：{accept}")

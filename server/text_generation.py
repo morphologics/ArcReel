@@ -381,7 +381,7 @@ def _instructions(value: Any) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str):
-        raise TextGenerationError("❌ 参数错误：instructions 必须是文本")
+        raise TextGenerationError("❌ Invalid parameter: instructions must be text")
     if len(value) > MAX_INSTRUCTIONS_LEN:
         raise TextGenerationError(
             f"❌ 参数错误：instructions 过长（{len(value)} 字符，上限 {MAX_INSTRUCTIONS_LEN}），请精简后重试"
@@ -457,7 +457,7 @@ def _parse_script_plan_json(response_text: str, model: type[BaseModel], *, label
 
 def _parse_normalized_content(response_text: str, model: type[BaseModel]) -> dict:
     """drama script_plan（normalize）响应解析：见 ``_parse_script_plan_json``。"""
-    return _parse_script_plan_json(response_text, model, label="script_plan 规范化内容", top_shape="{title, scenes}")
+    return _parse_script_plan_json(response_text, model, label="script_plan normalized content", top_shape="{title, scenes}")
 
 
 def load_script_plan_source_with_basis(
@@ -523,7 +523,7 @@ def _regenerate_preflight(
     """整份重做的准入与覆盖确认：只适用于广告/短片，已有正式脚本时须认可它的丢失清单。"""
     if content_mode != "ad":
         raise TextGenerationError(
-            "❌ regenerate 只适用于广告/短片；其他创作类型要整集重做，请重跑脚本规划并重新完成内容确认"
+            "❌ regenerate only applies to ads/shorts; to redo a whole episode of another project type, rerun script planning and confirm the content again"
         )
     projects = ProjectManager.for_project_dir(project_path)
     project = projects.load_project(project_path.name)
@@ -706,7 +706,7 @@ async def generate_episode_script(
     )
     if not rewritten and formal_existed and not request.regenerate:
         redo = (
-            "要整份重做请传 regenerate=true" if generator.content_mode == "ad" else "要整集重做请重跑脚本规划并重新确认"
+            "to redo the whole script, pass regenerate=true" if generator.content_mode == "ad" else "to redo the whole episode, rerun script planning and confirm again"
         )
         return TextGenerationResult(
             f"✅ {describe_episode_for_agent(generator.project_json, episode)} 没有待编写的条目，"
@@ -714,7 +714,7 @@ async def generate_episode_script(
             f"   要覆盖已有视觉层请用 entry_ids 点名并传 rewrite=true；{redo}。",
             no_pending_authoring=True,
         )
-    rewritten_note = "、".join(rewritten) if rewritten else "整份生成"
+    rewritten_note = "、".join(rewritten) if rewritten else "whole script generated"
     status = "部分完成" if failed_units else "生成完成"
     summary = (
         f"✅ 剧本{status}: {result_path.relative_to(project_path).as_posix()}\n"
@@ -1107,7 +1107,7 @@ async def generate_reference_script_plan(
             project_name=project_name,
         )
         flat = await asyncio.to_thread(
-            _parse_script_plan_json, result.text, schema, label="script_plan 拆分内容", top_shape="{units}"
+            _parse_script_plan_json, result.text, schema, label="script_plan split content", top_shape="{units}"
         )
         flat_units = flat["units"]
         new_assets = dedupe_new_assets(flat[NEW_ASSETS_FIELD])
@@ -1219,7 +1219,7 @@ async def generate_narration_script_plan(
             _parse_script_plan_json,
             result.text,
             schema,
-            label="script_plan 拆分内容",
+            label="script_plan split content",
             top_shape="{segments}",
         )
         raw_segments = content["segments"]
