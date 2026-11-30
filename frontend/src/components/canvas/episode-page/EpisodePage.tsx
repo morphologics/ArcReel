@@ -6,7 +6,7 @@ import { useParams, useSearchParams } from "wouter";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { RetainedEditUnit } from "@/components/shared/edit-unit/RetainedEditUnit";
 import { openUnitPreview } from "@/actions/open-unit-preview";
-import { EPISODE_VIEW_EDIT, EPISODE_VIEW_PARAM } from "@/app-routes";
+import { EPISODE_SHOT_PARAM, EPISODE_VIEW_EDIT, EPISODE_VIEW_PARAM } from "@/app-routes";
 import { EditTimelineEmptyState } from "@/components/canvas/edit-render/EditTimelineEmptyState";
 import { createScriptEditTimeline } from "@/components/canvas/edit-render/create-script-timeline";
 import { useAppStore } from "@/stores/app-store";
@@ -149,6 +149,18 @@ function EpisodePageContent({
     if (view !== "edit") exitFocus();
   }, [view, exitFocus]);
   useEffect(() => () => exitFocus(), [exitFocus]);
+
+  // A link to a shot (`?shot=E9S19`, e.g. from the editor): show it in the shot view, then drop the parameter
+  const linkedShot = searchParams.get(EPISODE_SHOT_PARAM);
+  useEffect(() => {
+    if (!linkedShot || !hasScript) return;
+    onViewUnit(linkedShot);
+    setSearchParams((params) => {
+      const next = new URLSearchParams(params);
+      next.delete(EPISODE_SHOT_PARAM);
+      return next;
+    }, { replace: true });
+  }, [linkedShot, hasScript, onViewUnit, setSearchParams]);
 
   // With the YouReel Editor as the default editor (Settings → Options), the Edit tab opens the episode in its own tab
   const { editor: defaultEditor, ready: defaultEditorReady } = useDefaultEditor();

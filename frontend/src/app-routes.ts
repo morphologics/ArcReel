@@ -98,6 +98,8 @@ export const WORKSPACE_ROUTE_FILES = "files";
 export const EPISODE_VIEW_PARAM = "view";
 export const EPISODE_VIEW_EDIT = "edit";
 export const EPISODE_VIEW_TIMELINE_PARAM = "tl";
+/** Shot to show on arrival (the shot view scrolls to it), e.g. from a link in the editor; removed from the URL once used. */
+export const EPISODE_SHOT_PARAM = "shot";
 
 export function episodeEditViewPath(episode: number, timelineId?: string): string {
   const query = new URLSearchParams({ [EPISODE_VIEW_PARAM]: EPISODE_VIEW_EDIT });
