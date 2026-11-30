@@ -3965,6 +3965,8 @@ export default {
   'edit_view_track_subtitles': 'Субтитры',
   'edit_view_track_bgm': 'BGM',
   'edit_view_playhead': 'Указатель воспроизведения',
+  'edit_view_speed': 'Скорость воспроизведения',
+  'edit_view_speed_normal': 'Обычная',
   'edit_view_narration_title': 'Закадровый текст {{unit}}, привязан к {{clip}}: {{start}}–{{end}} с',
   'edit_view_narration_missing': 'У {{unit}} ещё нет аудио закадрового текста, привязан к {{clip}}',
   'edit_view_narration_post_production': 'У {{unit}} закадровый текст озвучивается на постпродакшене и в предпросмотре не звучит, привязан к {{clip}}',

@@ -25,6 +25,22 @@ export interface TimelinePlayback {
   pause: () => void;
   toggle: () => void;
   seek: (t: number) => void;
+  /** Playback speed (1 = normal; PLAYBACK_SPEEDS), remembered in this browser. */
+  speed: number;
+  setSpeed: (speed: number) => void;
+}
+
+/** The speeds offered by the player's speed control. */
+export const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.5, 2, 5] as const;
+const SPEED_STORAGE_KEY = "arcreel:edit-view-speed";
+
+function storedSpeed(): number {
+  try {
+    const value = Number(localStorage.getItem(SPEED_STORAGE_KEY));
+    return (PLAYBACK_SPEEDS as readonly number[]).includes(value) ? value : 1;
+  } catch {
+    return 1;
+  }
 }
 
 const FALLBACK_TICK_MS = 200;
@@ -41,6 +57,8 @@ interface Runtime {
   playing: boolean;
   started: boolean;
   lastFrame: number;
+  /** Playback speed: the video's playbackRate, the wall clock's pace (holds, gaps) and the audio's base rate. */
+  speed: number;
   loaded: [string | null, string | null];
   pendingSeek: [(() => void) | null, (() => void) | null];
   preloadedAfter: number;
@@ -79,6 +97,7 @@ export function useTimelinePlayback(
   const refB = useRef<HTMLVideoElement>(null);
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [speed, setSpeedState] = useState(storedSpeed);
   const [started, setStarted] = useState(false);
   const [index, setIndex] = useState(-1);
   const [visibleSlot, setVisibleSlot] = useState<Slot>(0);
@@ -92,6 +111,7 @@ export function useTimelinePlayback(
     playing: false,
     started: false,
     lastFrame: 0,
+    speed: storedSpeed(),
     loaded: [null, null],
     pendingSeek: [null, null],
     preloadedAfter: -1,
@@ -137,6 +157,10 @@ export function useTimelinePlayback(
 
   const startMedia = useCallback(
     (media: HTMLMediaElement | null) => {
+      // videos play at the chosen speed; audio gets its rate from syncAudioTo
+      if (media instanceof HTMLVideoElement && media.playbackRate !== runtime.current.speed) {
+        media.playbackRate = runtime.current.speed;
+      }
       void media?.play()?.catch(onPlayRejected);
     },
     [onPlayRejected],
@@ -225,7 +249,9 @@ export function useTimelinePlayback(
         ended: media.ended,
       });
       if (directive.seekTo !== null) media.currentTime = directive.seekTo;
-      if (Math.abs(media.playbackRate - directive.playbackRate) > 1e-3) media.playbackRate = directive.playbackRate;
+      // the drift nudge is around 1: scaled by the playback speed
+      const rate = directive.playbackRate * runtime.current.speed;
+      if (Math.abs(media.playbackRate - rate) > 1e-3) media.playbackRate = rate;
       if (Math.abs(media.volume - directive.volume) > 1e-3) media.volume = directive.volume;
       if (directive.play && media.paused) startMedia(media);
       else if (!directive.play && !media.paused) media.pause();
@@ -376,9 +402,11 @@ export function useTimelinePlayback(
       const currentPlan = planRef.current;
       const segment = currentPlan.segments[state.index];
       if (!state.playing || !segment) return;
-      const elapsed = Math.max(0, (now - state.lastFrame) / 1000);
+      // wall-clock time on the timeline's scale: holds and video-less stretches pass at the playback speed too
+      const elapsed = Math.max(0, (now - state.lastFrame) / 1000) * state.speed;
       state.lastFrame = now;
       const video = element(state.slot);
+      if (video && video.playbackRate !== state.speed) video.playbackRate = state.speed;
       const holding = locate(currentPlan, state.t)?.holding ?? false;
       const inPicture =
         segment.hasVideo && !holding && video !== null && state.loaded[state.slot] === segment.clipId;
@@ -480,6 +508,21 @@ export function useTimelinePlayback(
     };
   }, []);
 
+  const setSpeed = useCallback(
+    (next: number) => {
+      runtime.current.speed = next;
+      setSpeedState(next);
+      const video = element(runtime.current.slot);
+      if (video) video.playbackRate = next;
+      try {
+        localStorage.setItem(SPEED_STORAGE_KEY, String(next));
+      } catch {
+        // storage blocked: the speed still applies to this session
+      }
+    },
+    [element],
+  );
+
   return {
     t,
     playing,
@@ -493,5 +536,7 @@ export function useTimelinePlayback(
     pause,
     toggle: () => (runtime.current.playing ? pause() : play()),
     seek,
+    speed,
+    setSpeed,
   };
 }

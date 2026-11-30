@@ -14,6 +14,7 @@ import { transitionOpacity, type PlaybackPlan } from "./playback-schedule";
 import { unitPositionLabel } from "./timeline-view";
 import { subtitleAt, subtitleLayout, type PlacedSubtitle } from "./preview-tracks";
 import { formatClock } from "./timeline-view";
+import { SpeedPopover } from "./SpeedControl";
 import type { TimelinePlayback } from "./useTimelinePlayback";
 
 /** Menu items built when the menu opens: they act on the clip on screen at that moment. */
@@ -62,7 +63,8 @@ export function EditTimelinePlayer({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
-      <div className="@container-size relative flex min-h-0 flex-1 items-center justify-center">
+      <div className="flex min-h-0 flex-1 gap-2">
+      <div className="@container-size relative flex min-h-0 min-w-0 flex-1 items-center justify-center">
         <ContextMenu.Root disabled={!clipMenu}>
         <ContextMenu.Trigger
           render={
@@ -152,7 +154,10 @@ export function EditTimelinePlayer({
             <span className="text-xs text-muted-foreground">
               {t("edit_view_clip_count", { count: plan.segments.length })}
             </span>
-            <Toggle size="sm" pressed={showSubtitles} onPressedChange={onToggleSubtitles} className="ml-auto">
+            <span className="ml-auto">
+              <SpeedPopover speed={playback.speed} onChange={playback.setSpeed} />
+            </span>
+            <Toggle size="sm" pressed={showSubtitles} onPressedChange={onToggleSubtitles}>
               <Captions data-icon="inline-start" aria-hidden />
               {t("edit_view_subtitles_toggle")}
             </Toggle>
@@ -173,6 +178,7 @@ export function EditTimelinePlayer({
           </DropdownMenuContent>
         )}
         </ContextMenu.Root>
+      </div>
       </div>
       {(playback.blocked || hasTransitions) && (
         <div className="flex shrink-0 flex-col gap-1 text-xs">
