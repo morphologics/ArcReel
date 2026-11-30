@@ -88,7 +88,9 @@ export function EditTimelinePlayer({
                 key={slot}
                 ref={ref}
                 playsInline
-                preload={playback.started ? "auto" : "metadata"}
+                // Before the first play only metadata and the frame at the playhead load; once playing, the whole clip buffers
+                // for seamless switches. A click on the timeline (primed) also buffers the clip there, so Play does not wait
+                preload={playback.started || playback.primed ? "auto" : "metadata"}
                 data-testid={`edit-player-video-${slot}`}
                 className="absolute inset-0 size-full object-contain opacity-(--stage-opacity)"
                 style={{ "--stage-opacity": visible ? opacity : 0 } as CSSProperties}
