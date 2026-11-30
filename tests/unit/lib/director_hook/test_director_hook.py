@@ -130,3 +130,10 @@ def test_an_input_the_call_claims_is_open_even_when_the_definition_lacks_it(capl
 def test_the_calls_durations_are_the_models():
     backend = build_video_backend(parse_call(_video_call(params={"durations": [10, 6]}), media="video"))
     assert tuple(backend.snapshot.effective["durations"]) == (6, 10)
+
+
+def test_a_video_call_with_fixed_sizes_sends_one_of_them():
+    # Wan 3.0 takes only its own sizes: the call's params.sizes reach the declarative engine
+    backend = build_video_backend(parse_call(_video_call(params={"sizes": ["832x480", "480x832"]}), media="video"))
+    assert backend._delegate.fixed_sizes == ((832, 480), (480, 832))
+    assert build_video_backend(parse_call(_video_call(), media="video"))._delegate.fixed_sizes is None

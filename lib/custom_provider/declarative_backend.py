@@ -829,6 +829,9 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
         self._model = model
         self._definition = definition
         self._provider = provider
+        # a model that accepts only a fixed list of sizes ([(w, h), ...]): the template engine sends the one nearest
+        # to the size derived from ratio and resolution (YouReel: set by director mode from the call's params.sizes)
+        self.fixed_sizes: tuple[tuple[int, int], ...] | None = None
 
     @property
     def name(self) -> str:
@@ -885,6 +888,7 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
                 "resolution": request.resolution,
                 "generate_audio": request.generate_audio,
                 "seed": request.seed,
+                **({"sizes": [list(size) for size in self.fixed_sizes]} if self.fixed_sizes else {}),
             },
             {
                 "start_image": request.start_image,

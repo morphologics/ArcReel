@@ -197,8 +197,20 @@ def build_video_backend(call: DirectorCall):
         provider_id=DIRECTOR_PROVIDER,
         default_resolution=str(call.params.get("resolution") or "") or None,
     )
+    # a model that takes only its own sizes (Wan 832x480, Seedance Mini 864x496, ...): the call's params.sizes, as
+    # for pictures; the engine sends the allowed size whose shape matches the request
+    sizes = call_sizes(call)
+    if sizes and hasattr(backend._delegate, "fixed_sizes"):
+        backend._delegate.fixed_sizes = sizes
     # no endpoint guard: a director video is never resumed after a restart (no checkpoint), it fails cleanly instead
     return backend.with_snapshot(snapshot)
+
+
+def call_sizes(call: DirectorCall) -> tuple[tuple[int, int], ...]:
+    """The sizes the call's model accepts (``params.sizes``: ["WxH", ...]), in order; empty = any size."""
+    from lib.capabilities.override_schema import sizes_value
+
+    return sizes_value(call.params.get("sizes") or []) or ()
 
 
 def allowed_durations(call: DirectorCall) -> tuple[int, ...]:
