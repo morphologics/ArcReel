@@ -171,6 +171,7 @@ import type {
 } from "@/types/workflow";
 import type {
   EditTimelinePreviewMedia,
+  EditTimelineStream,
   EditTimelineReadout,
   EditTimelineSummary,
   EpisodeEditOverview,
@@ -945,6 +946,15 @@ class API {
       `${this.editTimelinePath(projectName, timelineId)}/preview-media`,
       { signal: options.signal },
     );
+  }
+
+  /** The latest revision as gapless stream pieces for the Edit view's player; asking also starts preparing them. */
+  static async getEditTimelineStream(
+    projectName: string,
+    timelineId: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<EditTimelineStream> {
+    return this.request(`${this.editTimelinePath(projectName, timelineId)}/stream`, { signal: options.signal });
   }
 
   static async uploadBgm(projectName: string, file: File): Promise<{ success: boolean; bgm: ProjectBgm }> {

@@ -142,6 +142,29 @@ export interface EditTimelinePreviewMedia {
   bgm: EditPreviewBgm[];
 }
 
+/** One piece of the Edit view's gapless stream (server/services/presentation/timeline_stream.py). */
+export interface EditStreamPiece {
+  index: number;
+  /** Seconds on the timeline. */
+  start: number;
+  duration: number;
+  /** Project-relative path once rendered; null while it is being prepared. */
+  path: string | null;
+  key: string;
+}
+
+/** The latest revision as gapless stream pieces; `ready` once every piece is rendered. */
+export interface EditTimelineStream {
+  available: boolean;
+  reason: string | null;
+  timeline_id: string;
+  revision: number | null;
+  duration: number | null;
+  codecs: string;
+  ready: boolean;
+  pieces: EditStreamPiece[];
+}
+
 export interface ProjectBgm {
   id: string;
   name: string;

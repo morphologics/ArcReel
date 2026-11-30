@@ -6,6 +6,7 @@ const mockIconsPath = path.resolve(__dirname, "src/__mocks__/@lobehub/icons.tsx"
 
 const DOM_TESTS = [
   "src/**/*.test.tsx",
+  "src/components/canvas/edit/useTimelineStream.test.ts",
   "src/components/canvas/episodes/useMoveEpisode.test.ts",
   "src/components/canvas/lorebook/useAssetSheetStatus.test.ts",
   "src/components/pages/settings/endpoints/use-trial-run.test.ts",
