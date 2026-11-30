@@ -18,6 +18,7 @@ import {
   useAppStore,
 } from "@/stores/app-store";
 import { GlobalHeader } from "./GlobalHeader";
+import { useEditFocusStore } from "@/stores/edit-focus-store";
 import { AssetSidebar } from "./AssetSidebar";
 import { TaskFailureListener } from "./TaskFailureListener";
 import { ScriptGenerationNoticeListener } from "./ScriptGenerationNoticeListener";
@@ -44,6 +45,25 @@ interface StudioLayoutProps {
   children: React.ReactNode;
 }
 
+/**
+ * Run a panel resize / collapse now, or on the next frames if the panel library hasn't registered the panel yet (it
+ * throws "Panel constraints not found" for a panel that just remounted, e.g. after the Edit view's focus mode).
+ * Returns a cleanup that cancels a pending retry.
+ */
+function applyWhenRegistered(apply: () => void, attempts = 5): () => void {
+  let frame = 0;
+  const run = (left: number) => {
+    try {
+      apply();
+    } catch (err) {
+      if (left <= 0) throw err;
+      frame = requestAnimationFrame(() => run(left - 1));
+    }
+  };
+  run(attempts);
+  return () => cancelAnimationFrame(frame);
+}
+
 export function StudioLayout({ children }: StudioLayoutProps) {
   const { t } = useTranslation("dashboard");
   const [location] = useLocation();
@@ -57,6 +77,8 @@ export function StudioLayout({ children }: StudioLayoutProps) {
 
   const compact = useCompactTier();
   const storeOpen = useAppStore((s) => s.assistantPanelOpen);
+  // Edit view focus mode: no top bar, sidebar or Agent panel (the canvas takes the whole window)
+  const focusOn = useEditFocusStore((s) => s.on);
   const toggleAssistantPanel = useAppStore((s) => s.toggleAssistantPanel);
   const agentWidth = useAppStore((s) => s.assistantPanelWidth);
   const agentOpen = demoMode || storeOpen;
@@ -96,18 +118,26 @@ export function StudioLayout({ children }: StudioLayoutProps) {
   });
 
   useLayoutEffect(() => {
-    const panel = sidebarPanelRef.current;
-    if (!panel) return;
-    if (sidebarCollapsed) panel.collapse();
-    else panel.resize(sidebarWidthRef.current);
-  }, [sidebarCollapsed, sidebarPanelRef]);
+    // focusOn: the panel comes back after focus mode and gets its remembered state again; right after it remounts
+    // the library may not have registered it yet ("Panel constraints not found"), so retry on the next frames
+    return applyWhenRegistered(() => {
+      const panel = sidebarPanelRef.current;
+      if (!panel) return;
+      if (sidebarCollapsed) panel.collapse();
+      else panel.resize(sidebarWidthRef.current);
+    });
+  }, [sidebarCollapsed, sidebarPanelRef, focusOn]);
 
-  useLayoutEffect(() => {
-    const panel = agentPanelRef.current;
-    if (!panel) return;
-    if (agentOpen) panel.resize(latest.current.agentWidth);
-    else panel.collapse();
-  }, [agentOpen, agentPanelRef]);
+  useLayoutEffect(
+    () =>
+      applyWhenRegistered(() => {
+        const panel = agentPanelRef.current;
+        if (!panel) return;
+        if (agentOpen) panel.resize(latest.current.agentWidth);
+        else panel.collapse();
+      }),
+    [agentOpen, agentPanelRef, focusOn],
+  );
 
   const rememberSidebarWidth = useCallback((width: number) => {
     if (width < SIDEBAR_MIN_WIDTH) return;
@@ -211,27 +241,32 @@ export function StudioLayout({ children }: StudioLayoutProps) {
     <div ref={shellRef} className="relative flex h-dvh flex-col overflow-hidden text-foreground">
       <TaskFailureListener projectName={sseProjectName} />
       <ScriptGenerationNoticeListener />
-      <GlobalHeader />
+      {!focusOn && <GlobalHeader />}
       <ResizablePanelGroup className="min-h-0 flex-1" onLayoutChanged={handleLayoutChanged}>
-        <ResizablePanel
-          id="workspace-sidebar"
-          panelRef={sidebarPanelRef}
-          collapsible
-          collapsedSize={SIDEBAR_RAIL_WIDTH}
-          minSize={SIDEBAR_MIN_WIDTH}
-          maxSize={SIDEBAR_MAX_WIDTH}
-          defaultSize={SIDEBAR_DEFAULT_WIDTH}
-          groupResizeBehavior="preserve-pixel-size"
-        >
-          <AssetSidebar collapsed={sidebarCollapsed} onCollapsedChange={setSidebarCollapsed} />
-        </ResizablePanel>
-        <WorkspaceResizeHandle
-          panelRef={sidebarPanelRef}
-          panelSide="before"
-          onKeyboardResize={(width) => resizeByKeyboard(sidebarPanelRef, width)}
-          label={t("resize_sidebar")}
-          disabled={sidebarCollapsed}
-        />
+        {/* focus mode (Edit view): no sidebar */}
+        {!focusOn && (
+          <>
+          <ResizablePanel
+            id="workspace-sidebar"
+            panelRef={sidebarPanelRef}
+            collapsible
+            collapsedSize={SIDEBAR_RAIL_WIDTH}
+            minSize={SIDEBAR_MIN_WIDTH}
+            maxSize={SIDEBAR_MAX_WIDTH}
+            defaultSize={SIDEBAR_DEFAULT_WIDTH}
+            groupResizeBehavior="preserve-pixel-size"
+          >
+            <AssetSidebar collapsed={sidebarCollapsed} onCollapsedChange={setSidebarCollapsed} />
+          </ResizablePanel>
+          <WorkspaceResizeHandle
+            panelRef={sidebarPanelRef}
+            panelSide="before"
+            onKeyboardResize={(width) => resizeByKeyboard(sidebarPanelRef, width)}
+            label={t("resize_sidebar")}
+            disabled={sidebarCollapsed}
+          />
+          </>
+        )}
         <ResizablePanel
           id="workspace-canvas"
           minSize={overlay ? 0 : CANVAS_MIN_WIDTH}
@@ -249,41 +284,46 @@ export function StudioLayout({ children }: StudioLayoutProps) {
             {children}
           </main>
         </ResizablePanel>
-        <WorkspaceResizeHandle
-          panelRef={agentPanelRef}
-          panelSide="after"
-          onKeyboardResize={(width) => resizeByKeyboard(agentPanelRef, width)}
-          label={t("resize_assistant_panel")}
-          disabled={!agentOpen || demoMode}
-          hidden={!agentOpen}
-        />
-        <ResizablePanel
-          id="workspace-agent"
-          panelRef={agentPanelRef}
-          collapsible
-          collapsedSize={0}
-          minSize={ASSISTANT_PANEL_MIN_WIDTH}
-          maxSize={ASSISTANT_PANEL_MAX_WIDTH}
-          defaultSize={ASSISTANT_PANEL_DEFAULT_WIDTH}
-          groupResizeBehavior="preserve-pixel-size"
-          onResize={handleAgentResize}
-          // eslint-disable-next-line shadcn/no-inline-styles -- 覆盖库写在内层的内联 overflow
-          style={{ overflow: "hidden" }}
-        >
-          <aside
-            ref={agentFrameRef}
-            id={AGENT_PANEL_ID}
-            aria-label={t("agent_panel_label")}
-            inert={!agentOpen}
-            className={cn(
-              "@container-size/agent relative h-full w-full min-w-80 transition-opacity duration-fast",
-              overlay ? "bg-popover shadow-overlay" : "bg-card",
-              !agentOpen && "invisible opacity-0",
-            )}
+        {/* focus mode (Edit view): no Agent panel */}
+        {!focusOn && (
+          <>
+          <WorkspaceResizeHandle
+            panelRef={agentPanelRef}
+            panelSide="after"
+            onKeyboardResize={(width) => resizeByKeyboard(agentPanelRef, width)}
+            label={t("resize_assistant_panel")}
+            disabled={!agentOpen || demoMode}
+            hidden={!agentOpen}
+          />
+          <ResizablePanel
+            id="workspace-agent"
+            panelRef={agentPanelRef}
+            collapsible
+            collapsedSize={0}
+            minSize={ASSISTANT_PANEL_MIN_WIDTH}
+            maxSize={ASSISTANT_PANEL_MAX_WIDTH}
+            defaultSize={ASSISTANT_PANEL_DEFAULT_WIDTH}
+            groupResizeBehavior="preserve-pixel-size"
+            onResize={handleAgentResize}
+            // eslint-disable-next-line shadcn/no-inline-styles -- 覆盖库写在内层的内联 overflow
+            style={{ overflow: "hidden" }}
           >
-            {demoMode ? <DemoAssistantPanel /> : <AgentCopilot />}
-          </aside>
-        </ResizablePanel>
+            <aside
+              ref={agentFrameRef}
+              id={AGENT_PANEL_ID}
+              aria-label={t("agent_panel_label")}
+              inert={!agentOpen}
+              className={cn(
+                "@container-size/agent relative h-full w-full min-w-80 transition-opacity duration-fast",
+                overlay ? "bg-popover shadow-overlay" : "bg-card",
+                !agentOpen && "invisible opacity-0",
+              )}
+            >
+              {demoMode ? <DemoAssistantPanel /> : <AgentCopilot />}
+            </aside>
+          </ResizablePanel>
+          </>
+        )}
       </ResizablePanelGroup>
     </div>
   );

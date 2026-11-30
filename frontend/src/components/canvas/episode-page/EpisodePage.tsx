@@ -46,6 +46,8 @@ import { EpisodePageHeader } from "./EpisodePageHeader";
 import { EpisodeSourceViewer } from "./EpisodeSourceViewer";
 import { openEpisodeInOpenReel } from "@/components/canvas/edit/open-in-openreel";
 import { useDefaultEditor } from "@/preferences/user-options";
+import { EpisodeSwitcher } from "./EpisodeSwitcher";
+import { useEditFocusStore } from "@/stores/edit-focus-store";
 import { EpisodeViewFactsProvider } from "./EpisodeViewScope";
 import { StorySettingView } from "./StorySettingView";
 
@@ -139,6 +141,14 @@ function EpisodePageContent({
   );
   const tabs = useMemo(() => episodeViewTabs(facts), [facts]);
   const view = resolveEpisodeView(searchParams.get(EPISODE_VIEW_PARAM), facts);
+  // Edit view focus mode (useEditFocusStore): ends when leaving the Edit view or this page
+  const focusOn = useEditFocusStore((s) => s.on);
+  const enterFocus = useEditFocusStore((s) => s.enter);
+  const exitFocus = useEditFocusStore((s) => s.exit);
+  useEffect(() => {
+    if (view !== "edit") exitFocus();
+  }, [view, exitFocus]);
+  useEffect(() => () => exitFocus(), [exitFocus]);
 
   // With the YouReel Editor as the default editor (Settings → Options), the Edit tab opens the episode in its own tab
   const { editor: defaultEditor, ready: defaultEditorReady } = useDefaultEditor();
@@ -286,6 +296,18 @@ function EpisodePageContent({
           onActionsSlot={setActionsSlot}
           // the Edit view needs the height for its player
           compact={view === "edit"}
+          focus={
+            view === "edit"
+              ? {
+                  on: focusOn,
+                  onEnter: enterFocus,
+                  onExit: exitFocus,
+                  switcher: (
+                    <EpisodeSwitcher projectName={projectName} episodes={projectData?.episodes ?? []} current={episode} />
+                  ),
+                }
+              : null
+          }
         />
         {/* Render shortcut on the views other than Edit (the Edit view places its own via EditTimelineView) */}
         {!demo && view !== "edit" && (
