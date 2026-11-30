@@ -12,6 +12,7 @@ import {
   KeyRound,
   Plug,
   ScrollText,
+  Settings2,
   SlidersHorizontal,
   Store,
   Waypoints,
@@ -39,6 +40,7 @@ import { EndpointsSection } from "./settings/endpoints/EndpointsSection";
 import { GeneralSection } from "./settings/GeneralSection";
 import { MarketSection } from "./settings/market/MarketSection";
 import { MediaModelSection } from "./settings/MediaModelSection";
+import { OptionsSection } from "./settings/OptionsSection";
 import { PromptTemplatesSection } from "./settings/PromptTemplatesSection";
 
 interface SectionDef {
@@ -61,6 +63,7 @@ const SECTIONS: Record<SettingsSection, SectionDef> = {
   general: { labelKey: "dashboard:settings_general", icon: SlidersHorizontal, tier: "constrained" },
   "prompt-templates": { labelKey: "dashboard:prompt_templates", icon: ScrollText, tier: "constrained" },
   about: { labelKey: "dashboard:about", icon: Info, tier: "constrained" },
+  options: { labelKey: "dashboard:settings_options", icon: Settings2, tier: "constrained" },
 };
 
 const SECTION_GROUPS: { id: string; labelKey?: string; sections: SettingsSection[] }[] = [
@@ -72,6 +75,8 @@ const SECTION_GROUPS: { id: string; labelKey?: string; sections: SettingsSection
   },
   { id: "standalone", sections: ["market", "usage"] },
   { id: "system", labelKey: "dashboard:settings_group_system", sections: ["general", "prompt-templates", "about"] },
+  // The member's own preferences, after the studio-wide configuration above
+  { id: "personal", labelKey: "dashboard:settings_group_personal", sections: ["options"] },
 ];
 
 const SECTION_ONBOARDING_ANCHORS: Partial<Record<SettingsSection, string>> = {
@@ -168,5 +173,7 @@ function SectionContent({ section }: { section: SettingsSection }) {
       return <PromptTemplatesSection />;
     case "about":
       return <AboutSection />;
+    case "options":
+      return <OptionsSection />;
   }
 }
