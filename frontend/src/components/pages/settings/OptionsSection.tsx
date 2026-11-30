@@ -1,7 +1,9 @@
 import { useId } from "react";
+import { MonitorSmartphone } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import {
   USER_OPTION_GROUPS,
   USER_OPTION_IDS,
@@ -25,7 +27,7 @@ function offered(requirement: UserOptionRequirement | undefined, requirements: R
 
 /**
  * Global settings "Options": the member's own preferences from the option registry, grouped under headings.
- * Every change applies at once (no save bar).
+ * Every change applies at once (no save bar); options saved per device carry a "This device" note.
  */
 export function OptionsSection() {
   const { t } = useTranslation("dashboard");
@@ -85,31 +87,47 @@ function OptionRow({ id, requirements }: { id: UserOptionId; requirements: Requi
   return (
     <SettingRow
       label={
-        <span id={labelId} className="text-sm font-medium">
-          {t(def.labelKey)}
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span id={labelId} className="text-sm font-medium">
+            {t(def.labelKey)}
+          </span>
+          {def.storage === "device" && (
+            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+              <MonitorSmartphone aria-hidden className="size-3.5" />
+              {t("options_this_device")}
+            </span>
+          )}
         </span>
       }
       description={def.descriptionKey ? t(def.descriptionKey) : undefined}
     >
-      <Select
-        items={items}
-        value={shown}
-        onValueChange={(next) => {
-          const choice = def.choices.find((c) => c.value === next);
-          if (choice) setValue(choice.value as never);
-        }}
-      >
-        <SelectTrigger aria-labelledby={labelId} className="w-64 max-w-full">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {items.map((item) => (
-            <SelectItem key={item.value} value={item.value}>
-              {item.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      {def.type === "toggle" ? (
+        <Switch
+          aria-labelledby={labelId}
+          checked={value === "on"}
+          onCheckedChange={(checked) => setValue(checked ? "on" : "off")}
+        />
+      ) : (
+        <Select
+          items={items}
+          value={shown}
+          onValueChange={(next) => {
+            const choice = def.choices.find((c) => c.value === next);
+            if (choice) setValue(choice.value as never);
+          }}
+        >
+          <SelectTrigger aria-labelledby={labelId} className="w-64 max-w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {items.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
     </SettingRow>
   );
 }

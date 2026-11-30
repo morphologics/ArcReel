@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { create } from "zustand";
 
 import { API } from "@/api";
@@ -9,17 +9,20 @@ import { useAppStore } from "@/stores/app-store";
 import type { StudioUserOptions } from "@/types";
 
 /**
- * The user options registry: every option the Settings "Options" panel shows, with its labels, allowed values and
- * default. The options are saved for the studio on the server (`/user-options`) and shared by every device the
- * member opens the studio on.
+ * The user options registry: every option the Settings "Options" panel shows, with its labels, allowed values,
+ * default and where it is saved.
+ *
+ * - `studio`: saved on the server (`/user-options`), shared by every device the member opens the studio on.
+ * - `device`: saved in this browser (localStorage), for options tied to a device's screen, input or habits.
  *
  * Read and change an option with `useUserOption(id)`; the panel and every feature that reads an option go through
  * it, so the registry is the only place an option's values and default are defined (the server validates the
- * values against the same sets, see `server/routers/user_options.py`).
+ * studio options' values against the same sets, see `server/routers/user_options.py`).
  */
 
+export type UserOptionStorage = "studio" | "device";
 /** Panel heading an option is listed under, in this order. */
-export const USER_OPTION_GROUPS = ["workflow"] as const;
+export const USER_OPTION_GROUPS = ["workflow", "openreel"] as const;
 export type UserOptionGroup = (typeof USER_OPTION_GROUPS)[number];
 /** Something the studio must serve for an option (or one of its values) to be offered. */
 export type UserOptionRequirement = "openreel";
@@ -32,28 +35,149 @@ export interface UserOptionChoice<V extends string> {
   requires?: UserOptionRequirement;
 }
 
-export interface UserOptionDef<V extends string = string> {
+interface UserOptionCommon<V extends string> {
   group: UserOptionGroup;
   labelKey: string;
   descriptionKey?: string;
-  /** Key in the server's options object. */
-  key: keyof StudioUserOptions;
+  /** `choice`: pick one value from a list. `toggle`: on / off, with the values `on` and `off`. */
+  type: "choice" | "toggle";
   choices: readonly UserOptionChoice<V>[];
   default: V;
   /** The whole option is shown only where the studio serves this. */
   requires?: UserOptionRequirement;
 }
 
+/** How a device option is read, written and watched in this browser. */
+export interface DeviceOptionStore<V extends string> {
+  read(this: void): V;
+  // Method syntax: a store of a narrower value set still fits the registry's generic `DeviceOptionStore<string>`
+  write(this: void, value: V): void;
+  subscribe(this: void, listener: () => void): () => void;
+}
+
+export interface StudioOptionDef<V extends string> extends UserOptionCommon<V> {
+  storage: "studio";
+  /** Key in the server's options object. */
+  key: keyof StudioUserOptions;
+}
+
+export interface DeviceOptionDef<V extends string> extends UserOptionCommon<V> {
+  storage: "device";
+  device: DeviceOptionStore<V>;
+}
+
+export type UserOptionDef<V extends string = string> = StudioOptionDef<V> | DeviceOptionDef<V>;
+
 function studioOption<const K extends keyof StudioUserOptions>(
   key: K,
-  def: Omit<UserOptionDef<NonNullable<StudioUserOptions[K]>>, "key">,
-): UserOptionDef<NonNullable<StudioUserOptions[K]>> {
-  return { ...def, key };
+  def: Omit<StudioOptionDef<NonNullable<StudioUserOptions[K]>>, "storage" | "key" | "type">,
+): StudioOptionDef<NonNullable<StudioUserOptions[K]>> {
+  return { ...def, storage: "studio", key, type: "choice" };
 }
+
+function deviceOption<const V extends string>(
+  def: Omit<DeviceOptionDef<V>, "storage" | "type">,
+): DeviceOptionDef<V> {
+  return { ...def, storage: "device", type: "choice" };
+}
+
+export type ToggleValue = "on" | "off";
+
+/** An on / off option kept in this browser under `storageKey`; the default is stored as "key absent", the other as its value. */
+function deviceToggle(
+  storageKey: string,
+  def: Omit<DeviceOptionDef<ToggleValue>, "storage" | "type" | "choices" | "device">,
+): DeviceOptionDef<ToggleValue> {
+  return {
+    ...def,
+    storage: "device",
+    type: "toggle",
+    choices: [{ value: "on" }, { value: "off" }],
+    device: localStorageChoice(storageKey, ["on", "off"], def.default),
+  };
+}
+
+// ---------- device storage ----------
+
+const localListeners = new Map<string, Set<() => void>>();
+let storageEventsBound = false;
+
+function notifyLocal(key: string) {
+  for (const listener of localListeners.get(key) ?? []) listener();
+}
+
+function bindStorageEvents() {
+  if (storageEventsBound) return;
+  storageEventsBound = true;
+  // Another tab of the same studio changed a value
+  window.addEventListener("storage", (event) => {
+    if (event.key === null) for (const key of localListeners.keys()) notifyLocal(key);
+    else notifyLocal(event.key);
+  });
+}
+
+/**
+ * A choice kept under a fixed localStorage key. The default is stored as "key absent", so other readers of the
+ * same key (OpenReel, served from the same origin) see exactly the value strings below or nothing.
+ */
+export function localStorageChoice<const V extends string>(
+  storageKey: string,
+  values: readonly V[],
+  fallback: V,
+): DeviceOptionStore<V> {
+  return {
+    read: () => {
+      let stored: string | null = null;
+      try {
+        stored = window.localStorage.getItem(storageKey);
+      } catch {
+        // Storage blocked (private mode, site data disabled): the default applies
+      }
+      return values.find((value) => value === stored) ?? fallback;
+    },
+    write: (value) => {
+      try {
+        if (value === fallback) window.localStorage.removeItem(storageKey);
+        else window.localStorage.setItem(storageKey, value);
+      } catch {
+        // Storage blocked: the change lasts until the page is left
+      }
+      notifyLocal(storageKey);
+    },
+    subscribe: (listener) => {
+      bindStorageEvents();
+      let set = localListeners.get(storageKey);
+      if (!set) {
+        set = new Set();
+        localListeners.set(storageKey, set);
+      }
+      set.add(listener);
+      return () => {
+        set.delete(listener);
+      };
+    },
+  };
+}
+
+/** OpenReel reads these keys too: keep the keys and the stored values exactly as they are. */
+export const CLIP_DRAG_STORAGE_KEY = "youreel.timeline.clipDrag";
+export const CONFIRM_DELETE_TRACK_STORAGE_KEY = "youreel.confirm.deleteTrack";
+/** Off is stored as "off"; on (the default) as the key absent. */
+export const EDITOR_OWN_TAB_STORAGE_KEY = "youreel.editor.ownTab";
 
 // ---------- registry ----------
 
 export const USER_OPTIONS = {
+  mode: studioOption("mode", {
+    group: "workflow",
+    labelKey: "dashboard:options_mode",
+    descriptionKey: "dashboard:options_mode_desc",
+    choices: [
+      { value: "easy", labelKey: "dashboard:options_mode_easy" },
+      { value: "advanced", labelKey: "dashboard:options_mode_advanced" },
+    ],
+    default: "advanced",
+  }),
   default_editor: studioOption("default_editor", {
     group: "workflow",
     labelKey: "dashboard:options_default_editor",
@@ -65,6 +189,35 @@ export const USER_OPTIONS = {
     // YouReel (owner 2026-11-16): OpenReel is every member's editor; the built-in one is the fallback a member can
     // choose here, and what opens wherever OpenReel isn't served (useDefaultEditor)
     default: "openreel",
+  }),
+  editor_own_tab: deviceToggle(EDITOR_OWN_TAB_STORAGE_KEY, {
+    group: "workflow",
+    labelKey: "dashboard:options_editor_own_tab",
+    descriptionKey: "dashboard:options_editor_own_tab_desc",
+    default: "on",
+  }),
+  timeline_clip_drag: deviceOption({
+    group: "openreel",
+    labelKey: "dashboard:options_clip_drag",
+    descriptionKey: "dashboard:options_clip_drag_desc",
+    choices: [
+      { value: "pan", labelKey: "dashboard:options_clip_drag_pan" },
+      { value: "move", labelKey: "dashboard:options_clip_drag_move" },
+    ],
+    default: "pan",
+    requires: "openreel",
+    device: localStorageChoice(CLIP_DRAG_STORAGE_KEY, ["pan", "move"], "pan"),
+  }),
+  confirm_delete_track: deviceOption({
+    group: "openreel",
+    labelKey: "dashboard:options_confirm_delete_track",
+    choices: [
+      { value: "ask", labelKey: "dashboard:options_confirm_delete_track_ask" },
+      { value: "off", labelKey: "dashboard:options_confirm_delete_track_off" },
+    ],
+    default: "ask",
+    requires: "openreel",
+    device: localStorageChoice(CONFIRM_DELETE_TRACK_STORAGE_KEY, ["ask", "off"], "ask"),
   }),
 } satisfies Record<string, UserOptionDef>;
 
@@ -124,27 +277,37 @@ export const useStudioOptionsStore = create<StudioOptionsState>((set, get) => ({
 
 // ---------- hooks ----------
 
-/** Current value of an option and its setter. Options show their default until the server has answered. */
+const noSubscribe = () => () => {};
+const noRead = () => undefined;
+
+/** Current value of an option and its setter. Studio options show their default until the server has answered. */
 export function useUserOption<I extends UserOptionId>(
   id: I,
 ): readonly [UserOptionValue<I>, (value: UserOptionValue<I>) => void] {
   const def: UserOptionDef = USER_OPTIONS[id];
-  const key = def.key;
-  const stored = useStudioOptionsStore((s) => s.values[key]);
+  const device = def.storage === "device" ? def.device : null;
+  const studioKey = def.storage === "studio" ? def.key : null;
+
+  const deviceValue = useSyncExternalStore(device?.subscribe ?? noSubscribe, device?.read ?? noRead);
+  const studioValue = useStudioOptionsStore((s) => (studioKey ? s.values[studioKey] : undefined));
   const load = useStudioOptionsStore((s) => s.load);
   const save = useStudioOptionsStore((s) => s.save);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (studioKey) void load();
+  }, [studioKey, load]);
 
   const setValue = useCallback(
-    // The registry types the value per key; the store's generic cannot narrow `key`
-    (value: UserOptionValue<I>) => void save(key, value as never),
-    [key, save],
+    (value: UserOptionValue<I>) => {
+      if (device) device.write(value);
+      // The registry types the value per studio key; the store's generic cannot narrow `studioKey`
+      else if (studioKey) void save(studioKey, value as never);
+    },
+    [device, studioKey, save],
   );
 
-  const value = def.choices.some((choice) => choice.value === stored) ? stored : def.default;
+  const raw = deviceValue ?? studioValue;
+  const value = def.choices.some((choice) => choice.value === raw) ? raw : def.default;
   return [value as UserOptionValue<I>, setValue] as const;
 }
 
@@ -154,7 +317,7 @@ export function useUserOptionRequirements(): Record<UserOptionRequirement, boole
 }
 
 /**
- * The editor the Edit route opens. Falls back to the built-in one while OpenReel isn't served; `ready` turns true once
+ * The editor the Edit route opens. Falls back to ArcReel's own while OpenReel isn't served; `ready` turns true once
  * both the studio options and the OpenReel probe have answered (the editor won't change after that on its own).
  */
 export function useDefaultEditor(): { editor: UserOptionValue<"default_editor">; ready: boolean } {
