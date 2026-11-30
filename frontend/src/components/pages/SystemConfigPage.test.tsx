@@ -130,7 +130,7 @@ describe("SystemConfigPage", () => {
       ["Agent", ["YouReel Studio Agent", "Agent 记忆", "外部 Agent 接入", "访问令牌"]],
       [null, ["市场", "使用记录"]],
       ["系统", ["通用", "提示词模板", "关于"]],
-      ["个人", ["选项"]],
+      ["个人", ["选项", "快捷键"]],
     ]);
     expect(within(nav).getByRole("link", { name: "供应商" })).toHaveAttribute("aria-current", "page");
   });

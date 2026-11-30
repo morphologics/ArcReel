@@ -9,6 +9,7 @@ import {
   Film,
   HardDrive,
   Info,
+  Keyboard,
   KeyRound,
   Plug,
   ScrollText,
@@ -40,6 +41,7 @@ import { EndpointsSection } from "./settings/endpoints/EndpointsSection";
 import { GeneralSection } from "./settings/GeneralSection";
 import { MarketSection } from "./settings/market/MarketSection";
 import { MediaModelSection } from "./settings/MediaModelSection";
+import { HotkeysSection } from "./settings/HotkeysSection";
 import { OptionsSection } from "./settings/OptionsSection";
 import { PromptTemplatesSection } from "./settings/PromptTemplatesSection";
 
@@ -64,6 +66,7 @@ const SECTIONS: Record<SettingsSection, SectionDef> = {
   "prompt-templates": { labelKey: "dashboard:prompt_templates", icon: ScrollText, tier: "constrained" },
   about: { labelKey: "dashboard:about", icon: Info, tier: "constrained" },
   options: { labelKey: "dashboard:settings_options", icon: Settings2, tier: "constrained" },
+  hotkeys: { labelKey: "dashboard:settings_hotkeys", icon: Keyboard, tier: "constrained" },
 };
 
 const SECTION_GROUPS: { id: string; labelKey?: string; sections: SettingsSection[] }[] = [
@@ -76,7 +79,7 @@ const SECTION_GROUPS: { id: string; labelKey?: string; sections: SettingsSection
   { id: "standalone", sections: ["market", "usage"] },
   { id: "system", labelKey: "dashboard:settings_group_system", sections: ["general", "prompt-templates", "about"] },
   // The member's own preferences, after the studio-wide configuration above
-  { id: "personal", labelKey: "dashboard:settings_group_personal", sections: ["options"] },
+  { id: "personal", labelKey: "dashboard:settings_group_personal", sections: ["options", "hotkeys"] },
 ];
 
 const SECTION_ONBOARDING_ANCHORS: Partial<Record<SettingsSection, string>> = {
@@ -175,5 +178,7 @@ function SectionContent({ section }: { section: SettingsSection }) {
       return <AboutSection />;
     case "options":
       return <OptionsSection />;
+    case "hotkeys":
+      return <HotkeysSection />;
   }
 }

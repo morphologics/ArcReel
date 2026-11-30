@@ -19,6 +19,7 @@ export const SETTINGS_SECTIONS = [
   "prompt-templates",
   "about",
   "options",
+  "hotkeys",
 ] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
