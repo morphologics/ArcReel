@@ -25,6 +25,7 @@ _CJK = re.compile(r"[　-〿一-鿿＀-￯]")
         ("万相 2.7 图像 Pro", "Wan 2.7 Image Pro"),
         ("万相 3.0 视频", "Wan 3.0 Video"),
         ("豆包 Seed 2.0 Pro", "Doubao Seed 2.0 Pro"),
+        ("豆包语音合成模型 2.0", "Doubao Speech Synthesis 2.0"),
         ("HappyHorse 1.0 文生视频", "HappyHorse 1.0 Text-to-Video"),
         ("Seedance 2.0", "Seedance 2.0"),
     ],

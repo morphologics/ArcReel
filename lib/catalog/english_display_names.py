@@ -29,6 +29,7 @@ _TERMS: tuple[tuple[str, str], ...] = (
     ("可灵图像", "Kling Image"),
     ("（图像）", " (Image)"),
     ("可灵", "Kling"),
+    ("语音合成模型", " Speech Synthesis"),  # v0.38.0: 豆包语音合成模型 2.0
     ("万相", "Wan"),
     ("豆包", "Doubao"),
     ("图像", "Image"),
