@@ -1,11 +1,11 @@
-"""API 格式 workflow 的图原语：连线解析、上下游遍历、依赖深度与常量上溯。
+"""Graph primitives for API-format workflows: link parsing, upstream/downstream traversal, dependency depth, and constant tracing.
 
-节点绑定的推断读的是图的形状而不是某个字段的字面值：一张图里 ``LoadImage.image`` 是首帧还是
-参考图，取决于它的输出接到了谁的哪个入口；两个 ``SaveVideo`` 哪个是最终产物，取决于谁的上游
-更深。这些判定都要按边走，:mod:`.workflow` 只认得单个字段的形状，因此把边的部分单列在这里。
+Node binding inference reads the shape of the graph, not the literal value of some field: whether `LoadImage.image` in a graph is the first frame or a
+reference image depends on which input of which node its output connects to; which of two `SaveVideo` nodes is the final artifact depends on whose upstream is
+deeper. These judgments all walk edges. :mod:`.workflow` only understands the shape of a single field, so the edge part is split out here.
 
-节点 id 在 API 格式里是对象的键，边写在消费方：``"positive": ["6", 0]`` 是「本节点的 positive
-入口接 6 号节点的 0 号输出」。反向边（谁接了我）在导出物里没有，本模块按整图扫描一次建出来。
+In API format the node id is the key of an object, and edges are written on the consuming side: `"positive": ["6", 0]` means "this node's positive
+input connects to output 0 of node 6". Reverse edges (who connects to me) do not exist in the export, so this module builds them with one scan of the whole graph.
 """
 
 from __future__ import annotations
@@ -21,18 +21,18 @@ type LinkRef = tuple[str, int]
 
 @dataclass(frozen=True)
 class Consumer:
-    """接在某个节点输出上的下游入口。"""
+    """A downstream input connected to a node's output."""
 
     node: str
     input: str
     class_type: str
     title: str
-    #: 被接的是上游节点的第几号输出。模型条件节点的 0 号是 positive、1 号是 negative。
+    # Which output of the upstream node is connected. For model conditioning nodes, output 0 is positive and output 1 is negative.
     slot: int
 
 
 def node_title(node: Mapping[str, Any]) -> str:
-    """节点的 ``_meta.title``。缺省为空串——导出物里它可能整节缺失。"""
+    """The node's `_meta.title`. Defaults to an empty string, because the whole section may be missing in an export."""
     meta = node.get("_meta")
     if not isinstance(meta, Mapping):
         return ""
@@ -46,14 +46,14 @@ def class_type_of(node: Mapping[str, Any]) -> str:
 
 
 def unwrap_value(raw: object) -> object:
-    """去掉数组字面值的 ``{"__value__": [...]}`` 包装，其余值原样返回。"""
+    """Strip the `{"__value__": [...]}` wrapper from array literals; return other values unchanged."""
     if isinstance(raw, Mapping) and set(raw) == {VALUE_WRAPPER_KEY}:
         return raw[VALUE_WRAPPER_KEY]
     return raw
 
 
 def link_of(raw: object) -> LinkRef | None:
-    """该字段接的上游连线；是字面值则为 ``None``。"""
+    """The upstream link this field is connected to; `None` if it is a literal."""
     if not is_link(raw):
         return None
     pair: Any = raw
@@ -61,7 +61,7 @@ def link_of(raw: object) -> LinkRef | None:
 
 
 def consumers_by_node(workflow: Mapping[str, Any]) -> Mapping[str, tuple[Consumer, ...]]:
-    """反向边：上游节点 id → 接在它输出上的全部下游入口。"""
+    """Reverse edges: upstream node id → all downstream inputs connected to its output."""
     found: dict[str, list[Consumer]] = {}
     for node_id, node in workflow.items():
         if not isinstance(node, Mapping):
@@ -77,7 +77,7 @@ def consumers_by_node(workflow: Mapping[str, Any]) -> Mapping[str, tuple[Consume
 
 
 def upstream_of(workflow: Mapping[str, Any], node_id: str) -> Iterator[tuple[str, LinkRef]]:
-    """某个节点的全部上游边：``(本节点入口名, 上游连线)``。"""
+    """All upstream edges of a node: `(this node's input name, upstream link)`."""
     node = workflow.get(node_id)
     if not isinstance(node, Mapping):
         return
@@ -88,7 +88,7 @@ def upstream_of(workflow: Mapping[str, Any], node_id: str) -> Iterator[tuple[str
 
 
 def ancestors(workflow: Mapping[str, Any], node_id: str) -> frozenset[str]:
-    """该节点的全部上游节点（不含自身）。用来圈出最终产物那条链路。"""
+    """All upstream nodes of this node (excluding itself). Used to delineate the chain of the final artifact."""
     seen: set[str] = set()
     stack = [node_id]
     while stack:
@@ -101,13 +101,13 @@ def ancestors(workflow: Mapping[str, Any], node_id: str) -> frozenset[str]:
 
 
 def dependency_depth(workflow: Mapping[str, Any], node_id: str) -> int:
-    """该节点上游最长链的长度。两段式 workflow 里第二段的产物深度严格大于第一段。
+    """Length of the longest upstream chain of this node. In a two-stage workflow the second stage's artifact depth is strictly greater than the first's.
 
-    环在合法的 workflow 里不存在（ComfyUI 的执行器要求 DAG），但导入的是用户文件，遇到环时按
-    「不再往回走」收敛：回边上的节点记 0，不再往回走第二遍。
+        Cycles do not exist in a valid workflow (ComfyUI's executor requires a DAG), but the input is a user-imported file, so on a cycle we converge by
+        "not walking back": a node on a back edge counts as 0 and is not walked a second time.
 
-    显式栈而非递归：推断接口收的是用户导入的整份 workflow，节点数与链路长度都没有上限，一条足够
-    长的合法链会把递归打穿成 ``RecursionError``——那会让一份没有任何问题的 workflow 拿到 500。
+        An explicit stack rather than recursion: the inference API receives a whole user-imported workflow, with no limit on node count or chain length, and a long
+        enough valid chain would blow recursion into a `RecursionError`, giving a workflow with nothing wrong a 500.
     """
     memo: dict[str, int] = {}
     on_path: set[str] = set()
@@ -117,6 +117,7 @@ def dependency_depth(workflow: Mapping[str, Any], node_id: str) -> int:
         if expanded:
             on_path.discard(current)
             parents = [parent for _, (parent, _slot) in upstream_of(workflow, current)]
+            # A parent node not in memo at this point can only be a back edge: it is still on the current path, so count it as 0.
             memo[current] = 1 + max(memo.get(parent, 0) for parent in parents) if parents else 0
             continue
         if current in memo:
@@ -131,10 +132,10 @@ def dependency_depth(workflow: Mapping[str, Any], node_id: str) -> int:
 
 @dataclass(frozen=True)
 class Resolution:
-    """一次「顺连线找字面值」的结果。
+    """The result of one "follow the links to find a literal".
 
-    ``node`` / ``input`` 是字面值真正所在的落点——原字段本身是字面值时即它自己，是连线时是上溯
-    到的常量节点。上溯停在计算节点上时三项全空：那种字面值不存在，绑过去也写不动。
+        `node` / `input` are where the literal really sits: the original field itself if it is a literal, or the constant node reached by tracing
+        upstream if it is a link. When tracing stops at a compute node, all three are empty: such a literal does not exist, and binding to it could not be written.
     """
 
     node: str | None
@@ -152,16 +153,18 @@ UNRESOLVED = Resolution(None, None, None)
 def resolve_literal(
     workflow: Mapping[str, Any], node_id: str, input_name: str, *, constants: Mapping[str, str]
 ) -> Resolution:
-    """取某个入口的字面值；它是连线时沿上游找常量节点。
+    """Get the literal of an input; if it is a link, follow upstream to find a constant node.
 
-    ``constants`` 是「常量节点 class_type → 它持有值的入口名」。官方模板把时长与帧率放在
-    ``PrimitiveInt`` / ``PrimitiveFloat`` 上再连进条件节点，绑到常量节点上与绑到字面值字段上
-    等效；上溯到 ``ComfyMathExpression`` 这类计算节点则没有落点，该语义交给用户手动指定。
+        `constants` maps "constant node class_type → the input name holding its value". Official templates put duration and frame rate on
+        `PrimitiveInt` / `PrimitiveFloat` and then wire them into the conditioning node; binding to the constant node is equivalent to binding to a literal field.
+        Tracing up to a compute node such as `ComfyMathExpression` has no landing point, so that semantic is left for the user to specify manually.
     """
     node = workflow.get(node_id)
     if not isinstance(node, Mapping):
         return UNRESOLVED
     inputs = node_inputs(node)
+    # Decide presence by key, not by whether the value is None: `"text": null` is an existing literal
+    # field that can be filled in, which is not the same as "this node has no such input at all".
     if input_name not in inputs:
         return UNRESOLVED
     raw = inputs[input_name]

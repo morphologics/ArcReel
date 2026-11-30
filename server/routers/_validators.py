@@ -1,4 +1,4 @@
-"""共享校验函数，供多个 router 复用。"""
+"""Shared validation functions, reused by several routers."""
 
 from __future__ import annotations
 
@@ -26,7 +26,9 @@ def split_video_backend_query(video_backend: str) -> tuple[str, str]:
 
 
 def reject_retired_query_params(request: Request, *names: str) -> None:
-    """已删除的查询参数按未知字段拒收（422），与请求体 ``extra="forbid"`` 的拒收同形。"""
+    """Removed query parameters are rejected as unknown fields (422), the same shape as rejection by ``extra="forbid"``
+    on the request body.
+    """
 
     errors = [
         {
@@ -45,13 +47,17 @@ def reject_retired_query_params(request: Request, *names: str) -> None:
 async def require_video_bucket_capability(
     project: dict, generation_type: VideoGenerationType, payload: dict | None = None
 ) -> None:
-    """视频生成入口预检：按任务类型桶解析全局 + 项目配置并过解析闸（``docs/adr/0054``）。
+    """Pre-check for video generation entry points: resolve the global + project config by task type bucket and pass
+    the resolution gate (``docs/adr/0054``).
 
-    解析出的模型缺该桶所需能力、或配置引用已不可用（模型被删 / 能力被改 / 供应商被删）时抛
-    ``BadRequestError``（app 级 handler 本地化为 400），让用户在提交入口即看到修复指引，而不是
-    任务面板里的异步失败。引用的模型不在供应商清单中（``ModelNotInCatalogError``）同属此类，原样
-    抛出，由它的 app 级 handler 返回要求重新选择模型的 400。worker 执行时仍经同一解析闸独立校验，
-    预检失效不放行执行。其余解析失败（如未配置任何供应商）沿用既有行为，留给 worker 在任务面板暴露。
+    When the resolved model lacks the capability the bucket needs, or the config references something no longer
+    available (model deleted / capability changed / provider deleted), raises ``BadRequestError`` (localized to 400
+    by the app-level handler), so the user sees the repair guidance at the submit entry point instead of an async
+    failure in the task panel. A referenced model not in the provider's list (``ModelNotInCatalogError``) is in the
+    same category and is raised as is, with its app-level handler returning a 400 asking to reselect the model. At
+    execution time the worker still checks independently through the same resolution gate, so a stale pre-check does
+    not let execution through. Other resolution failures (such as no provider configured) keep the existing behavior
+    and are left for the worker to surface in the task panel.
     """
     from lib.db import async_session_factory
     from lib.video_runtime.resolution import VideoRuntime
@@ -64,20 +70,27 @@ async def require_video_bucket_capability(
     except ModelNotInCatalogError:
         raise
     except ValueError:
+        # Other resolution failures such as no provider configured: let it be enqueued and the worker surfaces it in
+        # the task panel (consistent with the existing behavior of the image / video generation entry points;
+        # non-capability failures are not upgraded to submit-time rejections)
         return
 
 
 async def require_audio_switch_supported(project: dict, generation_type: VideoGenerationType) -> None:
-    """视频生成入口预检：成片恒有声的模型不接受「关闭音频」的配置。
+    """Pre-check for video generation entry points: a model whose final cut always has sound does not accept a "turn
+    off audio" config.
 
-    这类模型在该执行路径上没有音轨开关可下发（音轨形态 ``always_on``），关闭意图无法抵达供应商，
-    却会让编排层按无声路径裁掉全部音色约束——用户拿到的是失去音色约束的有声成片。提交入口
-    显式拒绝并说明修复路径，比让请求带着不可能实现的意图执行下去更可用。
+    Such a model has no audio track switch to send on this execution path (audio track shape ``always_on``), so the
+    turn-off intent cannot reach the provider, yet it would make the orchestration layer drop all voice constraints
+    along the silent path -- the user would get a final cut with sound that lost its voice constraints. Rejecting
+    explicitly at the submit entry point and explaining the repair path is more useful than letting the request run
+    with an intent that cannot be fulfilled.
 
-    设置界面已按同一判据禁用开关，此处覆盖存量配置里已存「关闭」的项目。判据取自
-    :func:`server.services.tasks.video_caps.resolve_audio_switch_conflict`，与 Agent 入队路径同源；
-    解析失败一律放行（与 :func:`require_video_bucket_capability` 同口径），不把配置解析问题
-    升级为提交期拒绝。
+    The settings UI already disables the switch by the same criterion; this covers projects whose existing config
+    already stores "off". The criterion comes from
+    :func:`server.services.tasks.video_caps.resolve_audio_switch_conflict`, the same source as the Agent enqueue
+    path; resolution failures are always let through (same rule as :func:`require_video_bucket_capability`), not
+    upgrading config resolution problems to submit-time rejections.
     """
     from server.services.tasks.video_caps import resolve_audio_switch_conflict
 

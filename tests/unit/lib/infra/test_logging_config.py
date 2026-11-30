@@ -62,7 +62,7 @@ class TestSetupLogging:
         assert "TEST-SIGNATURE" not in caplog.text
 
     def teardown_method(self):
-        """每个测试后清理 root logger handlers。"""
+        """Clean up the root logger handlers after each test."""
         root = logging.getLogger()
         root.handlers = [h for h in root.handlers if not getattr(h, _HANDLER_ATTR, False)]
         root.setLevel(logging.WARNING)

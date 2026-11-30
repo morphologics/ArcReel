@@ -1,8 +1,10 @@
-"""script_plan→prompt_authoring web 内容确认路由。
+"""script_plan -> prompt_authoring web content review routes.
 
-暴露脚本规划的审阅 / 编辑 / 确认：script_plan 产出后在 web 可见可改，用户显式确认时整份转为
-正式脚本（条目带待编写标记），之后由 Agent 的 generate_episode_script 按正式脚本补写视觉层。
-drama（utterances + source_text）与 narration（结构化 novel_text）共用本机制。
+Exposes review / editing / confirmation of the script plan: after script_plan is produced it is visible and editable
+on the web; when the user explicitly confirms, the whole thing is converted to the final script (entries carry the
+pending authoring marker), after which the Agent's generate_episode_script fills in the visual layer from the final
+script.
+drama (utterances + source_text) and narration (structured novel_text) share this mechanism.
 """
 
 import ast
@@ -35,13 +37,15 @@ router = APIRouter()
 async def _attach_duration_tiers(
     service: ScriptReviewService, project_name: str, episode: int, state: dict, _t: Translator, names: DisplayNames
 ) -> dict:
-    """把逐 unit 时长档位与本地化降级提示挂到 state 上；三个端点（GET/PUT/POST）
-    都要走这一步——否则保存 / 确认后 ``adopt()`` 用不带 ``duration_tiers`` 的响应覆盖 GET
-    读到的收窄结果，面板无法区分生效档位与 i2v 失败。
+    """Attach per-unit duration options and localized degradation notes to state; all three endpoints (GET/PUT/POST)
+    must go through this step; otherwise after save / confirm, ``adopt()`` would overwrite the narrowed result read
+    by GET with a response lacking ``duration_tiers``, and the panel could not tell effective duration options from
+    an i2v failure.
 
-    是否调用交给 ``get_reference_duration_tiers`` 自己按 script_plan_kind 判断，不靠
-    ``state["supported_durations"] is not None`` 短路——那是另一个方法的返回值，型号解析
-    不到时同样为 None，靠它短路会让这类项目连未收窄的档位都拿不到。
+    Whether to call is left to ``get_reference_duration_tiers`` itself to decide by script_plan_kind, not
+    short-circuited on ``state["supported_durations"] is not None``: that is the return value of another method and
+    is also None when the model cannot be resolved; short-circuiting on it would leave such projects without even
+    the un-narrowed options.
     """
     content = state.get("content")
     units = content.get("units") if isinstance(content, dict) else None
@@ -55,7 +59,9 @@ async def _attach_duration_tiers(
 
 
 def _attach_overwrite_text(state: dict, _t: Translator) -> dict:
-    """给覆盖清单附上服务端渲染的丢失清单文本；Web 确认框只呈现这份文本，与 Agent 回执同源。"""
+    """Attach the server-rendered loss list text to the coverage list; the Web confirm dialog only presents this text,
+    same source as the Agent receipt.
+    """
     state["script_overwrite"] = overwrite_with_text(state.get("script_overwrite"), _t)
     return state
 
@@ -190,6 +196,8 @@ async def confirm_script_review(
     """
     try:
         service = ScriptReviewService(get_project_manager())
+        # Confirmation writes the final script and registers new assets; without a source tag the change is broadcast
+        # as filesystem, and the frontend treats it as an external change and jumps to the assets pane.
         with project_change_source("webui"):
             state = await service.confirm(
                 project_name, episode, overwrite_revision=req.overwrite_revision if req is not None else None

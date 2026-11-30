@@ -23,7 +23,7 @@ from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModel
 
 
 class BuiltinModelError(Exception):
-    """内置供应商模型的操作被拒绝。``code`` 是错误文案的 i18n key，``not_found`` 区分「不存在」与「不允许」。"""
+    """An operation on a built-in provider model was rejected. ``code`` is the i18n key of the error message; ``not_found`` distinguishes "doesn't exist" from "not allowed"."""
 
     def __init__(self, code: str, *, not_found: bool = False, **params: object) -> None:
         super().__init__(code)
@@ -34,7 +34,7 @@ class BuiltinModelError(Exception):
 
 @dataclass(frozen=True)
 class BuiltinModelItem:
-    """内置供应商名下的一个供应商模型及其启用状态。"""
+    """A provider model under a built-in provider, with its enabled state."""
 
     view: catalog.ProviderModelView
     enabled: bool
@@ -57,12 +57,12 @@ def _ensure_builtin(provider_id: str) -> None:
 
 
 async def list_user_added_rows(session: AsyncSession) -> list[BuiltinProviderModelState]:
-    """全部用户添加的模型行，供装入目录查询。"""
+    """All user-added model rows, for loading into catalog queries."""
     return [row for row in await BuiltinProviderModelRepository(session).list_all() if row.user_added]
 
 
 async def list_builtin_models(session: AsyncSession, provider_id: str) -> list[BuiltinModelItem]:
-    """供应商的全部供应商模型（官方收录在前、用户添加在后）及启用状态。"""
+    """All provider models of the provider (officially listed first, user-added after) with enabled state."""
     _ensure_builtin(provider_id)
     rows = {row.model_id: row for row in await BuiltinProviderModelRepository(session).list_for_provider(provider_id)}
     return [
@@ -116,7 +116,7 @@ def _find_item(items: list[BuiltinModelItem], model_id: str) -> BuiltinModelItem
 async def set_builtin_model_enabled(
     session: AsyncSession, provider_id: str, model_id: str, enabled: bool
 ) -> BuiltinModelItem:
-    """启用或停用一个供应商模型，立即生效。"""
+    """Enable or disable a provider model, effective immediately."""
     item = _find_item(await list_builtin_models(session, provider_id), model_id)
     await BuiltinProviderModelRepository(session).set_enabled(provider_id, model_id, enabled)
     return BuiltinModelItem(item.view, enabled)
@@ -128,7 +128,7 @@ def _media_types_of(views: list[catalog.ProviderModelView]) -> set[str]:
 
 @dataclass(frozen=True)
 class AddedModel:
-    """按 ID 添加的结果：添加后的模型键；``official`` 为真时对上了官方收录的模型，添加即启用它。"""
+    """Result of adding by ID: the model key after adding; when ``official`` is true it matched an officially listed model, and adding enables it."""
 
     model_id: str
     official: bool
@@ -167,6 +167,9 @@ async def add_builtin_model(
         raise BuiltinModelError("builtin_model_media_type_required", model=model_id)
     binding = entry_binding.strip() if entry_binding else None
     if not official and binding:
+        # When an entry is picked from the "model catalog", model_id is the official model name, which may differ from the API model name in the list
+        # (e.g. Ark's dated names): if this provider already lists a model mapping to this entry, enable it instead of creating a user-added model
+        # the provider can't call. One entry can have several alias API names (e.g. the two names of Ark's Seedream 5.0 Lite); enable the first in list order.
         official = [
             v
             for v in views
@@ -199,6 +202,7 @@ async def add_builtin_model(
             provider_id, model_id, media_type=resolved_media, entry_binding=binding, endpoint=chosen
         )
     else:
+        # Rows no longer listed by official data, with only an enabled state left: convert to user-added models.
         row.user_added = True
         row.enabled = True
         row.media_type = resolved_media
@@ -226,13 +230,13 @@ def _checked_endpoint(provider_id: str, media_type: str, endpoint: str | None, *
 
 
 def _entry_media_type(model_id: str) -> str | None:
-    """名字对应上条目时取条目的媒体类型；两栖模型或对应不上时为 ``None``。"""
+    """The entry's media type when the name maps to an entry; ``None`` for amphibious models or no match."""
     entry = catalog.find_entry(model_id)
     return entry.media_type if entry is not None else None
 
 
 async def remove_builtin_model(session: AsyncSession, provider_id: str, model_id: str) -> None:
-    """移除用户添加的模型；官方收录的模型只能停用。"""
+    """Remove a user-added model; officially listed models can only be disabled."""
     item = _find_item(await list_builtin_models(session, provider_id), model_id)
     if item.view.official:
         raise BuiltinModelError("builtin_model_not_removable", model=model_id)

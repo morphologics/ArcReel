@@ -1,6 +1,6 @@
-"""Agent Anthropic 凭证 + 预设供应商目录 API。
+"""Agent Anthropic credential + preset provider catalog API.
 
-路由前缀: /api/v1/agent
+Route prefix: /api/v1/agent
 """
 
 from __future__ import annotations
@@ -84,6 +84,8 @@ class TierStatusResponse(BaseModel):
     model_name: str | None
     entry_display_name: str | None
     manually_bound: bool
+    # The tier stores a binding but the bound entry is no longer in the catalog: the mapping has fallen back to the
+    # model name, and the UI must still be able to remove this binding.
     binding_stale: bool
     priced: bool
 
@@ -101,6 +103,8 @@ class CredentialResponse(BaseModel):
     opus_model: str | None
     subagent_model: str | None
     multiplier: float
+    # Model names and pricing status actually used by the five tiers main model, haiku, sonnet, opus and subagent, in
+    # fixed order.
     tiers: list[TierStatusResponse]
     is_active: bool
     created_at: str | None
@@ -114,6 +118,8 @@ class CreateCredentialRequest(BaseModel):
     preset_id: str
     display_name: str | None = None
     base_url: str | None = None
+    # Mutually exclusive with from_custom_provider_id: when a provider id is given, the server copies the key from
+    # that provider
     api_key: str | None = None
     from_custom_provider_id: int | None = None
     model: str | None = None
@@ -121,7 +127,9 @@ class CreateCredentialRequest(BaseModel):
     sonnet_model: str | None = None
     opus_model: str | None = None
     subagent_model: str | None = None
+    # Agent credential multiplier (docs/adr/0100): subscription gateways can set 0, and costs are recorded as 0.
     multiplier: float = Field(default=1.0, ge=0, allow_inf_nan=False)
+    # Tier -> entry binding ("model maker/official model name", docs/adr/0105); tiers with a null value are ignored.
     tier_bindings: dict[Tier, str | None] | None = None
     activate: bool | None = None
 
@@ -136,6 +144,8 @@ class UpdateCredentialRequest(BaseModel):
     opus_model: str | None = None
     subagent_model: str | None = None
     multiplier: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    # Merge per tier: given tiers are set to that entry, tiers with a null value are unbound, tiers not given stay
+    # unchanged.
     tier_bindings: dict[Tier, str | None] | None = None
 
 
@@ -146,7 +156,9 @@ class TierBindingRequest(BaseModel):
 
 
 def _cred_to_response(cred: AgentAnthropicCredential, settings: dict[str, str]) -> CredentialResponse:
-    """``settings`` 是系统设置，凭证上留空的档位以其中的旧值兜底（与注入会话的环境变量一致）。"""
+    """``settings`` are the system settings; tiers left empty on the credential fall back to the old values there
+    (consistent with the environment variables injected into the session).
+    """
     preset = get_preset(cred.preset_id) if cred.preset_id != CUSTOM_SENTINEL_ID else None
     return CredentialResponse(
         id=cred.id,
@@ -178,9 +190,10 @@ def _cred_to_response(cred: AgentAnthropicCredential, settings: dict[str, str]) 
 
 
 def _validated_tier_bindings(bindings: dict[Tier, str | None] | None, _t: Translator) -> dict[Tier, str | None]:
-    """写入侧校验：新给出的绑定必须指向目录里现有的文本条目。
+    """Write-side validation: newly given bindings must point to an existing text entry in the catalog.
 
-    只校验这次提交的值；已存的绑定不会随保存回传（按档位合并），所绑条目下架后不会堵住与它无关的编辑。
+    Only values submitted this time are validated; stored bindings are not sent back on save (merged per tier), so
+    an entry being delisted does not block unrelated edits.
     """
     validated: dict[Tier, str | None] = {}
     for tier, ref in (bindings or {}).items():
@@ -192,9 +205,10 @@ def _validated_tier_bindings(bindings: dict[Tier, str | None] | None, _t: Transl
 
 
 def _normalized_base_url(raw: str, _t: Translator) -> str:
-    """入库前归一 + 校验：存储值即 Claude CLI 的调用值。
+    """Normalize + validate before storing: the stored value is the value the Claude CLI calls with.
 
-    错误文案固定，不回显输入——地址里可能带着用户误填的 api_key。
+    The error message is fixed and does not echo the input: the address may contain an api_key the user filled in by
+    mistake.
     """
     try:
         return validate_anthropic_base_url(raw)
@@ -205,10 +219,11 @@ def _normalized_base_url(raw: str, _t: Translator) -> str:
 async def _resolve_key_source(
     body: CreateCredentialRequest, _t: Translator, session: AsyncSession
 ) -> tuple[str, str | None]:
-    """确定新凭证的 (api_key, 待归一的 base_url)。
+    """Determine the new credential's (api_key, base_url to be normalized).
 
-    给出 from_custom_provider_id 时密钥取自该供应商，请求未带 base_url 则沿用供应商的地址；
-    否则密钥取自请求体。两种来源不可同时给出。
+    When from_custom_provider_id is given, the key is taken from that provider, and if the request has no base_url
+    the provider's address is used; otherwise the key is taken from the request body. The two sources cannot both be
+    given.
     """
     if body.from_custom_provider_id is None:
         if not body.api_key:
@@ -271,6 +286,7 @@ async def create_credential(
         multiplier=body.multiplier,
         tier_bindings={tier: ref for tier, ref in bindings.items() if ref is not None},
     )
+    # Auto-active policy: activate=True, or (activate=None and there is currently no active one)
     should_activate = body.activate is True
     if body.activate is None:
         existing_active = await repo.get_active()
@@ -291,6 +307,10 @@ async def update_credential(
     session: AsyncSession = Depends(get_async_session),
 ) -> CredentialResponse:
     repo = AgentCredentialRepository(session)
+    # exclude_unset keeps None values the client passed explicitly (used to clear optional overrides such as
+    # model/haiku_model).
+    # Required fields (display_name/base_url/api_key/multiplier) still filter out None: passing null to them is
+    # meaningless
     fields = body.model_dump(exclude_unset=True)
     for required in ("display_name", "base_url", "api_key", "multiplier"):
         if fields.get(required) is None:

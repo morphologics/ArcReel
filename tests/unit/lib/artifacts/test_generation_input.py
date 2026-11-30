@@ -1,6 +1,6 @@
-"""生成输入 interface：分镜图与宫格的装配序、缺口定性与一次报全、依据与冻结。
+"""Generation input interface: assembly order, gap classification with all gaps reported at once, basis and freezing for storyboard images and grids.
 
-观测走执行器的 adapter，配内存清单 adapter；参考图是临时目录里的真实小图。
+Observation goes through the executor's adapter, paired with an in-memory manifest adapter; reference images are real small images in a temp directory.
 """
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ def _script(**target_fields: Any) -> dict[str, Any]:
 
 
 class _Fixture:
-    """项目目录里的真实小图 + 内存清单：每个用例在其上做一处改动。"""
+    """Real small images in the project directory + in-memory manifest: each case makes one change on top of it."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -483,6 +483,7 @@ class TestFreeze:
             frozen_digests = [visual.content_digest for visual in frozen.references.visual_references]
             claimed = {claim.artifact_path: claim.content_digest for claim in frozen.claims}
 
+        # The original image is not a registered artifact and has no claim; every other reference image's claim is bound to the bytes read at freeze time.
         claimable = [ref for ref in generation_input.references if ref.claim is not None]
         assert [claim.key for claim in frozen.claims] == [ref.claim.key for ref in claimable if ref.claim]
         assert claimed == {

@@ -19,9 +19,11 @@ from lib.infra.content_digest import prefixed_canonical_json_digest
 
 
 def _registered_source_paths(project: Mapping[str, Any]) -> list[str]:
-    """项目登记的全部源文：整本源文清单里的文件，加上自带原文的集的集文件。
+    """All source files registered in the project: the files in the whole-source list, plus the episode files of
+    episodes that carry their own source text.
 
-    切出集的集文件是派生物、无原文的集没有集文件，``source/`` 里未登记的文件也不算。
+    The episode files of split-out episodes are derived, episodes without source text have no episode file, and
+    unregistered files in ``source/`` don't count either.
     """
     paths = whole_source_files(project)
     raw_episodes = project.get("episodes")
@@ -35,7 +37,7 @@ def _registered_source_paths(project: Mapping[str, Any]) -> list[str]:
 
 
 def _derived_episode_paths(project: Mapping[str, Any]) -> set[str]:
-    """切出集的集文件路径：它们由账本派生，不是源文。"""
+    """Episode file paths of split-out episodes: they are derived from the ledger, not source files."""
     raw_episodes = project.get("episodes")
     derived: set[str] = set()
     for entry in raw_episodes if isinstance(raw_episodes, list) else []:
@@ -97,6 +99,8 @@ class SourceRevisionResult(BaseModel):
     revision: str | None
     files: list[str] = Field(default_factory=list)
     blockers: list[SourceRevisionBlocker] = Field(default_factory=list)
+    # Source text read during this computation, for reuse by other consumers in the same request so the same batch of
+    # source files isn't read from disk again. Only passed within the process, so excluded from any serialized output.
     documents: list[SourceFileRead] = Field(default_factory=list, exclude=True, repr=False)
 
 
@@ -142,6 +146,8 @@ def _all_source_paths(
     paths: list[tuple[str, Path]] = []
     for rel in _registered_source_paths(project):
         path = project_dir.joinpath(*PurePosixPath(rel).parts)
+        # Files that are registered but no longer on disk don't count toward the revision: they are not readable source,
+        # and should not make the remaining source files unavailable too
         if path.exists() or path.is_symlink():
             paths.append((unicodedata.normalize("NFC", rel), path))
     paths.sort(key=lambda item: item[1])
@@ -262,6 +268,7 @@ def compute_source_revision(
     canonical_fingerprints = sorted(reads, key=lambda item: item[0].rel_path)
     payload = {
         "files": [{"path": read.rel_path, "sha256": digest} for read, digest in canonical_fingerprints],
+        # Same basis as the project overview: if all source files are of one type use that type, otherwise novel
         "source_kind": project_overview_source_kind(project),
         "source_language": project.get("source_language"),
     }

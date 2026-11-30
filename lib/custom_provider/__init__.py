@@ -1,4 +1,4 @@
-"""自定义供应商模块。"""
+"""Custom provider module."""
 
 import re
 
@@ -6,16 +6,19 @@ from lib.backends.providers import CUSTOM_PROVIDER_PREFIX as CUSTOM_PROVIDER_PRE
 from lib.backends.providers import is_custom_provider as is_custom_provider
 from lib.backends.providers import parse_provider_id as parse_provider_id
 
+#: Key prefix of user-defined call endpoints (``ce-<id>``). Built-in endpoint keys must not use this prefix (``lib.custom_provider.
+#: endpoints`` checks it at import time): both key sets share the model row's ``endpoint`` column and the endpoint lookup entry; the
+#: prefix splits them into two never-overlapping namespaces, and it alone decides which side a lookup goes to.
 CUSTOM_ENDPOINT_KEY_PREFIX = "ce-"
 
 
 def make_provider_id(db_id: int) -> str:
-    """构造自定义供应商的 provider_id 字符串，如 'custom-3'。"""
+    """Build a custom provider's provider_id string, e.g. 'custom-3'."""
     return f"{CUSTOM_PROVIDER_PREFIX}{db_id}"
 
 
 def make_endpoint_key(db_id: int) -> str:
-    """构造自定义调用端点的 endpoint 键，如 'ce-3'。键由系统分配，分享文件不带键。"""
+    """Build the endpoint key of a custom call endpoint, e.g. 'ce-3'. Keys are assigned by the system; shared files carry no key."""
     return f"{CUSTOM_ENDPOINT_KEY_PREFIX}{db_id}"
 
 
@@ -23,13 +26,18 @@ _CUSTOM_ENDPOINT_KEY = re.compile(rf"^{re.escape(CUSTOM_ENDPOINT_KEY_PREFIX)}([1
 
 
 def parse_endpoint_key(endpoint: str) -> int:
-    """从 'ce-3' 格式的 endpoint 键提取数据库 ID。
+    """Extract the database ID from an endpoint key of the form 'ce-3'.
 
-    只认规范形：前缀 + 无前导零的正整数。键的字面量即唯一规范形，删除路径按字面量比对
-    模型行的 endpoint 列，解析侧放宽会让两条路径对「同一端点」的判定分裂。
+    Only the canonical form is accepted: prefix + a positive integer without leading zeros. The key's literal is its only
+    canonical form; the delete path compares the model row's endpoint column by literal, so a looser parser would split the
+    two paths' judgement of "the same endpoint".
 
     Raises:
-        ValueError: 非规范形（前导零、正负号、空白、下划线分隔、非 ASCII 数字等）
+        ValueError: non-canonical form (leading zeros, sign, whitespace, underscore separators, non-ASCII digits, etc.)
+
+
+
+    Raises:
     """
     match = _CUSTOM_ENDPOINT_KEY.match(endpoint)
     if match is None:
@@ -38,5 +46,5 @@ def parse_endpoint_key(endpoint: str) -> int:
 
 
 def is_custom_endpoint(endpoint: str) -> bool:
-    """判断是否为自定义调用端点的键。"""
+    """Whether this is a custom call endpoint key."""
     return endpoint.startswith(CUSTOM_ENDPOINT_KEY_PREFIX)

@@ -1,13 +1,16 @@
-"""ComfyUI 节点绑定的推断接口。
+"""Inference API for ComfyUI node bindings.
 
-一份 workflow 里哪个节点承接提示词、哪个产出成片，ComfyUI 自己不声明，只能由外部推断。推断
-全部在服务端跑、只产出**候选**：每条候选带分数与命中信号说明，前端照着渲染，用户确认后才落盘
-（``docs/adr/0082``）。推断与重导入重匹配是同一个接口——重匹配的输入就是「这份 workflow 加它
-已有的节点绑定」，与首次导入只差一个「既有绑定是否为空」。
+Which node in a workflow takes the prompt and which produces the output is not declared by ComfyUI itself and can
+only be inferred externally. Inference runs entirely on the server and only produces **candidates**: each candidate
+carries a score and an explanation of matched signals, the frontend renders them, and nothing is saved until the
+user confirms (``docs/adr/0082``). Inference and re-import rematching are the same API: the rematch input is just
+"this workflow plus its existing node bindings", differing from the first import only in whether the existing
+bindings are empty.
 
-请求体与导入入口同形：带 ``kind`` 的按端点定义收，其余按 ComfyUI 的原始 API workflow 收并按
-``media_type`` 包成定义。放行的门槛只到结构层——重导入一份改过的 workflow 时，既有条目指向的
-节点大半已不存在，那正是重匹配要处理的输入。
+The request body has the same shape as the import entry: a body with ``kind`` is accepted as an endpoint definition,
+anything else as a raw ComfyUI API workflow, wrapped into a definition by ``media_type``. The admission bar only
+goes to the structural level: when re-importing a modified workflow, most nodes that existing entries point to no
+longer exist, which is exactly the input rematching has to handle.
 """
 
 from __future__ import annotations
@@ -25,6 +28,8 @@ from server.i18n import Translator
 
 router = APIRouter(prefix="/comfyui", tags=["Custom Endpoints"])
 
+#: The request body is the payload as-is, same shape as the import entry; not declared as ``dict`` so that non-object
+#: input also gets structured diagnostics.
 InferBody = Annotated[Any, Body()]
 
 ImportMediaType = Literal["image", "video"]
@@ -53,6 +58,8 @@ class CandidatePayload(BaseModel):
     signals: list[SignalPayload]
     selected: bool
     origin: str
+    # Length of the upstream chain of the output candidate, used to explain "why this one"; other semantic keys are
+    # null.
     depth: int | None = None
 
 
@@ -66,10 +73,14 @@ class KeyInferencePayload(BaseModel):
 
 class InferResponse(BaseModel):
     media_type: str
+    # Whether saving this result directly would pass validation: not if any key is ambiguous or pending confirmation,
+    # or the prompt or output has no assignment.
     savable: bool
     bindings: dict[str, KeyInferencePayload]
     notes: list[NotePayload]
     import_shape: ImportShape
+    # The wrapping result of a raw API workflow; null when the payload was already a definition, and the client keeps
+    # using the one it has.
     wrapped_definition: dict[str, Any] | None = None
 
 

@@ -21,7 +21,6 @@ from dataclasses import replace
 from arcreel_catalog_core import CatalogData, CatalogEntry
 
 #: Ordered term replacements: longer terms first so that a compound term wins over its parts.
-#: 有序的用语替换：长词在前，复合词优先于其组成部分。
 _TERMS: tuple[tuple[str, str], ...] = (
     ("参考生视频", "Reference-to-Video"),
     ("图生视频", "Image-to-Video"),

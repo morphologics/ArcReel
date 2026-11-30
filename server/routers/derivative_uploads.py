@@ -1,11 +1,14 @@
-"""角色衍生资产图的上传替换路由（见 ``docs/adr/0072``）。
+"""Upload-replace route for character derivative sheets (see ``docs/adr/0072``).
 
-上传的图是成品：落到衍生的规范路径 ``characters/derivatives/{角色}/{衍生}.png``，作为一条选中的
-手动上传版本进入版本历史，清单按图字节登记（``docs/adr/0062``），本体资产图与变化描述都不参与。
-上传只替换资产图，不作为再编辑生成的底图；变化描述保持不变。
+The uploaded image is a finished image: it lands at the derivative's canonical path
+``characters/derivatives/{character}/{derivative}.png``, enters version history as a selected manual-upload version,
+and the manifest registers it by image bytes (``docs/adr/0062``); neither the base-look sheet nor the change
+description takes part. The upload only replaces the sheet and is not used as the base image for re-edit generation;
+the change description stays unchanged.
 
-与本体资产图的上传（``files.py`` 的 ``UPLOAD_SPECS``）分开：衍生的坐标是「本体/衍生」两段，落盘
-扩展名固定为 ``.png``，提交走衍生资产图生成与图片编辑共用的正式活化回调。
+Separate from base-look sheet upload (``UPLOAD_SPECS`` in ``files.py``): a derivative's coordinate has two parts,
+"base/derivative", the on-disk extension is fixed to ``.png``, and the commit goes through the official activation
+callback shared by derivative sheet generation and image edit.
 """
 
 from __future__ import annotations
@@ -83,5 +86,7 @@ async def upload_derivative_sheet(
     except (HTTPException, ApiError):
         raise
     except Exception as e:
+        # Do not return str(e): the message of an unexpected exception may contain internal details such as server
+        # paths; the stack trace goes to the log
         logger.exception("request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from e

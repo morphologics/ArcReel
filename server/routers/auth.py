@@ -1,7 +1,7 @@
 """
-认证 API 路由
+Authentication API routes
 
-提供 OAuth2 登录和 token 验证接口。
+Provides OAuth2 login and token verification endpoints.
 """
 
 import logging
@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+# Public endpoint: must be reachable before a token is obtained, so no Bearer dependency is attached when registering.
 public_router = APIRouter()
 
 

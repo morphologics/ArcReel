@@ -82,7 +82,6 @@ async def execute_audition_task(
         _project = pm.load_project(project_name)
         _project_path = Path(pm.get_project_path(project_name))
         # checked again here: a reference may have been deleted since the request was queued
-        # 此处再查一次：入队之后参考图可能已被删除
         _refs = resolve_audition_references(_project_path, list(payload.get("reference_images") or []))
         return _project, _project_path, _refs
 
@@ -101,7 +100,6 @@ async def execute_audition_task(
     limit = context.image.max_reference_images
     if limit and len(references) > limit:
         # the model takes fewer: the first ones go (the caller orders them by importance)
-        # 模型收得更少：按调用方给的顺序保留前几张
         warnings.append({"code": "audition_references_trimmed", "params": {"sent": limit, "given": len(references)}})
         references = references[:limit]
 
@@ -126,7 +124,6 @@ async def execute_audition_task(
         "aspect_ratio": aspect_ratio,
     }
     # the provider's reported cost, when its definition reads one (extract.cost_usd): kept in the version record
-    # 供应商回报的费用（定义里写了 extract.cost_usd 时）：记在版本记录里
     versions = getattr(context.generator, "versions", None)
     record = await asyncio.to_thread(_version_record, versions, resource_id, version) if versions is not None else {}
     if record.get("provider_cost_usd") is not None:

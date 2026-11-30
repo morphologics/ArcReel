@@ -62,5 +62,6 @@ async def test_resolution_passed_when_set(tmp_path):
     with pytest.raises(RuntimeError):
         await backend._create_task(req)
 
+    # Ratio-independence guard: when resolution and ratio are both sent they are orthogonal; resolution does not override/rewrite the ratio.
     assert captured["resolution"] == "720p"
     assert captured["ratio"] == "9:16"

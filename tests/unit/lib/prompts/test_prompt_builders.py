@@ -54,7 +54,7 @@ class TestScenePromptAndPropPrompt:
 
 
 class TestFigureExclusion:
-    """展示环境或物件的图种排除人物；画面主体本身是人物的图种不排除。"""
+    """Image kinds showing an environment or object exclude people; image kinds whose subject is a person do not."""
 
     _EXCLUSION = "Avoid: 出镜人物"
 
@@ -201,7 +201,7 @@ class TestRenderStoryboardImagePrompt:
 
 
 class TestTextFormRerenderAfterStyleFieldsChange:
-    """纯文本形态回贴后项目风格字段才补齐，再渲染时每条风格声明仍只出现一次。"""
+    """After a plain-text paste-back the project style fields are filled in; on re-render each style declaration still appears only once."""
 
     @pytest.mark.parametrize(
         ("first", "then"),

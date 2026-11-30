@@ -109,9 +109,16 @@ async def generate_storyboards(
             try:
                 project_data = services.projects.load_project(scope.project_name)
             except FileNotFoundError:
+                # When project.json is missing, degrading to an empty dict is allowed (style uses defaults); other
+                # exceptions such as corrupted JSON / permission errors should surface through the outer tool_error,
+                # otherwise we would silently continue enqueueing with an empty style and lose the config.
                 project_data = {}
 
             if project_data:
+                # Mismatched scripts are rejected here: the array storyboard mode should read is not in the script,
+                # and continuing would end in a fake success with an empty result, burying the cause. When
+                # project.json is missing there is no generation mode to go by, so the degraded pass-through above
+                # applies.
                 ensure_route_skeleton(
                     script, resolve_content_mode(script, project_data), project_data.get("generation_mode")
                 )
@@ -173,6 +180,8 @@ async def generate_storyboards(
             return generation_batch_submission_outcome(submitted.batch)
         if specs:
             recorder = _FailureRecorder(project_dir / "storyboards")
+            # narration -> segment_id / drama -> scene_id: ``id_field`` is the canonical field name in the script, and
+            # ``"segment"`` / ``"scene"`` are the corresponding resource types.
             resource_type = "segment" if plan.id_field == "segment_id" else "scene"
             for br in submitted.failures:
                 recorder.record(br.resource_id, resource_type, br.error or "unknown")

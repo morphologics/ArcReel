@@ -1,8 +1,10 @@
-"""resolve_generation_context 公开接口测试：lane 声明与跳过 / fail-loud property /
-按实际身份查 resolution 与视频请求事实 / 原子失败 / backend 缓存与失效。
+"""Public interface tests of resolve_generation_context: lane declaration and skipping / fail-loud property /
+resolution and video request facts looked up by actual identity / atomic failure / backend cache and
+invalidation.
 
-按 ADR 0049 的测试口径：真实内存 DB + tmp_path 真 ProjectManager + fake backend
-（仅替换 assemble_backend 构造缝），不 mock ConfigResolver / ProjectManager，不断言私有属性。
+Per ADR 0049's testing rule: real in-memory DB + real ProjectManager under tmp_path + fake backend (only the
+assemble_backend construction seam replaced); no mocking of ConfigResolver / ProjectManager, no asserting
+private attributes.
 """
 
 from __future__ import annotations
@@ -109,7 +111,7 @@ def _registry_image_model(provider_id: str) -> str:
 
 
 def _registry_video_model(provider_id: str) -> str:
-    """从目录取该 provider 的任一视频 model id，避免硬编码供应商数据。"""
+    """Take any video model id for the provider from the catalog, avoiding hard-coded provider data."""
     return next(mid for mid, mi in catalog.list_models(provider_id).items() if mi.media_type == "video")
 
 
@@ -119,7 +121,9 @@ def _registry_audio_model(provider_id: str) -> str:
 
 
 def _backend_video_caps(provider_id: str, model_id: str) -> VideoCapabilities:
-    """视频能力位与参考图上限的唯一声明处是 backend，目录的模型信息不带这些字段。"""
+    """The only place video capability bits and reference image limits are declared is the backend; the catalog's
+    model info does not carry these fields.
+    """
     return builtin_video_capabilities_for_model(provider_id, model_id)
 
 
@@ -132,24 +136,24 @@ class _FakeBackend:
     capabilities: frozenset[ImageCapability] = BOTH_IMAGE_CAPABILITIES
 
     async def reference_image_limit(self) -> int | None:
-        """image backend 协议的一部分：image lane 解析时读一次参考图上限。"""
+        """Part of the image backend protocol: the image lane reads the reference image limit once when resolving."""
         return self.max_reference_images
 
     def list_voices(self):
-        """audio backend 协议的一部分：audio lane 解析时会取音色目录快照。"""
+        """Part of the audio backend protocol: the audio lane takes a snapshot of the voice catalog when resolving."""
         return self.voices
 
 
 @pytest.fixture
 async def patched_session_factory(db_factory, monkeypatch):
-    """真实内存 DB：建全部 ORM 表，并把 lib.db.async_session_factory 指向它。"""
+    """Real in-memory DB: create all ORM tables and point lib.db.async_session_factory at it."""
     bind_session_factory(monkeypatch, db_factory)
     return db_factory
 
 
 @pytest.fixture
 def project_env(monkeypatch, tmp_path: Path):
-    """tmp_path 下的真 ProjectManager + 已存在的项目目录。"""
+    """Real ProjectManager under tmp_path + an existing project directory."""
     pm = ProjectManager(tmp_path)
     (tmp_path / "projects" / "demo").mkdir(parents=True)
     use_project_manager(monkeypatch, pm)
@@ -158,7 +162,9 @@ def project_env(monkeypatch, tmp_path: Path):
 
 @pytest.fixture(autouse=True)
 def clean_backend_cache():
-    """每个用例前后清空 backend 实例缓存与 per-key 锁（锁绑定事件循环的原因见 ``reset_backend_cache_for_tests``）。"""
+    """Clear the backend instance cache and per-key locks before and after each case (for why locks bind to the
+    event loop, see ``reset_backend_cache_for_tests``).
+    """
     generation_context.reset_backend_cache_for_tests()
     yield
     generation_context.reset_backend_cache_for_tests()
@@ -166,7 +172,9 @@ def clean_backend_cache():
 
 @pytest.fixture
 def fake_assemble(monkeypatch):
-    """替换 backend 构造缝：默认按请求原样回声身份，记录每次构造。"""
+    """Replace the backend construction seam: by default echoes the identity as requested and records every
+    construction.
+    """
     calls: list[tuple[str, str, str | None]] = []
 
     async def _assemble(
@@ -190,7 +198,9 @@ def fake_assemble(monkeypatch):
 
 
 async def _seed_custom_video_provider(patched_session_factory) -> str:
-    """种一个自定义供应商：目标 model 已禁用、默认 model 存活（带 resolution 与时长表）。"""
+    """Seed a custom provider: the target model is disabled, the default model alive (with resolution and duration
+    table).
+    """
     async with patched_session_factory() as session:
         provider = CustomProvider(
             display_name="Prov",
@@ -247,7 +257,9 @@ async def _seed_custom_image_provider(patched_session_factory, models: list[dict
 
 class TestLaneDeclaration:
     async def test_only_declared_lanes_are_constructed(self, patched_session_factory, project_env, fake_assemble):
-        """只声明 image lane：不解析、不构造 video/audio，视频供应商缺配置不影响图片任务。"""
+        """Only the image lane declared: video/audio are neither resolved nor constructed; a misconfigured video
+        provider does not affect image tasks.
+        """
         image_model = _registry_image_model("ark")
         project = {"image_provider_t2i": f"ark/{image_model}"}
         ctx = await resolve_generation_context("demo", None, project=project, image=ImageLaneRequest())
@@ -342,6 +354,7 @@ class TestVideoLane:
         assert facts.supported_durations == tuple(expected.supported_durations or [])
         assert facts.max_reference_images == _backend_video_caps("ark", video_model).max_reference_images
         assert isinstance(facts.generate_audio, bool)
+        # No resolution set means none sent: neither the lane nor the facts add a fallback tier.
         assert ctx.video.resolution is None
         assert facts.resolution is None
 
@@ -372,7 +385,9 @@ class TestVideoLane:
     async def test_requested_generate_audio_follows_project_override(
         self, patched_session_factory, project_env, fake_assemble
     ):
-        """本集无声开关随 project.json 覆盖进 lane，编排层据此决定要不要组装参考音频。"""
+        """The episode's silent switch is carried into the lane via the project.json override; the orchestration layer
+        uses it to decide whether to assemble reference audio.
+        """
         video_model = _registry_video_model("ark")
         ctx = await resolve_generation_context(
             "demo",
@@ -384,7 +399,9 @@ class TestVideoLane:
         assert ctx.video.request_facts.requested_generate_audio is False
 
     async def test_payload_overrides_project(self, patched_session_factory, project_env, fake_assemble):
-        """payload > project：显式的请求身份（如 checkpoint 回放）决定实际解析身份。"""
+        """payload > project: an explicit request identity (e.g. checkpoint replay) decides the actually resolved
+        identity.
+        """
         ark_model = _registry_video_model("ark")
         grok_model = _registry_video_model("grok")
         ctx = await resolve_generation_context(
@@ -515,6 +532,8 @@ class TestActualIdentityQueries:
             video=VideoLaneRequest(),
         )
 
+        # Bucketless identity resolution converges on the default enabled model; the construction layer uses that
+        # identity directly.
         assert ctx.video.provider_model == ProviderModel(provider_id, "m-live")
         assert ctx.video.backend_model == "m-live"
         assert ctx.video.resolution is None
@@ -522,7 +541,9 @@ class TestActualIdentityQueries:
 
 
 class TestVideoRequestFacts:
-    """lane 声明路线时附带执行侧视频请求事实：身份取实际构造的 backend，session 与 lane 共用。"""
+    """When a lane declares a route it carries execution-side video request facts: identity is taken from the
+    actually constructed backend, and the session is shared with the lane.
+    """
 
     @pytest.mark.parametrize(("route", "bucket"), [("storyboard", "i2v"), ("reference_video", "r2v")])
     @pytest.mark.parametrize("explicit_bucket", [False, True])
@@ -632,6 +653,8 @@ class TestVideoRequestFacts:
         )
 
         assert isinstance(read, VideoRequestFacts)
+        # No resolution set: neither side sends a resolution, and reference image constraints apply only with the
+        # r2v bucket.
         assert read.resolution is None
         assert read.allowed_durations == allowed
         assert ctx.video.request_facts == read
@@ -650,8 +673,9 @@ class TestAudioLane:
         assert ctx.audio.backend_model == audio_model
 
     async def test_voice_catalog_snapshot_passed_through(self, patched_session_factory, project_env, monkeypatch):
-        """ctx.audio.voices 须是 backend.list_voices() 的真实快照，而非默认的空元组——
-        断言字段存在不够，须证明 resolve_generation_context 确实转发了 backend 的音色目录。
+        """ctx.audio.voices must be a real snapshot of backend.list_voices(), not the default empty tuple - asserting
+        the field exists is not enough; it must prove resolve_generation_context really forwards the backend's voice
+        catalog.
         """
 
         async def _assemble(
@@ -680,7 +704,7 @@ class TestAtomicFailure:
     async def test_declared_lane_construction_failure_fails_whole_call(
         self, patched_session_factory, project_env, monkeypatch
     ):
-        """image 成功后 video 构造失败：整次调用原样上抛，无部分结果。"""
+        """Video construction fails after image succeeded: the whole call propagates unchanged, with no partial result."""
 
         async def _assemble(
             *,
@@ -837,10 +861,12 @@ class TestBackendCache:
         assert built == [SEEDREAM_LITE, "relay-image"], "已下线的引用不再构造，也不取缓存"
 
     async def test_image_buckets_do_not_share_a_cache_entry(self, patched_session_factory, monkeypatch):
-        """同 (media_type, provider, model) 的 t2i 与 i2i 各自构造：桶参与构造，须各占一条缓存。
+        """t2i and i2i with the same (media_type, provider, model) are constructed separately: the bucket takes part in
+        construction, so each must have its own cache entry.
 
-        自定义供应商回退默认模型时 model_id 为空，两个桶装载出的是两个不同模型的 backend；共用
-        一条缓存会让先跑的那个桶把另一个桶的 backend 挤掉。
+        When a custom provider falls back to the default model, model_id is empty, and the two buckets load backends
+        of two different models; sharing one cache entry would let whichever bucket runs first evict the other's
+        backend.
         """
         provider_id = await _seed_custom_image_provider(
             patched_session_factory,
@@ -1029,7 +1055,10 @@ class TestBackendCache:
             await session.commit()
         assert (await execute()).backend_name == "third"
         assert reads == 5
+        # Let t2 also enter get_or_create while t1's construction is suspended (a concurrent miss, not hits one after
+        # the other)
         for _ in range(3):
+            # Invalidation boundary: the follower is already queued, and the generation has moved on
             generation_context.invalidate_backend_cache()
             assert not generation_context._backend_cache._locks
             await execute()
@@ -1037,7 +1066,7 @@ class TestBackendCache:
 
 class TestValueObjectAssembly:
     def test_fake_context_assembles_from_frozen_dataclasses(self, tmp_path: Path):
-        """消费方测试的拼装路径：frozen dataclass 直接构造假 context，property 原样返回。"""
+        """Assembly path for consumer tests: frozen dataclasses directly build a fake context; properties return as is."""
         lane = VideoLaneResult(
             provider_model=ProviderModel("ark", "m"),
             backend_name="ark",
@@ -1066,7 +1095,9 @@ class TestValueObjectAssembly:
         [
             ("soft", True, False),
             ("native", True, False),
+            # Class C models produce no sound
             ("none", True, True),
+            # Episode audio disabled: no sound is heard even if the model has an audio track
             ("soft", False, True),
             ("none", False, True),
         ],
@@ -1074,7 +1105,9 @@ class TestValueObjectAssembly:
     def test_video_lane_is_silent_covers_both_paths(
         self, voice_consistency: VoiceConsistency, requested_generate_audio: bool, expected: bool
     ):
-        """无声判据合并模型档与本集开关两条路径，渲染层据此决定是否注入声音风格。"""
+        """The silence criterion merges both paths, model class and the episode switch; the render layer uses it to
+        decide whether to inject the voice style.
+        """
         lane = VideoLaneResult(
             provider_model=ProviderModel("ark", "m"),
             backend_name="ark",

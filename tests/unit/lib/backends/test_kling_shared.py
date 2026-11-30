@@ -1,6 +1,6 @@
-"""可灵 Kling 共享层单测：JWT token 管理器（注入时钟）+ 异步任务响应解析。
+"""Kling shared-layer unit tests: JWT token manager (injected clock) + async task response parsing.
 
-不打真实 HTTP、不调真实墙钟——token 续签语义用可控时间源验证。
+No real HTTP and no real wall clock -- token renewal semantics are verified with a controllable time source.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from lib.backends.kling_shared import (
 
 
 class _Clock:
-    """可推进的注入时钟。"""
+    """Injectable clock that can be advanced."""
 
     def __init__(self, start: float = 1_000_000.0) -> None:
         self.now = start
@@ -92,11 +92,12 @@ class TestKlingJWTManager:
 class TestBearerMode:
     def test_bearer_headers_use_static_key_no_jwt(self):
         headers = kling_bearer_headers("static-api-key")
+        # Bearer mode bypasses JWT: Authorization is the static key directly, not a signed token.
         assert headers["Authorization"] == "Bearer static-api-key"
 
 
 class TestAuthModeDispatch:
-    """kling_auth_mode：内置 provider 构造与连接测试共用的凭证形态判定（api_key 优先）。"""
+    """kling_auth_mode: credential-shape check shared by built-in provider construction and the connection test (api_key wins)."""
 
     def test_api_key_present_dispatches_bearer(self):
         assert kling_auth_mode({"api_key": "sk-1", "access_key": None, "secret_key": None}) == "bearer"
@@ -114,6 +115,7 @@ class TestAuthModeDispatch:
         assert kling_auth_mode({}) == "jwt"
 
     def test_whitespace_only_api_key_falls_back_to_jwt(self):
+        # A whitespace-only api_key must not be taken as a filled-in bearer, silently swallowing valid AK/SK that are also present.
         assert kling_auth_mode({"api_key": "   ", "access_key": "ak-1", "secret_key": "sk-1"}) == "jwt"
 
 
@@ -149,12 +151,14 @@ class TestResponseParsing:
         assert kling_response_error({"code": 0, "message": "ok"}) is None
 
     def test_code_normalized_before_compare(self):
+        # Bearer / relay endpoints may serialize code as a string or float; normalize to int before comparing.
         assert kling_response_error({"code": "0", "message": "ok"}) is None
         assert kling_response_error({"code": 0.0, "message": "ok"}) is None
         assert kling_response_error({"code": "5", "message": "boom"}) == "Kling API code=5: boom"
         assert kling_response_error({"code": "oops", "message": "bad"}) == "Kling API code=oops: bad"
 
     def test_inner_data_code_error(self):
+        # After the top-level code=0 of endpoints like account/costs passes, the business-level code/msg nested in data must still be exposed.
         payload = {"code": 0, "message": "", "data": {"code": 1234, "msg": "resource pack not found"}}
         assert kling_response_error(payload) == "Kling API code=1234: resource pack not found"
 
@@ -163,13 +167,17 @@ class TestResponseParsing:
         assert kling_response_error(payload) is None
 
     def test_inner_data_without_code_key_not_error(self):
+        # The data of submit/poll endpoints (task_id / task_status etc.) has no code key; this check is a no-op.
         assert kling_response_error({"code": 0, "data": {"task_id": "t-1", "task_status": "submitted"}}) is None
 
     def test_non_dict_payload_normalized_not_error(self):
+        # Relay endpoints / misbehaving gateways may return non-object JSON (array, string, etc.); treat as an empty dict
+        # so .get() does not trigger AttributeError.
         assert kling_response_error([]) is None
         assert kling_response_error("oops") is None
 
     def test_non_dict_nested_data_normalized_not_error(self):
+        # The data field itself may also be non-object JSON (e.g. a string error message); likewise normalized to an empty dict.
         assert kling_response_error({"code": 0, "message": "", "data": "unexpected"}) is None
 
     def test_terminal_states(self):
@@ -192,6 +200,7 @@ class TestResponseParsing:
         assert kling_task_failure_reason({"code": 1200, "message": "bad task"}) == "Kling API code=1200: bad task"
 
     def test_null_message_not_stringified(self):
+        # When message / task_status_msg is explicitly null it is normalized to an empty string, so the literal 'None' does not end up in the error description.
         assert kling_response_error({"code": 5, "message": None}) == "Kling API code=5:"
         reason = kling_task_failure_reason({"code": 0, "data": {"task_id": "t-2", "task_status": "failed"}})
         assert reason is not None
@@ -232,6 +241,7 @@ class TestResponseParsing:
             extract_kling_image_urls({"code": 0, "data": {"task_status": "succeed", "task_result": {"images": []}}})
 
     def test_failure_reason_message_modality_neutral(self):
+        # image / video share failure_reason: the message must not hard-code "video", so image tasks can reuse it.
         reason = kling_task_failure_reason(
             {"code": 0, "data": {"task_id": "t-9", "task_status": "failed", "task_status_msg": "boom"}}
         )

@@ -1,12 +1,14 @@
-"""视频请求的时长取档规则（容量语义）与两条路线共用的时长投影。
+"""Duration tier selection rules for video requests (capacity semantics) and the duration projection shared by both routes.
 
-模型的 ``supported_durations`` 是离散档位，请求时长基准几乎不会正好落在档位上。
-取档按**容量**解读档位：申请能装下基准时长的最小合法档位，成片不做裁剪——交付时长即
-档位时长。基准时长超过最大档位时按最大档位申请（成片短于请求基准）。
+A model's ``supported_durations`` are discrete tiers, and the request duration baseline almost never falls
+exactly on a tier. Tier selection reads tiers as **capacity**: request the smallest valid tier that fits the
+baseline duration; the final cut is not trimmed -- the delivered duration is the tier duration. When the
+baseline exceeds the max tier, the max tier is requested (the final cut is shorter than the requested baseline).
 
-纯函数，无 I/O。参考生视频与分镜两条路线的报价、预检与执行都先解析当前 provider/model
-与档位集，再共用 :func:`project_request_duration`，两条路线因此不会对同一份状态给出不同的
-取档结论；各路线只负责把返回的 :data:`DurationProblem` 映射成自己的 problem 信封。
+Pure functions, no I/O. Quoting, preflight and execution of both the reference-to-video and storyboard routes
+first resolve the current provider/model and tier set, then share :func:`project_request_duration`, so the two
+routes never reach different tier conclusions for the same state; each route only maps the returned
+:data:`DurationProblem` into its own problem envelope.
 """
 
 from __future__ import annotations
@@ -15,6 +17,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+# Direction of tier deviation relative to the request duration baseline. The literal union in the frontend
+# `types/reference-video.ts` matches this; Literal rather than bare str lets the type checker cover branch
+# comparisons in `warning()` and the preflight response.
 Adjustment = Literal["exact", "up", "down", "unconstrained"]
 
 EXACT: Adjustment = "exact"
@@ -29,7 +34,7 @@ UNCONSTRAINED: Adjustment = "unconstrained"
 
 @dataclass(frozen=True)
 class DurationSlot:
-    """取档结果。``seconds`` 是向 backend 申请的秒数，``total_seconds`` 是请求时长基准。"""
+    """Tier selection result. ``seconds`` is the seconds requested from the backend, ``total_seconds`` is the request duration baseline."""
 
     seconds: int
     total_seconds: int | float
@@ -37,11 +42,11 @@ class DurationSlot:
 
     @property
     def needs_confirmation(self) -> bool:
-        """申请秒数与请求时长基准不一致时需用户确认。"""
+        """User confirmation is needed when the requested seconds differ from the request duration baseline."""
         return self.adjustment in (UP, DOWN)
 
     def warning(self, *, provider: str, model: str) -> dict | None:
-        """取档偏移了请求时长基准时的任务 warning（i18n key + 参数）；未偏移返回 None。"""
+        """Task warning (i18n key + params) when tier selection deviated from the request duration baseline; None if no deviation."""
         if not self.needs_confirmation:
             return None
         key = "ref_duration_rounded_up" if self.adjustment == UP else "ref_duration_exceeded"
@@ -52,14 +57,14 @@ class DurationSlot:
 
 
 def resolve_duration_slot(total_seconds: int | float, supported_durations: Sequence[int]) -> DurationSlot:
-    """按容量语义为请求时长基准选择申请档位。
+    """Select the requested tier for the request duration baseline with capacity semantics.
 
-    档位集为空时原样透传总时长。可执行的参考生视频请求不得
-    依赖该分支：``ReferenceUnitRequestProjector`` 对缺失、空或无效的档位先返回结构化
-    blocker。非空档位集不要求有序、允许重复。
+    With an empty tier set the total duration is passed through as-is. Executable reference-to-video requests must
+    not rely on this branch: ``ReferenceUnitRequestProjector`` first returns a structured blocker for missing, empty
+    or invalid tiers. A non-empty tier set need not be ordered and may contain duplicates.
 
-    非整数秒总时长（如 4.5）同样按「能装下」比较，取 ≥ 它的最小档位；不做截断式
-    归一化，避免把本该向上取的时长静默缩短。
+    Non-integer total durations (e.g. 4.5) are compared by "fits" as well, taking the smallest tier ≥ it; no
+    truncating normalization, to avoid silently shortening a duration that should round up.
     """
     slots = sorted({int(d) for d in supported_durations})
     if not slots:
@@ -75,6 +80,8 @@ def resolve_duration_slot(total_seconds: int | float, supported_durations: Seque
     return DurationSlot(seconds=chosen, total_seconds=total_seconds, adjustment=adjustment)
 
 
+#: Problem categories from the shared duration projection. Callers map them to problem codes in their own envelope:
+#: the category is the verdict, while code and copy belong to each route's external contract.
 DurationProblem = Literal[
     "supported_durations_missing",
     "needs_replan",
@@ -84,11 +91,11 @@ DurationProblem = Literal[
 
 @dataclass(frozen=True)
 class RequestDurationProjection:
-    """一次请求的时长结论：申请档位、取档偏移与唯一的阻断类别。
+    """Duration conclusion of one request: requested tier, tier deviation and the single blocking category.
 
-    ``slot`` 为 None 表示档位声明缺失、算不出可申请的秒数；此时 ``problem`` 必然非空。
-    ``endpoint_fixed`` 为真表示这一维不由 ArcReel 驱动，``slot.seconds`` 是原样透传的规划
-    秒数而非档位成员。
+    ``slot`` being None means the tier declaration is missing and no requestable seconds can be computed; ``problem``
+    is then always non-empty. ``endpoint_fixed`` true means this dimension is not driven by ArcReel, and
+    ``slot.seconds`` is the planned seconds passed through as-is rather than a tier member.
     """
 
     duration_input: int

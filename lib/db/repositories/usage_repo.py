@@ -39,16 +39,20 @@ from lib.i18n import DEFAULT_LOCALE
 
 logger = logging.getLogger(__name__)
 
+# Reasonable upper limit of billed duration (24 hours), with a single definition of meaning: the repo write layer is the
+# last line of defence for all backend billing; billed durations above the limit are treated as not provided and fall
+# back to the requested duration, preventing huge values from overflowing the DB Integer column; the clamp on the parsing
+# side (grok / dashscope extractor) references the same constant for consistency.
 MAX_BILLED_DURATION_SECONDS = 86400
 MAX_PROVIDER_RESPONSE_BYTES = 64 * 1024
 
 
 def _persisted_size(value: object) -> int:
-    """该值落进 JSON 列时占的字节数。
+    """Number of bytes the value takes when written into the JSON column.
 
-    量的必须是 SQLAlchemy 真正写出去的那份文本，因此这里逐项对齐它的缺省：引擎没有配
-    ``json_serializer``，用的就是裸 ``json.dumps``——``ensure_ascii=True`` 把非 ASCII escape 成
-    ``\\uXXXX``，分隔符带空白。任一项按更紧凑的口径去量，上限都会被真实写入体量突破。
+    What is measured must be the exact text SQLAlchemy writes out, so each default is matched here: the engine has no
+    ``json_serializer`` configured and uses bare ``json.dumps``, where ``ensure_ascii=True`` escapes non-ASCII as
+    ``\\uXXXX`` and separators include whitespace. Measuring any of these more compactly would let the real written size break the limit.
     """
     try:
         return len(json.dumps(value, default=str).encode("utf-8"))
@@ -57,19 +61,26 @@ def _persisted_size(value: object) -> int:
 
 
 def bound_provider_response(body: object) -> object:
-    """把最后一次供应商响应限制在 64 KiB；超限保留可诊断前缀与截断标记。"""
+    """Limit the last provider response to 64 KiB; when over, keep a diagnosable prefix plus a truncation marker."""
     if _persisted_size(body) <= MAX_PROVIDER_RESPONSE_BYTES:
         return body
     try:
         text = json.dumps(body, ensure_ascii=False, separators=(",", ":"), default=str)
     except (TypeError, ValueError, RecursionError):
         text = str(body)
+    # Halve repeatedly until the wrapped written size really fits the limit: the escape expansion rate varies with content
+    # (2x for CJK, 3x for emoji), so a fixed reserve ratio cannot cover the worst case.
     prefix = text[: MAX_PROVIDER_RESPONSE_BYTES // 2]
     while prefix and _persisted_size({"truncated": True, "body": prefix}) > MAX_PROVIDER_RESPONSE_BYTES:
         prefix = prefix[: len(prefix) // 2]
     return {"truncated": True, "body": prefix}
 
 
+# Sentinel key that billing with segment_id NULL (sheets, text calls and other non-shot dimensions) is grouped under when summing by segment.
+# Consumers use this key to separate project-level from shot-level spend, so producer and consumer share the same
+# constant. The leading NUL guarantees it never collides with a real segment_id, which comes from resource_id (shot/unit
+# ID, asset name) and contains no control characters. A collision would count the spend of the same-named unit in the
+# script both in the episode total and again as project-level spend.
 PROJECT_LEVEL_SEGMENT_KEY = "\x00__project__"
 
 _MEDIA_CALL_TYPES = ("image", "video", "audio")
@@ -81,15 +92,18 @@ def _cancelled_agent_turn() -> ColumnElement[bool]:
 
 @dataclass(frozen=True)
 class SettlementInput:
-    """仓储写侧的申报值对象：承载 caller 在快照时刻提交的原始计费维度。
+    """Declared-value object for the repository write side: carries the raw billing dimensions the caller submits at snapshot time.
 
-    这些是"申报时刻"的原始值——``billed_duration_seconds`` 可能非法/超限、显式
-    ``cost_amount`` 绕过自动计算——由 ``_settle`` 归一为生效值。
+    These are the raw values "at declaration time": ``billed_duration_seconds`` may be invalid/over the limit, and an
+    explicit ``cost_amount`` bypasses automatic calculation; ``_settle`` normalises them into effective values.
 
-    ``usage`` 是按用量契约上报的计量项用量与选择维度，每次供应商请求一份（降级链上被丢弃的请求也已计费，各占
-    一份）：内置与自定义供应商的这次调用按所对应条目的价目表逐次计价后相加；不给时计量项全部落空，记为未定价。
-    供应商既不是内置也不是自定义时记为未定价。Agent 会话的轮次不经这里，见 :meth:`UsageRepository.record_agent_turn`。
-    三项缓存 token 是各次请求之和，原样写入同名列。新增计费字段自此只扩本对象，不再穿仓储写侧散参。
+    ``usage`` is the metered-item usage and selection dimensions reported per the usage contract, one per provider
+    request (requests discarded along the degradation chain were billed too and get one each): this call for built-in
+    and custom providers is priced request by request from the matching entry's price list and summed; without it all
+    metered items are empty and it is recorded as unpriced. Providers that are neither built-in nor custom are recorded
+    as unpriced. Agent session turns do not go through here; see :meth:`UsageRepository.record_agent_turn`. The three
+    cache token counts are sums over requests, written as is to the same-named columns. New billing fields extend only
+    this object from now on, rather than scattering parameters across the repository write side.
     """
 
     cost_amount: float | None = None
@@ -111,10 +125,10 @@ class SettlementInput:
 
 @dataclass(frozen=True)
 class AgentModelCall:
-    """Agent 会话一轮里一个模型的用量，写成一条供应商调用记录。
+    """Usage of one model in one Agent session turn, written as one provider call record.
 
-    ``requests`` 是这一轮各次请求的计量，计价时各自落上下文档；四个 token 字段是各次请求之和，``input_tokens``
-    是总输入（含缓存读与两档缓存写）。
+    ``requests`` are the per-request meterings of this turn, each landing in its context tier when priced; the four token
+    fields are sums over requests; ``input_tokens`` is total input (incl. cache read and both cache write tiers).
     """
 
     model: str
@@ -128,7 +142,7 @@ class AgentModelCall:
 
 @dataclass(frozen=True)
 class _SettledCall:
-    """``_settle`` 输出：两条快照路径共用的生效结算值，各自 UPDATE 直接取用。"""
+    """``_settle`` output: effective settlement values shared by both snapshot paths, used directly by each UPDATE."""
 
     duration_ms: int
     effective_duration_seconds: int | None
@@ -141,10 +155,10 @@ class _SettledCall:
 
 
 def _classify_asset_output_path(output_path: str | None) -> str:
-    """从 api_call.output_path 推断资产类型（characters/scenes/props/products/other）。
+    """Infer the asset type (characters/scenes/props/products/other) from api_call.output_path.
 
-    v0→v1 迁移前的历史任务会写入 ``clues/...`` 路径，这里归并到 props，
-    与迁移默认的 clue→prop 映射一致，避免旧账单被静默归入 other 而丢失。
+    Historical tasks from before the v0->v1 migration wrote ``clues/...`` paths; they are merged into props here, matching
+    the migration's default clue->prop mapping, so old bills are not silently filed under other and lost.
     """
     if not output_path:
         return "other"
@@ -159,7 +173,7 @@ def _classify_asset_output_path(output_path: str | None) -> str:
 
 @dataclass(frozen=True, slots=True)
 class InterruptedCallSettlement:
-    """启动收口翻掉的一行：调用 id、所属项目与翻成的终态，供上层发项目事件。"""
+    """A row flipped by startup cleanup: call id, owning project and the terminal state it was flipped to, for the upper layer to emit project events."""
 
     call_id: int
     project_name: str
@@ -167,14 +181,15 @@ class InterruptedCallSettlement:
 
 
 def _interrupted_target(task_id: str | None, task_statuses: dict[str, str]) -> tuple[CallStatus, str | None] | None:
-    """判定一行 pending 调用该翻成什么终态；任务仍存活时返回 ``None``（不动这一行）。
+    """Decide which terminal state a pending call row should flip to; returns ``None`` while its task is still alive (leave the row alone).
 
-    - 无 ``task_id``：这次调用不归属任何任务（端点试跑、文本调用等），进程重启后没有任何
-      在跑的东西能结算它 —— 翻 failed 并写 ``interrupted``，读侧据此渲染「被中断」。
-    - ``task_id`` 查不到任务行：任务已被清理，调用同样无人接续，与上一条同处理。
-    - 任务已终态：按任务的结局翻（cancelled → cancelled，succeeded / failed → failed）。
-      成功任务也翻 failed —— 调用没走完结算就是没记成账，把它记成 success 会凭空补一笔费用。
-    - 任务未终态（queued / running）：还活着，它自己的结算路径会收尾。
+    - No ``task_id``: the call belongs to no task (endpoint test runs, text calls, etc.); after a process restart nothing
+      running can settle it, so flip to failed and write ``interrupted``, which readers render as "interrupted".
+    - ``task_id`` finds no task row: the task was cleaned up and nobody continues the call either; same as above.
+    - Task in a terminal state: flip by the task's outcome (cancelled -> cancelled, succeeded / failed -> failed).
+      Successful tasks flip to failed too: a call that did not finish settlement was never billed, and recording it as
+      success would invent a charge.
+    - Task not terminal (queued / running): still alive; its own settlement path will finish it.
     """
     if not task_id:
         return CallStatus.FAILED, CallErrorCode.INTERRUPTED
@@ -268,21 +283,22 @@ class UsageRepository(BaseRepository):
         auto_calc: bool,
         base_currency: str,
     ) -> _SettledCall:
-        """两条快照路径共享的结算函数：输入 ApiCall 行与申报值，输出生效计费时长、
-        生效有声标志、duration_ms、费用与币种（含 OpenAI 图片 token 聚合列归一）。
+        """Settlement function shared by both snapshot paths: input the ApiCall row and declared values, output effective billed
+        duration, effective audio flag, duration_ms, cost and currency (including normalising the OpenAI image token aggregate columns).
 
-        - duration_ms 按 ``finished_at - started_at`` 回写；SQLite 跨 session 回读的
-          ``started_at`` 为 naive datetime，相减前按 UTC 补齐 tzinfo 与 aware 的
-          ``finished_at`` 对齐口径；计算异常仍兜底为 0（最终防线）。
-        - 计费时长/有声标志覆盖：backend 回报值覆盖 start_call 时的请求值，非正或超出
-          ``MAX_BILLED_DURATION_SECONDS`` 的计费时长视同未提供、回落请求时长。
-        - 费用：显式 ``cost_amount`` 视作 provider 直报计费数据、优先于自动计算；否则在
-          ``auto_calc`` 为真时计算并冻结：内置与自定义供应商的调用按模型目录的价目表与两级倍率计价，查不到单价时
-          费用为 ``None`` 并带未定价原因；其余供应商记为未定价（``no_entry``）。
-        - ``base_currency`` 由 caller 传入承载各自的币种兜底口径（finish_call 兜底
-          ``row.currency``，resume 兜底 ``settlement.currency``），保持行为不分叉。
+        - duration_ms is written back as ``finished_at - started_at``; ``started_at`` read back across SQLite sessions is a
+          naive datetime, so UTC tzinfo is added before subtracting to align with the aware ``finished_at``; calculation
+          errors still fall back to 0 (last line of defence).
+        - Billed duration/audio flag override: the backend's reported value overrides the requested value from start_call;
+          non-positive billed durations or ones above ``MAX_BILLED_DURATION_SECONDS`` are treated as not provided and fall back to the requested duration.
+        - Cost: an explicit ``cost_amount`` is taken as billing data reported directly by the provider and wins over
+          automatic calculation; otherwise, when ``auto_calc`` is true, compute and freeze it: calls to built-in and custom
+          providers are priced from the model catalogue price list with the two-level multipliers, and when no unit price is
+          found the cost is ``None`` with an unpriced reason; other providers are recorded as unpriced (``no_entry``).
+        - ``base_currency`` is passed by the caller to carry each path's own currency fallback (finish_call falls back to
+          ``row.currency``, resume to ``settlement.currency``), keeping behaviour from diverging.
 
-        防重复计费的 pending 守卫由各 public 方法的 UPDATE WHERE 子句显式承担，不在此。
+        The pending guard against double billing is carried explicitly by each public method's UPDATE WHERE clause, not here.
         """
         try:
             started_at = row.started_at
@@ -302,6 +318,9 @@ class UsageRepository(BaseRepository):
             billed if billed is not None and 0 < billed <= MAX_BILLED_DURATION_SECONDS else row.duration_seconds
         )
 
+        # OpenAI image calls: "total" semantics of the input_tokens/output_tokens columns
+        # = image_*_tokens + text_*_tokens (kept compatible for cross-call_type aggregate queries).
+        # The resume path has no image tokens, has_image_tokens is always False -> declared values kept as is.
         input_tokens = settlement.input_tokens
         output_tokens = settlement.output_tokens
         has_image_tokens = any(
@@ -325,6 +344,7 @@ class UsageRepository(BaseRepository):
             cost_amount = settlement.cost_amount
             currency = settlement.currency or base_currency
         elif auto_calc and is_builtin_provider(provider):
+            # Calls without reported usage also go through the price list: all metered items empty, recorded as unpriced; no guessing from seconds or a default model.
             cost = price_builtin_call(
                 provider=provider,
                 model=row.model or "",
@@ -337,6 +357,9 @@ class UsageRepository(BaseRepository):
             else:
                 cost_amount, unpriced_reason = None, str(cost.reason)
         elif auto_calc and is_custom_provider(provider):
+            # Custom providers are priced from the matching entry's price list with the two-level multipliers; recorded as unpriced
+            # when no entry matches (docs/adr/0106). Without reported usage all metered items are empty and it is likewise
+            # unpriced; no hard-coded calculation by media type, no guessing of seconds.
             pricing = await CustomProviderRepository(self.session).resolve_pricing(provider, row.model or "")
             cost = price_custom_call(
                 model=row.model or "",
@@ -351,6 +374,7 @@ class UsageRepository(BaseRepository):
             else:
                 cost_amount, unpriced_reason = None, str(cost.reason)
         elif auto_calc:
+            # The provider is neither in the registry nor a custom provider (e.g. legacy rows of a retired provider): no matching entry, recorded as unpriced.
             cost_amount, unpriced_reason = None, str(UnpricedReason.NO_ENTRY)
 
         return _SettledCall(
@@ -365,10 +389,10 @@ class UsageRepository(BaseRepository):
         )
 
     async def find_pending_call_id_by_task_id(self, task_id: str) -> int | None:
-        """按任务反查它那条尚未结算的调用行 id；没有则 None。
+        """Look up the id of the task's still unsettled call row; None if there is none.
 
-        任务与调用的关联只有 ``api_calls.task_id`` 一个真相源。一个任务至多一条 pending 调用
-        （重试下载与 resume 都原地复用同一行），并发提交时按 id 取最新的那条。
+        ``api_calls.task_id`` is the single source of truth for the task-call link. A task has at most one pending call
+        (download retry and resume both reuse the same row in place); with concurrent submissions take the latest by id.
         """
         result = await self.session.execute(
             select(ApiCall.id)
@@ -388,19 +412,22 @@ class UsageRepository(BaseRepository):
         error_code: str | None = None,
         error_params: dict[str, object] | None = None,
     ) -> int:
-        """Resume 路径专用：按 call_id 精准翻 pending → success/failed。
+        """Resume path only: flip pending -> success/failed precisely by call_id.
 
-        Repo WHERE 子句包含 ``status='pending'`` —— 已 success 行不 touch
-        （防止 generate 已 finish_call 后崩、resume 反向把 success 行覆写）；provider 端
-        已扣费的事实由此守卫，绝不触发再次扣费。结算逻辑（计费时长/有声覆盖、自动 cost、
-        duration_ms 回写）与 finish_call 共享 ``_settle``，唯币种兜底口径按 resume 语义
-        取 ``settlement.currency``。返回受影响行数（0=幂等无操作；1=正常翻一行）。
+        The repo WHERE clause includes ``status='pending'``, so rows already success are not touched (preventing a crash after
+        generate already ran finish_call from making resume overwrite the success row in reverse); this guard protects the
+        fact that the provider already charged, never triggering a second charge. Settlement logic (billed duration/audio
+        override, automatic cost, duration_ms write-back) shares ``_settle`` with finish_call; only the currency fallback
+        follows resume semantics and takes ``settlement.currency``. Returns the affected row count (0 = idempotent no-op; 1 = one row flipped normally).
 
-        失败三元组与 ``finish_call`` 同口径（原文截断 500 字），只在调用方给了失败信息时才写：
-        success / cancelled 出口不带它，那三列保持原样。
+        The failure triple follows ``finish_call`` (original text truncated to 500 characters) and is only written when the
+        caller gives failure info: success / cancelled exits do not carry it, and those three columns stay as they are.
         """
         finished_at = utc_now()
 
+        # Fetch the row unconditionally: used both for the auto-calc cost path and the duration_ms write-back
+        # (even when the caller passes cost_amount explicitly, duration_ms still needs started_at).
+        # The row.status='pending' guard is still provided for idempotency by the UPDATE WHERE clause below.
         select_result = await self.session.execute(select(ApiCall).where(ApiCall.id == call_id))
         row = select_result.scalar_one_or_none()
         if row is None:
@@ -439,27 +466,28 @@ class UsageRepository(BaseRepository):
         return affected
 
     async def get_call_project_name(self, call_id: int) -> str:
-        """取该调用所属项目名；行不存在时返回空串（调用方据此不发事件）。"""
+        """Get the project name of the call; empty string if the row does not exist (the caller then emits no event)."""
         result = await self.session.execute(select(ApiCall.project_name).where(ApiCall.id == call_id))
         return result.scalar_one_or_none() or ""
 
     async def settle_interrupted_pending_calls(
         self, *, taskless_started_before: datetime | None
     ) -> list[InterruptedCallSettlement]:
-        """服务启动收口：把没有存活任务的 pending 调用行翻成终态（零费用），返回翻掉的行。
+        """Service startup cleanup: flip pending call rows without a live task to a terminal state (zero cost); returns the flipped rows.
 
-        进程崩溃/重启会让「已落 pending、还没结算」的调用行永远停在 pending —— 用量报表里
-        它既不是成功也不是失败，只是一直悬着。启动时一次性收口：分流规则见 ``_interrupted_target``，
-        有存活任务的行一律不动（它们的结算路径还在）。
+        A process crash/restart leaves call rows that were "written as pending but not yet settled" pending forever: in the
+        usage report they are neither success nor failure, just hanging. Clean up once at startup: routing rules in
+        ``_interrupted_target``; rows with a live task are never touched (their settlement path still exists).
 
-        无任务身份的调用（文本调用、端点试跑）由发起它的进程自己结算，只有「本进程启动之前
-        发起的」才能断定没人接续：``taskless_started_before`` 给这个时刻，只收口在它之前发起的
-        无任务行；进程启动后、收口跑起来之前发起的调用仍在跑，不碰。传 ``None`` 则完全不碰
-        无任务行（进程存活期间的重扫）。
+        Calls without a task identity (text calls, endpoint test runs) are settled by the process that started them; only
+        those "started before this process started" can be judged abandoned: ``taskless_started_before`` gives that moment,
+        and only taskless rows started before it are cleaned up; calls started after process start but before cleanup runs
+        are still running and untouched. Passing ``None`` leaves taskless rows entirely alone (rescans while the process is alive).
 
-        零费用是这里的口径：调用没走完结算，没有任何可信的计费维度可用，按 0 记账不给用户凭空
-        补账；``duration_ms`` 同理写 NULL（墙钟时长不是调用耗时，长期停摆的行还会超出整数宽度）。
-        每行的 UPDATE 带 ``status='pending'`` 守卫，与并发的正常结算竞态时只会有一方生效。
+        Zero cost is the rule here: the call did not finish settlement and has no trustworthy billing dimensions, so it is
+        billed as 0 rather than inventing a charge for the user; likewise ``duration_ms`` is written NULL (wall-clock time is
+        not call time, and long-stalled rows would exceed the integer width). Each row's UPDATE carries a ``status='pending'``
+        guard, so when racing with a normal concurrent settlement only one side wins.
         """
         finished_at = utc_now()
         pending_rows = (
@@ -472,6 +500,7 @@ class UsageRepository(BaseRepository):
         task_statuses: dict[str, str] = {}
         if task_ids:
             rows = await self.session.execute(select(Task.task_id, Task.status).where(Task.task_id.in_(task_ids)))
+            # Row tuples are not two-element sequences, dict() cannot consume them directly
             task_statuses = {task_id: status for task_id, status in rows.all()}  # noqa: C416 -- Row 元组不是二元序列，dict() 无法直接消费
 
         settled: list[InterruptedCallSettlement] = []
@@ -495,11 +524,13 @@ class UsageRepository(BaseRepository):
             values: dict[str, Any] = {
                 "status": status,
                 "finished_at": finished_at,
+                # Interrupted calls did not finish settlement; the wall-clock time "from start to this restart" is not call time, left empty like the zero cost.
                 "duration_ms": None,
                 "cost_amount": effective.cost_amount,
                 "currency": effective.currency,
             }
             if error_code is not None:
+                # A classified failure always has a params object (reader invariant: has code => params is an object); an interruption has no params to carry.
                 values["error_code"] = error_code
                 values["error_params"] = {}
             result = await self.session.execute(
@@ -526,11 +557,12 @@ class UsageRepository(BaseRepository):
         status: CallStatus,
         calls: list[AgentModelCall],
     ) -> list[int]:
-        """Agent 会话的一轮：每个模型写一条终态行，返回各行 id（docs/adr/0102）。
+        """One turn of an Agent session: write one terminal row per model and return the row ids (docs/adr/0102).
 
-        同一轮的几行共用 ``session_id``、prompt 与写入时间。费用是该模型本轮各请求之和，按 ``pricing``（会话连接时
-        注入的 Agent 凭证及其当时的倍率与条目绑定）计价，不随 ``status`` 归零：中断与失败的轮次里已完成的
-        请求同样产生了花费。对应不到条目时照常写入 token，费用记为未定价。
+        Rows of the same turn share ``session_id``, prompt and write time. Cost is the sum of the model's requests in this
+        turn, priced by ``pricing`` (the Agent credential injected when the session connected, with its multiplier and entry
+        bindings at that time), and is not zeroed by ``status``: completed requests in interrupted and failed turns also
+        incurred cost. When no entry matches, tokens are still written and the cost is recorded as unpriced.
         """
         now = utc_now()
         rows: list[ApiCall] = []
@@ -643,11 +675,15 @@ class UsageRepository(BaseRepository):
         self,
         project_name: str,
     ) -> dict[str, dict[str, dict[str, float]]]:
-        """按 segment_id + call_type + currency 汇总实际费用。
+        """Sum actual costs by segment_id + call_type + currency.
 
         Returns:
             {segment_id: {call_type: {currency: total_amount}}}
-            segment_id 为 None 的记录归入 ``PROJECT_LEVEL_SEGMENT_KEY`` 键。
+            records with segment_id None go under the ``PROJECT_LEVEL_SEGMENT_KEY`` key.
+
+
+        Returns:
+            {segment_id: {call_type: {currency: total_amount}}}
         """
         stmt = (
             select(
@@ -769,9 +805,9 @@ class UsageRepository(BaseRepository):
         return [(call_type, provider, model, calls) for call_type, provider, model, calls in rows]
 
     async def has_media_calls(self, project_name: str) -> bool:
-        """本机是否有这个项目成功的媒体调用记录。
+        """Whether this machine has successful media call records for this project.
 
-        文本调用与失败、进行中的调用都对应不到已有产物的费用，不计入。
+        Text calls and failed or in-progress calls correspond to no existing artifact's cost and are not counted.
         """
         stmt = self._scope_query(
             select(ApiCall.id)
@@ -789,10 +825,13 @@ class UsageRepository(BaseRepository):
         self,
         project_name: str,
     ) -> dict[str, dict[str, float]]:
-        """project-level（segment_id is null）的 image 成本按 output_path 前缀分拆。
+        """Split project-level (segment_id is null) image costs by output_path prefix.
 
         Returns:
-            {asset_type: {currency: total_amount}}，asset_type ∈ {characters, scenes, props, products, other}。
+            {asset_type: {currency: total_amount}}, asset_type ∈ {characters, scenes, props, products, other}.
+
+
+        Returns:
         """
         stmt = (
             select(
@@ -828,11 +867,11 @@ class UsageRepository(BaseRepository):
         limit: int = 20,
         cursor: UsageCursor | None = None,
     ) -> dict[str, Any]:
-        """按 ``started_at DESC, id DESC`` 取一页使用记录。
+        """Fetch a page of usage records ordered by ``started_at DESC, id DESC``.
 
-        返回 ``{"items", "next_cursor", "total"}``：``total`` 是筛选后的总数、不随游标变化，
-        ``next_cursor`` 为 ``None`` 表示已到末页。``task_type`` 经 ``task_id`` 外连 ``tasks``
-        得到，任务行已被清理时留空。
+        Returns ``{"items", "next_cursor", "total"}``: ``total`` is the filtered total and does not change with the cursor;
+        ``next_cursor`` ``None`` means the last page. ``task_type`` comes from an outer join of ``tasks`` via ``task_id``,
+        empty when the task row has been cleaned up.
         """
         clauses = _records_base_clauses(filters or UsageFilters(), statuses=statuses, segment_ids=segment_ids)
 
@@ -847,6 +886,7 @@ class UsageRepository(BaseRepository):
                     and_(ApiCall.started_at == cursor.started_at, ApiCall.id < cursor.id),
                 )
             )
+        # Fetch one extra row only to tell whether there is a next page, saving a second COUNT; it is not included in items.
         items_stmt = (
             select(ApiCall, Task.task_type)
             .outerjoin(Task, Task.task_id == ApiCall.task_id)
@@ -865,10 +905,10 @@ class UsageRepository(BaseRepository):
         }
 
     async def get_record(self, record_id: int) -> dict[str, Any] | None:
-        """单条使用记录的详情；不存在或不在 scope 内返回 ``None``。
+        """Details of a single usage record; ``None`` if it does not exist or is out of scope.
 
-        不套列表那条「有任务的 pending 不出现」——那条只为避免进行中区与记录表重复展示，
-        按 id 直达（``record=<id>`` 深链）的一行仍应可读。
+        The list's "pending rows with a task are hidden" rule does not apply: that rule only avoids showing the same thing in
+        both the in-progress area and the record table; a row reached directly by id (``record=<id>`` deep link) should still be readable.
         """
         stmt = (
             select(ApiCall, Task.task_type)
@@ -879,11 +919,11 @@ class UsageRepository(BaseRepository):
         return _record_detail_to_dict(row[0], row[1]) if row is not None else None
 
     async def provider_display_names(self, provider_ids: set[str], *, locale: str = DEFAULT_LOCALE) -> dict[str, str]:
-        """供应商 id → 目录里的显示名；目录查不到的回退 id 本身，查不到的 Agent 供应商给泛称。"""
+        """Provider id -> display name from the catalogue; unknown ones fall back to the id itself, unknown Agent providers get a generic name."""
         return await provider_display_names(self.session, provider_ids, locale=locale)
 
     async def fetch_summary_rows(self, *, filters: UsageFilters | None = None) -> list[UsageSummaryRow]:
-        """期间内可聚合的调用行（轻投影）；pending 行不参与任何汇总口径。"""
+        """Aggregatable call rows in the period (light projection); pending rows take part in no summary."""
         stmt = select(
             ApiCall.id,
             ApiCall.project_name,
@@ -921,10 +961,9 @@ class UsageRepository(BaseRepository):
     async def fetch_usage_filter_options(
         self, *, agent: bool | None = None, locale: str = DEFAULT_LOCALE
     ) -> UsageFilterOptions:
-        """筛选候选值：期间不限的 distinct，不受本次筛选影响，好让下拉项在筛选后不消失。
+        """Filter options: distinct values over all time, unaffected by the current filters, so dropdown options do not disappear after filtering.
 
-        ``agent`` 选定视图：``False`` 只列生成调用的项目、供应商与模型，``True`` 只列 Agent 会话的，
-        ``None`` 不分视图。
+        ``agent`` selects the view: ``False`` lists only projects, providers and models of generation calls, ``True`` only those of Agent sessions, ``None`` does not split by view.
         """
         view = _view_clauses(agent)
         projects_stmt = self._scope_query(select(ApiCall.project_name).where(*view).distinct(), ApiCall)
@@ -948,10 +987,10 @@ class UsageRepository(BaseRepository):
         limit: int = 20,
         cursor: UsageSessionCursor | None = None,
     ) -> dict[str, Any]:
-        """按最近一轮的时间倒序取一页 Agent 会话；每个会话一行。
+        """Fetch a page of Agent sessions ordered by latest turn time descending; one row per session.
 
-        ``filters`` 与记录列表同口径，先筛记录再按会话聚合（会话只含落在筛选内的记录）。``session_id``
-        为空的记录不成会话，不出现在这里。返回 ``{"items", "next_cursor", "total"}``。
+        ``filters`` work as in the record list: filter records first, then aggregate by session (a session only contains
+        records within the filter). Records with empty ``session_id`` form no session and do not appear here. Returns ``{"items", "next_cursor", "total"}``.
         """
         clauses = [
             *usage_filter_clauses(replace(filters or UsageFilters(), agent=True)),
@@ -1002,6 +1041,7 @@ class UsageRepository(BaseRepository):
         )
         totals = {row.session_id: row for row in (await self.session.execute(self._scope_query(totals_stmt, ApiCall)))}
 
+        # Costs are summed per currency: price lists of different models may use different currencies; unpriced (NULL) records are not counted.
         costs_stmt = (
             select(ApiCall.session_id, ApiCall.currency, func.sum(ApiCall.cost_amount))
             .where(*in_page, ApiCall.cost_amount.is_not(None))
@@ -1030,6 +1070,7 @@ class UsageRepository(BaseRepository):
             items.append(
                 {
                     "session_id": head.session_id,
+                    # When session metadata was deleted the title is None, and the UI shows "deleted session".
                     "title": titles.get(head.session_id),
                     "session_deleted": head.session_id not in titles,
                     "project_name": row.project_name,
@@ -1050,7 +1091,7 @@ class UsageRepository(BaseRepository):
         }
 
     async def _session_titles(self, session_ids: list[str]) -> dict[str, str]:
-        """``api_calls.session_id``（SDK 会话 id）→ 会话标题；会话元数据已删除的不在结果里。"""
+        """``api_calls.session_id`` (SDK session id) -> session title; sessions whose metadata was deleted are absent."""
         stmt = select(AgentSession.sdk_session_id, AgentSession.title).where(
             AgentSession.sdk_session_id.in_(session_ids)
         )
@@ -1058,7 +1099,7 @@ class UsageRepository(BaseRepository):
         return {sdk_session_id: title or "" for sdk_session_id, title in rows}
 
     async def list_agent_session_records(self, session_id: str) -> list[dict[str, Any]]:
-        """一个 Agent 会话的全部记录，按时间正序；同一轮的几条记录写入时间相同，自然排在一起。"""
+        """All records of one Agent session in chronological order; records of the same turn share a write time and naturally sit together."""
         stmt = (
             select(ApiCall)
             .where(*usage_filter_clauses(UsageFilters(agent=True)), ApiCall.session_id == session_id)
@@ -1069,15 +1110,15 @@ class UsageRepository(BaseRepository):
 
 
 class UsageCursorError(ValueError):
-    """游标串无法解码——不是合法 base64，或载荷不是 ``(started_at, id)``。"""
+    """The cursor string cannot be decoded: not valid base64, or the payload is not ``(started_at, id)``."""
 
 
 @dataclass(frozen=True)
 class UsageFilters:
-    """使用记录的筛选维度，``/usage/records`` 与 ``/usage/summary`` 同口径。
+    """Filter dimensions of usage records, the same for ``/usage/records`` and ``/usage/summary``.
 
-    ``providers`` / ``models`` / ``media_types`` 是多选，空元组表示该维度不筛。
-    ``since`` / ``until`` 是作用于 ``started_at`` 的半开区间 ``[since, until)``。
+    ``providers`` / ``models`` / ``media_types`` are multi-select; an empty tuple means that dimension is not filtered.
+    ``since`` / ``until`` are the half-open interval ``[since, until)`` on ``started_at``.
     """
 
     project_name: str | None = None
@@ -1086,28 +1127,26 @@ class UsageFilters:
     media_types: tuple[str, ...] = ()
     since: datetime | None = None
     until: datetime | None = None
+    # View: ``False`` only generation calls, ``True`` only Agent session records (source assistant_session),
+    # ``None`` no split. Summaries default to no split; totals include Agent.
     agent: bool | None = None
     # Generation tasks the calls served (multi-select). / 调用所服务的生成任务（多选）。
     task_ids: tuple[str, ...] = ()
     # Calls that served a member task of this generation batch (``batch_tasks``; a deduplicated member counts for every
     # batch that adopted it).
-    # 服务于该生成批次成员任务的调用（按 ``batch_tasks``；被去重复用的成员计入每个采用它的批次）。
     batch_id: str | None = None
     # Calls that served a task on this episode's script (``tasks.script_file`` = ``episode_N.json``). Calls without a
     # task or whose task has no script (asset sheets, text calls) never match.
-    # 服务于该集剧本上的任务的调用（``tasks.script_file`` = ``episode_N.json``）。无任务、或任务不绑定剧本的调用
-    # （资产图、文本调用）不会命中。
     episode: int | None = None
     # Client labels (multi-select, ``api_calls.client``). / 客户端标签（多选，``api_calls.client``）。
     clients: tuple[str, ...] = ()
     # Incremental sync (API G24): calls that started or finished at or after this moment (inclusive; a call changes
     # when it starts and when it settles).
-    # 增量同步（API G24）：在此刻或之后开始或结束的调用（含端点；调用在开始与结算时变化）。
     updated_since: datetime | None = None
 
 
 def _view_clauses(agent: bool | None) -> list[ColumnElement[bool]]:
-    """按视图筛记录。来源为空的记录不是 Agent 记录。"""
+    """Filter records by view. Records with an empty source are not Agent records."""
     if agent is None:
         return []
     if agent:
@@ -1116,10 +1155,10 @@ def _view_clauses(agent: bool | None) -> list[ColumnElement[bool]]:
 
 
 def usage_filter_clauses(filters: UsageFilters) -> list[ColumnElement[bool]]:
-    """把 ``UsageFilters`` 展开成 WHERE 子句。
+    """Expand ``UsageFilters`` into WHERE clauses.
 
-    ``project_name`` 用 ``is not None`` 而非真值判断：端点试跑的记录以 ``""`` 落库，
-    ``project_name=""`` 要能筛出它们，只有 ``None`` 表示不筛这一维。
+    ``project_name`` uses ``is not None`` rather than truthiness: endpoint test run records are stored with ``""``, and
+    ``project_name=""`` must be able to select them; only ``None`` means this dimension is not filtered.
     """
     clauses: list[ColumnElement[bool]] = []
     if filters.project_name is not None:
@@ -1160,10 +1199,10 @@ def _records_base_clauses(
     statuses: tuple[str, ...],
     segment_ids: tuple[str, ...],
 ) -> list[ColumnElement[bool]]:
-    """记录列表的完整 WHERE：共享维度 + 状态/分镜多选 + 「有任务的 pending 不出现」。
+    """Full WHERE of the record list: shared dimensions + status/shot multi-select + "pending rows with a task are hidden".
 
-    ``status=pending`` 且 ``task_id`` 非空的行由它服务的那个生成任务代表（进行中区读任务
-    store），列表里再出现一次就是重复；无任务的 pending 调用没有别的代表，必须留下。
+    Rows with ``status=pending`` and non-empty ``task_id`` are represented by the generation task they serve (the
+    in-progress area reads the task store); showing them again in the list would duplicate. Taskless pending calls have no other representative and must stay.
     """
     clauses = usage_filter_clauses(filters)
     if statuses:
@@ -1176,9 +1215,9 @@ def _records_base_clauses(
 
 @dataclass(frozen=True)
 class UsageCursor:
-    """keyset 分页的位置：上一页最后一行的 ``(started_at, id)``。
+    """Keyset pagination position: ``(started_at, id)`` of the previous page's last row.
 
-    对客户端不透明——只允许原样回传，故编码成 base64。
+    Opaque to the client, which may only send it back as is, hence base64-encoded.
     """
 
     started_at: datetime
@@ -1198,12 +1237,13 @@ class UsageCursor:
                 raise ValueError("Cursor field has an invalid type or range")
             return cls(started_at=as_utc(datetime.fromisoformat(started_at)), id=cursor_id)
         except (binascii.Error, LookupError, OverflowError, TypeError, UnicodeError, ValueError) as exc:
+            # OverflowError: the moment has an extreme offset and converting to UTC crosses the datetime bounds; treated like a parse failure.
             raise UsageCursorError(f"Undecodable cursor: {raw!r}") from exc
 
 
 @dataclass(frozen=True)
 class UsageSessionCursor:
-    """会话列表 keyset 分页的位置：上一页最后一个会话的 ``(最近一轮时间, session_id)``。"""
+    """Keyset pagination position of the session list: ``(latest turn time, session_id)`` of the previous page's last session."""
 
     last_started_at: datetime
     session_id: str
@@ -1228,17 +1268,16 @@ class UsageSessionCursor:
 
 
 def _record_iso(value: datetime | None) -> str | None:
-    """记录里的时刻一律输出 UTC ISO 串。
+    """Moments in records are always output as UTC ISO strings.
 
-    不能直接 ``isoformat``：SQLite 的 ``DateTime(timezone=True)`` 取回来是 naive 的，
-    不带偏移量的串会被前端按浏览器本地时区解读，同一行在 SQLite 与 PostgreSQL 上还会
-    得到不同含义。
+    Plain ``isoformat`` will not do: SQLite's ``DateTime(timezone=True)`` comes back naive, and a string without an offset
+    would be read by the frontend in the browser's local timezone; the same row would also mean different things on SQLite and PostgreSQL.
     """
     return as_utc(value).isoformat() if value is not None else None
 
 
 def _record_to_dict(row: ApiCall, task_type: str | None) -> dict[str, Any]:
-    """一次调用的列表投影。``user_id`` 不出现在响应里。"""
+    """List projection of one call. ``user_id`` does not appear in the response."""
     return {
         "id": row.id,
         "project_name": row.project_name,
@@ -1279,7 +1318,7 @@ def _record_to_dict(row: ApiCall, task_type: str | None) -> dict[str, Any]:
 
 
 def _record_detail_to_dict(row: ApiCall, task_type: str | None) -> dict[str, Any]:
-    """详情比列表多三项重载荷：提示词全文、输入与最后一次供应商响应。"""
+    """Details carry three heavy payloads more than the list: the full prompt, the inputs and the last provider response."""
     return {
         **_record_to_dict(row, task_type),
         "prompt": row.prompt,
@@ -1288,11 +1327,12 @@ def _record_detail_to_dict(row: ApiCall, task_type: str | None) -> dict[str, Any
     }
 
 
+# Truncation length of the "message" column in session details: records of the same turn share one prompt, so putting the full text in every row is pointless.
 SESSION_PROMPT_PREVIEW_CHARS = 300
 
 
 def _session_record_to_dict(row: ApiCall) -> dict[str, Any]:
-    """会话明细里一条记录的投影：时间、这一轮的用户消息、模型、各项 token 与费用。"""
+    """Projection of one record in session details: time, the turn's user message, model, token counts and cost."""
     prompt = row.prompt
     if prompt is not None and len(prompt) > SESSION_PROMPT_PREVIEW_CHARS:
         prompt = prompt[:SESSION_PROMPT_PREVIEW_CHARS] + "…"

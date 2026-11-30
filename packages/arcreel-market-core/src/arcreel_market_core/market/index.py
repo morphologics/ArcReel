@@ -1,7 +1,8 @@
-"""市场源索引的 schema 与读取口径（校验规则 ①）。
+"""Schema and read policy for market source indexes (validation rule 1).
 
-:func:`parse_index` 先按主版本判定能否读，再过 ``index_schema.json`` 整份判定，最后投影出当前
-版本认识的条目。纯逻辑：输入是已解析的 JSON 值。
+:func:`parse_index` first decides by major version whether the index can be read, then checks the whole document
+against ``index_schema.json``, and finally projects out the entries the current version understands. Pure logic: the
+input is an already-parsed JSON value.
 """
 
 from __future__ import annotations
@@ -22,10 +23,12 @@ from .issues import INDEX_FILENAME, ROOT_PATH, MarketIssue, MarketIssueCode, joi
 
 INDEX_SCHEMA_PATH = Path(__file__).parent / "index_schema.json"
 
+# Index format version implemented by this client. An index with a higher major version is refused entirely; a higher minor with the same major is read as usual.
 INDEX_SCHEMA_VERSION = "1.0.0"
 
 ENDPOINT_ENTRY_TYPE = "endpoint"
 
+# Field name to the dedicated code for when that field's format is non-conforming (pattern / no newlines); other format problems report ``invalid_value``.
 _FORMAT_CODES = {
     "slug": MarketIssueCode.SLUG_INVALID,
     "path": MarketIssueCode.PATH_NOT_RELATIVE,
@@ -33,12 +36,13 @@ _FORMAT_CODES = {
     "min_app_version": MarketIssueCode.MIN_APP_VERSION_INVALID,
 }
 
+# The same instance gets reported once per rule under if/then references, so errors from these keywords are deduplicated by "path + code".
 _FORMAT_KEYWORDS = frozenset({"pattern", "not"})
 
 
 @dataclass(frozen=True)
 class MarketIndexEntry:
-    """一个调用端点条目。``path`` / ``icon`` 是相对索引所在目录的路径。"""
+    """One invocation endpoint entry. ``path`` / ``icon`` are paths relative to the directory containing the index."""
 
     type: str
     slug: str
@@ -63,11 +67,11 @@ class MarketIndex:
 
 
 class MarketIndexError(Exception):
-    """索引不可用。"""
+    """The index is unusable."""
 
 
 class UnsupportedIndexSchemaError(MarketIndexError):
-    """索引主版本高于本客户端，整份拒读。"""
+    """The index major version is higher than this client's, so the whole index is refused."""
 
     def __init__(self, version: str) -> None:
         super().__init__(f"unsupported market index schema_version {version}")
@@ -76,7 +80,7 @@ class UnsupportedIndexSchemaError(MarketIndexError):
 
 
 class InvalidIndexError(MarketIndexError):
-    """索引未过 schema；任一条目不合规即整份无效。"""
+    """The index failed the schema; if any entry is non-conforming, the whole index is invalid."""
 
     def __init__(self, issues: Sequence[MarketIssue]) -> None:
         super().__init__(f"invalid market index ({len(issues)} issues)")
@@ -96,11 +100,14 @@ def _index_validator() -> Draft202012Validator:
 
 
 def parse_index(document: object) -> MarketIndex:
-    """按客户端兼容口径读一份索引。
+    """Reads an index under the client compatibility policy.
 
     Raises:
-        UnsupportedIndexSchemaError: 主版本高于本客户端（先于 schema 判定：新主版本的形状本就判不了）。
-        InvalidIndexError: 未过索引 schema。
+        UnsupportedIndexSchemaError: major version higher than this client's (checked before the schema, since the shape of a new major version cannot be judged anyway).
+        InvalidIndexError: failed the index schema.
+
+
+    Raises:
     """
     if isinstance(document, dict):
         declared = parse_semver(document.get("schema_version"))
@@ -120,7 +127,7 @@ def parse_index(document: object) -> MarketIndex:
 
 
 def index_schema_issues(document: object) -> list[MarketIssue]:
-    """索引过 schema 的全部诊断，按出现位置排序、去重。"""
+    """All diagnostics of the index failing the schema, sorted by position of occurrence and deduplicated."""
     issues: list[MarketIssue] = []
     seen: set[tuple[str, str, str]] = set()
     errors = sorted(

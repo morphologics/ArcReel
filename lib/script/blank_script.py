@@ -59,6 +59,7 @@ def start_blank_script(pm: ProjectManager, project_name: str, episode: int) -> s
             entry = find_episode(p, episode)
             if entry is None:
                 raise BlankScriptError("episode_not_found", f"Episode (id={episode}) is not in the episode ledger")
+            # The old confirmation record belongs to the discarded plan; keeping it would make a later plan with the same content count as confirmed.
             entry.pop(script_review.REVIEW_FIELD, None)
 
         pm.save_script(project_name, build_blank_script(project, episode), filename, project_update=_drop_review)

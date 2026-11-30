@@ -1,4 +1,4 @@
-"""Onboarding 引导状态路由测试。"""
+"""Tests for the onboarding state routes."""
 
 from __future__ import annotations
 
@@ -23,6 +23,8 @@ def _make_app(session_factory) -> FastAPI:
             await session.commit()
 
     app.dependency_overrides[get_async_session] = override_session
+    # The auth dependency is attached at registration; the mini app must attach it the same way as server/app.py,
+    # otherwise the real auth behavior cannot be tested.
     app.include_router(onboarding.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     return app
 
@@ -39,6 +41,8 @@ async def onboarding_client(db_factory):
 @pytest_asyncio.fixture
 async def unauth_client(db_factory, monkeypatch):
     """No dependency override → real auth applies → expects 401/403."""
+    # With AUTH_ENABLED=false get_current_user returns an anonymous admin directly, so this fixture cannot test
+    # rejection.
     monkeypatch.setenv("AUTH_ENABLED", "true")
     app = _make_app(db_factory)
     transport = ASGITransport(app=app)
@@ -75,7 +79,7 @@ async def test_mark_seen_is_idempotent(onboarding_client) -> None:
 
 @pytest.mark.asyncio
 async def test_mark_seen_persists_flag_under_expected_key(onboarding_client, db_factory) -> None:
-    """标记写在实例级 SystemSetting 的 `onboarding_seen` 上，不是内存态。"""
+    """The flag is written to the instance-level SystemSetting `onboarding_seen`, not kept in memory."""
     await onboarding_client.post("/api/v1/onboarding/seen")
 
     async with db_factory() as session:
@@ -85,7 +89,7 @@ async def test_mark_seen_persists_flag_under_expected_key(onboarding_client, db_
 
 @pytest.mark.asyncio
 async def test_mark_seen_writes_only_the_flag(onboarding_client, db_factory) -> None:
-    """零副作用：标记引导只落一个 setting，不碰其他配置。"""
+    """Zero side effects: marking onboarding writes only one setting and touches no other config."""
     async with db_factory() as session:
         before = await ConfigService(session).get_all_settings()
 

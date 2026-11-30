@@ -1,4 +1,4 @@
-"""GrokImageBackend — xAI Grok (Aurora) 图片生成后端。"""
+"""GrokImageBackend — xAI Grok (Aurora) image generation backend."""
 
 from __future__ import annotations
 
@@ -26,6 +26,8 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "grok-imagine-image"
 
+# Multi-image editing allows at most 5 source images per request (same limit for grok-imagine-image / grok-imagine-image-pro).
+# Reference: https://docs.x.ai/developers/model-capabilities/images/multi-image-editing
 _MAX_REFERENCE_IMAGES = 5
 
 _SUPPORTED_ASPECT_RATIOS = {
@@ -47,14 +49,14 @@ _SUPPORTED_ASPECT_RATIOS = {
 
 
 def _validate_aspect_ratio(aspect_ratio: str) -> str:
-    """校验 aspect_ratio 是否在 Grok 支持列表中，不支持则 warning 并透传。"""
+    """Check whether aspect_ratio is in Grok's supported list; if not, warn and pass it through."""
     if aspect_ratio not in _SUPPORTED_ASPECT_RATIOS:
         logger.warning("Grok may not support aspect_ratio=%s, passing it through to the API", aspect_ratio)
     return aspect_ratio
 
 
 class GrokImageBackend:
-    """xAI Grok (Aurora) 图片生成后端，支持 T2I 和 I2I。"""
+    """xAI Grok (Aurora) image generation backend, supporting T2I and I2I."""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = _MAX_REFERENCE_IMAGES
@@ -98,13 +100,15 @@ class GrokImageBackend:
 
     @with_retry_async(retry_if=grok_should_retry)
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
-        """生成图片（T2I 或 I2I）。"""
+        """Generate images (T2I or I2I)."""
         generate_kwargs: dict = {
             "prompt": request.prompt,
             "model": self._model,
             "aspect_ratio": _validate_aspect_ratio(request.aspect_ratio),
         }
         if request.image_size is not None:
+            # xai_sdk only accepts lowercase
+            # "1k"/"2k"; the catalog says "1K"/"2K" -> "Invalid image resolution 2K."
             generate_kwargs["resolution"] = request.image_size.lower()
 
         reference_count = 0

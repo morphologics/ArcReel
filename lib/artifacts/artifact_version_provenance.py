@@ -54,7 +54,10 @@ _VIDEO_VISUAL_KINDS = {
 }
 
 IMAGE_ARTIFACT_BASIS_FIELD = "artifact_image_basis"
+# After migration the currency baseline is separate from the actually billed tier; execution facts and request digests stay unchanged.
 VIDEO_CURRENCY_DURATION_FIELD = "artifact_video_currency_duration_seconds"
+# Image artifacts in version records → asset type. Derivative asset sheets share the asset-sheet basis kind with the
+# base look; only the resource_id is written as ``base-name/derivative-name``.
 _IMAGE_ASSET_TYPES = {
     **{spec.bucket_key: asset_type for asset_type, spec in ASSET_SPECS.items()},
     CHARACTER_DERIVATIVE_RESOURCE_TYPE: DERIVATIVE_ASSET_TYPE,

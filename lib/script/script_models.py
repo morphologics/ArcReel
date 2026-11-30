@@ -1,9 +1,9 @@
 """
-script_models.py - 剧本数据模型
+script_models.py - script data models
 
-使用 Pydantic 定义剧本的数据结构，用于：
-1. Gemini API 的 response_schema（Structured Outputs）
-2. 输出验证
+Defines the script data structures with Pydantic, used for:
+1. Gemini API response_schema (Structured Outputs)
+2. Output validation
 """
 
 import logging
@@ -17,6 +17,14 @@ from pydantic_core import PydanticCustomError
 
 from lib.script.script_skeleton import resolve_declared_kind
 
+# All script models forbid extra fields by default: the Agent's `patch_episode_script` lets `_set_nested` create leaves out of
+# thin air on the dict (so the Agent can fill optional fields the LLM left out); if Pydantic used the default
+# `extra="ignore"`, any typo / hallucinated field would be silently dropped, yet the dict has already been persisted by
+# atomic_write_json, the junk field lives on in the JSON file, and the "not worse" error-set diff never catches it (before/after Pydantic
+# both ignore -> same error sets on both sides -> new_errors=∅ -> allowed). `extra="forbid"` makes Pydantic
+# explicitly list a typo write as a new ValidationError, so "not worse" can block it.
+# The ScriptGenerator path (LLM output goes through model_validate + model_dump) is protected by this layer too: under
+# Structured Outputs the LLM rarely produces extra fields, so any it does produce are hallucinations; rejecting is safer than silently dropping.
 _STRICT_CONFIG = ConfigDict(extra="forbid")
 
 
@@ -32,6 +40,8 @@ ShotType = Literal[
     "Point-of-view",
 ]
 
+# Values must be spellings recognized by the providers' official camera movement vocabularies (aligned with the motion entries of
+# the MiniMax Hailuo [command] table and Alibaba Wan's basic/advanced camera movement tables); downstream interpolates them verbatim into the video prompt without re-translating.
 CameraMotion = Literal[
     "Static",
     "Pan Left",
@@ -55,10 +65,16 @@ logger = logging.getLogger(__name__)
 
 
 def _canon_enum_key(value: str) -> str:
-    """枚举漂移归一键：下划线/连字符折叠为空格、多空格合一、casefold。"""
+    """Normalization key for enum drift: underscores/hyphens folded to spaces, multiple spaces merged, casefold."""
     return " ".join(value.replace("_", " ").replace("-", " ").split()).casefold()
 
 
+# A schema enum is only a hard constraint when the provider runs constrained decoding; when a proxy gateway / OpenAI-compatible
+# channel drops wire-level structured parameters, the model writes enums in upper/lower snake case (MEDIUM_SHOT / medium_shot)
+# or even out-of-vocabulary values (e.g. wide_shot / dolly_in). Mechanical normalization (case /
+# separators) pulls style drift back into the vocabulary; out-of-vocabulary values get no semantic synonym mapping (semantic
+# mapping can never be exhaustive) and are always degraded to a neutral default with a warning -- downstream these two fields
+# are only text interpolation for the generation prompt, and vocabulary drift in a single shot is not worth failing the whole episode's script generation.
 _DEFAULT_SHOT_TYPE: ShotType = "Medium Shot"
 _DEFAULT_CAMERA_MOTION: CameraMotion = "Static"
 
@@ -87,7 +103,7 @@ def _normalize_camera_motion(value: object) -> object:
 
 
 def _none_to_empty_list(value: object) -> object:
-    """漂移容错：非约束解码通道可能把可选列表字段写成 null 而非省略。"""
+    """Drift tolerance: non-constrained-decoding channels may write optional list fields as null instead of omitting them."""
     return [] if value is None else value
 
 
@@ -173,16 +189,24 @@ class DramaVideoPrompt(_VideoPromptCore):
 
 
 def _require_non_blank_prompt(value: str) -> str:
-    """文本形态提示词不得为空白：空串等价于「没有提示词」，渲染层同样以 ValueError 拒绝。"""
+    """A text-form prompt must not be blank: an empty string equals "no prompt", and the render layer likewise rejects it with ValueError."""
     if not value.strip():
         raise ValueError("prompt text must not be empty")
     return value
 
 
+#: Text form of a prompt: the field itself is the prompt body sent to the model; the render layer only does the necessary injection without a structural template.
+#: Excluded from response_schema via ``SkipJsonSchema`` -- structured output still only lets the LLM produce the structured form;
+#: the text form is an authoring style the creator switches to explicitly in the timeline, not an output shape the model may choose.
 PromptText = SkipJsonSchema[Annotated[str, AfterValidator(_require_non_blank_prompt)]]
 
+#: The "to be generated" state of a prompt: when the script plan is mechanically converted to the final script, the visual layer
+#: is not written and the entry is persisted with ``None`` awaiting prompt authoring or manual filling. ``SkipJsonSchema`` keeps
+#: ``null`` out of response_schema -- to-be-generated is written only by the conversion path, not an output shape the model may
+#: choose; empty strings are still rejected by ``PromptText``.
 PendingPrompt = SkipJsonSchema[None]
 
+#: Field name of the entry-level pending-authoring marker; see ``pending_authoring`` in each entry model.
 PENDING_AUTHORING_FIELD = "pending_authoring"
 
 
@@ -196,21 +220,30 @@ class GeneratedAssets(BaseModel):
     grid_id: str | None = Field(default=None, description="关联的网格图生成 ID")
     grid_cell_index: int | None = Field(default=None, description="在网格图中的单元格索引")
     video_clip: str | None = Field(default=None, description="视频片段路径")
+    # video_thumbnail is extracted by reference_video_tasks / generation_tasks after video generation via
+    # lib.infra.thumbnail.extract_video_thumbnail and written to ga["video_thumbnail"];
+    # if undeclared, extra="forbid" would make "not worse" detect an extra_forbidden difference and reject the whole episode write.
     video_thumbnail: str | None = Field(default=None, description="视频缩略图路径")
     video_uri: str | None = Field(default=None, description="视频 URI")
+    # narration_audio is written back by the TTS task (generation_tasks.execute_tts_task) after synthesis;
+    # declared explicitly so it passes extra="forbid" + the "not worse" guard; only narration segments write it, drama/refvideo are always None.
     narration_audio: str | None = Field(default=None, description="旁白配音路径")
     status: Literal["pending", "storyboard_ready", "completed"] = Field(default="pending", description="生成状态")
+    # When video_clip is written back (single write point apply_unit_video_assets), the generation time is stamped mechanically; it is
+    # compared with the character's `voice_updated_at` to decide whether the clip was generated before the current reference audio settings.
+    # Missing counts as earlier than any setting, falling under "generated before the settings". Hidden from the LLM.
     video_generated_at: SkipJsonSchema[str | None] = Field(default=None, description="视频生成完成时间（ISO8601 UTC）")
+    # Only for losslessly accepting historical records from before the migration; at runtime this key is never read, compared or added.
     source_signature: SkipJsonSchema[str | None] = Field(default=None, description="历史产物来源签名")
 
 
 def get_generated_assets(item: dict) -> dict:
-    """归一化访问 item 的 ``generated_assets`` 容器。
+    """Normalized access to an item's ``generated_assets`` container.
 
-    该字段来自磁盘上的剧本 JSON，不可信任：外部编辑可能把它损坏成非 dict（如
-    list/字符串）。归一化为空 dict 而非抛错，让调用方走各自「该资产未生成」的
-    既有分支（单条跳过 / 可读拒绝），不会在批量入队时因为一条脏数据抛未捕获
-    ``AttributeError`` 中断整批。
+    The field comes from script JSON on disk and is untrusted: external edits may corrupt it into a non-dict (e.g.
+    list/string). It is normalized to an empty dict instead of raising, so callers take their existing "asset not generated"
+    branch (skip the single item / readable refusal), and one dirty record doesn't raise an uncaught ``AttributeError`` that
+    aborts a whole batch enqueue.
     """
     assets = item.get("generated_assets")
     return assets if isinstance(assets, dict) else {}
@@ -226,6 +259,11 @@ class NarrationSegment(BaseModel):
 
     model_config = _STRICT_CONFIG
 
+    # Fields that are obsolete but may linger in existing JSON: pop them explicitly before extra="forbid" rejects them.
+    # clues_in_segment is a field removed by the v0->v1 migration (lib/project/project_migrations/
+    # v0_to_v1_clues_to_scenes_props.py); the archive flow already pops it via project_archive.py,
+    # but a direct NarrationSegment.model_validate(legacy_dict) call (outside the _guard_no_worse lenient
+    # wrapper) needs this fallback, same pattern as DramaScene.LEGACY_DROPPED_FIELDS.
     LEGACY_DROPPED_FIELDS: ClassVar[frozenset[str]] = frozenset({"clues_in_segment"})
 
     @model_validator(mode="before")
@@ -245,12 +283,19 @@ class NarrationSegment(BaseModel):
     props: list[str] = Field(default_factory=list, description="出场道具名称列表")
     image_prompt: ImagePrompt | PromptText | PendingPrompt = Field(default=None, description="分镜图生成提示词")
     video_prompt: VideoPrompt | PromptText | PendingPrompt = Field(default=None, description="视频生成提示词")
+    # The following fields are hidden from the LLM (SkipJsonSchema): note is a manual note, generated_assets is post-LLM runtime state.
+    # They stay in the Pydantic model for storage / validation but are not in response_schema, so the LLM can't fill them with polluting data.
     note: SkipJsonSchema[str | None] = Field(default=None, description="用户备注（不参与生成）")
+    # Project-relative path of the end frame snapshot (``end_frames/scene_{id}.png``). User intent rather than runtime output,
+    # so it is not in generated_assets; written only by the end frame set/clear endpoints (the generic PATCH whitelist excludes it,
+    # to avoid bypassing the snapshot copy and writing dangling references or out-of-bounds paths); not kept on whole-episode script regeneration (same as note).
     end_frame_image: SkipJsonSchema[str | None] = Field(default=None, description="尾帧快照路径（项目内相对路径）")
     generated_assets: SkipJsonSchema[GeneratedAssets] = Field(
         default_factory=GeneratedAssets, description="生成资源状态"
     )
     needs_replan: SkipJsonSchema[bool] = Field(default=False, description="该单元需要人工重新规划")
+    # Pending authoring: the visual layer is not filled in yet. Set on new entries without a visual layer, cleared when prompt authoring writes back or the visual layer is completed by hand;
+    # hidden from the LLM and not in any PATCH whitelist. Only appears on disk when set.
     pending_authoring: SkipJsonSchema[bool] = Field(default=False, description="该条目待编写")
 
 
@@ -284,14 +329,19 @@ class NarrationEpisodeScript(BaseModel):
     """
 
     title: str = Field(description="剧集标题")
+    # content_mode is injected with the project-level true value by _add_metadata setdefault; a single-value Literal makes LLM writing it meaningless
     content_mode: SkipJsonSchema[Literal["narration"]] = Field(default="narration", description="创作类型")
+    # novel is injected by _add_metadata as {project title, episode ledger title}; letting the LLM improvise would be unpredictable
     novel: SkipJsonSchema[NovelInfo] = Field(default_factory=NovelInfo, description="小说来源信息")
+    # hook / next_episode_teaser are injected by _add_metadata from the episode ledger (the ledger is the single source of truth
+    # for hook design; the LLM does not fill them); null when the ledger has no planning data.
     hook: SkipJsonSchema[str | None] = Field(default=None, description="集尾钩子（来自分集账本）")
     next_episode_teaser: SkipJsonSchema[str | None] = Field(default=None, description="下集预告语（来自分集账本）")
     segments: list[NarrationSegment] = Field(description="分镜列表")
 
 
 NewAssetType = Literal["character", "scene", "prop"]
+#: Field name at the top level of the script plan holding this episode's new assets list (``list[PlanNewAsset]``).
 NEW_ASSETS_FIELD = "new_assets"
 NewAssetDecision = Literal["register", "merge", "derivative", "skip"]
 
@@ -422,6 +472,8 @@ class Utterance(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _normalize_speaker(cls, data: object) -> object:
+        # Empty / whitespace-only speaker is normalized to None: a voiceover's "no speaker" can be written as null or "", and once unified
+        # to None the kind ⇄ speaker validation below decides (so an empty speaker on dialogue is judged invalid).
         if isinstance(data, dict):
             speaker = data.get("speaker")
             if isinstance(speaker, str) and not speaker.strip():
@@ -445,18 +497,24 @@ class DramaScene(BaseModel):
 
     model_config = _STRICT_CONFIG
 
+    # Fields that are obsolete but may linger in existing JSON: pop them explicitly before extra="forbid" rejects them,
+    # coexisting with "unknown fields (typo / hallucination) are always rejected" -- the former are known deprecated,
+    # the latter are the real problem forbid is meant to block. When deprecating a field, add its name to this set.
+    # - scene_type: the removed scene type field
+    # - clues_in_scene: the clue field removed by the v0->v1 migration (same as NarrationSegment.clues_in_segment)
     LEGACY_DROPPED_FIELDS: ClassVar[frozenset[str]] = frozenset({"scene_type", "clues_in_scene"})
 
     @model_validator(mode="before")
     @classmethod
     def _migrate_legacy(cls, data: object) -> object:
-        """读时迁移：剥离已废弃字段，并把旧口播双字段（``video_prompt.dialogue`` + ``voiceover``）
-        合成为有序 ``utterances``。
+        """Read-time migration: strip obsolete fields and merge the old two-field voice-over (``video_prompt.dialogue`` + ``voiceover``)
+        into ordered ``utterances``.
 
-        判据「无 utterances 键」= 存量数据：合成时 dialogue 段在前、voiceover 段在后（旧数据无交错
-        信息，确定性 best-effort、不假装还原），并剥离 ``voiceover`` 与 ``video_prompt.dialogue`` 使
-        ``DramaVideoPrompt`` 的 ``extra="forbid"`` 不报错。缺说话人的旧台词归为无说话人 voiceover
-        （保内容、不编造 speaker）。新数据（``utterances`` 已在）走快路径、不改写。不就地改调用方 dict。
+        Criterion "no utterances key" = legacy data: when merging, the dialogue part comes first and the voiceover part after (old data
+        has no interleaving info; deterministic best-effort, without pretending to restore it), and ``voiceover`` and
+        ``video_prompt.dialogue`` are stripped so ``DramaVideoPrompt``'s ``extra="forbid"`` doesn't error. Old dialogue lines missing
+        a speaker become speakerless voiceover (keep the content, don't invent a speaker). New data (``utterances`` already present)
+        takes the fast path without rewriting. The caller's dict is not modified in place.
         """
         if not isinstance(data, dict):
             return data
@@ -477,7 +535,7 @@ class DramaScene(BaseModel):
 
     @staticmethod
     def _synthesize_utterances(scene: dict[str, object]) -> list[dict[str, object]]:
-        """从旧 ``video_prompt.dialogue`` + 场景 ``voiceover`` 合成有序 utterances（dialogue 段在前）。"""
+        """Merge ordered utterances from the old ``video_prompt.dialogue`` + scene ``voiceover`` (dialogue part first)."""
         utterances: list[dict[str, object]] = []
         video_prompt = scene.get("video_prompt")
         if isinstance(video_prompt, dict):
@@ -493,6 +551,7 @@ class DramaScene(BaseModel):
                     if speaker:
                         utterances.append({"kind": "dialogue", "speaker": speaker, "text": text})
                     else:
+                        # Old dialogue line missing a speaker -> becomes speakerless voiceover (best-effort, keep the content, don't invent a speaker)
                         utterances.append({"kind": "voiceover", "speaker": None, "text": text})
         voiceover = scene.get("voiceover")
         if isinstance(voiceover, list):
@@ -510,12 +569,18 @@ class DramaScene(BaseModel):
     scenes: list[str] = Field(default_factory=list, description="出场场景名称列表")
     props: list[str] = Field(default_factory=list, description="出场道具名称列表")
     image_prompt: ImagePrompt | PromptText | PendingPrompt = Field(default=None, description="分镜图生成提示词")
+    # drama's video_prompt only carries on-screen action, camera movement and ambient sound; voice-over is carried by utterances below.
     video_prompt: DramaVideoPrompt | PromptText | PendingPrompt = Field(default=None, description="视频生成提示词")
+    # utterances uniformly carry shot-level character dialogue and voiceover; entry order is the speaking order within the scene (see ADR 0040).
     utterances: list[Utterance] = Field(
         default_factory=list,
         description="分镜级有序发声序列：角色台词（dialogue）与画外音（voiceover）按时序排列",
     )
+    # Verbatim source excerpt (traceability anchor, like narration novel_text, but purely for traceability: not read aloud, no audio, best-effort).
+    # Filled by script_plan, passed through unchanged by prompt_authoring (visual); defaults to an empty string when missing in legacy data (the not-worse guard allows it).
     source_text: str = Field(default="", description="逐字原文摘录（追溯锚，不朗读、不出音，best-effort）")
+    # Visual adaptation description: passed through from the script plan at content-review conversion, as the visual base for prompt authoring; hidden from the LLM.
+    # Empty string when legacy final scripts lack this field.
     scene_description: SkipJsonSchema[str] = Field(default="", description="视觉改编描述")
     note: SkipJsonSchema[str | None] = Field(default=None, description="用户备注（不参与生成）")
     end_frame_image: SkipJsonSchema[str | None] = Field(default=None, description="尾帧快照路径（项目内相对路径）")
@@ -523,6 +588,8 @@ class DramaScene(BaseModel):
         default_factory=GeneratedAssets, description="生成资源状态"
     )
     needs_replan: SkipJsonSchema[bool] = Field(default=False, description="该单元需要人工重新规划")
+    # Pending authoring: the visual layer is not filled in yet. Set on new entries without a visual layer, cleared when prompt authoring writes back or the visual layer is completed by hand;
+    # hidden from the LLM and not in any PATCH whitelist. Only appears on disk when set.
     pending_authoring: SkipJsonSchema[bool] = Field(default=False, description="该条目待编写")
 
 
@@ -636,7 +703,7 @@ class AdShot(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _fill_pending_prompts(cls, data: object) -> object:
-        """待编写分镜可以不带提示词字段：补成 null，其余分镜仍须两侧齐备。"""
+        """Shots pending authoring may lack prompt fields: fill them with null; other shots must still have both."""
         if isinstance(data, dict) and data.get("pending_authoring") is True:
             data = {"image_prompt": None, "video_prompt": None, **data}
         return data
@@ -651,6 +718,8 @@ class AdShot(BaseModel):
     scenes: list[str] = Field(default_factory=list, description="出场场景名称列表")
     props: list[str] = Field(default_factory=list, description="出场道具名称列表")
     products_in_shot: list[str] = Field(default_factory=list, description="出场商品名称列表，非空即商品分镜")
+    # The response_schema of whole-episode generation still requires both prompts; only shots pending authoring (added manually) may default to null,
+    # to be filled by prompt authoring (see _fill_pending_prompts and structure validation).
     image_prompt: ImagePrompt | PromptText | PendingPrompt = Field(description="分镜图生成提示词")
     video_prompt: VideoPrompt | PromptText | PendingPrompt = Field(description="视频生成提示词")
     note: SkipJsonSchema[str | None] = Field(default=None, description="用户备注（不参与生成）")
@@ -659,6 +728,8 @@ class AdShot(BaseModel):
         default_factory=GeneratedAssets, description="生成资源状态"
     )
     needs_replan: SkipJsonSchema[bool] = Field(default=False, description="该单元需要人工重新规划")
+    # Pending authoring: the visual layer is not filled in yet. Set on new entries without a visual layer, cleared when prompt authoring writes back or the visual layer is completed by hand;
+    # hidden from the LLM and not in any PATCH whitelist. Only appears on disk when set.
     pending_authoring: SkipJsonSchema[bool] = Field(default=False, description="该条目待编写")
 
 
@@ -694,16 +765,25 @@ class AdEpisodeScript(BaseModel):
     shots: list[AdShot] = Field(description="分镜列表")
 
 
+#: Structural range (seconds) of a video unit's planned duration (``ReferenceVideoUnit.duration_seconds``).
+#: The static model only blocks non-positive integers and obviously distorted magnitudes; the generation pre-check then projects onto
+#: the requested tier per the executing model's capabilities and shows the offset as a warning. The upper bound is not derived from
+#: the number of shot descriptions in the body: shot descriptions carry no duration; the unit is one generation call.
+#: The only exception is the problem shell from legacy migration, which may be saved with zero seconds under ``needs_replan``.
 REFERENCE_UNIT_DURATION_RANGE: tuple[int, int] = (1, 300)
 
+#: Observation threshold (ratio) for the deviation of an ad script's total duration from the project target_duration. The
+#: quantization error of provider duration enums (e.g. [4,6,8]) makes the sum hard to hit exactly, so the threshold is loosened to catch only clear drift; above it
+#: we only warn (generation-side logger, validation-side warnings list), without blocking saves or pushing to the frontend.
+#: ``ScriptGenerator`` and ``DataValidator`` share this source of truth.
 AD_TARGET_DURATION_DRIFT_THRESHOLD = 0.20
 
 
 def ad_shot_duration_seconds(shot: object) -> int:
-    """ad 单个分镜时长（秒）的脏数据归一口径：非 dict 条目、非正整数时长
-    （bool 按 int 子类排除）一律按 0 计、不抛。
+    """Normalization rule for dirty data in an ad shot's duration (seconds): non-dict entries and non-positive-integer durations
+    (bool excluded as an int subclass) count as 0, without raising.
 
-    分镜图生视频的总时长偏差观察经 ``ad_script_total_duration`` 共用此口径。
+    The storyboard-mode total duration deviation observation shares this rule via ``ad_script_total_duration``.
     """
     if not isinstance(shot, dict):
         return 0
@@ -714,26 +794,30 @@ def ad_shot_duration_seconds(shot: object) -> int:
 
 
 def ad_script_total_duration(shots: object) -> int:
-    """ad 剧本 shots 总时长（秒）。
+    """Total duration (seconds) of an ad script's shots.
 
-    与 target_duration 偏差观察的求和口径单一真相源（``ScriptGenerator`` 探针与
-    ``DataValidator`` 共用）：脏数据按 0 计、不抛（见 ``ad_shot_duration_seconds``）——
-    求和服务于"仅 warn"的轻量观察与 metadata 统计，对降级保存的原始 dict 也要稳健。
+    Single source of truth for the summation used in the target_duration deviation observation (shared by the ``ScriptGenerator`` probe
+    and ``DataValidator``): dirty data counts as 0, without raising (see ``ad_shot_duration_seconds``) --
+    the sum serves the lightweight "warn only" observation and metadata stats, so it must be robust even for raw dicts saved as a degraded fallback.
     """
     if not isinstance(shots, list):
         return 0
     return sum(ad_shot_duration_seconds(shot) for shot in shots)
 
 
+#: Fallback duration (seconds) by skeleton kind when duration_seconds is missing -- the single source of truth for script entry duration.
+#: segments/scenes keep the historical default; shots (ad) and video_units (reference-to-video) have no per-shot default duration
+#: preference (planned entry by entry by target/budget), so missing counts as 0, avoiding made-up values polluting the comparison with the target total.
+#: All four skeletons are registered; adding a fifth skeleton makes the ``item_duration`` lookup raise KeyError.
 _ITEM_FALLBACK_DURATIONS: dict[str, int] = {"segments": 4, "scenes": 8, "shots": 0, "video_units": 0}
 
 
 def item_duration(kind: str, item: object) -> int:
-    """单条剧本条目时长（秒）的脏数据归一口径——沿 ``ad_shot_duration_seconds`` 先例推广到四骨架。
+    """Normalization rule for dirty data in a single script entry's duration (seconds) -- the ``ad_shot_duration_seconds`` precedent generalized to the four skeletons.
 
-    非 dict 条目无时长语义按 0 计；dict 内 ``duration_seconds`` 缺失，或为脏值
-    （None / 布尔 / 非正整数 / 浮点 / 字符串）一律回退按 ``kind`` 查 ``_ITEM_FALLBACK_DURATIONS``
-    的兜底时长。只认真正的正整数（bool 按 int 子类排除），与校验器「``duration <= 0`` 判无效」一致。
+    Non-dict entries have no duration semantics and count as 0; within a dict, a missing ``duration_seconds`` or a dirty value
+    (None / bool / non-positive integer / float / string) always falls back to the fallback duration looked up in
+    ``_ITEM_FALLBACK_DURATIONS`` by ``kind``. Only real positive integers are accepted (bool excluded as an int subclass), consistent with the validator's "``duration <= 0`` is invalid".
     """
     if not isinstance(item, dict):
         return 0
@@ -744,10 +828,10 @@ def item_duration(kind: str, item: object) -> int:
 
 
 def script_duration_total(kind: str, items: object) -> int:
-    """按骨架种类求剧本条目总时长（秒）——脏数据稳健、不抛（见 ``item_duration``）。
+    """Total duration (seconds) of script entries by skeleton kind -- robust to dirty data, never raises (see ``item_duration``).
 
-    ``items`` 非 list（含 null 这类降级保存的脏值）按空处理返回 0。读时计算与写盘重算
-    共用此单一真相源，避免三处各自维护同一兜底表与守卫。
+    ``items`` that is not a list (including dirty values like null from a degraded save) is treated as empty and returns 0. Read-time
+    computation and write-time recomputation share this single source of truth, avoiding three places each maintaining the same fallback table and guards.
     """
     if not isinstance(items, list):
         return 0
@@ -793,17 +877,22 @@ class ReferenceVideoUnit(BaseModel):
         le=REFERENCE_UNIT_DURATION_RANGE[1],
         description="该单元时长（秒）",
     )
+    # note / generated_assets are UI / runtime / manual fields, hidden from the LLM.
     note: SkipJsonSchema[str | None] = Field(default=None, description="用户备注")
     generated_assets: SkipJsonSchema[GeneratedAssets] = Field(
         default_factory=GeneratedAssets, description="生成资源状态"
     )
     needs_replan: SkipJsonSchema[bool] = Field(default=False, description="该单元需要人工重新规划")
+    # Source text: passed through from the script plan unit at content review, for the creator to compare with the source. Hidden from the LLM, not in the web PATCH
+    # whitelist; the Agent may rewrite it via batch edit, and when the project has a source it must be a verbatim substring of the episode source. Empty for manually added units.
     source_text: SkipJsonSchema[str] = Field(default="", description="该单元所依据的逐字原文摘录")
+    # Pending authoring: the visual layer is not filled in yet. Set on new entries without a visual layer, cleared when prompt authoring writes back or the visual layer is completed by hand;
+    # hidden from the LLM and not in any PATCH whitelist. Only appears on disk when set.
     pending_authoring: SkipJsonSchema[bool] = Field(default=False, description="该条目待编写")
 
     @model_validator(mode="after")
     def _validate_replan_shell(self) -> "ReferenceVideoUnit":
-        """全悬空迁移壳可为空且为 0 秒；其余单元仍须可执行。"""
+        """A fully dangling migration shell may be empty and 0 seconds; all other units must still be executable."""
         if not self.text.strip():
             if not self.needs_replan or self.duration_seconds != 0:
                 raise PydanticCustomError(
@@ -839,9 +928,9 @@ class ReferenceVideoScript(BaseModel):
 
 
 def resolve_content_mode(script: dict[str, Any], project: dict[str, Any]) -> str:
-    """剧本级 ``content_mode`` 缺失（存量 episode 未打戳）时回退到项目级配置，与
-    ``lib.project.data_validator._validate_episode_payload`` 已校验通过的既定口径一致——存量
-    episode 允许省略该字段、由项目值兜底，读侧（生成任务）不能另起一份更严格的判定。
+    """When the script-level ``content_mode`` is missing (legacy episode not stamped), fall back to the project-level config, consistent
+    with the established rule already validated by ``lib.project.data_validator._validate_episode_payload`` -- legacy
+    episodes may omit the field and the project value fills in; the read side (generation tasks) must not invent a stricter check of its own.
     """
     return script.get("content_mode", project.get("content_mode", "narration"))
 
@@ -864,6 +953,8 @@ class ReferenceScriptPlanUnit(BaseModel):
         le=REFERENCE_UNIT_DURATION_RANGE[1],
         description="该单元时长（秒）",
     )
+    # Verbatim source anchor: persisted as is after the split tool checks it is a substring of the source, for comparison and distortion location at content review.
+    # Defaults to an empty string: legacy drafts without this field still pass validation.
     source_text: SkipJsonSchema[str] = Field(default="", description="该 unit 所依据的逐字原文摘录（追溯锚）")
 
 
@@ -974,11 +1065,11 @@ class AdReferenceFlatScript(BaseModel):
 
 
 def _coerce_digit_string(value: object) -> object:
-    """机械强转：纯数字字符串 → int，其余原样透传交给 ``Literal`` 校验。
+    """Mechanical coercion: pure digit string -> int; everything else passes through to ``Literal`` validation.
 
-    Gemini ``responseSchema`` 通道的 ``enum`` 仅支持字符串，整数时长枚举在 wire 层转为
-    字符串枚举（``["4","6","8"]``，见 ``lib/backends/text_backends/gemini.py``），约束解码下模型
-    输出 ``"4"``；此处恢复 int，使复验与解析两侧的 ``Literal[4,6,8]`` 照常命中。
+    The ``enum`` of Gemini's ``responseSchema`` channel only supports strings, so integer duration enums are turned into string enums
+    at the wire layer (``["4","6","8"]``, see ``lib/backends/text_backends/gemini.py``), and under constrained decoding the model
+    outputs ``"4"``; int is restored here so ``Literal[4,6,8]`` matches as usual on both the re-validation and parsing sides.
     """
     if isinstance(value, str) and value.strip().isdigit():
         return int(value.strip())
@@ -986,10 +1077,10 @@ def _coerce_digit_string(value: object) -> object:
 
 
 def _duration_literal(supported_durations: list[int]) -> Any:
-    """把 supported_durations 去重排序后构造成数字字符串可强转的 ``Literal[...]``。
+    """De-duplicate and sort supported_durations and build a ``Literal[...]`` that digit strings can be coerced into.
 
-    多值在 ``model_json_schema()`` 里渲染为 JSON-schema ``enum``、单值渲染为 ``const``，两者都是硬约束。
-    与 ``ConfigResolver`` 同口径用 ``int(d)`` 归一（见 ``lib/config/resolver.py`` custom 分支）。空集抛 ValueError。
+    Multiple values render as a JSON-schema ``enum`` in ``model_json_schema()``, a single value as ``const``; both are hard constraints.
+    Normalized with ``int(d)``, same as ``ConfigResolver`` (see the custom branch of ``lib/config/resolver.py``). An empty set raises ValueError.
     """
     values = tuple(sorted({int(d) for d in supported_durations}))
     if not values:
@@ -998,16 +1089,16 @@ def _duration_literal(supported_durations: list[int]) -> Any:
 
 
 def _list_of(item: type[BaseModel]) -> Any:
-    """``list[item]``，供 ``create_model`` 字段定义使用。
+    """``list[item]``, for use in ``create_model`` field definitions.
 
-    pydantic 2.14 起 ``create_model`` 的字段参数标注为 ``TypeForm``，类型检查器会把实参当类型表达式求值，
-    直接写 ``list[<变量>]`` 会报 reportInvalidTypeForm；经此函数返回 ``Any`` 绕开类型表达式求值，运行时行为不变。
+    Since pydantic 2.14 the field arguments of ``create_model`` are annotated as ``TypeForm``, and type checkers evaluate the argument
+    as a type expression; writing ``list[<variable>]`` directly reports reportInvalidTypeForm; returning ``Any`` through this function avoids type expression evaluation, with unchanged runtime behaviour.
     """
     return list[item]
 
 
 def _constrained_duration_item(item_base: type[BaseModel], duration_type: Any, description: str) -> type[BaseModel]:
-    """在 ``item_base`` 上把 ``duration_seconds`` 收紧为 ``duration_type``（三工厂共用的字段约束骨架）。"""
+    """Narrow ``duration_seconds`` on ``item_base`` to ``duration_type`` (the field constraint skeleton shared by the three factories)."""
     return create_model(
         item_base.__name__,
         __base__=item_base,
@@ -1016,21 +1107,23 @@ def _constrained_duration_item(item_base: type[BaseModel], duration_type: Any, d
 
 
 def build_episode_script_model(content_mode: str, supported_durations: list[int]) -> type[BaseModel]:
-    """构造 ``duration_seconds`` 被 ``supported_durations`` 枚举硬约束的剧集脚本模型。
+    """Build an episode script model whose ``duration_seconds`` is hard-constrained by the ``supported_durations`` enum.
 
-    NarrationSegment / DramaScene 静态定义里 ``duration_seconds`` 是 ``Field(ge=1, le=60)`` 的开区间，
-    LLM 在此区间内挑个非成员值（如模型支持 [4,6,8] 却写 5/7）能过 Pydantic、却会在执行层
-    ``assert_duration_supported`` 处晚失败、甚至漏到供应商 API 报错。这里按当前视频模型的
-    ``supported_durations`` 把该字段收紧为 ``Literal[*supported_durations]``：
-    - 在 response_schema（结构化输出）里渲染为 JSON-schema ``enum``（单值时为 ``const``）→ LLM 生成层即被卡死；
-    - ``model_validate`` 时强制成员校验。
+    In the static NarrationSegment / DramaScene definitions ``duration_seconds`` is the open range ``Field(ge=1, le=60)``;
+    an LLM picking a non-member value in that range (e.g. writing 5/7 when the model supports [4,6,8]) passes Pydantic but fails late
+    at the execution layer's ``assert_duration_supported``, or even leaks through to a provider API error. Here the field is narrowed
+    to ``Literal[*supported_durations]`` per the current video model's ``supported_durations``:
+    - rendered as a JSON-schema ``enum`` (``const`` for a single value) in response_schema (structured output) -> the LLM is locked in at generation;
+    - membership is enforced at ``model_validate``.
 
-    服务 narration / drama / ad 三种创作类型：骨架种类经规范解析
-    （``resolve_declared_kind``，未知/缺失 content_mode fail-loud 抛 ``ValueError``，不落 drama
-    兜底），kind → 模型的映射留本地（行为不进注册表）。reference_video 不经此路：其 API 消费的是
-    ``unit.duration_seconds``（各 shot 之和），与单 shot 枚举不对应，沿用静态 ``ReferenceVideoScript``。
+    Serves the three content modes narration / drama / ad: the skeleton kind goes through canonical resolution
+    (``resolve_declared_kind``; unknown/missing content_mode fails loud with ``ValueError``, no drama
+    fallback), and the kind -> model mapping stays local (behaviour is not in the registry). reference_video doesn't go this way: its API consumes
+    ``unit.duration_seconds`` (sum of its shots), which doesn't correspond to a per-shot enum, so it keeps the static ``ReferenceVideoScript``.
     """
     duration_type = _duration_literal(supported_durations)
+    # storyboard schema generation doesn't involve the reference path, so generation_mode is passed as None (narration->segments,
+    # drama->scenes, ad->shots); an unknown content_mode raises ValueError here.
     kind = resolve_declared_kind(content_mode, None)
     if kind == "segments":
         segment = _constrained_duration_item(
@@ -1094,7 +1187,7 @@ def build_narration_script_plan_model(supported_durations: list[int]) -> type[Ba
 
 
 def _ad_episode_model(duration_type: Any, description: str) -> type[BaseModel]:
-    """ad 剧集脚本的动态包装骨架：两条生成路径共用，仅 ``duration_seconds`` 约束类型不同。"""
+    """Dynamic wrapper skeleton for ad episode scripts: shared by both generation paths, differing only in the ``duration_seconds`` constraint type."""
     shot = _constrained_duration_item(AdShot, duration_type, description)
     return create_model(
         "AdEpisodeScript",
@@ -1104,7 +1197,7 @@ def _ad_episode_model(duration_type: Any, description: str) -> type[BaseModel]:
 
 
 def with_new_assets_field(model: type[BaseModel]) -> type[BaseModel]:
-    """给整份生成的 ``response_schema`` 加上本次新增资产；落盘的剧本模型不带这个字段。"""
+    """Add this run's new assets to the ``response_schema`` of whole-episode generation; the persisted script model doesn't have this field."""
     return create_model(
         model.__name__,
         __base__=model,

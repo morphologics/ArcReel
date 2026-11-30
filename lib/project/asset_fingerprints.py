@@ -1,8 +1,10 @@
-"""资产文件指纹计算 — 基于 mtime 的内容寻址缓存支持"""
+"""Asset file fingerprinting -- mtime-based support for content-addressed caching"""
 
 from pathlib import Path
 from stat import S_ISREG
 
+# Media subdirectories to scan: aligned with the public media endpoint (``server.routers.files.PUBLIC_MEDIA_DIRS``),
+# except ``renders/`` -- final cuts are addressed by version key and don't take part in cache-bust.
 _MEDIA_SUBDIRS = (
     "storyboards",
     "end_frames",
@@ -21,15 +23,19 @@ _MEDIA_SUBDIRS = (
 
 _ROOT_MEDIA_SUFFIXES = frozenset((".png", ".jpg", ".jpeg", ".webp", ".mp4"))
 
+#: Directory name of version snapshot buckets. Snapshots live in ``versions/{subdir}/`` under the project root (see
+#: ``lib.project.resource_paths.version_snapshot_dir``), so they are not in ``_MEDIA_SUBDIRS`` anyway; this skip
+#: handles same-named directories inside media subdirectories. Snapshots are addressed by version number and don't
+#: take part in cache-bust; scanning them is wasted work.
 _VERSIONS_DIR = "versions"
 
 
 def _scan_media_tree(prefix: str, dir_path: Path, fingerprints: dict[str, int]) -> None:
-    """递归扫描一个媒体子目录下的全部文件，跳过任意层级的 ``versions/`` 与目录软链。
+    """Recursively scan all files under a media subdirectory, skipping ``versions/`` at any depth and directory symlinks.
 
-    深度不设限：角色衍生资产图落在 ``characters/derivatives/{本体}/{衍生}.png`` 这样的第三级。
-    目录软链不下探——链接目标不是项目自己的媒体，且指向祖先时会一路递归到操作系统的软链
-    解析上限才停；与 ``lib.agent.profile_manifest`` 的 ``os.walk(followlinks=False)`` 同口径。
+    No depth limit: derivative character sheets live three levels down, e.g.
+    project's own media, and when pointing to an ancestor it would recurse until the OS symlink resolution limit;
+    same basis as ``os.walk(followlinks=False)`` in ``lib.agent.profile_manifest``.
     """
     for entry in dir_path.iterdir():
         if entry.is_file():
@@ -40,10 +46,10 @@ def _scan_media_tree(prefix: str, dir_path: Path, fingerprints: dict[str, int]) 
 
 def compute_asset_fingerprints(project_path: Path, paths: set[str] | None = None) -> dict[str, int]:
     """
-    扫描项目目录下所有媒体文件，返回 {相对路径: mtime_ns_int} 映射。
+    Scan all media files under the project directory and return a {relative path: mtime_ns_int} mapping.
 
-    mtime_ns 为纳秒级整数，用作 URL cache-bust 参数，精度高于秒级。
-    对约 50 个文件，耗时 <1ms（仅读文件系统元数据）。
+    mtime_ns is a nanosecond integer, used as the URL cache-bust parameter, more precise than seconds.
+    For about 50 files this takes <1ms (reads file-system metadata only).
     """
     fingerprints: dict[str, int] = {}
 
@@ -73,6 +79,9 @@ def compute_asset_fingerprints(project_path: Path, paths: set[str] | None = None
 
     for subdir in _MEDIA_SUBDIRS:
         dir_path = project_path / subdir
+        # Symlinks are skipped at this level the same way as at every level inside the tree: `is_dir()` follows symlinks,
+        # so if a media subdirectory itself were a symlink, the link target's files would become this project's
+        # fingerprint keys and the whole external tree would be walked.
         if dir_path.is_dir() and not dir_path.is_symlink():
             _scan_media_tree(subdir, dir_path, fingerprints)
 

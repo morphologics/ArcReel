@@ -30,6 +30,7 @@ def split_sentences(text: str) -> tuple[str, ...]:
         matches = list(_ZH_SENTENCE.finditer(text))
         pieces = [match.group() for match in matches]
         if matches:
+            # The only unmatched case is end-of-sentence punctuation at the very end of the text right after a closing symbol: it does not become its own entry and is merged into the previous sentence.
             pieces[-1] += text[matches[-1].end() :]
     else:
         pieces = _LATIN_BOUNDARY.split(text)

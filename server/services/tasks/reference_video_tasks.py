@@ -1,4 +1,4 @@
-"""参考生视频 executor。"""
+"""Reference-to-video executor."""
 
 from __future__ import annotations
 
@@ -109,18 +109,21 @@ def _render_unit_prompt(
     *,
     request_references: list[ReferenceResource] | None = None,
 ) -> RenderedUnitPrompt:
-    """把 unit 的书写文稿渲染成三段论 backend prompt（见 ``lib.script.reference_video.prompt_render``）。
+    """Render the unit's written text into the three-part backend prompt (see
+    ``lib.script.reference_video.prompt_render``).
 
-    负向约束由 ``reference_video/unit`` 模版第三段的 ``Avoid`` 行承担，本路径不追加反向尾词；
-    ``storyboard/video`` 模版的 ``Avoid`` 行只服务图生视频路径。
+    Negative constraints are carried by the ``Avoid`` line in the third part of the ``reference_video/unit``
+    template, so this path appends no negative tail; the ``Avoid`` line of the ``storyboard/video`` template only
+    serves the image-to-video path.
 
-    空提示词的*结构校验*已上移到入队守卫点（``TaskSpec.from_request``），两条入队路径
-    （WebUI / SDK）在入队时即拒绝空提示词。此处保留一道防御性空检查，因为参考生视频的
-    提示词源是*可变*的 script 文件且执行期从新读取（队列 dedup 不看 payload，无法靠入队
-    快照兜底）：若提示词在入队后被改空、或在途遗留任务漏过守卫，这道检查避免空提示词被
-    机器生成的第一/三段撑成非空文本绕过 backend 的空值保护、白白消耗付费配额。检查落在
-    *引用语法文本*而非渲染结果上——三段论渲染恒产出非空第三段，渲染后已无从判别。
-
+    The *structural check* for empty prompts has moved up to the enqueue guard point (``TaskSpec.from_request``), so
+    both enqueue paths (WebUI / SDK) reject empty prompts at enqueue time. A defensive empty check stays here
+    because the reference-to-video prompt source is a *mutable* script file re-read at execution time (queue dedup
+    ignores the payload, so an enqueue snapshot cannot serve as fallback): if the prompt was emptied after enqueue,
+    or an in-flight legacy task slipped past the guard, this check prevents an empty prompt from being padded into
+    non-empty text by the machine-generated first/third parts, bypassing the backend's empty-value protection and
+    wasting paid quota. The check runs on the *writing syntax text* rather than the rendered result -- the
+    three-part render always produces a non-empty third part, so after rendering it can no longer be told.
     """
     return render_video_unit_prompt(
         unit,
@@ -131,12 +134,14 @@ def _render_unit_prompt(
 
 
 def default_unit_duration(request_facts: VideoRequestFactsResult, project: dict) -> int:
-    """新建 unit 的默认时长（秒）：项目偏好 > 收窄后的最短档位 > 兜底。
+    """Default duration (seconds) of a new unit: project preference > narrowed shortest option > fallback.
 
-    档位取视频请求事实收窄后的 ``allowed_durations``，使新建单元拿到的秒数落在它真正被生成时
-    能申请到的档位内。项目偏好不是当前档位成员时（换模型后配置漂移）不采信，退到最短档；事实
-    解析不出或时长由端点固定（没有档位可取）时退到共享规划基准，与执行层读不到
-    unit 时长时的兜底值同源。
+    Options come from ``allowed_durations`` after narrowing by the video request facts, so a new unit gets a number
+    of seconds within the options it can actually request when generated. If the project preference is not a member
+    of the current options (config drift after a model change) it is not trusted and falls back to the shortest
+    option; when the facts cannot be resolved or the duration is fixed by the endpoint (no options to pick), fall
+    back to the shared planning baseline, the same source as the execution layer's fallback when it cannot read the
+    unit duration.
     """
     if isinstance(request_facts, VideoRequestFactsFailure) or not request_facts.allowed_durations:
         return DEFAULT_PLANNED_DURATION_SECONDS
@@ -153,14 +158,15 @@ def _build_reference_audio_wiring(
     *,
     reference_audio_per_image: bool,
 ) -> tuple[list[Path], list[int] | None]:
-    """把渲染产物的 ``audio_speakers``（+ 图号对齐下标）组装成请求字段，narration/drama 与 ad
-    共用同一份组装口径。
+    """Assemble the render output's ``audio_speakers`` (+ image-number-aligned indices) into request fields;
+    narration/drama and ad share the same assembly convention.
 
-    ``reference_audio_per_image`` 为 True 时（backend 要求音频逐段挂在具体参考素材项上），
-    渲染层已按 ``VoiceRenderSettings.requires_reference_image`` 门控排除无参考图的 speaker，
-    ``audio_speaker_reference_index`` 此时不应再有 None——仍按下标同时过滤两个列表而非直接
-    zip 全量，是为了在渲染层与本处口径将来漂移时，两个列表始终等长同序，不会因为其中一个
-    多出未过滤的 None 项而导致音频与参考图下标错位、静默绑错角色。
+    When ``reference_audio_per_image`` is True (the backend requires audio attached segment by segment to specific
+    reference items), the render layer has already excluded speakers without a reference image via the
+    ``VoiceRenderSettings.requires_reference_image`` gate, so ``audio_speaker_reference_index`` should contain no
+    None here -- both lists are still filtered by index instead of zipping everything, so that if the render layer
+    and this place ever drift apart, the two lists always stay equal in length and order, and an unfiltered None in
+    one of them cannot misalign audio and reference image indices and silently bind the wrong character.
     """
     if reference_audio_per_image:
         paired = [
@@ -294,10 +300,13 @@ async def execute_reference_video_task(
     ]
     | None = None,
 ) -> dict[str, Any]:
-    """处理一个 reference_video unit 的生成。
+    """Handle generation of one reference_video unit.
 
-    resource_id 即 unit_id（E{集}U{序号}）；所有创作类型都从自包含 ``video_units`` 读取。
+    resource_id is the unit_id (E{episode}U{number}); all content modes read from the self-contained
+    ``video_units``.
     """
+    # Queue rows own the frozen locator. Payload remains a compatibility fallback for direct/internal callers,
+    # but production dispatch passes Task.script_file explicitly so mutable payload cannot redirect execution.
     payload_script_file = payload.get("script_file")
     if script_file is None and isinstance(payload_script_file, str):
         script_file = payload_script_file
@@ -321,6 +330,8 @@ async def execute_reference_video_task(
             raise ValueError(f"unit not found: {resource_id}")
         if video_unit_replan_problems(unit):
             raise ValueError(f"unit needs replanning: {resource_id}")
+        # Deciding reference image availability reads the artifact manifest and computes digests of design images,
+        # done in the worker thread together with context loading.
         declared_references = unit_reference_declarations(project, unit)
         resolved_assets = resolve_reference_assets(project, project_path, unit)
         asset_availability = CurrentReferenceAssets(project_path, project)
@@ -356,11 +367,21 @@ async def execute_reference_video_task(
     ensure_dispatch_provider(claimed_provider_id, actual_provider_id)
     model_name = video.backend_model
 
+    # 3. Capabilities only read the video request facts the lane derives from the actual backend identity (provider_id
+    #    + backend.model): even when a custom model disables fallback, the active model's capabilities are hit
+    #    directly, never "trim per the old model, generate with the new one". Evaluation failures are turned into
+    #    structured blockers by the shared projection, never producing an unconstrained request. Reference expansion,
+    #    actual file existence, product-first trimming, duration option and audio conflicts all come from the same
+    #    projector. When the payload declares no request options, it is treated as confirmed under direct-enqueue
+    #    compatibility semantics; explicit options are kept in reference_request_options.
     lane_request_facts = video.request_facts
     if lane_request_facts is None:
         raise RuntimeError("reference video lane is missing its request facts")
 
     async def _lane_request_facts(generation_type: VideoGenerationType) -> VideoRequestFactsResult:
+        # The lane and the projection bucket by the same asset hydration; if assets change between two hydrations the
+        # unit lands in another bucket, while the lane only built a backend for this bucket, so it is blocked as
+        # capability unavailable.
         if generation_type != execution_generation_type:
             return VideoRequestFactsFailure("reference_capability_unavailable", (("capability", generation_type),))
         return lane_request_facts
@@ -392,6 +413,8 @@ async def execute_reference_video_task(
     request_facts: VideoRequestFacts | None = projection.request_facts
     if request_facts is None:
         raise RuntimeError("allowed reference request is missing its request facts")
+    # Without a set resolution nothing is sent (``docs/adr/0086``); request, checkpoint and execution fingerprint all
+    # take this one value.
     resolution = request_facts.resolution
 
     def _current_visual_basis_digest() -> str:
@@ -418,6 +441,14 @@ async def execute_reference_video_task(
     if duration_warning is not None:
         warnings.append(duration_warning)
 
+    # 4. All content modes share the three-part render. Resolved entries carry both the request path and the logical
+    #    subject; one logical product reference can expand into multiple images, and after trimming they are passed to
+    #    actually receives. The product high-fidelity footnote also only names products whose images are actually
+    #    sent. The prompt is always rebuilt from the script freshly read at execution time (the script is mutable +
+    #    queue dedup ignores the payload, so an enqueue snapshot would lose edits to the video unit body after
+    #    enqueue); the prompt is only used for the structural check at the enqueue boundary and is not written into
+    #    the task payload. Reference audio paths are resolved before rendering: the render layer binds by "actually
+    #    field pointing to a deleted file leaves no number pointing to a nonexistent segment).
     audio_paths = await asyncio.to_thread(resolve_reference_audio_paths, project, project_path)
     voice_settings = VoiceRenderSettings.from_request_facts(request_facts, audio_ready=audio_paths)
     rendered = _render_unit_prompt(
@@ -430,8 +461,11 @@ async def execute_reference_video_task(
     reference_audio_files, reference_audio_targets = _build_reference_audio_wiring(
         rendered, audio_paths, reference_audio_per_image=voice_settings.requires_reference_image
     )
+    # Degradation notes derived from resolution are visible on the same screen as the generation result: the same
+    # batch of {key, params} entries as the resolution preview panel.
     warnings = [*warnings, *rendered.warnings]
 
+    # 5. Worker submissions use immutable task-local inputs.
     provider_refs = constrained_refs
     provider_audio = reference_audio_files or None
     staged_media: tuple[StagedProviderMedia, ...] = ()
@@ -493,6 +527,8 @@ async def execute_reference_video_task(
             }
 
             def _bind_staged_media() -> tuple[tuple[ArtifactInputClaim, ...], list[Path], list[Path]]:
+                # The selection basis snapshot is bound to the digest of the staged bytes, and each staging path is
+                # verified to be a file: both read disk, so the whole thing runs in a thread.
                 claims = (
                     script_input.claim,
                     *asset_availability.snapshot_selected_claims(
@@ -563,6 +599,10 @@ async def execute_reference_video_task(
                 speech=artifact_speech.basis,
                 duration=artifact_duration_basis,
             )
+            # The paid option is merged into the option set, same convention as the storyboard route: when the
+            # duration is fixed by the endpoint the option set is empty, while the artifact freshness facts require a
+            # non-empty option set containing the paid option, so the only option here is the seconds value passed
+            # through as is.
             artifact_duration_tiers = tuple(sorted({effective_duration, *request_facts.allowed_durations}))
 
             def _build_checkpoint() -> ReferenceSubmissionCheckpoint:
@@ -611,6 +651,8 @@ async def execute_reference_video_task(
                     project_path,
                     formal_input_claims,
                 )
+                # The checkpoint reads version records (version manager lock) and binds digests, so it is built in a
+                # worker thread.
                 checkpoint = await asyncio.to_thread(_build_checkpoint)
                 await get_generation_queue().persist_execution_checkpoint(
                     task_id,
@@ -715,18 +757,22 @@ def apply_unit_video_assets(
     thumb_rel: str | None,
     generated_at: str | None = None,
 ) -> str | None:
-    """在剧本 dict 上写回 unit.generated_assets（video_clip / video_uri / video_thumbnail / status）。
+    """Write unit.generated_assets (video_clip / video_uri / video_thumbnail / status) back on the script dict.
 
-    生成 finalize 与版本还原共用，保证两条路径写出的字段口径一致。所有创作类型的 unit
-    都位于 ``video_units``。新结果不含 video_uri / 缩略图时清空旧值，避免指向过期 URI /
-    已删除文件。写回失败必须让调用方可见、finalize 不能在剧本未更新时静默成功，
-    且两种失败要可区分：unit 不存在抛 KeyError（还原侧跨集同步把它当正常跳过），
-    unit 列表结构损坏抛 ScriptEditError（还原侧按脏脚本 warning 降级）。
+    Shared by generation finalize and version restore, so both paths write fields with the same convention. Units of
+    all content modes live in ``video_units``. When the new result has no video_uri / thumbnail, old values are
+    cleared to avoid pointing at a stale URI / deleted file. Write-back failures must be visible to the caller --
+    finalize must not silently succeed when the script was not updated -- and the two failures must be
+    distinguishable: a missing unit raises KeyError (the restore side's cross-episode sync treats it as a normal
+    skip), a corrupt unit list structure raises ScriptEditError (the restore side degrades to a dirty script
+    warning).
 
-    ``generated_at`` 缺省戳当前时间（生成 finalize）；版本还原传入被还原版本的入库时间，
-    使「片段是否早于当前参考音频设置」按还原回来的旧内容成立，而不是被还原动作洗成最新。
+    ``generated_at`` defaults to the current time (generation finalize); version restore passes the stored time of
+    the restored version, so "is the clip older than the current reference audio settings" holds for the restored
+    old content instead of being washed to newest by the restore action.
 
-    迁移保留下来的旧 ``source_signature`` 是惰性历史数据，本函数不读取、比较或新增它。
+    The old ``source_signature`` kept by migration is inert historical data; this function does not read, compare or
+    add it.
     """
     units = script.get("video_units")
     if not isinstance(units, list):
@@ -764,9 +810,9 @@ async def finalize_reference_video_unit(
     versions: VersionManager,
     warnings: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Normal + resume + 上传共用：抽缩略图、写 unit.generated_assets、返回 result dict。
+    """Shared by normal + resume + upload: extract the thumbnail, write unit.generated_assets, return the result dict.
 
-    迁移保留的旧来源签名不再参与 finalize。
+    The old source signature kept by migration no longer takes part in finalize.
     """
     warnings = warnings if warnings is not None else []
 
@@ -782,12 +828,17 @@ async def finalize_reference_video_unit(
 
     def _update_unit_assets() -> str | None:
         pm = get_project_manager()
+        # Asset write-back hot path: only touches unit.generated_assets, the structure cannot break because of it, so
+        # structural validation is exempt.
         with pm.locked_script(project_name, script_file, validate=False) as script:
             return apply_unit_video_assets(script, resource_id, video_uri=video_uri, thumb_rel=thumb_rel)
 
     await run_noninterruptible_sync(_update_unit_assets)
 
     def _latest_created_at() -> str | None:
+        # Reads the same versions.json as the archive backfill above, likewise after the artifact and script are
+        # written: when the file is unreadable, the result is missing a timestamp rather than reporting an already
+        # successful paid generation as failed -- this only holds by swallowing the guard alone.
         try:
             history = versions.get_versions("reference_videos", resource_id) or {}
         except Exception:

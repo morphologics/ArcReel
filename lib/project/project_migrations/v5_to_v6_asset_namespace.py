@@ -1,4 +1,4 @@
-"""v5→v6：把四类项目资产收敛到一个名称空间。"""
+"""v5->v6: converge the four project asset types into one name space."""
 
 from __future__ import annotations
 
@@ -28,6 +28,9 @@ from lib.script.reference_video.text_parser import line_speech_marks, rewrite_me
 
 logger = logging.getLogger(__name__)
 
+#: This migration faces v5 projects: script plan drafts were still called ``step1_*`` then (renamed only in
+#: v9->v10). The names are the on-disk facts of that time, hard-coded in this step, not following the current naming
+#: of ``lib.episode.episode_paths``.
 _LEGACY_MARKDOWN_DRAFTS = {
     "step1_reference_units.md",
     "step1_normalized_script.md",
@@ -134,9 +137,13 @@ def _plan_occurrences(
     for occurrence in occurrences:
         groups.setdefault(occurrence.key, []).append(occurrence)
 
+    # First reserve all existing canonical names, so suffix allocation doesn't take a name that legitimately belongs to
+    # another asset.
     occupied = set(groups)
     for key, group in groups.items():
         best_priority = min(item.spec.namespace_priority for item in group)
+        # Same-type equivalent keys keep the existing read side's "later-written wins" semantics; across types, a stable
+        # priority is compared first.
         winner = [item for item in group if item.spec.namespace_priority == best_priority][-1]
         winner.new_name = validate_asset_name(winner.old_name)
         if len(group) > 1:
@@ -246,6 +253,8 @@ def _rewrite_payload(
     mention_owners = _mention_owner_map(occurrences)
     field_types = {field: spec.asset_type for spec in _ordered_specs() for field in spec.reference_list_fields}
 
+    # The top-level character mirror of legacy scripts is re-keyed independently too, without the ordinary rename helper
+    # that would merge equivalent keys.
     embedded = payload.get("characters")
     if isinstance(embedded, dict):
         rebuilt: dict[str, Any] = {}
@@ -321,6 +330,8 @@ def _record_for_stem(
     records: list[_AssetOccurrence], stem: str, *, allow_sequence: bool
 ) -> tuple[_AssetOccurrence, str] | None:
     if allow_sequence:
+        # Files in sequence-named directories can only be ``name_<n>``; asset names themselves may end with ``_digits``, so
+        # exact-name or normalized-name matching would take ``Cup``'s ``Cup_1`` for asset ``Cup_1``'s own file.
         for item in sorted(records, key=lambda value: len(value.old_name), reverse=True):
             prefix = f"{item.old_name}_"
             if stem.startswith(prefix) and stem[len(prefix) :].isdigit():
@@ -620,10 +631,13 @@ def migrate_v5_to_v6(project_dir: Path, *, record: list[MigrationAdjustment] | N
         except BaseException:
             os.replace(rollback, project_dir)
             raise
+        # pre-migration copy after a successful migration swap
         shutil.rmtree(rollback, ignore_errors=True)  # hard-delete: infra -- 迁移交换成功后的迁移前副本
         if record is not None:
             record.extend(adjusted)
     finally:
+        # ignore_errors: a staging cleanup failure (busy/permissions) must not interrupt this block, otherwise the original
+        # tree restore check below would be skipped and the project directory left missing.
         shutil.rmtree(staging, ignore_errors=True)  # hard-delete: temp -- 迁移暂存树
         if rollback.exists() and not project_dir.exists():
             os.replace(rollback, project_dir)

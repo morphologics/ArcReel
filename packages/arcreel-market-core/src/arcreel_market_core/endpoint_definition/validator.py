@@ -1,15 +1,16 @@
-"""端点定义的共享校验器：保存、validate 接口、端点测试与 import 期唯一的判定实现。
+"""Shared validator for endpoint definitions: the single decision implementation used by save, the validate API, endpoint tests and import.
 
-入口 :func:`validate_definition` 先过容器层（是对象、有 ``kind``、``kind`` 有校验实现），再按
-``kind`` 分派——名录外的 kind 在容器层就被结构化拒绝，不会走进某一种 kind 的规则里报出一串与
-真正问题无关的次生错误。
+The entry point :func:`validate_definition` first runs the container layer (is an object, has `kind`, `kind` has a
+validator), then dispatches by `kind`. A kind outside the registry is rejected in a structured way at the container
+layer, so it never enters one kind's rules and produces a pile of secondary errors unrelated to the real problem.
 
-声明式 kind 的两层闸门合起来才算通过：``schema.json`` 管结构（字段集、类型、枚举），本模块管
-语义——占位符只能引用声明过的变量、凭证只从 ``auth`` 节写入、能力声明与实际引用的素材两向一致、
-每条取值路径落在 JSONPath 受限子集内。两层的产出统一成 :class:`DefinitionIssue`，消费方拿到的
-永远是同一套码。
+A declarative kind passes only when both gates pass: `schema.json` governs structure (field set, types, enums), and
+this module governs semantics. Placeholders may only reference declared variables, credentials are written only from
+the `auth` section, capability declarations and the assets actually referenced agree in both directions, and every
+value path falls within the restricted JSONPath subset. The output of both layers is unified into
+:class:`DefinitionIssue`, so consumers always see the same set of codes.
 
-纯逻辑：不碰数据库、不发请求、不读环境，输入是一份已解析的 JSON 值。
+Pure logic: no database access, no requests, no environment reads. The input is one already-parsed JSON value.
 """
 
 from __future__ import annotations
@@ -57,8 +58,10 @@ from .template_engine import enum_map_key
 
 SCHEMA_PATH = Path(__file__).parent / "schema.json"
 
+# Version of the definition format itself; on write the `schema_version` in the file is not rewritten, and the validator does no definition migration.
 CURRENT_SCHEMA_VERSION = "1.2.0"
 
+# Reserved variables always available in a video definition's request template. `width` / `height` are derived from aspect ratio and resolution and accept no parameters.
 BASE_VARIABLES = frozenset(
     {
         "base_url",
@@ -77,8 +80,17 @@ BASE_VARIABLES = frozenset(
     }
 )
 
+# Variables in a video definition that may only be enum-mapped: these tier parameters are what the provider renames; renaming prompt and the like is meaningless.
 ENUM_MAP_VARIABLES = frozenset({"duration", "aspect_ratio", "resolution", "generate_audio"})
 
+# Variables in a video definition that may declare defaults, with their host types: the tier
+# parameters the caller may omit. base_url / model / prompt are sent on every call, and width /
+# height are derived from aspect ratio and resolution, so declaring defaults for them would only
+# mask a truly missing argument. The type is the ArcReel-side parameter type: the default enters the
+# context unchanged before rendering, and a wrongly typed aspect_ratio / resolution would leave the
+# width/height derivation without a tier (a definition referencing {{ width }} would fail to render
+# on every call that omits the parameter), while a wrongly typed duration / generate_audio would
+# skew the native-type semantics of whole-value placeholders.
 DEFAULT_VALUE_TYPES: dict[str, type] = {
     "duration": int,
     "aspect_ratio": str,
@@ -87,16 +99,17 @@ DEFAULT_VALUE_TYPES: dict[str, type] = {
     "seed": int,
 }
 
+# Capability fields of a video definition, with the same names and meaning as `VideoCapabilities`.
 VIDEO_CAPABILITY_FIELDS = frozenset(field.name for field in fields(VideoCapabilities))
 
 
 @dataclass(frozen=True)
 class MediaTypeRules:
-    """一种媒体类型的定义可用的字段集合。
+    """The set of fields available to a definition of one media type.
 
-    ``schema.json`` 收各媒体类型的并集，本表按定义声明的 ``media_type`` 收窄：写了另一种媒体
-    类型才有的字段，报 ``media_type_field_not_allowed`` 而不是笼统的未知字段或未声明变量，
-    写定义的人才知道错在媒体类型上。
+        `schema.json` holds the union across media types; this table narrows it by the `media_type` the definition
+        declares. Writing a field that only another media type has reports `media_type_field_not_allowed` rather than
+        a generic unknown field or undeclared variable, so the author sees the error is about the media type.
     """
 
     variables: frozenset[str]
@@ -104,6 +117,9 @@ class MediaTypeRules:
     default_value_types: Mapping[str, type]
     input_sources: frozenset[str]
     capabilities: frozenset[str]
+    # Artifact extraction keys, in the order the runtime uses them. The `extract` of the section that
+    # holds the artifact (`poll` when there is no `result` section, otherwise `result`) must contain at
+    # least one.
     artifact_keys: tuple[str, ...]
     usage_extract: bool
     required_capabilities: tuple[str, ...]
@@ -133,23 +149,32 @@ MEDIA_TYPE_RULES: Mapping[str, MediaTypeRules] = {
     ),
 }
 
+# Reserved variables available to any media type: only names outside this set are truly undeclared variables.
 _ALL_VARIABLES = frozenset().union(*(rules.variables for rules in MEDIA_TYPE_RULES.values()))
 _ALL_ENUM_MAP_VARIABLES = frozenset().union(*(rules.enum_map_variables for rules in MEDIA_TYPE_RULES.values()))
 _ALL_DEFAULTABLE_VARIABLES = frozenset().union(*(rules.default_value_types for rules in MEDIA_TYPE_RULES.values()))
 _ALL_ARTIFACT_KEYS = frozenset().union(*(rules.artifact_keys for rules in MEDIA_TYPE_RULES.values()))
 
+# List-type asset sources: they can only be expanded via `$each`; interpolating them directly would stringify the whole list into the request.
 LIST_INPUT_SOURCES = frozenset({"reference_images", "reference_audio_files"})
 
+# Image-type asset sources (everything in the `inputs.*.source` enum except reference audio). A
+# required image input means the request shape must carry an image, and `capabilities.text_to_video`
+# is derived from this set. The validator and the synthesis in
+# :mod:`lib.custom_provider.capabilities` share the same set; the two must not keep separate copies,
+# because a drifting set would make a declaration accepted at save time yield the opposite
+# `text_to_video` at synthesis time.
 IMAGE_INPUT_SOURCES = frozenset({"start_image", "end_image", "reference_images"})
 
 
 def requires_image_input(inputs: Mapping[str, Any] | None) -> bool:
-    """该定义描述的请求形状是否必须带图——``capabilities.text_to_video`` 的推导来源。
+    """Whether the request shape described by the definition must carry an image: the source `capabilities.text_to_video` is derived from.
 
-    校验器的一致性检查、能力合成与 spec 投影三处共读本函数：``text_to_video`` 是从请求形状推导
-    出来的位，定义里的显式声明只是一份冗余断言（不一致时保存期即报 ``capability_incoherent``）。
-    任一消费方改从 ``capabilities`` 节直接取值，就会对不声明该位的合法定义得出与请求形状相反的
-    结论。
+        The validator's consistency check, capability synthesis and the spec projection all read this function.
+        `text_to_video` is a bit derived from the request shape; an explicit declaration in the definition is only a
+        redundant assertion (an inconsistency is reported at save time as `capability_incoherent`). If any consumer
+        switched to reading the `capabilities` section directly, a valid definition that does not declare the bit would
+        get the opposite conclusion from its request shape.
     """
     return any(
         isinstance(declaration, Mapping)
@@ -159,6 +184,7 @@ def requires_image_input(inputs: Mapping[str, Any] | None) -> bool:
     )
 
 
+# Status tiers a declarative definition can produce. `expired` is not produced by declarative definitions; expiry semantics map to `failed`.
 CANONICAL_STATUSES = frozenset(
     {
         ProviderJobStatus.QUEUED.value,
@@ -168,6 +194,7 @@ CANONICAL_STATUSES = frozenset(
     }
 )
 
+# Pairing of capability bits and asset sources: the two-way consistency check runs pair by pair, blocking both over-claiming and under-reporting.
 CAPABILITY_SOURCE_PAIRS: tuple[tuple[str, str], ...] = (
     ("first_frame", "start_image"),
     ("last_frame", "end_image"),
@@ -175,6 +202,7 @@ CAPABILITY_SOURCE_PAIRS: tuple[tuple[str, str], ...] = (
     ("reference_audio_mode", "reference_audio_files"),
 )
 
+# Field names the format does not accept but definition authors easily write, mapped to where they went: reporting "field removed" on its own is more useful than a generic "unknown field".
 REMOVED_FIELD_REASONS: Mapping[str, str] = {
     "query": "val_ce_removed_reason_request_query",
     "success_status_codes": "val_ce_removed_reason_status_codes",
@@ -190,7 +218,7 @@ REMOVED_FIELD_REASONS: Mapping[str, str] = {
 
 @cache
 def load_schema() -> dict[str, Any]:
-    """读入并缓存 ``schema.json``。对外公开，供文档站、Agent skill 与前端取同一份契约。"""
+    """Read and cache `schema.json`. Public, so the docs site, Agent skill and frontend can take the same contract."""
     return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 
 
@@ -202,10 +230,11 @@ def _schema_validator() -> Draft202012Validator:
 
 
 def validate_definition(document: object) -> DefinitionDiagnostics:
-    """校验一份定义 JSON：先过容器层，再按 ``kind`` 分派到该 kind 的校验实现。
+    """Validate one definition JSON: pass the container layer first, then dispatch by `kind` to that kind's validator.
 
-    容器层只认 ``kind``，其余字段一概不看：不同 kind 的定义不同构，用某一种 kind 的 schema 去
-    判另一种只会报出一串与真正问题无关的次生错误。
+        The container layer only looks at `kind` and ignores all other fields: definitions of different kinds have
+        different shapes, and judging one kind with another kind's schema would only produce a pile of secondary
+        errors unrelated to the real problem.
     """
     container = tuple(_container_issues(document))
     if container or not isinstance(document, dict):
@@ -214,10 +243,11 @@ def validate_definition(document: object) -> DefinitionDiagnostics:
 
 
 def _validate_declarative(document: Mapping[str, Any]) -> DefinitionDiagnostics:
-    """声明式定义的两层闸门。
+    """The two-layer gate for declarative definitions.
 
-    结构层有错时不再跑语义层：占位符与能力检查都以字段形状成立为前提，在残缺结构上继续跑只会
-    产出误导性的次生错误。
+        When the structure layer has errors, the semantic layer is skipped: the placeholder and capability checks
+        assume the field shapes hold, and continuing on a broken structure would only produce misleading secondary
+        errors.
     """
     structural = tuple(_structural_issues(document))
     if structural:
@@ -227,11 +257,15 @@ def _validate_declarative(document: Mapping[str, Any]) -> DefinitionDiagnostics:
     return DefinitionDiagnostics(errors=tuple(checker.errors), warnings=tuple(checker.warnings))
 
 
+# `kind` → that kind's validator. The key set is every kind the validation layer recognizes, and the container layer's enum is derived from it, so the two cannot diverge.
 _KIND_VALIDATORS: Mapping[str, Callable[[Mapping[str, Any]], DefinitionDiagnostics]] = {
     DECLARATIVE_KIND: _validate_declarative,
     COMFYUI_KIND: validate_comfyui_definition,
 }
 
+# `kind` → the current version of that kind's definition format. The two kinds each have their own
+# version line; comparing one against the other would only report a false version gap on a fully
+# valid definition.
 _CURRENT_SCHEMA_VERSION_BY_KIND: Mapping[str, str] = {
     DECLARATIVE_KIND: CURRENT_SCHEMA_VERSION,
     COMFYUI_KIND: COMFYUI_SCHEMA_VERSION,
@@ -239,10 +273,11 @@ _CURRENT_SCHEMA_VERSION_BY_KIND: Mapping[str, str] = {
 
 
 def current_schema_version(document: object) -> str:
-    """一份定义所属版本线的当前版本。
+    """The current version of the version line a definition belongs to.
 
-    ``kind`` 认不出时退回声明式那条线：版本档位只是给导入确认看的提示，真正的闸门是校验器——
-    它对名录外的 kind 已经直接拒绝，此处再编一个版本号出来没有意义。
+        When `kind` is not recognized, fall back to the declarative line: the version tier is only a hint for the
+        import confirmation, and the real gate is the validator. It already rejects a kind outside the registry
+        outright, so inventing a version number here would be pointless.
     """
     kind = document.get("kind") if isinstance(document, Mapping) else None
     return _CURRENT_SCHEMA_VERSION_BY_KIND.get(str(kind), CURRENT_SCHEMA_VERSION)
@@ -270,7 +305,7 @@ def _structural_issues(document: Any) -> Iterator[DefinitionIssue]:
 
 
 class _Scope:
-    """占位符的可见范围：所在节决定保留变量是否可用，locals 是 ``$each`` 引入的循环变量。"""
+    """Visibility scope of a placeholder: the enclosing section decides whether reserved variables are usable, and locals are the loop variables introduced by `$each`."""
 
     __slots__ = ("locals", "section")
 
@@ -283,7 +318,7 @@ class _Scope:
 
 
 class _SemanticChecker:
-    """在结构成立的定义上跑语义规则，逐条把违规记成诊断。"""
+    """Run the semantic rules on a structurally valid definition, recording each violation as a diagnostic."""
 
     def __init__(self, document: Mapping[str, Any]) -> None:
         self._document = document
@@ -292,7 +327,6 @@ class _SemanticChecker:
         self._inputs: Mapping[str, Any] = document.get("inputs") or {}
         self._auth: Mapping[str, Any] = document.get("auth") or {}
         # `take: first` makes a list source one value (YouReel): it is used as a plain placeholder, not with $each
-        # `take: first` 把列表素材变成单值（YouReel）：按普通占位符使用，不配 $each
         self._list_inputs = {
             name
             for name, decl in self._inputs.items()
@@ -329,16 +363,17 @@ class _SemanticChecker:
         self.warnings.append(DefinitionIssue(path, code, params))
 
     def _check_auth_section(self) -> None:
-        """auth 节的检查与 ComfyUI 定义同一份实现，只有变量作用域是本 kind 自己的。"""
+        """The auth section check shares one implementation with ComfyUI definitions; only the variable scope is this kind's own."""
         issues = check_auth_section(self._auth, variable_issues=self._auth_variable_issues)
         self.errors.extend(issues.errors)
         self.warnings.extend(issues.warnings)
 
     def _auth_variable_issues(self, path: str, name: str) -> list[DefinitionIssue]:
-        """auth 节里 ``api_key`` 以外的变量：走与其余节同一条作用域判定。
+        """Variables in the auth section other than `api_key`: they go through the same scope check as the other sections.
 
-        声明式定义的 auth 节允许引用 ``base_url`` 这类基础变量（凭证按供应商地址分发的形态），
-        故这里不是「除 api_key 一律拒绝」，而是把整条作用域规则套在 auth 这个 section 上。
+                The auth section of a declarative definition may reference base variables such as `base_url` (credentials
+                distributed per provider address), so this is not "reject everything except api_key"; instead the whole
+                scope rule is applied with auth as the section.
         """
         issue = self._variable_issue(name, path, _Scope(section="auth"))
         return [] if issue is None else [issue]
@@ -432,8 +467,10 @@ class _SemanticChecker:
             self._scan_node(value, join_path(path, key), scope)
 
     def _scan_each(self, directive: Mapping[str, Any], path: str, scope: _Scope, *, in_array: bool) -> None:
+        # Array positions spread elements and object positions spread key-value pairs: the two expansions produce different shapes, and swapping them has no executable meaning.
         if in_array != ("item" in directive):
             self._error(path, DefinitionErrorCode.EACH_POSITION_MISMATCH)
+        # Inside a loop body `index` is always the ordinal: using it as the element alias makes the two values indistinguishable.
         if directive.get("as") == "index":
             self._error(join_path(path, "as"), DefinitionErrorCode.EACH_ALIAS_RESERVED, name="index")
         name = str(directive.get("in", "")).removeprefix("inputs.")
@@ -462,10 +499,10 @@ class _SemanticChecker:
             self.errors.append(issue)
 
     def _variable_issue(self, name: str, path: str, scope: _Scope) -> DefinitionIssue | None:
-        """一处占位符引用是否越界，越界即给出那一条诊断。
+        """Whether one placeholder reference is out of scope; if so, return that one diagnostic.
 
-        产出诊断而非就地记账：auth 节的检查由两种 kind 共用的实现驱动，它要拿到诊断本身才能
-        按严重度归列。
+                Produce a diagnostic rather than recording it in place: the auth section check is driven by an
+                implementation shared by both kinds, and it needs the diagnostic itself to file it by severity.
         """
         if name == "api_key":
             return None if scope.section == "auth" else DefinitionIssue(path, DefinitionErrorCode.API_KEY_OUTSIDE_AUTH)
@@ -534,6 +571,7 @@ class _SemanticChecker:
                 )
                 continue
             expected = value_types[name]
+            # bool is a subclass of int: True would pass as a valid duration / seed, so check it separately.
             if not isinstance(value, expected) or (isinstance(value, bool) and expected is not bool):
                 self._error(
                     join_path("defaults", name),
@@ -542,6 +580,9 @@ class _SemanticChecker:
                     expected=expected.__name__,
                 )
                 continue
+            # A default value is an ArcReel-side value and still goes through enum_maps at render time: if the
+            # table has no entry, every request that omits the parameter fails at render time, so such a
+            # definition should not be savable.
             mapping = enum_maps.get(name)
             if mapping is not None and enum_map_key(value) not in mapping:
                 self._error(
@@ -575,9 +616,10 @@ class _SemanticChecker:
                 self.errors.append(self._media_type_mismatch(join_path(join_path("inputs", name), "source"), source))
 
     def _check_artifact_extract(self) -> None:
-        """产物所在节至少写一项本媒体类型的产物提取键。
+        """The section that holds the artifact must contain at least one artifact extraction key for this media type.
 
-        视频定义的这条规则由 ``schema.json`` 在结构层兜住，这里对视频不会再命中。
+                For video definitions this rule is already covered at the structure layer by `schema.json`, so it never
+                fires for video here.
         """
         section = "result" if "result" in self._document else "poll"
         extract: Mapping[str, Any] = self._document[section].get("extract") or {}
@@ -609,7 +651,7 @@ class _SemanticChecker:
         return {decl.get("source") for name, decl in self._inputs.items() if name in self._referenced_inputs}
 
     def _check_image_capabilities(self, capabilities: Mapping[str, Any]) -> None:
-        """图片能力显式声明，不从输入推导；声明与请求形状、参考图上限三者须互相一致。"""
+        """Image capabilities are declared explicitly, not derived from inputs; the declaration, the request shape and the reference image limit must agree with each other."""
         image_to_image = capabilities.get("image_to_image") is True
         path = "capabilities.image_to_image"
         uses_reference_images = "reference_images" in self._used_sources()
@@ -628,6 +670,7 @@ class _SemanticChecker:
                 source="reference_images",
             )
 
+        # The reference image limit is part of i2i: the orchestration layer trims reference images by it, and without it an i2i request would have no bound on how many images it carries.
         has_limit = _capability_is_on("max_reference_images", capabilities.get("max_reference_images"))
         if image_to_image and not has_limit:
             self._error(
@@ -644,6 +687,7 @@ class _SemanticChecker:
                 requirement="image_to_image = true",
             )
 
+        # A text-to-image request carries no reference images: a required reference image input would make every text-to-image call fail with missing assets before submission.
         if capabilities.get("text_to_image") is True and requires_image_input(self._inputs):
             self._error(
                 "capabilities.text_to_image",
@@ -710,6 +754,7 @@ class _SemanticChecker:
 
 def _capability_is_on(capability: str, value: object) -> bool:
     if capability == "max_reference_images":
+        # Same rule as the schema's integer: an integral float such as 1.0 counts as an integer, and booleans do not count.
         return isinstance(value, int | float) and not isinstance(value, bool) and value == int(value) and value > 0
     if capability == "reference_audio_mode":
         return value is not None and value != "none"
@@ -720,4 +765,7 @@ def _url_query_names(url: object) -> set[str]:
     if not isinstance(url, str) or "?" not in url:
         return set()
     query = url.split("?", 1)[1].split("#", 1)[0]
+    # Compare by the names as parsed by the server: `%74oken` and `api+key` are the same parameter as
+    # `token` and `api key` respectively, and comparing them verbatim would miss duplicate names.
+    # Decoding follows parse_qsl, matching the usual query string parsing.
     return {name for name, _ in parse_qsl(query, keep_blank_values=True)}

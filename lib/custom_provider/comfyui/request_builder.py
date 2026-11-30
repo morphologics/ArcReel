@@ -1,14 +1,16 @@
-"""实发 workflow 的构造：在底稿深拷贝上按节点绑定填值、换算尺寸与帧数、定种子、按张数改图。
+"""Building the workflow actually sent: fill values into a deep copy of the base by node bindings, convert size and
+frame count, set the seed, adjust the graph by image count.
 
-一次生成请求要变成一份 ComfyUI 能提交的 workflow，中间隔着四件换算：项目只给比例与分辨率档，
-workflow 要的是像素；项目只给时长，workflow 要的是帧数；种子按绑定条目的策略或随机或保留；参考
-图张数少于 workflow 预留的格子时得把多余的读图节点连同它们的下游一起删掉，而不是把最后一张
-重复填满。四件都只依赖入参，不读配置、不碰数据库、不发请求——上传素材由调用方先做完，传进来的
-是服务端已认得的引用名。
+Turning a generation request into a workflow ComfyUI can accept takes four conversions: the project only gives an
+aspect ratio and resolution tier, the workflow wants pixels; the project only gives a duration, the workflow wants a
+frame count; the seed is random or kept per the binding entry's policy; when there are fewer reference images than
+slots reserved in the workflow, the extra image-loading nodes must be deleted together with their downstream rather
+than repeating the last image. All four depend only on the inputs -- no config reads, no database, no requests;
+material upload is done by the caller beforehand, and what is passed in are reference names the server already knows.
 
-底稿一律不动：``definition["workflow"]`` 是这个端点的唯一真相，每次提交都从它深拷贝一份再填。
-产出连同 ``workflow_sha256`` 一起回传，同一份入参两次构造得到同一个摘要，预览请求与真实提交据此
-可比。
+The base is never modified: ``definition["workflow"]`` is the single source of truth for this endpoint, and every
+submission deep-copies it before filling. The output is returned together with ``workflow_sha256``; the same inputs
+built twice give the same digest, so preview requests and real submissions can be compared by it.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ from .inference_rules import InferenceRules, MergeNode, load_inference_rules
 
 logger = logging.getLogger(__name__)
 
+#: Upper bound (exclusive) of the random seed range: the seed input of ComfyUI samplers takes a 32-bit unsigned integer.
 SEED_UPPER_BOUND = 2**32
 
 _DEFAULT_SEED_POLICY = "random"
@@ -53,10 +56,11 @@ _DEFAULT_SEED_POLICY = "random"
 
 @dataclass(frozen=True)
 class MediaInputs:
-    """本次生成实际带上的素材引用名：服务端上传响应给出的 ``subfolder/name``（无子目录只写
-    ``name``），由调用方在上传后拼好。
+    """Material reference names actually included in this generation: the ``subfolder/name`` from the server's upload
+    response (just ``name`` without a subfolder), assembled by the caller after upload.
 
-    ``None`` 与空序列的区别是「这次没给」，与「这个端点不支持」无关——后者看的是绑定三态。
+    ``None`` versus an empty sequence means "not given this time", unrelated to "this endpoint does not support it" --
+    the latter is decided by the binding's three states.
     """
 
     start_image: str | None = None
@@ -67,14 +71,16 @@ class MediaInputs:
 
 @dataclass(frozen=True)
 class BuiltWorkflow:
-    """一次构造的产出：实发 workflow、它的摘要，以及三项换算的落地值。
+    """Output of one build: the workflow to send, its digest, and the resolved values of the three conversions.
 
-    ``width`` / ``height`` / ``frames`` / ``seed`` 为 ``None`` 表示该维度没有绑定、值以 workflow
-    字面值为准。端点测试的预览请求按这几项给出换算说明，``dropped_nodes`` 则说明这次改图删掉了
-    哪些节点，故它们与 workflow 一并回传而不是只留在日志里。
+    ``width`` / ``height`` / ``frames`` / ``seed`` being ``None`` means that dimension has no binding and the
+    workflow's literal value applies. The endpoint test preview request explains the conversions from these items, and
+    ``dropped_nodes`` tells which nodes this graph adjustment deleted, so they are returned with the workflow rather than
+    only kept in logs.
 
-    ``negative_prompt`` 是从正文里拆出的排除项文本本身，不是负向节点最终的值——后者还带着
-    workflow 作者写在那里的字面值，未绑定负向入口时更是一个字也没写进去。
+    ``negative_prompt`` is the exclusion text split out of the prompt body itself, not the final value of the negative
+    node -- the latter also carries the literal value the workflow author wrote there, and when no negative input is
+    bound not a single character is written into it.
     """
 
     workflow: dict[str, Any]
@@ -98,14 +104,15 @@ def build_workflow(
     seed: int | None = None,
     rng: Random | None = None,
 ) -> BuiltWorkflow:
-    """按一份 ComfyUI 端点定义与一次生成请求，构造实发 workflow。
+    """Build the workflow to send from a ComfyUI endpoint definition and one generation request.
 
-    ``rng`` 是随机种子的注入点，生产默认用模块级 :class:`~random.Random`；``seed`` 是请求自带的
-    种子（图像请求可指定），它顶掉随机但顶不掉 ``keep`` 策略——作者声明保留字面值时，请求里的种子
-    不该悄悄改写这份 workflow 的既定行为。
+    ``rng`` is the injection point for the random seed, defaulting in production to the module-level
+    :class:`~random.Random`; ``seed`` is the request's own seed (image requests may specify one); it overrides random
+    but not the ``keep`` policy -- when the author declares the literal value kept, a seed in the request should not
+    silently change this workflow's intended behaviour.
 
-    先改图后填值：删节点会改变图的形状，而填值只认节点 id 与字段名，在残缺的图上填值只会把值写进
-    一个即将消失的节点里。
+    Adjust the graph first, then fill values: deleting nodes changes the shape of the graph, while filling only knows
+    node ids and field names; filling on an incomplete graph would just write values into a node about to disappear.
     """
     workflow = deepcopy(dict(definition["workflow"]))
     bindings: Mapping[str, Any] = definition.get("bindings") or {}
@@ -141,17 +148,17 @@ def build_workflow(
 
 
 def workflow_sha256(workflow: Mapping[str, Any]) -> str:
-    """一份 workflow 的内容摘要。
+    """Content digest of a workflow.
 
-    按规范化 JSON（键排序、无多余空白、非 ASCII 原样）取 SHA-256：同一份内容不论 dict 的插入序
-    如何都得到同一个摘要，预览请求与真实提交、两次构造之间才可比。
+    SHA-256 over canonical JSON (sorted keys, no extra whitespace, non-ASCII as is): the same content gives the same
+    digest regardless of dict insertion order, so preview requests and real submissions, and two builds, are comparable.
     """
     canonical = json.dumps(workflow, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _mutable_inputs(node: Any) -> dict[str, Any]:
-    """取一个节点可写的 ``inputs``。缺 ``inputs`` 或形状不对时就地补一个空表。"""
+    """Get a node's writable ``inputs``. If ``inputs`` is missing or misshaped, add an empty table in place."""
     if not isinstance(node, dict):
         return {}
     inputs = node.get("inputs")
@@ -162,7 +169,7 @@ def _mutable_inputs(node: Any) -> dict[str, Any]:
 
 
 def _write_one(workflow: dict[str, Any], target: Mapping[str, Any], value: object) -> None:
-    """把一个值写进一个目标。目标节点已在改图中消失时跳过，不新建节点。"""
+    """Write one value into one target. Skip if the target node has already disappeared in graph adjustment; never create nodes."""
     node_id = str(target["node"])
     name = target.get("input")
     if node_id not in workflow or not isinstance(name, str):
@@ -172,21 +179,22 @@ def _write_one(workflow: dict[str, Any], target: Mapping[str, Any], value: objec
 
 
 def _write_all(workflow: dict[str, Any], targets: Sequence[Mapping[str, Any]], value: object) -> None:
-    """把同一个值写进一个语义键的全部目标。
+    """Write the same value into all targets of a semantic key.
 
-    收 已规范化 的条目序列，不在内部再规范一次：调用方手里本就有 :func:`_targets` 的结果，函数
-    再收一次原始值就会出现「传进来的到底是哪一种」的歧义——传规范化过的结果进来反而被判成形状
-    不对而整批丢掉。
+    Takes an already normalised sequence of entries and does not normalise again internally: the caller already holds
+    the result of :func:`_targets`, and if the function took the raw value again there would be ambiguity about which
+    kind was passed in -- passing in a normalised result would then be judged misshaped and the whole batch dropped.
     """
     for target in targets:
         _write_one(workflow, target, value)
 
 
 def _write_negative_prompt(workflow: dict[str, Any], targets: object, avoid_text: str) -> None:
-    """把正文里拆出的排除项追加到负向节点的字面值之后。
+    """Append the exclusions split out of the prompt body after the negative node's literal value.
 
-    未绑定（空列表或键缺失）时什么也不填：排除项已在拆分时从正文里删掉，这份 workflow 没有负向
-    入口，硬塞回正文只会把「不要出现的东西」当成「要出现的东西」描述给模型。
+    When unbound (empty list or missing key) fill nothing: the exclusions were already removed from the body when
+    splitting, this workflow has no negative input, and stuffing them back into the body would describe "what must not
+    appear" to the model as "what should appear".
     """
     for target in _targets(targets):
         literal = _literal(workflow, target)
@@ -201,19 +209,23 @@ def _write_size(
     resolution: str | None,
     media: str,
 ) -> tuple[int | None, int | None]:
-    """按项目比例与分辨率档派生宽高，逐条目按步长向下对齐后写入。
+    """Derive width and height from the project aspect ratio and resolution tier, align down per entry by its step, then write.
 
-    ``round_to`` 取宽高两侧全部步长的最小公倍数：:func:`~arcreel_market_core.aspect_size.aspect_size` 产出的宽高
-    都是它的整数倍，于是每个条目各自的步长天然被整除，比例零偏差。写入前仍按条目步长再向下对齐
-    一次——对齐是 workflow 那个输入自己的约束，它成立与否不该取决于 ``round_to`` 恰好怎么取。
+    ``round_to`` takes the least common multiple of all steps on both width and height:
+    :func:`~arcreel_market_core.aspect_size.aspect_size` produces width and height that are integer multiples of it, so
+    each entry's step divides them naturally, with zero aspect error. Before writing, still align down once more by the
+    entry's step -- alignment is a constraint of that workflow input itself, and whether it holds should not depend on how
+    ``round_to`` happens to be chosen.
 
-    分辨率未选时短边取 workflow 字面宽高的较小者：这份 workflow 的原生尺寸就是作者调好的那一档，
-    比例仍按项目走。字面值读不出整数时退到跨后端统一的兜底短边。
+    When no resolution is selected, the short side takes the smaller of the workflow's literal width and height: the
+    workflow's native size is the tier the author tuned; the aspect ratio still follows the project. If the literal
+    values cannot be read as integers, fall back to the cross-backend default short side.
 
-    尺寸这一维驱不驱动得了走 :func:`~lib.custom_provider.comfyui.capabilities.size_is_fixed` 这一份
-    判据——界面据它禁用分辨率选择器，填值据它决定写不写，两处不各写一份。只绑一侧时它判为固定：
-    派生出的宽高只写得进绑了的那一侧，另一侧仍是 workflow 的字面值，产出的比例既不是原生的也不是
-    用户要的。
+    Whether the size dimension can be driven goes through the single criterion
+    :func:`~lib.custom_provider.comfyui.capabilities.size_is_fixed` -- the UI uses it to disable the resolution
+    selector, filling uses it to decide whether to write; the two don't each have their own copy. When only one side is
+    bound it counts as fixed: the derived size could only be written to the bound side, the other side stays the
+    workflow's literal value, and the resulting aspect ratio would be neither native nor what the user wanted.
     """
     if size_is_fixed(bindings):
         return None, None
@@ -250,7 +262,7 @@ def _literal_short_edge(
 
 
 def _write_stepped(workflow: dict[str, Any], targets: Sequence[Mapping[str, Any]], value: int) -> int | None:
-    """把一个派生尺寸按各条目的步长向下对齐后写入，回传最后写出的值。"""
+    """Write a derived size after aligning it down to each entry's step; return the last value written."""
     written: int | None = None
     for target in targets:
         written = _align_down(value, step_of(target))
@@ -259,24 +271,25 @@ def _write_stepped(workflow: dict[str, Any], targets: Sequence[Mapping[str, Any]
 
 
 def _align_down(value: int, step: int) -> int:
-    """向下对齐到 ``step`` 的整数倍，下限一个 ``step``——零尺寸提交上去必然报错。"""
+    """Align down to an integer multiple of ``step``, with a floor of one ``step`` -- submitting a zero size is sure to fail."""
     return max(step, value - value % step)
 
 
 def _write_frames(
     workflow: dict[str, Any], bindings: Mapping[str, Any], *, duration_seconds: float | None
 ) -> int | None:
-    """按时长与帧率换算帧数并写入。
+    """Convert duration and frame rate to a frame count and write it.
 
-    ``frames = round(时长 × 帧率) + 1``：ComfyUI 的视频模型按「首帧 + 若干段间隔」计帧，24 帧
-    每秒的 1 秒是 25 帧而不是 24。帧率优先取 ``fps`` 只读绑定读出的字面值——那是这份 workflow 真
-    正在用的帧率；没有该绑定时取 ``frames`` 条目上手填的常量。两处都没有就不写：凭一个猜出来的
-    帧率改帧数，比让 workflow 保持它自己的字面值更容易出片长不符。
+    ``frames = round(duration × fps) + 1``: ComfyUI video models count frames as "first frame + some intervals", so 1
+    second at 24 fps is 25 frames, not 24. The frame rate preferably comes from the literal value read by the read-only
+    ``fps`` binding -- that is the rate this workflow really uses; without that binding take the constant hand-filled on
+    the ``frames`` entry. If neither exists don't write: changing the frame count based on a guessed frame rate is more
+    likely to produce a wrong clip length than letting the workflow keep its own literal value.
 
-    步长对帧数的含义是 ``frames ≡ 1 (mod step)``（4n+1 / 8n+1 这类），向下对齐、下限 ``1 + step``。
+    For frame counts, step means ``frames ≡ 1 (mod step)`` (4n+1 / 8n+1 and the like), aligned down with a floor of ``1 + step``.
 
-    ``duration_seconds`` 为 ``None`` 即「这一维不由本次请求驱动」，调用方在端点给不出档位时传的
-    就是它：那种情形下 workflow 的字面帧数原样留着。
+    ``duration_seconds`` being ``None`` means "this dimension is not driven by this request"; the caller passes it when
+    the endpoint cannot offer duration options: in that case the workflow's literal frame count is kept as is.
     """
     targets = _targets(bindings.get("frames"))
     if not targets or duration_seconds is None:
@@ -298,14 +311,15 @@ def _write_frames(
 def _write_seed(
     workflow: dict[str, Any], bindings: Mapping[str, Any], *, requested: int | None, rng: Random
 ) -> int | None:
-    """按各条目的策略定种子并写入，回传本次实际生效的种子。
+    """Determine the seed by each entry's policy and write it; return the seed actually in effect this time.
 
-    ``random`` 条目写同一个值：一份 workflow 里的多个采样器（MoE 的双采样器是常见形态）共用一个
-    种子，两个采样器各随机一次会让同一次生成不可复现。``keep`` 条目一个字节都不动，请求自带的
-    种子也顶不掉它——作者声明保留字面值是这份 workflow 的既定行为。
+    ``random`` entries get the same value: multiple samplers in one workflow (MoE's dual sampler is a common shape) share
+    one seed; randomising each sampler separately would make one generation irreproducible. ``keep`` entries are not
+    touched by a single byte, and even the request's own seed does not override them -- the author declaring the
+    literal value kept is this workflow's intended behaviour.
 
-    回传值是「实际生效的种子」而不是「生成的种子」：全是 ``keep`` 时回传字面值，版本元数据记下
-    的才是重跑这一版真正要用的那个数。
+    The return value is "the seed actually in effect" rather than "the generated seed": when all are ``keep`` the literal
+    value is returned, so what the version metadata records is the number really needed to rerun this version.
     """
     targets = _targets(bindings.get("seed"))
     if not targets:
@@ -323,10 +337,11 @@ def _write_seed(
 def _apply_media(
     workflow: dict[str, Any], bindings: Mapping[str, Any], media: MediaInputs, rules: InferenceRules
 ) -> tuple[str, ...]:
-    """填入本次带上的素材，并把没有素材可填的读图节点连同下游一并删掉。
+    """Fill in the materials provided this time, and delete image-loading nodes with no material to fill, together with their downstream.
 
-    首尾帧与参考图都是「绑定了但这次没给值」就要改图：读图节点留在图里会按 workflow 的字面
-    文件名去读一张上次的图，模型照着它出片，用户看到的是一张自己没选过的首帧。
+    First/end frames and reference images all require graph adjustment when "bound but no value given this time": an
+    image-loading node left in the graph would read an image from last time by the workflow's literal filename, the
+    model would generate from it, and the user would see a first frame they never chose.
     """
     doomed: list[str] = []
     for key, value in (("start_image", media.start_image), ("end_image", media.end_image)):
@@ -349,14 +364,16 @@ def _apply_reference_images(
     values: Sequence[str],
     rules: InferenceRules,
 ) -> list[str]:
-    """按张数填参考图，回传要删的读图节点。
+    """Fill reference images by count; return the image-loading nodes to delete.
 
-    张数少于格子数时删多余的格子，而不是把最后一张重复填满——重复一张会让模型把它当成被强调了
-    两次的主体。前提是认得这个格子接到的那个入口：``consumer`` 是保存绑定时记下的落点，它落在
-    可选入口或两两合并节点上才改得动图。没记下 ``consumer``、或它落在这两张表之外，都算不认识
-    ——此时退回重复最后一张，宁可构图偏了也不凭猜测把一个必需输入摘掉、让 ComfyUI 在提交时报
-    ``node_errors``。保存这份绑定时推断已按同一条判据给过提示。一张都没给时连可重复的都没有，
-    读图节点保持底稿字面值。
+    When there are fewer images than slots, delete the extra slots rather than repeating the last image -- a repeated
+    image makes the model treat it as a subject emphasised twice. The precondition is recognising the input the slot is
+    wired to: ``consumer`` is the landing recorded when the binding was saved, and the graph can only be adjusted when
+    it lands on an optional input or a pairwise merge node. No recorded ``consumer``, or one landing outside these two
+    tables, counts as unrecognised -- then fall back to repeating the last image, preferring a skewed composition over
+    removing a required input on a guess and having ComfyUI report ``node_errors`` on submission. Inference already gave
+    a note by the same criterion when this binding was saved. When no image is given at all there is nothing to repeat,
+    and the image-loading nodes keep the base's literal values.
     """
     filled = min(len(targets), len(values))
     for index in range(filled):
@@ -373,7 +390,7 @@ def _apply_reference_images(
 
 
 def _adjustable(target: Mapping[str, Any], rules: InferenceRules) -> bool:
-    """这个参考图格子在张数变少时改得动图吗。"""
+    """Can this reference image slot adjust the graph when there are fewer images."""
     consumer = target.get("consumer")
     if not isinstance(consumer, Mapping):
         return False
@@ -391,11 +408,12 @@ def _output_nodes(bindings: Mapping[str, Any]) -> frozenset[str]:
 def _drop_nodes(
     workflow: dict[str, Any], seeds: Sequence[str], *, output_nodes: frozenset[str], rules: InferenceRules
 ) -> tuple[str, ...]:
-    """删掉给定的节点，前向级联到下游、后向清理只喂给它们的上游。
+    """Delete the given nodes, cascading forward to downstream and cleaning up backward the upstream that only fed them.
 
-    前向三种处置按节点类型分（判据在推断规则表的可选入口与合并节点两节）：允许缺席的输入摘键、
-    两两合并节点 bypass、其余连它一起删并继续级联。级联触到产物节点即失败：成片链路本身依赖这张
-    图，提交一份缺了它的 workflow 只会换来一次远端报错加一次等待。
+    Forward handling has three cases by node type (criteria in the optional input and merge node sections of the
+    inference rule table): drop the key for inputs allowed to be absent, bypass pairwise merge nodes, otherwise delete it
+    too and keep cascading. Reaching the artifact node in the cascade is a failure: the final video chain itself depends
+    on this image, and submitting a workflow missing it would only buy a remote error plus a wait.
     """
     deleted: list[str] = []
     orphan_candidates: set[str] = set()
@@ -422,7 +440,7 @@ def _detach_consumers(
     orphan_candidates: set[str],
     rules: InferenceRules,
 ) -> list[str]:
-    """处置引用了刚删掉那个节点的全部下游，回传其中必须一并删除的。"""
+    """Handle all downstream nodes referencing the node just deleted; return those that must be deleted as well."""
     doomed: list[str] = []
     for consumer_id in list(workflow):
         consumer = workflow.get(consumer_id)
@@ -454,13 +472,15 @@ def _bypass_merge(
     deleted: list[str],
     orphan_candidates: set[str],
 ) -> bool:
-    """把一个两两合并节点从图里摘掉，它的下游改接剩下那一路。
+    """Remove a pairwise merge node from the graph and rewire its downstream to the remaining branch.
 
-    剩下那一路必须是条还连着活节点的连线才摘得掉。两种情况摘不掉，都只能把这个节点也删掉、继续
-    级联：换成字面值就没有「上游」可以改接；两个入口接的是同一个读图节点时，「剩下那一路」指的
-    正是刚刚删掉的那个节点，照它改接只会给下游留一条悬空连线，而这份 workflow 照样会提交出去。
+    It can only be removed if the remaining branch is a link still connected to a live node. Two cases cannot be
+    removed, and the node must be deleted too and the cascade continued: with a literal value there is no "upstream" to
+    rewire to; when both inputs are wired to the same image-loading node, "the remaining branch" points exactly at the
+    node just deleted, and rewiring to it would leave the downstream with a dangling link while this workflow still gets
+    submitted.
 
-    不新增节点，只改下游的引用。
+    No new nodes are added; only downstream references change.
     """
     inputs = _mutable_inputs(workflow[merge_id])
     first, second = merge.inputs
@@ -483,11 +503,12 @@ def _bypass_merge(
 def _prune_orphans(
     workflow: dict[str, Any], candidates: set[str], *, pinned: frozenset[str], deleted: list[str]
 ) -> None:
-    """后向清理：只喂给已删节点的上游随之删除。
+    """Backward cleanup: upstream nodes that only fed deleted nodes are deleted along with them.
 
-    候选只来自被删节点的连线上游，不是「图里所有没有下游的节点」——预览节点之类本来就没有下游，
-    一并扫掉等于替用户改写这份 workflow。承载绑定的节点不额外留下：下游全没了之后它已是死节点，
-    往里填的值 ComfyUI 也不会执行到。
+    Candidates only come from the linked upstream of deleted nodes, not "every node in the graph without downstream" --
+    preview nodes and the like have no downstream anyway, and sweeping them too would be rewriting this workflow for the
+    user. Nodes carrying bindings are not specially kept: once all their downstream is gone they are dead nodes, and
+    values filled into them would never be executed by ComfyUI.
     """
     pending = set(candidates)
     while pending:
@@ -509,16 +530,16 @@ def _has_consumer(workflow: Mapping[str, Any], node_id: str) -> bool:
 
 
 def _as_link(raw: object) -> list[Any] | None:
-    """该字段是一条连线时回传它本身，否则 ``None``。字面数组的包装形态不算连线。"""
+    """Return the field itself when it is a link, otherwise ``None``. The wrapped form of a literal array does not count as a link."""
     return raw if isinstance(raw, list) and is_link(raw) else None
 
 
 def _refers_to(raw: object, node_id: str) -> bool:
-    """该字段是否是一条指向 ``node_id`` 的连线。"""
+    """Whether the field is a link pointing to ``node_id``."""
     link = _as_link(raw)
     return link is not None and str(link[0]) == node_id
 
 
 def _link_sources(node: Any) -> set[str]:
-    """一个节点全部连线输入的上游节点 id。"""
+    """Upstream node ids of all linked inputs of a node."""
     return {str(link[0]) for raw in node_inputs(node).values() if (link := _as_link(raw)) is not None}

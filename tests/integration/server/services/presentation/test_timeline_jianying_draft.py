@@ -1,4 +1,6 @@
-"""由剪辑时间线生成剪映草稿：字段级映射、下载时代入本机目录与剪映版本、产物时效、登记版本与导出前阻断。"""
+"""Generating a JianYing draft from the edit timeline: field-level mapping, substituting the local directory
+and JianYing version at download time, artifact currency, registered versions and pre-export blocking.
+"""
 
 from __future__ import annotations
 
@@ -100,11 +102,14 @@ async def test_with_narration_draft_maps_trim_volume_hold_narration_and_subtitle
 
     narration = _track(content, "audio", "Narration")["segments"]
     audios = _materials(content, "audios")
+    # S02's 2 s narration is longer than the 1.5 s video; it is exported as usual, the part beyond the timeline
+    # end is cut and reported as a warning
     assert [_timing(segment) for segment in narration] == [(0, 1_200_000), (1_500_000, 1_500_000)]
     assert audios[narration[0]["material_id"]]["path"].startswith(PLACEHOLDER)
     assert [(issue.code, issue.clip_ids, issue.params) for issue in result.warnings] == [
         ("narration_overrun", ("c2",), {"cause": "timeline_end", "overflow": 0.5})
     ]
+    # Subtitles follow the narration and are likewise cut at the timeline end
     assert _subtitles(content) == [
         ("旁白一句", 0, 1_200_000, "7265596643066516029"),
         ("第二段", 1_500_000, 1_500_000, "7265596643066516029"),
@@ -118,6 +123,8 @@ async def test_overlapping_narrations_and_subtitles_get_extra_tracks_and_extra_s
 ) -> None:
     pm, project_path = setup_project(tmp_path)
     timeline_id = await edited_timeline(pm)
+    # With c1's freeze frame removed, c1 is only 1 s long, so S01's 1.2 s narration overlaps c2's narration
+    # starting at 1 s.
     await EditTimelineService(pm).edit(
         "demo",
         timeline_id,
@@ -159,6 +166,7 @@ async def test_overlapping_narrations_and_subtitles_get_extra_tracks_and_extra_s
         if track["type"] == "text"
     ] == [
         ("Subtitles", [("旁白一句", 0, 1_200_000)], [-0.75]),
+        # The new subtitle track is moved up as a whole by 0.2 (JianYing vertical position; half the canvas height is 1)
         ("Subtitles 2", [("第二段", 1_000_000, 1_500_000)], [-0.55]),
     ]
     assert {issue.code for issue in result.warnings} == {"narration_overrun"}
@@ -174,6 +182,7 @@ async def test_without_narration_draft_has_no_narration_track_and_keeps_source_t
 
     content = _draft_content(project_path / result.artifact_path)
     assert [track["type"] for track in content["tracks"]] == ["video", "text"]
+    # S01's subtitles are spread over source material 0-2 s; only the part inside the trim window 0.5-1.5 s is shown
     assert [row[:3] for row in _subtitles(content)] == [("旁白一句", 0, 1_000_000), ("第二段", 1_500_000, 1_500_000)]
 
 
@@ -232,6 +241,7 @@ async def test_every_new_revision_makes_the_draft_stale_and_each_export_bumps_it
     assert (first.version, await _status(service, timeline_id, "with_narration")) == (1, ("current", 1))
     assert await _status(service, timeline_id, "without_narration") == ("missing", None)
 
+    # Changing only the edit reason also creates a new revision; drafts exported from the old revision become stale
     await timelines.edit(
         "demo",
         timeline_id,
@@ -242,6 +252,8 @@ async def test_every_new_revision_makes_the_draft_stale_and_each_export_bumps_it
     )
     assert await _status(service, timeline_id, "with_narration") == ("stale", 1)
 
+    # Changing the volume and back gives the same content as revision 3, yet the draft exported from revision 3
+    # is still stale
     await service.render("demo", timeline_id, narration="with_narration")
     for revision, volume in ((3, 0.1), (4, 0.3)):
         await timelines.edit(
@@ -325,7 +337,9 @@ async def test_missing_narration_audio_blocks_only_the_narrated_draft(tmp_path: 
 
 
 def _transitions(content: dict[str, Any]) -> list[tuple[int, int, str, int, bool, str]]:
-    """主视频轨上挂了转场的段：(段序号, 段起点, 转场名, 时长, 是否重叠, 效果 ID)。"""
+    """Segments on the main video track with a transition attached: (segment index, segment start, transition name,
+    duration, whether overlapping, effect ID).
+    """
     transitions = _materials(content, "transitions")
     rows = []
     for index, segment in enumerate(_track(content, "video")["segments"]):
@@ -363,6 +377,8 @@ async def test_transitions_hang_on_the_last_segment_of_the_previous_clip(tmp_pat
 
     with_hold = await service.render("demo", timeline_id, narration="without_narration")
 
+    # c1 has a 0.5 s freeze frame: the transition is attached to the out-point still segment (segment 2 of the main
+    # track); the draft's total length is unchanged.
     assert with_hold.duration == 3.0
     content = _draft_content(project_path / with_hold.artifact_path)
     assert _transitions(content) == [(1, 1_000_000, "向左", 400_000, False, JianyingTransition.向左.value.effect_id)]
@@ -396,6 +412,8 @@ async def test_bgm_track_maps_placement_trim_gain_volume_and_fades_and_cuts_at_t
     track = await BgmLibraryService(pm).upload("demo", filename="主题曲.wav", content=wav_bytes(2.0, tone_hz=330))
     timeline_id = await edited_timeline(pm)
     revision = EditTimelineStore(pm, "demo").find(timeline_id).latest.number
+    # Timeline is 3 s: b1 takes 0.2-1.2 s of the BGM at the start; b2 places the whole 2 s track from 1.5 s,
+    # runs past the end, and is cut to 1.5 s.
     await EditTimelineService(pm).edit(
         "demo",
         timeline_id,
@@ -446,6 +464,7 @@ async def test_bgm_track_maps_placement_trim_gain_volume_and_fades_and_cuts_at_t
             f"{PLACEHOLDER}{Path(track.file).name}",
         ),
     ]
+    # A fixed 1 s fade-out at the cut point, overriding the clip's own fade-out
     assert [
         next(
             (fades[ref]["fade_in_duration"], fades[ref]["fade_out_duration"])

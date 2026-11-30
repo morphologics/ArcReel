@@ -1,7 +1,9 @@
-"""剪辑时间线的文件存储：``edit_timelines/episode_{N}/{timeline_id}.json``，每条一个文件。
+"""File storage for edit timelines: ``edit_timelines/episode_{N}/{timeline_id}.json``, one file each.
 
-剪辑时间线是正式内容，随项目归档导出，不进产物清单。同一集的新建、改名、删除、从回收站恢复与写入修订在该集的
-目录锁下串行，保证显示名在集内不重名、修订号连续。删除与恢复见 :mod:`lib.edit_timeline.trash`。
+Edit timelines are formal content, exported with the project archive, and not in the artifact manifest. Creating,
+renaming, deleting, restoring from trash and writing revisions within one episode are serialised under that
+episode's directory lock, guaranteeing unique display names within the episode and consecutive revision numbers.
+Delete and restore: see :mod:`lib.edit_timeline.trash`.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ EDIT_TIMELINES_DIRNAME = "edit_timelines"
 
 
 def document_relpath(episode: int, timeline_id: str) -> str:
-    """一条剪辑时间线文档的项目内相对路径。"""
+    """Project-relative path of an edit timeline document."""
     return f"{EDIT_TIMELINES_DIRNAME}/episode_{episode}/{timeline_id}.json"
 
 
@@ -76,9 +78,9 @@ class EditTimelineStore:
         return _parse_document(path)
 
     def list_documents(self, episode: int | None = None, *, strict: bool = False) -> list[EditTimelineDocument]:
-        """列出剪辑时间线（按集、再按创建时间）。
+        """List edit timelines (by episode, then by creation time).
 
-        无法解析的文件默认跳过并记日志；``strict`` 时抛出 ``timeline_invalid``。
+        Unparsable files are skipped and logged by default; with ``strict`` raise ``timeline_invalid``.
         """
         documents: list[EditTimelineDocument] = []
         for number, directory in self._episode_dirs(episode):
@@ -98,7 +100,7 @@ class EditTimelineStore:
         return documents
 
     def has_documents(self, episode: int) -> bool:
-        """该集目录下有没有剪辑时间线文件；只看文件名，不解析内容，供只要计数口径的广度视图使用。"""
+        """Whether the episode directory has any edit timeline files; only file names are checked, content is not parsed; for overview views that only need counts."""
         directory = self._episode_dir(episode)
         if not directory.is_dir():
             return False
@@ -119,19 +121,20 @@ class EditTimelineStore:
 
     @contextmanager
     def locked_episode(self, episode: int) -> Generator[None]:
-        """串行化同一集剪辑时间线的写入。"""
+        """Serialise writes to one episode's edit timelines."""
         with self._projects.file_lock(self._episode_dir(episode)):
             yield
 
     def write(self, document: EditTimelineDocument) -> None:
-        """整份原子写入；调用方须持有该集的锁。"""
+        """Atomically write the whole document; the caller must hold the episode lock."""
         path = self._episode_dir(document.episode) / f"{document.id}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_json(path, document.model_dump(mode="json"))
         self.changed(document.episode)
 
     def changed(self, episode: int) -> None:
-        """该集的剪辑时间线有增删改：记项目活动并发刷新信号。"""
+        """An episode's edit timelines were added, deleted or changed: record project activity and send a refresh signal."""
+        # Edit timelines are JSON and their mtime does not count as project activity; after deletion even the file is gone, so record it here.
         record_project_activity(self._project_dir)
         emit_project_change_batch(
             self._project_name,
@@ -152,9 +155,9 @@ class EditTimelineStore:
 def read_timeline_document(
     project_dir: Path, episode: int, timeline_id: str, *, read_bytes: Callable[[Path], bytes] = Path.read_bytes
 ) -> EditTimelineDocument | None:
-    """按集与 ID 直接读一条剪辑时间线；文件不存在、无法解析或与所在集不一致时返回 None。
+    """Read one edit timeline directly by episode and ID; None when the file is missing, unparsable or does not match its episode.
 
-    供只持有项目目录的读方（产物时效判定）使用，不取集锁。
+    For readers that only hold the project directory (artifact freshness checks); does not take the episode lock.
     """
     if not is_timeline_id(timeline_id):
         return None

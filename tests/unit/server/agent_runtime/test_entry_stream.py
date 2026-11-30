@@ -1,4 +1,4 @@
-"""SSE entry 流与 REST entries：cursor 续传、draft 首帧、状态事件、常驻不关流。"""
+"""SSE entry stream and REST entries: cursor resume, draft first frame, status events, persistent stream that is never closed."""
 
 from __future__ import annotations
 
@@ -70,7 +70,7 @@ class _FakeEntrySessionManager:
         return []
 
     def end_stream(self):
-        """模拟客户端离开：常驻流本身不会结束，测试据此收尾。"""
+        """Simulate the client leaving: the persistent stream never ends by itself, so the test uses this to finish."""
         self.queue.put_nowait(None)
 
     @contextlib.asynccontextmanager
@@ -104,6 +104,7 @@ async def entry_service(db_factory, tmp_path):
     return service, store
 
 
+# Terminal state broadcast by the session layer after the CLI reports idle (see SessionManager._settle_cli_idle)
 _CLI_IDLE_COMPLETED = {"type": "runtime_status", "status": "completed", "reason": "cli idle", "subtype": "success"}
 
 
@@ -145,7 +146,7 @@ class TestStreamEntryEvents:
         assert events[4][1]["status"] == "completed"
 
     async def test_queue_upsert_on_a_terminal_stream_is_preceded_by_running(self, entry_service):
-        """另一端发来的消息让会话重回 running：排队消息之前先推 running，不落在旧终态之下。"""
+        """A message from the other end puts the session back into running: running is pushed before the queued message, so it does not land under the old terminal state."""
         service, _store = entry_service
         manager = _FakeEntrySessionManager(status="completed")
         service.session_manager = manager
@@ -166,7 +167,7 @@ class TestStreamEntryEvents:
         assert events[-1][1]["message"] == message
 
     async def test_stream_stays_open_after_terminal_status_and_pushes_later_entries(self, entry_service):
-        """终态 status 只更新状态、不关流：之后发送产生的新一轮照常推送。"""
+        """A terminal status only updates the state without closing the stream: a new turn produced by a later send is pushed as usual."""
         service, store = entry_service
         manager = _FakeEntrySessionManager(status="running")
         service.session_manager = manager
@@ -200,7 +201,7 @@ class TestStreamEntryEvents:
         assert [e[2] for e in events if e[0] == "entry"] == ["0", "1", "2"]
 
     async def test_heartbeat_reports_status_change_without_broadcast(self, entry_service):
-        """驱逐等不经广播的状态变化由心跳补推，流不关闭。"""
+        """State changes that are not broadcast, such as eviction, are pushed by the heartbeat; the stream is not closed."""
         service, _store = entry_service
         manager = _FakeEntrySessionManager(status="running")
         service.session_manager = manager
@@ -239,6 +240,8 @@ class TestStreamEntryEvents:
         service.session_manager = manager
         await store.append(SESSION_ID, [{"type": "user", "uuid": "a"}, {"type": "assistant", "uuid": "b"}])
 
+        # Live queue: a duplicate entry (seq 1, already in the stored set) must be skipped by the seq threshold;
+        # the new entry seq 2 passes; deltas pass through; runtime_status after the CLI reports idle yields the terminal status.
         manager.queue.put_nowait(
             {"type": "log_entry", "session_id": SESSION_ID, "entry": {"seq": 1, "type": "assistant", "uuid": "b"}}
         )
@@ -275,7 +278,7 @@ class TestStreamEntryEvents:
         assert events[-1][1]["status"] == "completed"
 
     async def test_running_stream_reconnect_cursor_no_full_replay(self, entry_service):
-        """携带 cursor 订阅只收到其后的条目，重连不整帧重算。"""
+        """Subscribing with a cursor only receives entries after it; reconnecting does not recompute the whole frame."""
         service, store = entry_service
         manager = _FakeEntrySessionManager(status="running")
         service.session_manager = manager
@@ -293,12 +296,13 @@ class TestStreamEntryEvents:
         assert [e[2] for e in entry_events] == ["2"]
 
     async def test_result_does_not_push_status_before_cli_idle(self, entry_service):
-        """result 只代表一轮结束：状态停在 running，CLI 报 idle 后的 runtime_status 才推终态，排在本轮条目之后。"""
+        """A result only marks the end of one turn: the state stays at running, and only runtime_status after the CLI reports idle pushes the terminal state, after this turn's entries."""
         service, store = entry_service
         manager = _FakeEntrySessionManager(status="running")
         service.session_manager = manager
         await store.append(SESSION_ID, [{"type": "user", "uuid": "a"}])
 
+        # The actor callback broadcasts the raw result first; the last assistant log_entry arrives afterwards
         manager.queue.put_nowait({"type": "result", "subtype": "success", "is_error": False})
         manager.queue.put_nowait(
             {"type": "log_entry", "session_id": SESSION_ID, "entry": {"seq": 1, "type": "assistant", "uuid": "b"}}
@@ -361,7 +365,7 @@ PREFIX = f"/api/v1/projects/{PROJECT}/assistant"
 
 
 class _CursorCapturingService:
-    """记录 stream_entry_events 收到的 after_seq，验证路由层游标优先级。"""
+    """Records the after_seq that stream_entry_events receives, to verify the router layer's cursor precedence."""
 
     def __init__(self):
         self.captured_after = None

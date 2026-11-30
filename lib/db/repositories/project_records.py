@@ -27,20 +27,20 @@ _DELETED_NAME_RE = re.compile(r"^([A-Za-z0-9-]+)#deleted-(\d{8}T\d{6}Z)$")
 
 
 def _deleted_project_name(project_name: str, deleted_at: datetime) -> str:
-    """项目在 ``deleted_at``（UTC）删除后，其记录改挂的墓碑名，如 ``demo#deleted-20261002T034309Z``。
+    """Tombstone name records are re-pointed to after a project is deleted at ``deleted_at`` (UTC), e.g. ``demo#deleted-20261002T034309Z``.
 
-    前端用量页按这个形式解析出原名与删除日期，改格式时同步 ``frontend/src/components/usage/usage-record-format.ts``。
+    The frontend usage page parses the original name and deletion date from this form; when changing the format, update ``frontend/src/components/usage/usage-record-format.ts`` too.
     """
     return f"{project_name}{_DELETED_MARKER}{deleted_at:%Y%m%dT%H%M%SZ}"
 
 
 def is_deleted_project_name(project_name: str) -> bool:
-    """``project_name`` 是否为已删除项目的墓碑名。墓碑名不是合法项目名，按它解析不出项目目录。"""
+    """Whether ``project_name`` is a deleted project's tombstone name. Tombstone names are not valid project names and resolve to no project directory."""
     return _DELETED_MARKER in project_name
 
 
 def parse_deleted_project_name(tombstone: str) -> tuple[str, datetime] | None:
-    """墓碑名拆回原项目名与删除时间（UTC）；不是墓碑名时为 ``None``。"""
+    """Split a tombstone name back into the original project name and deletion time (UTC); ``None`` if not a tombstone name."""
     match = _DELETED_NAME_RE.fullmatch(tombstone)
     if match is None:
         return None
@@ -48,11 +48,12 @@ def parse_deleted_project_name(tombstone: str) -> tuple[str, datetime] | None:
 
 
 async def retire_project_records(session: AsyncSession, project_name: str) -> tuple[str, list[str]]:
-    """在 ``session`` 的事务里取消项目排队中的任务，并把项目的全部记录改挂到墓碑名，返回墓碑名与执行中任务的 id。
+    """In the ``session`` transaction, cancel the project's queued tasks and re-point all its records to the tombstone name; returns the tombstone name and the ids of running tasks.
 
-    不提交：调用方提交事务，取消与改名一起生效，读侧看不到只做了一半的记录。执行中的任务不可取消，
-    照常跑完，结算落在墓碑名下；调用方据返回的 id 作废它们对项目的认领，让它们放弃落盘。不按用户
-    区分：项目目录本身不分用户。
+    Does not commit: the caller commits so cancellation and renaming take effect together and readers never see half-done
+    records. Running tasks cannot be cancelled and run to completion, with settlement landing under the tombstone name;
+    the caller uses the returned ids to void their claim on the project so they give up writing to disk. Not per user:
+    the project directory itself is not per user.
     """
     now = utc_now()
     tombstone = _deleted_project_name(project_name, now)
@@ -81,13 +82,13 @@ async def retire_project_records(session: AsyncSession, project_name: str) -> tu
 
 
 async def restore_project_records(session: AsyncSession, tombstone: str, project_name: str) -> None:
-    """把挂在墓碑名 ``tombstone`` 下的全部记录改回 ``project_name``。不提交；删除时取消的任务保持已取消。"""
+    """Move all records under tombstone name ``tombstone`` back to ``project_name``. Does not commit; tasks cancelled at deletion stay cancelled."""
     for model in _PROJECT_KEYED_MODELS:
         await session.execute(update(model).where(model.project_name == tombstone).values(project_name=project_name))
 
 
 async def retired_agent_session_ids(session: AsyncSession, tombstone: str) -> list[str]:
-    """挂在墓碑名 ``tombstone`` 下的助手会话的 SDK 会话 id。"""
+    """SDK session ids of assistant sessions under tombstone name ``tombstone``."""
     rows = await session.scalars(select(AgentSession.sdk_session_id).where(AgentSession.project_name == tombstone))
     return list(rows)
 

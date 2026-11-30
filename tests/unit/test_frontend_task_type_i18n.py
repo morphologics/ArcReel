@@ -59,6 +59,7 @@ FIXED_TASK_TYPES = (
 
 ALL_TASK_TYPES = FIXED_TASK_TYPES | frozenset(ASSET_SPECS.keys())
 
+#: The workflow panel only shows tasks the planner attaches to steps: text tasks, asset sheets and unit-level generation tasks.
 WORKFLOW_TASK_TYPES = TEXT_TASK_TYPES | UNIT_TASK_TYPES | frozenset(ASSET_SPECS.keys())
 
 EXPECTED_BY_NAMESPACE = {
@@ -88,7 +89,7 @@ def test_every_task_type_has_frontend_display_name(locale: str, namespace: str) 
 
 @pytest.mark.parametrize("namespace", sorted(EXPECTED_BY_NAMESPACE))
 def test_no_orphan_task_type_keys_in_any_locale(namespace: str) -> None:
-    """Frontend task_type_* keys 必须都对应该命名空间会展示的 task_type —— 防止过时翻译堆积。"""
+    """Frontend task_type_* keys must all map to a task_type that the namespace will display, to keep stale translations from piling up."""
     for locale in LOCALES:
         keys = _load_task_type_keys(locale, namespace)
         orphans = keys - EXPECTED_BY_NAMESPACE[namespace]

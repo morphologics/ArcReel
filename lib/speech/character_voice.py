@@ -1,11 +1,14 @@
-"""角色声音绑定方式：项目级设置，决定角色的声音靠什么约束。
+"""Character voice binding: a project-level setting that decides what constrains a character's voice.
 
-``prompt``（默认）只把角色的 ``voice_style`` 写进提示词做软约束；``reference_audio`` 才把角色
-已设的参考音频随请求挂给视频模型，换来跨片段的原生音色一致。两条路径的差别一路由
-:func:`lib.config.resolver.derive_voice_consistency` 收口成 ``voice_consistency`` 档位，渲染层、
-脚本预览与执行期挂线都只读那一位，本模块因此只提供取值与归一，不重复判定。
+``prompt`` (the default) only writes the character's ``voice_style`` into the prompt as a soft constraint;
+only ``reference_audio`` attaches the character's set reference audio to the request to the video model, gaining
+native voice consistency across clips. The difference between the two paths is funnelled by
+:func:`lib.config.resolver.derive_voice_consistency` into the ``voice_consistency`` level; the render layer,
+script preview and execution-time wiring only read that level, so this module only provides the value and its
+normalization and does not repeat the decision.
 
-本模块是叶子模块（不依赖 lib 内任何其它模块），供 lib.config 及其上各层与 server 侧共同引用。
+This is a leaf module (depends on no other module in lib), referenced by lib.config and the layers above it as
+well as the server side.
 """
 
 from __future__ import annotations
@@ -13,8 +16,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Literal, cast, get_args
 
+#: Character voice binding. Maps one-to-one to the frontend ``CharacterVoiceBinding``; adding or removing values must be synced on both sides.
 CharacterVoiceBinding = Literal["prompt", "reference_audio"]
 
+#: Value when undeclared: prompt soft constraint. Reference audio is an optional enhancement that only takes effect when the user explicitly chooses it.
 DEFAULT_CHARACTER_VOICE_BINDING: CharacterVoiceBinding = "prompt"
 
 VALID_CHARACTER_VOICE_BINDINGS: frozenset[str] = frozenset(get_args(CharacterVoiceBinding))
@@ -23,13 +28,15 @@ PROJECT_FIELD = "character_voice_binding"
 
 
 def character_voice_binding(project: Mapping[str, object] | None) -> CharacterVoiceBinding | None:
-    """项目声明的角色声音绑定方式；无项目上下文返回 None。
+    """The project's declared character voice binding; None without a project context.
 
-    返回 None 而非默认档，口径与 :func:`lib.config.resolver.caps_generation_mode` 一致：模型目录
-    等无项目上下文的查询不该被渲染成用户显式选过某种绑定方式。
+    Returns None rather than the default level, consistent with :func:`lib.config.resolver.caps_generation_mode`:
+    queries without a project context such as the model catalog should not be rendered as if the user had
+    explicitly chosen a binding.
 
-    project.json 是明文文件，字段被手编成非法值时按默认档（提示词软约束）解读——这一侧的降级只会
-    少挂参考音频，比按参考音频档解读一个读不懂的值安全。
+    project.json is a plain-text file; if the field is hand-edited to an invalid value it is read as the default
+    level (prompt soft constraint) -- degrading on this side only attaches less reference audio, which is safer than
+    reading an unknown value as the reference-audio level.
     """
     if project is None:
         return None

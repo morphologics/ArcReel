@@ -1,4 +1,4 @@
-"""市场源登记与刷新：官方源 seed、添加即抓取、五态转换与失败保留快照、ETag 与绕缓存、并发去重。"""
+"""Market source registration and refresh: official source seed, fetch on add, five-state transitions with snapshot kept on failure, ETag and cache bypass, concurrent dedup."""
 
 from __future__ import annotations
 

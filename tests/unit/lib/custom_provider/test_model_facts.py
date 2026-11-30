@@ -1,4 +1,4 @@
-"""供应商模型的生效模型事实：能力覆盖 > 对应条目 > 运行时回落。"""
+"""Effective model facts of provider models: capability overrides > matching entry > runtime fallback."""
 
 from __future__ import annotations
 
@@ -63,6 +63,8 @@ class TestVideoOtherFacts:
             {"resolutions": ["720p"], "duration_constraints": {"by_resolution": {"720P": [4]}}},
         )
         assert facts.resolutions == ("720p",)
+        # Whole-dimension replacement: reference image constraints not written disappear with it, not merged
+        # with the entry
         assert facts.duration_constraints == DurationConstraints(by_resolution={"720p": (4,)})
 
 

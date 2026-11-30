@@ -24,7 +24,7 @@ PLANNING_DRAFT_KIND = "planning_draft"
 
 
 def trash_planning_draft(project_dir: Path, episode: int, path: Path) -> project_trash.TrashRecord | None:
-    """把第 ``episode`` 集的规划草稿 ``path`` 移进一条删除记录；不是普通文件时返回 None。调用方持有项目锁。"""
+    """Move episode ``episode``'s plan draft ``path`` into a deletion record; return None if it is not a regular file. The caller holds the project lock."""
     if path.is_symlink() or not path.is_file():
         return None
     rel = path.relative_to(project_dir).as_posix()
@@ -34,7 +34,7 @@ def trash_planning_draft(project_dir: Path, episode: int, path: Path) -> project
 
 
 def take_planning_draft(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restoration:
-    """按原路径从迁移后的临时项目取出草稿与它的脚本规划登记。"""
+    """Take the draft and its script plan registration from the migrated temporary project by original path."""
     rel, episode = str(obj.get("path")), int(obj.get("episode") or 0)
     staged_file = staged / rel
     if staged_file.is_symlink() or not staged_file.is_file():
@@ -48,6 +48,7 @@ def take_planning_draft(project_dir: Path, staged: Path, obj: Mapping[str, Any])
         if find_episode(projects.load_project(project_dir.name), episode) is None:
             raise ConflictError("trash_restore_failed", id=rel)
 
+    # An error here degrades to "object could not be taken"; on landing it is re-checked under the lock, and an episode deleted in the meantime makes this restore fail while the record is kept.
     require_episode()
 
     def land(landing: Landing) -> Mapping[str, Any]:

@@ -1,6 +1,7 @@
 """Russian translations for style template names and taglines."""
 
 MESSAGES: dict[str, str] = {
+    # ===== Category names =====
     "template_category_custom": "Свой",
     "template_category_live": "Игровое кино",
     "template_category_anim": "Анимация",
@@ -58,6 +59,7 @@ MESSAGES: dict[str, str] = {
     "template_tagline_live_wong": "Зерно плёнки · Восточный город",
     "template_tagline_live_shaw": "Гонконгское уся · Кинематографичность",
     "template_tagline_live_cyberpunk": "Кинематографичность · Ultra HD",
+    # ===== Anim taglines (18) =====
     "template_tagline_anim_3d_cg": "Кинематографичность · Unreal Engine",
     "template_tagline_anim_cn_3d": "Кинематографичность · Unreal Engine",
     "template_tagline_anim_kyoto": "Мягкий селл · Татэиси",

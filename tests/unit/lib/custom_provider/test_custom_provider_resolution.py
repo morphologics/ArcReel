@@ -1,4 +1,4 @@
-"""测试 CustomProviderModel.endpoint 字段及 resolver 的 fail-loud 行为。"""
+"""Tests for the CustomProviderModel.endpoint field and the resolver's fail-loud behavior."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ async def test_resolution_column_accepts_none_and_string(db_session: AsyncSessio
 
 @pytest.mark.asyncio
 async def test_endpoint_field_stores_openai_chat(db_session: AsyncSession):
-    """text 模型使用 openai-chat endpoint。"""
+    """Text models use the openai-chat endpoint."""
     provider = CustomProvider(
         display_name="TextProv",
         discovery_format="openai",
@@ -73,7 +73,7 @@ async def test_endpoint_field_stores_openai_chat(db_session: AsyncSession):
 
 @pytest.mark.asyncio
 async def test_endpoint_field_stores_gemini_image(db_session: AsyncSession):
-    """Google 图像模型使用 gemini-image endpoint。"""
+    """Google image models use the gemini-image endpoint."""
     provider = CustomProvider(
         display_name="GoogleProv",
         discovery_format="google",
@@ -99,10 +99,13 @@ async def test_endpoint_field_stores_gemini_image(db_session: AsyncSession):
 
 @pytest.mark.asyncio
 async def test_video_capabilities_endpoint_mismatch_raises(db_session: AsyncSession):
-    """配 endpoint=openai-chat 但被当作 video_backend 使用 → 任务类型桶解析闸判悬空引用并报错。
+    """Configured with endpoint=openai-chat but used as video_backend -> the task-type bucket resolution
+    gate flags a dangling reference and errors.
 
-    与执行路径同一条口径：media_type 不符的引用已不可兑现，报错让用户重选，不静默换成该供应商
-    的其它 model（``docs/adr/0054``）。"""
+    Same rule as the execution path: a reference whose media_type does not match can no longer be
+    honored, so error and let the user pick again, rather than silently switching to another model of
+    that provider (``docs/adr/0054``).
+    """
     from lib.config.resolver import ConfigResolver, VideoBucketCapabilityError
 
     provider = CustomProvider(
@@ -118,7 +121,7 @@ async def test_video_capabilities_endpoint_mismatch_raises(db_session: AsyncSess
         provider_id=provider.id,
         model_id="gpt-4o",
         display_name="GPT-4o",
-        endpoint="openai-chat",
+        endpoint="openai-chat",  # text endpoint, not video
         is_default=True,
         is_enabled=True,
         capability_overrides={"durations": [5, 10]},
@@ -239,10 +242,13 @@ async def test_custom_video_caps_resolved_without_api_key(db_session: AsyncSessi
 
 @pytest.mark.asyncio
 async def test_custom_video_max_refs_missing_caps_fn_raises(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch):
-    """endpoint cap=None 且 video_caps_for_model 也缺失（misconfig）→ 任务类型桶解析闸报悬空引用。
+    """Endpoint cap=None and video_caps_for_model also missing (misconfig) -> the task-type bucket
+    resolution gate reports a dangling reference.
 
-    EndpointSpec 是 frozen dataclass，用 dataclasses.replace 造 misconfig spec 再 setitem 临时替换
-    （module-load 不变式仅 import 期生效，不拦运行时 monkeypatch）。"""
+    EndpointSpec is a frozen dataclass, so build the misconfig spec with dataclasses.replace and swap it
+    in temporarily with setitem (the module-load invariant only applies at import time and does not block
+    runtime monkeypatching).
+    """
     import dataclasses
 
     from lib.config.resolver import ConfigResolver, VideoBucketCapabilityError
@@ -289,7 +295,9 @@ async def test_custom_video_max_refs_missing_caps_fn_raises(db_session: AsyncSes
 
 @pytest.mark.asyncio
 async def test_custom_video_max_refs_negative_caps_raises(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch):
-    """endpoint cap=None，caps 函数返回负数 → raise ValueError（不静默下传坏值）。"""
+    """Endpoint cap=None, caps function returns a negative number -> raise ValueError (do not silently pass
+    a bad value down).
+    """
     import dataclasses
 
     from lib.config.resolver import ConfigResolver, VideoBucketCapabilityError
@@ -363,7 +371,9 @@ async def _seed_image_provider(db_session: AsyncSession, *, endpoint: str, model
 
 @pytest.mark.asyncio
 async def test_image_bucket_gate_rejects_model_lacking_the_bucket(db_session: AsyncSession):
-    """i2i 桶配了只声明 t2i 的自定义模型 → 解析期即报错，不静默换模型也不等到执行期。"""
+    """An i2i bucket configured with a custom model that only declares t2i -> error at resolution time,
+    without silently switching models or waiting until execution.
+    """
     from lib.config.resolver import ConfigResolver, ImageBucketCapabilityError
     from lib.video_runtime.image_resolution import ImageRuntime
 
@@ -396,7 +406,9 @@ async def test_image_bucket_gate_passes_model_declaring_the_bucket(db_session: A
 
 @pytest.mark.asyncio
 async def test_image_bucket_gate_leaves_disabled_reference_to_the_default_fallback(db_session: AsyncSession):
-    """引用的模型已禁用 → 不在解析闸报错，留给按桶过滤的默认回退处理。"""
+    """The referenced model is disabled -> no error at the resolution gate; left to the per-bucket filtered
+    default fallback.
+    """
     from lib.config.resolver import ConfigResolver
     from lib.video_runtime.image_resolution import ImageRuntime
 

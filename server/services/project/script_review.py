@@ -1,11 +1,15 @@
-"""script_plan→prompt_authoring web 内容确认的服务层：确认状态读取、结构化中间态编辑、确认动作。
+"""Service layer for the web content review between script_plan and prompt_authoring: reading review state, editing the
+structured intermediate state, and the confirm action.
 
-纯 gate 逻辑（适用性 / 指纹 / 状态派生）在 ``lib.script.script_review``；本层叠加 ProjectManager
-持久化（确认指纹落 project.json ``episodes[i].script_plan_review``）与结构化内容的 Pydantic 校验、落盘。
+The pure gate logic (applicability / fingerprint / state derivation) lives in ``lib.script.script_review``; this
+layer adds ProjectManager persistence (the confirm fingerprint goes into project.json
+``episodes[i].script_plan_review``) and Pydantic validation and saving of the structured content.
 
-确认即把脚本规划整份机械转为正式脚本（全部条目待编写），并与确认记录同一次写入落盘；该集已有
-正式脚本时确认就是覆盖，须调用方显式认可。提示词编写（剧本视觉生成）由 Agent 的
-``generate_episode_script`` 工具执行，只读正式脚本，不经内容确认门禁。
+Confirming mechanically converts the whole script plan into a final script (all entries pending authoring), written
+in the same write as the confirm record; if the episode already has a final script, confirming overwrites it and
+must be explicitly approved by the caller. Prompt authoring (script visual generation) is done by the Agent's
+``generate_episode_script`` tool, which only reads the final script and does not pass through the content review
+gate.
 """
 
 from __future__ import annotations
@@ -65,6 +69,11 @@ from server.text_generation import (
 logger = logging.getLogger(__name__)
 
 
+#: Validation models for the structured script_plan intermediate state (by script_plan variant
+#: ``script_review.script_plan_kind``). Saving an edit validates the structure against these: drama uses the
+#: content-layer DramaNormalizedScript (utterances / source_text / scene_description), narration uses
+#: NarrationScriptPlanDraft (structured novel_text shots), reference_video uses ReferenceScriptPlanDraft (units -> body
+#: + planned duration).
 _SCRIPT_PLAN_CONTENT_MODEL: dict[str, type[BaseModel]] = {
     "drama": DramaNormalizedScript,
     "narration": NarrationScriptPlanDraft,
@@ -83,7 +92,9 @@ class ScriptPlanContent(BaseModel):
 
 
 class ScriptReviewError(Exception):
-    """gate 操作的领域错误。``code`` 供 router 映射 HTTP 状态与 i18n key；``message`` 为技术细节。"""
+    """Domain error for gate operations. ``code`` lets the router map the HTTP status and i18n key; ``message`` holds
+    technical details.
+    """
 
     def __init__(
         self,
@@ -100,9 +111,16 @@ class ScriptReviewError(Exception):
         self.code = code
         self.message = message
         self.admission = admission
+        #: ``video_request_facts`` carries the failure object of the video request facts; the router returns it to the
+        #: user by its problem code and parameters.
         self.problem = problem
+        #: ``overwrite_required`` carries the final script that would be overwritten
+        #: (``FormalScriptOverwrite.to_dict()``).
         self.overwrite = overwrite
+        #: ``foreign_formal_script`` carries the file name occupying this episode's canonical path.
         self.script_filename = script_filename
+        #: ``duration_off_tier`` carries the UI position, current duration and selectable options of the off-tier unit;
+        #: the router renders the message from these.
         self.params: dict[str, object] = dict(params or {})
 
 
@@ -157,17 +175,21 @@ def _assert_no_plan_symlinks(path: Path) -> None:
 
 
 class ScriptReviewService:
-    """封装 script_plan→prompt_authoring 内容确认的读写。router 与测试经此操作 gate，不直接碰文件 / project.json。"""
+    """Wraps reads and writes of the script_plan -> prompt_authoring content review. The router and tests operate the
+    gate through this and do not touch files / project.json directly.
+    """
 
     def __init__(self, pm: ProjectManager, *, config_resolver: ConfigResolver | None = None):
         self.pm = pm
         self.config_resolver = config_resolver
 
     def _resolve_script_plan_model(self, project: dict[str, Any], episode: int) -> tuple[str, type[BaseModel]]:
-        """该集 script_plan 变体 + 结构校验模型；不适用 gate（无结构化 script_plan）时抛 not_applicable。
+        """The episode's script_plan variant + structure validation model; raises not_applicable when the gate does not
+        apply (no structured script_plan).
 
-        变体判定单一真相源在 ``script_review.script_plan_kind``（reference_video 按项目生成模式优先，
-        跨 content_mode）；本层据此选 Pydantic 模型。返回变体名供调用方按变体分流。
+        The single source of truth for the variant is ``script_review.script_plan_kind`` (reference_video goes by
+        the project generation mode first, across content_mode); this layer picks the Pydantic model from it.
+        Returns the variant name so callers can branch by variant.
         """
         kind = script_review.script_plan_kind(project)
         if kind is None:
@@ -175,24 +197,28 @@ class ScriptReviewService:
         return kind, _SCRIPT_PLAN_CONTENT_MODEL[kind]
 
     def _require_episode(self, project_name: str, project: dict[str, Any], episode: int) -> dict[str, Any]:
-        """gate 适用时校验该集已在 project.json ``episodes[]`` 登记，返回 project。
+        """When the gate applies, check that the episode is registered in project.json ``episodes[]`` and return the
+        project.
 
-        与 ``confirm`` 的写入前置一致：避免 ``get_state`` 把未登记分集误报成 no_script_plan、
-        ``save_content`` 给未登记分集写出永远无法与 project.json 关联的孤儿 script_plan 文件。
-        集只经显式登记进入账本，``source/`` 里有同名集文件不算登记。
+        Matches the write precondition of ``confirm``: keeps ``get_state`` from misreporting an unregistered episode
+        as no_script_plan, and keeps ``save_content`` from writing an orphan script_plan file for an unregistered
+        episode that could never be linked to project.json. Episodes enter the ledger only through explicit
+        registration; an episode file with the same name in ``source/`` does not count as registered.
         """
         if script_review.find_episode(project, episode) is None:
             raise ScriptReviewError("episode_not_found")
         return project
 
     async def _resolve_supported_durations(self, project: dict[str, Any]) -> list[int] | None:
-        """结构收编用的时长全集：参考路线取 r2v 与 i2v 两桶视频请求事实声明全集的并集。
+        """The full duration set used for structural normalization: the reference route takes the union of the declared
+        full sets of the r2v and i2v buckets of the video request facts.
 
-        任一桶解析不出时为 None——读时迁移只做结构区间 clamp、不按另一桶的档位改写用户秒数，
-        gate 面板也不提供可选档位；档位偏移由随后的逐单元事实校验阻断。
+        None when either bucket cannot be resolved: the read-time migration then only clamps to the structural range
+        and does not rewrite the user's seconds by the other bucket's options, and the gate panel offers no
+        selectable options; tier drift is blocked by the per-unit fact check that follows.
 
-        调用方须在取 ``self.pm.file_lock`` **之前** await 本方法：那把锁是阻塞式文件锁，跨
-        await 持有会连带把事件循环上的其它协程挡在锁外。
+        Callers must await this method **before** taking ``self.pm.file_lock``: that lock is a blocking file lock,
+        and holding it across an await would also lock out other coroutines on the event loop.
         """
         if script_review.script_plan_kind(project) != "reference_video":
             return None
@@ -208,19 +234,28 @@ class ScriptReviewService:
         project_path: Path,
         supported_durations: list[int] | None,
     ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-        """读结构化 script_plan，并对参考生视频草稿做一次性时长收编迁移；返回 ``(内容, 最新 project)``。
+        """Read the structured script_plan and run a one-time duration normalization migration on reference-to-video
+        drafts; returns ``(content, latest project)``.
 
-        草稿是 gate 的三个入口（读状态 / 保存 / 确认）唯一的内容来源，而收编后的
-        ``ReferenceScriptPlanUnit`` 要求 unit 级 ``duration_seconds`` 且不接受多余字段：存量草稿若不在
-        读时迁移，保存与确认都会撞结构校验，用户在 gate 里既改不了也确认不了。
-        剧集脚本的迁移在 ``ProjectManager.load_script``，草稿的在这里，两处共用同一迁移器。
+        The draft is the only content source for the gate's three entry points (read state / save / confirm), and
+        the normalized ``ReferenceScriptPlanUnit`` requires unit-level ``duration_seconds`` and accepts no extra
+        fields: if existing drafts are not migrated at read time, both save and confirm hit structure validation,
+        and the user can neither edit nor confirm in the gate. The migration for episode scripts is in
+        ``ProjectManager.load_script``, the one for drafts is here; both use the same migrator.
 
-        ``supported_durations`` 由调用方经 ``_resolve_supported_durations`` 解析后传入（本函数
-        跑在锁内，不能自行 await），与 prompt_authoring 生成侧同源：迁移幂等一次性、谁先跑谁定终局，两侧
-        口径不一致时先跑的内容确认会把落在结构区间内但非档位成员的秒数固化到盘上，prompt_authoring 的枚举
-        schema 随后硬拒，用户在 gate 里既看不出问题也改不动。为 None（项目未配置视频型号）时
-        退回结构区间 clamp——缺配置不该阻断草稿加载，档位偏移仍由执行时取档兜底。
+        ``supported_durations`` is resolved by the caller via ``_resolve_supported_durations`` and passed in (this
+        function runs inside the lock and cannot await itself), from the same source as the prompt_authoring
+        generation side: the migration is idempotent and one-time, and whoever runs first sets the final result. If
+        the two sides disagree, a content review that runs first would fix on disk seconds that are inside the
+        structural range but not tier members; prompt_authoring's enum schema then hard-rejects them, and the user
+        can neither see the problem nor change it in the gate. When None (no video model configured for the
+        project), fall back to the structural range clamp: missing configuration should not block loading the draft,
+        and tier drift is still caught when the tier is taken at execution time.
 
+        The caller must already hold ``self.pm.file_lock(path)``; reference_video must also hold the
+        prompt_authoring draft lock first, with the uniform lock order "downstream draft -> final script_plan". This
+        function only reads, modifies and writes and takes no lock itself, avoiding a same-thread re-acquire
+        deadlock on a lock the caller (e.g. ``confirm``) already holds.
         """
         content = _read_json(path)
         if content is None or script_review.script_plan_kind(project) != "reference_video":
@@ -431,16 +466,18 @@ class ScriptReviewService:
             raise
 
     async def get_state(self, project_name: str, episode: int) -> dict[str, Any]:
-        """返回该集内容确认状态 + 结构化中间态内容（供 web 渲染）。
+        """Return the episode's content review state + structured intermediate content (for web rendering).
 
-        ``content`` 为解析后的结构化 script_plan（drama: {title, scenes[]}；narration: {segments[]}；
-        reference_video: {units[]}）；不适用 gate 或 script_plan 缺失 / 损坏时为 None。
+        ``content`` is the parsed structured script_plan (drama: {title, scenes[]}; narration: {segments[]};
+        reference_video: {units[]}); None when the gate does not apply or the script_plan is missing / corrupt.
 
-        ``supported_durations`` 是参考路线读时迁移的结构档位全集；i2v 未知时为 None，
-        不借用 r2v 档位改写秒数。界面可选档位由 ``get_reference_duration_tiers`` 按桶提供。
+        ``supported_durations`` is the full structural tier set for the reference route's read-time migration; None
+        when i2v is unknown, so r2v tiers are not borrowed to rewrite seconds. The selectable options in the UI are
+        provided per bucket by ``get_reference_duration_tiers``.
 
-        档位解析先于落盘读写完成，其余同步 I/O 整段卸到线程：``file_lock`` 是阻塞式文件锁，
-        不能跨 await 持有，而档位解析本身要 await 视频能力查询。
+        Tier resolution finishes before the disk reads and writes; the rest of the synchronous I/O is offloaded to a
+        thread as a whole: ``file_lock`` is a blocking file lock and cannot be held across await, while tier
+        resolution itself has to await the video capability query.
         """
         project = await asyncio.to_thread(self.pm.load_project, project_name)
         supported_durations = await self._resolve_supported_durations(project)
@@ -458,10 +495,12 @@ class ScriptReviewService:
         caps: PlanCapabilities,
         edit: tuple[object, str | None] | None = None,
     ) -> dict[str, Any]:
-        """``get_state`` 的同步主体：分集自愈、读时迁移、状态与指纹派生，全部在一个线程内完成。
+        """Synchronous body of ``get_state``: episode self-heal, read-time migration, state and fingerprint derivation,
+        all done in one thread.
 
-        ``project`` 与 ``supported_durations`` 由 ``get_state`` 预先取好传入——迁移不改动视频
-        型号配置，档位表在迁移前后描述的是同一件事，无需在锁内重算。
+        ``project`` and ``supported_durations`` are fetched in advance by ``get_state`` and passed in: the migration
+        does not change the video model configuration, and the tier table describes the same thing before and after
+        the migration, so there is no need to recompute it inside the lock.
         """
         project_path = self.pm.get_project_path(project_name)
         path = script_review.script_plan_path(project_path, project, episode)
@@ -496,18 +535,27 @@ class ScriptReviewService:
             "confirmed_at": script_review.stored_review(project, episode).get("confirmed_at"),
             "content": content,
             "supported_durations": supported_durations,
+            # Project-level "target duration per episode" preference (seconds), None if unset. The review panel uses
+            # it to render the "episode total / target" comparison; it is returned with the state rather than having
+            # the frontend send another project request, so the total and target the panel gets come from the same
+            # read.
             "episode_target_duration": project_episode_target_duration(project),
+            # The final script that confirming would overwrite (None if none): the content review page uses it to
+            # render the confirm as danger and list the consequences.
             "script_overwrite": _overwrite_dict(project_path, project, episode) if path is not None else None,
         }
 
     async def get_reference_duration_tiers(
         self, project_name: str, episode: int, units: Sequence[dict[str, Any]] = ()
     ) -> dict | None:
-        """返回参考路线带参考图的生效档位与逐单元定桶结论。
+        """Return the effective duration options of the reference route with reference images, and the per-unit bucket
+        verdicts.
 
-        ``units`` 是本集脚本规划的单元：``units`` 键按 ``unit_id`` 给出每个单元按可用参考图
-        所落的桶、该桶档位与声明引用的分裂情况，面板据此取档。
-        非参考路线或 r2v 桶的视频请求事实解析不出时返回 None，呈现层保持只读。项目文件读取卸到线程，避免阻塞请求循环。
+        ``units`` are the units of this episode's script plan: the ``units`` key gives, by ``unit_id``, the bucket
+        each unit falls into based on its available reference images, that bucket's options, and how the declared
+        references split; the panel picks options from these. Returns None for a non-reference route or when the
+        video request facts of the r2v bucket cannot be resolved; the presentation layer then stays read-only.
+        Project file reads are offloaded to a thread to avoid blocking the request loop.
         """
         project = await asyncio.to_thread(self.pm.load_project, project_name)
         if script_review.script_plan_kind(project) != "reference_video":
@@ -651,7 +699,9 @@ class ScriptReviewService:
         capabilities: PlanCapabilities,
         capability_inputs: tuple[object, ...],
     ) -> None:
-        """整集转换与确认记录一起落盘；转换期间脚本规划或正式脚本被改过即按冲突拒绝。"""
+        """Save the whole-episode conversion together with the confirm record; if the script plan or final script was
+        changed during conversion, reject as a conflict.
+        """
         confirmed_at = datetime.now(UTC).isoformat()
 
         def _record_confirmation(project: dict[str, Any]) -> None:
@@ -679,14 +729,22 @@ class ScriptReviewService:
         except (ScriptWriteConflict, script_review.ScriptPlanWriteConflict) as exc:
             raise ScriptReviewError("conversion_conflict", str(exc)) from exc
         except VideoRequestFactsError as exc:
+            # Video request facts cannot be resolved (no model configured, options missing / invalid, narrowed to an
+            # empty set): return them to the user by the fact's problem code and parameters, same codes as precheck
+            # and execution.
             raise ScriptReviewError("video_request_facts", exc.code, problem=exc.failure) from exc
         except script_review.ForeignFormalScriptError as exc:
+            # Before the ValueError branch below: when the binding is lost and the canonical path holds another
+            # episode's script, the conversion is rejected before writing, neither rebuilding that episode's script
+            # nor changing this episode's binding, and the hint points to the place that can be acted on.
             raise ScriptReviewError("foreign_formal_script", str(exc), script_filename=exc.filename) from exc
         except NewAssetsError as exc:
             raise ScriptReviewError("invalid_new_assets", str(exc)) from exc
         except UnregisteredReferencesError as exc:
             raise ScriptReviewError("unregistered_references", str(exc)) from exc
         except UnitDurationOffTier as exc:
+            # Before the ValueError branch below: a confirmed duration was narrowed out; give the current duration and
+            # selectable options by the unit's position in the script plan.
             params = {
                 "position": exc.position,
                 "duration_seconds": exc.duration_seconds,
@@ -709,6 +767,10 @@ class ScriptReviewService:
         if path is None:
             raise ScriptReviewError("not_applicable")
         project = self._require_episode(project_name, project, episode)
+        # Existing drafts get duration normalization before validation: the Agent / direct calls may confirm without
+        # going through get_state. The same per-path lock covers the whole read-modify-write (including the
+        # reference_video branch's own write below), so writes from save_content or migration cannot cut in midway;
+        # _read_script_plan_migrated requires the caller to hold the lock.
         kind, model = self._resolve_script_plan_model(project, episode)
         with self.pm.file_lock(path):
             content, project = self._read_script_plan_migrated(
@@ -716,6 +778,9 @@ class ScriptReviewService:
             )
             if content is None and not path.exists():
                 raise ScriptReviewError("no_script_plan")
+            # Before confirming, validate the script_plan structure with the script_plan variant model: content of
+            # None (invalid JSON / not an object) is likewise rejected here by model_validate as invalid_content, and
+            # is not let through just because "the file exists".
             try:
                 validated = model.model_validate(content)
             except ValidationError as exc:
@@ -738,6 +803,8 @@ class ScriptReviewService:
                     raise ScriptReviewError("speech_admission", admission=admission)
 
             if kind == "reference_video":
+                # The fingerprint is computed directly from the object just written, so the confirm record matches the
+                # content actually written.
                 dumped = validated.model_dump()
                 for unit in dumped["units"]:
                     admission = admit_script_unit("video_units", unit)
@@ -752,10 +819,12 @@ def _overwrite_dict(project_path: Path, project: Mapping[str, Any], episode: int
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
-    """读取并解析结构化 script_plan 文件；缺失 / 非法 JSON / 非对象时返回 None（状态另由指纹派生兜底）。
+    """Read and parse a structured script_plan file; returns None when missing / invalid JSON / not an object (state is
+    otherwise covered by fingerprint derivation).
 
-    容错读取复用 ``lib.infra.json_io.load_json_or_none``（OSError / JSON / 编码错误归 None），与项目
-    其余 JSON 读取同口径；本函数再叠加「顶层须为对象」守卫，非对象同样返回 None。
+    Tolerant reading reuses ``lib.infra.json_io.load_json_or_none`` (OSError / JSON / encoding errors become None),
+    the same convention as the project's other JSON reads; this function adds a "top level must be an object" guard,
+    and non-objects likewise return None.
     """
     data = load_json_or_none(path)
     return data if isinstance(data, dict) else None

@@ -1,4 +1,4 @@
-"""GeminiVideoBackend 单元测试 — mock genai SDK。"""
+"""GeminiVideoBackend unit tests -- mock genai SDK."""
 
 import asyncio
 import io
@@ -26,9 +26,9 @@ from tests.unit.lib.backends.write_cancel_gate import GatedWritePath, WriteGate,
 
 
 class _RecordingRateLimiter:
-    """限流器替身：记录每次取配额时报的模型名，不做等待。
+    """Rate limiter stand-in: records the model name reported on each quota acquisition, without waiting.
 
-    「按型号取配额」这个契约落在 ``acquired`` 记录的模型名上，而不是替身的调用对象。
+    The "acquire quota per model" contract is asserted on the model names recorded in ``acquired``, not on the stand-in's call objects.
     """
 
     def __init__(self) -> None:
@@ -47,9 +47,9 @@ def mock_rate_limiter():
 
 
 def _stream_to_destination(content: bytes = b"aistudio-bytes", *, fail_after: bytes | None = None):
-    """``files.download`` 替身：与 SDK 一样把内容分块写进可写的 destination。
+    """``files.download`` stand-in: like the SDK, writes the content in chunks into the writable destination.
 
-    ``fail_after`` 给定时先写入这段字节再抛错，模拟中途中断留下的截断文件。
+    With ``fail_after`` given, it writes those bytes first and then raises, simulating a truncated file left by an interruption.
     """
 
     def download(*, file, destination=None, config=None):
@@ -67,7 +67,7 @@ def _far_deadline() -> float:
 
 
 class _FakeUrlResponse(io.BytesIO):
-    """``urlopen`` 返回值替身：可读正文加 ``headers``，``Content-Length`` 可与正文不符以模拟截断。"""
+    """Stand-in for the ``urlopen`` return value: a readable body plus ``headers``; ``Content-Length`` may differ from the body to simulate truncation."""
 
     def __init__(self, body: bytes, *, content_length: int | None = None) -> None:
         super().__init__(body)
@@ -78,7 +78,7 @@ class _FakeUrlResponse(io.BytesIO):
 
 @pytest.fixture
 def gemini_backend(mock_rate_limiter):
-    """创建 aistudio 模式的 GeminiVideoBackend（mock genai SDK）。"""
+    """Create a GeminiVideoBackend in aistudio mode (mock genai SDK)."""
     with patch("google.genai") as genai_mock, patch("google.genai.types"):
         from lib.backends.video_backends.gemini import GeminiVideoBackend
 
@@ -87,9 +87,11 @@ def gemini_backend(mock_rate_limiter):
             api_key="test-key",
             rate_limiter=mock_rate_limiter,
         )
+        # The construction-time genai.Client call record stays here; _client is then swapped for a bare stand-in that each case sets up itself.
         b._test_genai = genai_mock
         b._client = MagicMock()
         b._client.aio = MagicMock()
+        # The final-video fetch by default streams content into destination like the SDK; some cases override side_effect to simulate failures.
         b._client.files.download.side_effect = _stream_to_destination()
         yield b
 
@@ -97,6 +99,7 @@ def gemini_backend(mock_rate_limiter):
 class TestGeminiVideoBackendProperties:
     def test_name(self, gemini_backend):
         assert gemini_backend.name == "gemini-aistudio"
+        # aistudio mode: api_key goes to genai.Client as is; without base_url, no http_options are passed.
         gemini_backend._test_genai.Client.assert_called_once_with(api_key="test-key", http_options=None)
 
     def test_video_capabilities_aistudio(self, gemini_backend):
@@ -125,6 +128,7 @@ class TestGeminiVideoBackendProperties:
                 rate_limiter=mock_rate_limiter,
             )
             assert b.name == "gemini-vertex"
+            # Credentials are loaded from the service-account file with the Vertex scopes; the client is built in vertexai mode + the project_id from the credentials file.
             from_service_account_file.assert_called_once_with(str(creds_file), scopes=VERTEX_SCOPES)
             genai_mock.Client.assert_called_once_with(
                 vertexai=True,
@@ -135,7 +139,7 @@ class TestGeminiVideoBackendProperties:
 
 
 def _make_done_operation(video_uri="gs://bucket/video.mp4"):
-    """构造一个已完成的 operation mock。"""
+    """Build a completed operation mock."""
     mock_video = MagicMock()
     mock_video.uri = video_uri
     mock_video.video_bytes = b"fake-video-bytes"
@@ -155,7 +159,7 @@ def _make_done_operation(video_uri="gs://bucket/video.mp4"):
 
 class TestGeminiVideoBackendGenerate:
     async def test_reference_audio_rejected_before_submit(self, gemini_backend, tmp_path):
-        """请求体没有参考音频字段，拒绝而不是丢弃后照常提交。"""
+        """The request body has no reference-audio field: reject rather than drop it and submit as usual."""
         gemini_backend._client.aio.models.generate_videos = AsyncMock()
         audio = tmp_path / "voice.mp3"
         audio.write_bytes(b"ID3")
@@ -168,7 +172,7 @@ class TestGeminiVideoBackendGenerate:
         gemini_backend._client.aio.models.generate_videos.assert_not_awaited()
 
     async def test_aistudio_mute_rejected_before_submit(self, gemini_backend, tmp_path):
-        """AI Studio 请求体没有音轨开关：用户放宽为可控并关音频时，付费前拒绝而不是照常出有声成片。"""
+        """The AI Studio request body has no audio track switch: when the user relaxes it to controllable and turns audio off, reject before paying rather than producing a video with audio as usual."""
         gemini_backend._client.aio.models.generate_videos = AsyncMock()
 
         with pytest.raises(VideoCapabilityError) as exc:
@@ -180,7 +184,7 @@ class TestGeminiVideoBackendGenerate:
 
     @pytest.mark.parametrize("model", ["veo-3.1-generate-001", "veo-user-added"])
     async def test_vertex_mute_sent_and_billed_silent(self, gemini_backend, tmp_path, model):
-        """Vertex 下发 generate_audio：已登记与用户添加的型号，预估、结果与结算都跟随实际请求。"""
+        """Vertex sends generate_audio: for registered and user-added models, the estimate, result and settlement all follow the actual request."""
         from lib.backends.video_backends.gemini import GeminiVideoBackend
 
         gemini_backend._backend_type = "vertex"
@@ -221,6 +225,7 @@ class TestGeminiVideoBackendGenerate:
         assert (
             gemini_backend._client.aio.models.generate_videos.call_args.kwargs["model"] == "veo-3.1-fast-generate-001"
         )
+        # The final video is streamed to disk via files.download(destination=...); the final artifact is at output_path, no .part left.
         assert output.read_bytes() == b"aistudio-bytes"
         assert not output.with_name("out.mp4.part").exists()
         gemini_backend._client.files.download.assert_called_once()
@@ -248,7 +253,7 @@ class TestGeminiVideoBackendGenerate:
         assert result.video_path == output
 
     async def test_generate_polls_until_done(self, gemini_backend, tmp_path):
-        """测试轮询逻辑：先返回未完成，再返回已完成。"""
+        """Tests the polling logic: first not done, then done."""
         output = tmp_path / "out.mp4"
 
         pending_op = MagicMock()
@@ -271,7 +276,7 @@ class TestGeminiVideoBackendGenerate:
         gemini_backend._client.aio.operations.get.assert_awaited_once_with(pending_op)
 
     async def test_generate_empty_result_raises(self, gemini_backend, tmp_path):
-        """API 返回空结果时应抛出 RuntimeError。"""
+        """When the API returns an empty result, RuntimeError should be raised."""
         output = tmp_path / "out.mp4"
 
         mock_op = MagicMock()
@@ -291,7 +296,7 @@ class TestGeminiVideoBackendGenerate:
             await gemini_backend.generate(request)
 
     async def test_generate_error_in_operation(self, gemini_backend, tmp_path):
-        """operation 包含 error 时应抛出 RuntimeError。"""
+        """When the operation contains an error, RuntimeError should be raised."""
         output = tmp_path / "out.mp4"
 
         mock_op = MagicMock()
@@ -306,11 +311,12 @@ class TestGeminiVideoBackendGenerate:
             output_path=output,
         )
 
+        # The error message carries operation.error's content, distinct from the empty-result branch's text.
         with pytest.raises(RuntimeError, match="Video generation failed: Something went wrong"):
             await gemini_backend.generate(request)
 
     async def test_rate_limiter_called(self, gemini_backend, mock_rate_limiter, tmp_path):
-        """确认 generate 会调用限流器。"""
+        """Confirm generate calls the rate limiter."""
         output = tmp_path / "out.mp4"
 
         mock_op = _make_done_operation()
@@ -325,7 +331,7 @@ class TestGeminiVideoBackendGenerate:
         assert mock_rate_limiter.acquired == [gemini_backend._video_model]
 
     async def test_no_negative_prompt_in_config(self, gemini_backend, tmp_path):
-        """negative_prompt 走 prompt 文本通道，GenerateVideosConfig 不带该字段。"""
+        """negative_prompt goes through the prompt text channel; GenerateVideosConfig carries no such field."""
         output = tmp_path / "out.mp4"
 
         mock_op = _make_done_operation()
@@ -343,10 +349,10 @@ class TestGeminiVideoBackendGenerate:
 
 
 class TestGeminiRetryBehavior:
-    """测试任务创建与轮询的重试分离行为。"""
+    """Tests that retries for task creation and polling are separate."""
 
     async def test_poll_transient_error_retries_without_recreating_task(self, gemini_backend, tmp_path):
-        """轮询阶段瞬态错误应重试轮询，而不是重新创建任务。"""
+        """A transient error in the polling phase should retry the poll, not re-create the task."""
         output = tmp_path / "out.mp4"
 
         pending_op = MagicMock()
@@ -368,7 +374,7 @@ class TestGeminiRetryBehavior:
         assert gemini_backend._client.aio.operations.get.await_count == 2
 
     async def test_create_retries_on_transient_error(self, gemini_backend, tmp_path):
-        """任务创建阶段的瞬态错误应由 @with_retry_async 重试。"""
+        """Transient errors in the task-creation phase should be retried by @with_retry_async."""
         output = tmp_path / "out.mp4"
 
         done_op = _make_done_operation()
@@ -386,7 +392,7 @@ class TestGeminiRetryBehavior:
         assert gemini_backend._client.aio.models.generate_videos.await_count == 2
 
     async def test_poll_non_retryable_error_propagates(self, gemini_backend, tmp_path):
-        """轮询阶段不可重试的错误应直接抛出。"""
+        """Non-retryable errors in the polling phase should be raised directly."""
         output = tmp_path / "out.mp4"
 
         pending_op = MagicMock()
@@ -426,9 +432,11 @@ class TestDownloadVideo:
 
         assert output.read_bytes() == b"aistudio-bytes"
         assert list(tmp_path.iterdir()) == [output]
+        # The SDK writes the final video straight to disk via destination, not saved from memory via video_ref.save().
         ref.save.assert_not_called()
 
     async def test_cancelled_download_settles_the_write_before_propagating(self, gemini_backend, tmp_path):
+        # The thread writes .part and then replaces the final video: if cancellation propagated before the write, the thread would write after the caller had cleaned up.
         output = tmp_path / "video.mp4"
         started = threading.Event()
         release = threading.Event()
@@ -462,6 +470,7 @@ class TestDownloadVideo:
         assert 0 < timeout_ms <= 120_000
 
     async def test_slow_download_ends_within_artifact_budget(self, gemini_backend, tmp_path):
+        # Cancellation waits for the thread to finish writing, and the outer asyncio.timeout cannot stop a download that keeps trickling data; the thread must enforce the same budget itself.
         output = tmp_path / "video.mp4"
 
         def trickle(*, file, destination, config):
@@ -505,6 +514,7 @@ class TestDownloadVideo:
         assert list(tmp_path.iterdir()) == []
 
     def test_aistudio_download_failure_keeps_existing_video(self, gemini_backend, tmp_path):
+        # When regenerating, the old final video is already at output_path: an interrupted download must not corrupt it.
         output = tmp_path / "video.mp4"
         output.write_bytes(b"previous-video")
         gemini_backend._client = SimpleNamespace(
@@ -603,21 +613,22 @@ class TestDownloadVideo:
         gemini_backend._backend_type = "vertex"
         output = tmp_path / "video.mp4"
 
-        mock_ref = MagicMock(spec=[])
+        mock_ref = MagicMock(spec=[])  # no attributes
 
         with pytest.raises(RuntimeError, match="video data could not be retrieved"):
             gemini_backend._download_video(mock_ref, output, deadline=_far_deadline())
 
 
 def _sdk_error(code: int, status: str, message: str) -> genai_errors.ClientError:
-    """按 SDK 真实形态构造 4xx 响应异常：code 取自 HTTP 状态码，响应体是 Google 标准 error 包。"""
+    """Build a 4xx response exception in the SDK's real shape: code is the HTTP status code, the body is Google's standard error envelope."""
     return genai_errors.ClientError(code, {"error": {"code": code, "message": message, "status": status}})
 
 
 class TestGeminiResumeVideo:
-    """resume_video 路径：只有按 job_id 查询 operation 得到的 404 归 ResumeExpiredError。"""
+    """resume_video path: only a 404 from querying the operation by job_id becomes ResumeExpiredError."""
 
     async def test_mid_poll_not_found_classified_as_resume_expired(self, gemini_backend, tmp_path):
+        # The initial operations.get returns pending so poll enters the loop; poll_fn raises NOT_FOUND.
         pending_op = MagicMock()
         pending_op.done = False
         get_calls = {"n": 0}
@@ -629,6 +640,7 @@ class TestGeminiResumeVideo:
             raise _sdk_error(404, "NOT_FOUND", "Operation not found")
 
         gemini_backend._client.aio.operations.get = AsyncMock(side_effect=_fake_get)
+        # GenerateVideosOperation.model_validate uses MagicMock; returning any object is fine.
         gemini_backend._types.GenerateVideosOperation.model_validate = MagicMock(return_value=pending_op)
 
         request = VideoGenerationRequest(prompt="x", output_path=tmp_path / "out.mp4")
@@ -637,6 +649,8 @@ class TestGeminiResumeVideo:
         assert ei.value.job_id == "op-xyz"
 
     async def test_mid_poll_not_found_is_not_retried_when_message_carries_status_digits(self, gemini_backend, tmp_path):
+        # The SDK exception text carries the whole response, and digit runs in the operation name may contain "500" / "429": polling
+        # retries are decided by status code, so a 404 is not retried as transient because of these substrings.
         pending_op = MagicMock()
         pending_op.done = False
         get_calls = {"n": 0}
@@ -656,7 +670,7 @@ class TestGeminiResumeVideo:
         assert get_calls["n"] == 2
 
     async def test_aistudio_resume_of_mute_request_bills_audio(self, gemini_backend, tmp_path):
-        """已提交的任务续跑照常放行（费用已发生），AI Studio 成片按有声结算，与提交时的实际请求一致。"""
+        """Resuming an already submitted task is allowed as usual (the cost has been incurred); AI Studio final videos settle as with audio, matching the actual request at submit."""
         from lib.backends.video_backends.gemini import GeminiVideoBackend
 
         done_op = _make_done_operation()
@@ -681,6 +695,7 @@ class TestGeminiResumeVideo:
             await gemini_backend.resume_video("op-not-found", request)
 
         assert ei.value.provider == "gemini"
+        # Rebuild the unfinished operation from job_id, then query the remote with the rebuilt object.
         gemini_backend._types.GenerateVideosOperation.model_validate.assert_called_once_with(
             {"name": "op-not-found", "done": False}
         )
@@ -689,7 +704,9 @@ class TestGeminiResumeVideo:
     @pytest.mark.parametrize(
         "error",
         [
+            # INVALID_ARGUMENT means invalid input (e.g. a malformed operation), not that the operation does not exist.
             _sdk_error(400, "INVALID_ARGUMENT", "malformed operation name"),
+            # For exceptions without an SDK status code, "not found" / "expired" in the text does not mean the operation was reclaimed.
             RuntimeError("operation not found"),
             RuntimeError("resource expired after 24h"),
         ],
@@ -705,6 +722,7 @@ class TestGeminiResumeVideo:
         assert ei.value is error
 
     async def test_completed_operation_error_mentioning_not_found_is_not_expired(self, gemini_backend, tmp_path):
+        # The operation was found and is done, only the generation failed: the failure text has nothing to do with the operation's survival.
         failed_op = MagicMock()
         failed_op.done = True
         failed_op.response = None
@@ -718,6 +736,7 @@ class TestGeminiResumeVideo:
         assert not isinstance(ei.value, ResumeExpiredError)
 
     async def test_vertex_artifact_404_propagates_as_download_failure(self, gemini_backend, tmp_path):
+        # The remote task succeeded (operation done with a final-video URI), but the artifact URL returns 404 on fetch.
         gemini_backend._backend_type = "vertex"
         video_uri = "https://storage.googleapis.com/bucket/video.mp4"
         done_op = _make_done_operation(video_uri=video_uri)
@@ -736,6 +755,7 @@ class TestGeminiResumeVideo:
         assert not request.output_path.exists()
 
     async def test_aistudio_artifact_404_propagates_as_download_failure(self, gemini_backend, tmp_path):
+        # The remote task succeeded, but the SDK's files.download returns 404 on fetch: a fetch failure is not operation expiry.
         gemini_backend._client.aio.operations.get = AsyncMock(return_value=_make_done_operation())
         not_found = _sdk_error(404, "NOT_FOUND", "File not found")
         gemini_backend._client.files.download.side_effect = not_found
@@ -748,7 +768,7 @@ class TestGeminiResumeVideo:
 
 
 class TestGeminiSubmittedBaseUrlReplay:
-    """AI Studio 的 operation 只在提交它的域名上可查：提交时落下实际请求域名，续跑按它轮询与取件。"""
+    """An AI Studio operation is only queryable on the domain that submitted it: the actual request domain is stored on submit, and resume polls and fetches with it."""
 
     async def test_generate_persists_request_base_url(self, gemini_backend, tmp_path):
         gemini_backend._client.aio.models.generate_videos = AsyncMock(return_value=_make_done_operation())
@@ -757,9 +777,11 @@ class TestGeminiSubmittedBaseUrlReplay:
         with captured_provider_job_ids() as persisted:
             await gemini_backend.generate(request)
 
+        # No base_url configured: store the SDK default domain, so resume after switching to a relay still goes back to the official domain.
         assert persisted[0]["base_url"] == "https://generativelanguage.googleapis.com/"
 
     async def test_resume_polls_and_downloads_from_submitted_base_url(self, gemini_backend, tmp_path):
+        # Domain at submit was relay A; before resume the config was changed back to the default: credentials use the current set, polling and fetching both go to A.
         replay_client = MagicMock()
         replay_client.aio.operations.get = AsyncMock(return_value=_make_done_operation())
         replay_client.aio.aclose = AsyncMock()
@@ -798,6 +820,7 @@ class TestGeminiSubmittedBaseUrlReplay:
 
         assert layer.seen
         assert all(url.startswith("https://relay-a.example.com/") for url in layer.seen)
+        # The replay instance's sync and async channels are each closed once; the SDK does not close externally passed clients.
         assert layer.closed == 2
 
 

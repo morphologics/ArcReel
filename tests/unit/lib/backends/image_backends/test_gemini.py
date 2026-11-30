@@ -1,4 +1,4 @@
-"""GeminiImageBackend 单元测试。"""
+"""GeminiImageBackend unit tests."""
 
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ def patch_genai():
     with patch.dict(
         "sys.modules", {"google": MagicMock(), "google.genai": mock_genai, "google.genai.types": mock_types}
     ):
+        # Make `from google import genai` return our mock
         import sys
 
         sys.modules["google"].genai = mock_genai
@@ -116,6 +117,7 @@ class TestGenerate:
         """generate() should call client.aio.models.generate_content and save the image."""
         output_file = tmp_path / "out.png"
 
+        # Mock the response: a part with inline_data that returns a PIL image
         mock_image = PILImage.new("RGB", (100, 100), "red")
         mock_part = MagicMock()
         mock_part.inline_data = b"fake"
@@ -132,19 +134,25 @@ class TestGenerate:
         )
         result = await backend_aistudio.generate(request)
 
+        # Verify rate limiter was called
         fake_rate_limiter.acquire_async.assert_awaited_once()
 
+        # Verify SDK was called
         backend_aistudio._client.aio.models.generate_content.assert_awaited_once()
 
+        # Verify result
         assert result.image_path == output_file
         assert result.provider == "gemini"
         assert output_file.exists()
+        # No image_size sent: report only the output image count, no resolution (priced at the price list's default tier).
         assert result.usage is not None
         assert result.usage.quantities == {"output_images": 1}
         assert result.usage.dimensions == {}
 
     async def test_save_settles_through_cancellation(self, backend_aistudio, tmp_path):
-        """供应商已返回图片：取消落在解码保存期间时，保存先结算，取消随之消失，后续转码与产物提交照常执行。"""
+        """The provider has returned the image: when cancellation lands during decode-and-save, the save settles first, the cancellation
+        disappears, and later transcoding and artifact commit run as usual.
+        """
         gate = WriteGate()
         output_file = tmp_path / "out.png"
 
@@ -169,10 +177,11 @@ class TestGenerate:
         assert PILImage.open(output_file).size == (8, 8)
 
     async def test_generate_with_reference_images(self, backend_aistudio, tmp_path):
-        """参考图按顺序作为图片内容送入 SDK，prompt 置于末尾，中间不夹任何名称标签。"""
+        """Reference images are sent to the SDK in order as image content, with the prompt at the end and no name labels in between."""
         output_file = tmp_path / "out.png"
         ref_img_path = tmp_path / "characters" / "角色A.png"
         ref_img_path.parent.mkdir(parents=True, exist_ok=True)
+        # Create a small test image
         PILImage.new("RGB", (10, 10), "blue").save(ref_img_path)
 
         mock_image = PILImage.new("RGB", (100, 100), "green")

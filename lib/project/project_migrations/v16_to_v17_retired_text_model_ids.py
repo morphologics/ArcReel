@@ -36,9 +36,10 @@ _RETIRED_MODEL_REFERENCES: dict[str, str] = {
 
 
 def migrate_project_dict(project: Mapping[str, Any]) -> dict[str, Any]:
-    """纯函数：把项目文本 backend 中精确的退役模型引用迁到现行 registry 键。幂等。
+    """Pure function: move exact retired-model references in the project's text backends to current registry keys.
+    Idempotent.
 
-    不改 schema_version（由文件级 migrate 提交时写入）。
+    Doesn't change schema_version (written when the file-level migrate commits).
     """
 
     migrated = dict(project)
@@ -50,7 +51,9 @@ def migrate_project_dict(project: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def migrate_v16_to_v17(project_dir: Path) -> None:
-    """v16→v17 文件级迁移。单次原子写，崩溃可重试（要么旧值要么新值，无半态）。"""
+    """v16->v17 file-level migration. A single atomic write, crash-retryable (either old value or new value, no half
+    state).
+    """
 
     project_file = Path(project_dir) / "project.json"
     if not project_file.is_file():

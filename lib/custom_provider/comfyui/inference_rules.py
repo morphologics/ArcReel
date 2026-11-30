@@ -1,15 +1,19 @@
-"""节点绑定推断的规则表：随包数据文件的读入与形状化。
+"""Rule tables for node binding inference: reading and shaping the packaged data files.
 
-推断要认的东西——input 名别名、原生节点白名单、步长、可选入口、合并节点、外部约定节点族、
-产物候选顺序、音轨判定——全是 ComfyUI 生态的节点知识，不是 ArcReel 的逻辑。它们随节点包的
-迭代长期漂移，因此放在 ``inference_rules.<media_type>.json`` 里，改一行 JSON 不动一行 Python。
+What inference has to recognise -- input name aliases, native node allowlists, steps, optional inputs, merge nodes,
+external convention node families, artifact candidate order, audio track detection -- is all node knowledge of the
+ComfyUI ecosystem, not ArcReel logic. It drifts over time as node packs evolve, so it lives in
+``inference_rules.<media_type>.json``; changing a line of JSON does not touch a line of Python.
 
-两种媒体类型各一份：图像端点没有首尾帧与时间轴，产物候选顺序也不同，合成一份就得在每条规则上
-再挂一个「这条只对视频有效」的开关。节点类型的事实那几节（常量节点、可选入口、合并节点、外部
-节点族、种子闸门）与端点产图还是产视频无关，两份里逐字相同，由测试守住不漂移。
+One file per media type: image endpoints have no first/end frames or timeline and a different artifact candidate
+order; merging them into one would mean hanging a "only valid for video" switch on every rule. The sections on node
+type facts (constant nodes, optional inputs, merge nodes, external node families, seed gates) do not depend on
+whether the endpoint produces images or video; they are identical word for word in both files, kept from drifting by
+tests.
 
-文件在读入时即过 ``inference_rules.schema.json``，再核一遍它提到的语义键都在该媒体类型的名录
-里：它是随包发布的数据，写坏了该在启动时炸，而不是变成某个语义键悄悄推断不出来。
+Files are checked against ``inference_rules.schema.json`` on read, and the semantic keys they mention are checked
+again against the roster of that media type: this is data shipped with the package, and if it is broken it should
+blow up at startup rather than make some semantic key silently fail to infer.
 """
 
 from __future__ import annotations
@@ -35,7 +39,7 @@ RULES_PATHS: Mapping[str, Path] = {
 
 @dataclass(frozen=True)
 class SemanticKeyRules:
-    """认出一个语义键的字段级线索。"""
+    """Field-level clues for recognising one semantic key."""
 
     input_names: tuple[str, ...]
     class_types: frozenset[str]
@@ -43,7 +47,7 @@ class SemanticKeyRules:
     title_keywords: tuple[str, ...]
 
     def accepts(self, input_name: str, class_type: str) -> bool:
-        """这个 ``(input 名, 承载节点)`` 组合算不算本键的线索。"""
+        """Whether this ``(input name, carrier node)`` combination counts as a clue for this key."""
         if input_name not in self.input_names:
             return False
         limited = self.input_name_class_types.get(input_name)
@@ -56,7 +60,7 @@ class SemanticKeyRules:
 
 @dataclass(frozen=True)
 class NodeInput:
-    """一个节点上的一个入口。"""
+    """One input on one node."""
 
     class_type: str
     input: str
@@ -64,9 +68,10 @@ class NodeInput:
 
 @dataclass(frozen=True)
 class InputName:
-    """规则条目里的入口名：精确名，或 ComfyUI autogrow 口那样按前缀认的一族槽位。"""
+    """Input name in a rule entry: an exact name, or a family of slots recognised by prefix like ComfyUI autogrow inputs."""
 
     text: str
+    #: When ``True``, ``text`` is a prefix: ``ref_images.ref_image_`` recognises every slot from ``ref_images.ref_image_0`` on.
     prefix: bool = False
 
     def matches(self, input_name: str) -> bool:
@@ -75,7 +80,7 @@ class InputName:
 
 @dataclass(frozen=True)
 class OptionalInput:
-    """一个节点上的可选入口：上游的读图节点删掉后摘键即可，节点本身照跑。"""
+    """An optional input on a node: when the upstream image-loading node is removed, just drop the key and the node still runs."""
 
     class_type: str
     input: InputName
@@ -83,7 +88,7 @@ class OptionalInput:
 
 @dataclass(frozen=True)
 class ConsumerPort:
-    """读图节点的输出接到这个入口时，它承载的就是对应的语义键。"""
+    """When an image-loading node's output is wired to this input, it carries the corresponding semantic key."""
 
     input: InputName
     class_types: frozenset[str]
@@ -96,7 +101,7 @@ class ConsumerPort:
 
 @dataclass(frozen=True)
 class OutputCandidate:
-    """产物节点候选。"""
+    """Artifact node candidate."""
 
     class_type: str
     requires_true: str | None
@@ -104,7 +109,7 @@ class OutputCandidate:
 
 @dataclass(frozen=True)
 class StepRules:
-    """某个语义键的步长预填。"""
+    """Step prefill for a semantic key."""
 
     default: int
     by_class_type: Mapping[str, int]
@@ -115,7 +120,7 @@ class StepRules:
 
 @dataclass(frozen=True)
 class MergeNode:
-    """两两合并节点：少一张图时对该级做 bypass。"""
+    """Pairwise merge node: bypass that stage when one image is missing."""
 
     class_type: str
     inputs: tuple[str, ...]
@@ -123,7 +128,7 @@ class MergeNode:
 
 @dataclass(frozen=True)
 class ExternalFamily:
-    """外部参数化约定的节点族。只按前缀识别，不做完整兼容。"""
+    """Node family of an external parameterisation convention. Recognised only by prefix, without full compatibility."""
 
     name: str
     prefix: str
@@ -132,7 +137,7 @@ class ExternalFamily:
     ignored_inputs: frozenset[str]
 
     def parameter_of(self, inputs: Mapping[str, Any], title: str) -> str | None:
-        """读出这个节点声明的参数名。"""
+        """Read the parameter name this node declares."""
         if self.parameter_from_title:
             return title.strip() or None
         raw = inputs.get(self.parameter_input) if self.parameter_input else None
@@ -141,17 +146,18 @@ class ExternalFamily:
 
 @dataclass(frozen=True)
 class AudioTrackSource:
-    """音轨判定：这个入口有连线即成片带音轨。"""
+    """Audio track detection: if this input has a link, the final video has an audio track."""
 
     class_type: str
     audio_input: str
+    #: When the audio input is not on the artifact node itself, first follow this input upstream to the final video node.
     through_input: str | None
     through_class_types: frozenset[str]
 
 
 @dataclass(frozen=True)
 class SeedGate:
-    """种子闸门：闸门字段不取 ``enabled_value`` 的采样器不真正吃种子。"""
+    """Seed gate: a sampler whose gate field is not ``enabled_value`` does not actually use the seed."""
 
     class_type: str
     input: str
@@ -160,7 +166,7 @@ class SeedGate:
 
 @dataclass(frozen=True)
 class ManualOnlyNode:
-    """已知推断不出、只能手动绑的节点形态。"""
+    """Known node shapes that cannot be inferred and can only be bound manually."""
 
     class_type: str
     binding_keys: tuple[str, ...]
@@ -169,7 +175,7 @@ class ManualOnlyNode:
 
 @dataclass(frozen=True)
 class InferenceRules:
-    """一种媒体类型的全部推断规则。"""
+    """All inference rules for one media type."""
 
     media_type: str
     semantic_keys: Mapping[str, SemanticKeyRules]
@@ -192,14 +198,14 @@ class InferenceRules:
     manual_only_class_types: tuple[ManualOnlyNode, ...]
 
     def port_of(self, binding_key: str) -> str | None:
-        """语义键对应的采样器条件端口名。"""
+        """Sampler conditioning port name for the semantic key."""
         for port, key in self.sampler_ports.items():
             if key == binding_key:
                 return port
         return None
 
     def tier_of(self, binding_key: str, class_type: str) -> int:
-        """承载节点在该语义键的优先级分档里的位置：靠前的档位得分更高，档外为 0。"""
+        """Position of the carrier node in the semantic key's priority tiers: earlier tiers score higher, outside the tiers is 0."""
         tiers = self.class_type_tiers.get(binding_key, ())
         for index, tier in enumerate(tiers):
             if class_type in tier:
@@ -217,7 +223,7 @@ class InferenceRules:
         return None
 
     def loader_input(self, class_type: str) -> str | None:
-        """这个节点是读图节点吗；是则回它承载文件名的入口。"""
+        """Is this node an image-loading node; if so return the input holding the filename."""
         for loader in self.image_loaders:
             if loader.class_type == class_type:
                 return loader.input
@@ -233,10 +239,13 @@ class InferenceRules:
         return None
 
     def adjustable_input(self, class_type: str, input_name: str) -> bool:
-        """图里少一张图时，这个入口改得动吗：可选入口摘键、两两合并节点 bypass，其余都不认识。
+        """When the graph has one image fewer, can this input be adjusted: drop the key for optional inputs, bypass pairwise
+        merge nodes, anything else is not recognised.
 
-        推断与实发构造读的是同一条判据：推断据此提示「这个格子在张数变少时改不动图」，构造据此
-        决定改图还是重复填充最后一张。两侧分开实现过一次，提示与实际处置就会各说各话。
+        Inference and the actual request builder read the same criterion: inference uses it to note "this slot cannot
+        adjust the graph when there are fewer images", the builder uses it to decide between adjusting the graph and
+        repeating the last image. Once the two sides were implemented separately, the notes and the actual handling would
+        disagree.
         """
         if self.is_optional_input(class_type, input_name):
             return True
@@ -250,13 +259,13 @@ class InferenceRules:
         return None
 
     def blocks_image(self, class_type: str, input_name: str) -> bool:
-        """这个入口收的图不是参考图：控制视频、掩码一类，流向它的读图节点不进图像类候选。"""
+        """The images this input takes are not reference images: control video, masks and the like; image-loading nodes flowing into it are not image candidates."""
         return any(
             node.class_type == class_type and input_name in node.blocked_inputs for node in self.manual_only_class_types
         )
 
     def output_rank(self, class_type: str) -> int:
-        """产物候选的优先级：靠前的候选分更高，不在候选表里为 0。"""
+        """Priority of artifact candidates: earlier candidates score higher, 0 if not in the candidate table."""
         for index, candidate in enumerate(self.output_candidates):
             if candidate.class_type == class_type:
                 return len(self.output_candidates) - index
@@ -271,13 +280,13 @@ class InferenceRules:
 
 @cache
 def load_rules_schema() -> dict[str, Any]:
-    """读入并缓存规则表的 schema。对外公开，供测试与文档站取同一份契约。"""
+    """Read and cache the schema of the rule tables. Public, so tests and the docs site get the same contract."""
     return json.loads(RULES_SCHEMA_PATH.read_text(encoding="utf-8"))
 
 
 @cache
 def load_inference_rules(media_type: str) -> InferenceRules:
-    """读入某种媒体类型的规则表。未登记的媒体类型是调用方的错，直接 ``KeyError``。"""
+    """Read the rule table for a media type. An unregistered media type is the caller's error, a plain ``KeyError``."""
     document = json.loads(RULES_PATHS[media_type].read_text(encoding="utf-8"))
     _validator().validate(document)
     unknown = sorted(semantic_key_names(document) - set(BINDING_KEYS_BY_MEDIA_TYPE[media_type]))
@@ -287,11 +296,12 @@ def load_inference_rules(media_type: str) -> InferenceRules:
 
 
 def semantic_key_names(document: Mapping[str, Any]) -> frozenset[str]:
-    """一份规则表里提到的全部语义键名，无论写在键位上还是值位上。
+    """All semantic key names mentioned in a rule table, whether in key position or value position.
 
-    schema 管不到这一层：两种媒体类型共用一份 schema，可用的键集却各有一份。写错一个键名——
-    ``reference_images`` 写成 ``reference_image``、或者把 ``frames`` 写进图像表——schema 照样过，
-    结果是那一节规则谁都读不到，那个语义键悄悄推断不出来。
+    The schema cannot cover this level: both media types share one schema, but each has its own set of valid keys. A
+    misspelled key name -- ``reference_images`` written as ``reference_image``, or ``frames`` put into the image table
+    -- still passes the schema, with the result that nobody reads that rule section and the semantic key silently fails
+    to infer.
     """
     keyed = {
         key
@@ -408,14 +418,14 @@ def _node_inputs(raw: object) -> tuple[NodeInput, ...]:
 
 
 def _input_name(item: Mapping[str, Any]) -> InputName:
-    """``input`` 与 ``input_prefix`` 恰好写一个，由 schema 在读入时保证。"""
+    """Exactly one of ``input`` and ``input_prefix`` is written, guaranteed by the schema on read."""
     if "input_prefix" in item:
         return InputName(str(item["input_prefix"]), prefix=True)
     return InputName(str(item["input"]))
 
 
 def _items(raw: object) -> Iterable[Any]:
-    """只认外层是不是数组；元素的形状由 schema 在读入时保证。"""
+    """Only check whether the outer level is an array; element shapes are guaranteed by the schema on read."""
     return raw if isinstance(raw, list) else ()
 
 

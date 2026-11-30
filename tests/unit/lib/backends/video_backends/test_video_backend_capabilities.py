@@ -87,7 +87,7 @@ class TestVideoGenerationRequestNewFields:
 
 class TestGrokVideoCapabilities:
     def test_no_start_frame_overlay_field(self):
-        """Grok 同时下发 image_url 与 reference_image_urls，但字段已收敛，不再单独声明该组合能力。"""
+        """Grok sends both image_url and reference_image_urls, but the fields have converged, so that combined capability is no longer declared separately."""
         from unittest.mock import patch
 
         from lib.backends.video_backends.grok import GrokVideoBackend
@@ -134,6 +134,7 @@ class TestVideoCapabilitiesForModel:
         ("model", "expected"),
         [
             ("MiniMax-Hailuo-2.3", True),
+            # Fast is image-to-video only: that narrowing is carried by the required first-frame input in the minimax-hailuo-v1-fast definition.
             ("MiniMax-Hailuo-2.3-Fast", False),
             ("MiniMax-H3", True),
         ],
@@ -169,10 +170,11 @@ class TestVideoCapabilitiesForModel:
         assert caps("whatever", None).max_reference_images == 4
 
     def test_instance_property_delegates_to_static(self):
-        """instance video_capabilities 委托至静态方法，保持 backend 为单一真相源。
+        """The instance video_capabilities delegates to the static method, keeping the backend as the single source of truth.
 
-        patch 掉 create_ark_client：本测试只验证 property→静态方法的委托，不应在 __init__ 里真实
-        构造 Ark SDK client（caps 路径不依赖 client）。"""
+        create_ark_client is patched out: this test only verifies the property -> static method delegation and should not really
+        construct an Ark SDK client in __init__ (the caps path does not depend on the client).
+        """
         from unittest.mock import patch
 
         from lib.backends.video_backends.ark import Seedance25VideoBackend
@@ -186,7 +188,7 @@ class TestVideoAudioTrack:
     """音轨形态：逐路径声明、按路径取值，以及配置侧的派生查询与 backend 声明同值。"""
 
     def test_default_is_controllable_and_shared_by_both_routes(self):
-        """未声明即「无信号不收紧」：两条路径都按开关可控处理。"""
+        """Undeclared means "no signal, no tightening": both paths are treated as switch-controllable."""
         caps = VideoCapabilities()
         assert caps.audio_track is VideoAudioMode.CONTROLLABLE
         assert caps.reference_route_audio_track is None
@@ -202,10 +204,10 @@ class TestVideoAudioTrack:
         assert caps.audio_track_for_route("r2v") is VideoAudioMode.ALWAYS_OFF
 
     def test_video_route_vocabulary_matches_generation_type_buckets(self):
-        """VideoRoute 与 lib.config.resolver.VideoGenerationType 是同一份桶名词汇表。
+        """VideoRoute and lib.config.resolver.VideoGenerationType are the same bucket-name vocabulary.
 
-        分层契约不允许 backend 层导入 config 层，故两侧各声明一次；取值一旦漂开，
-        ``audio_track_for_route`` 会对 r2v 静默按 i2v 取值。
+        The layering contract does not allow the backend layer to import the config layer, so each side declares it once; if the values
+        drift apart, ``audio_track_for_route`` would silently take the i2v value for r2v.
         """
         from typing import get_args
 
@@ -216,14 +218,15 @@ class TestVideoAudioTrack:
 
 
 class TestVideoCapabilitySingleSourceOfTruth:
-    """全目录扫描：内置视频模型的输入模式、参考图上限与音轨形态只有 backend 一处手写声明。
+    """Full catalog scan: the input modes, reference image limits and audio track shapes of built-in video models have only one hand-written declaration, in the backend.
 
-    目录的模型信息 `CatalogModel` 不描述这些维度——第二份声明没有比对方，两侧漂了也无人发现，还会
-    把审查者引到不参与解析的那一份上。这几个用例守住单一真相源的形状。
+    The catalog's model info `CatalogModel` does not describe these dimensions -- a second declaration would have nothing to compare
+    against, drift between the two would go unnoticed, and it would point reviewers at the copy that takes no part in resolution.
+    These cases guard the shape of the single source of truth.
     """
 
     def test_registry_declares_no_video_capability_bits(self):
-        """视频模型的 capabilities 不得含输入模式或音轨 token——真相源是 VideoCapabilities。"""
+        """Video model capabilities must not contain input-mode or audio-track tokens -- the source of truth is VideoCapabilities."""
         from lib.catalog import query as catalog
         from lib.config.registry import PROVIDER_REGISTRY
 
@@ -237,10 +240,10 @@ class TestVideoCapabilitySingleSourceOfTruth:
         assert offenders == []
 
     def test_model_info_has_no_audio_cap_field(self):
-        """同上：CatalogModel 不得长出音轨字段。
+        """Same as above: CatalogModel must not grow an audio-track field.
 
-        逐模型的单一声明表达不了「同一 model 内按执行子路径分叉」，加上就会长出
-        「界面允许关音频、执行期静默丢弃」的分裂。
+        A single per-model declaration cannot express "branching by execution sub-path within one model"; adding it would create the split
+        "the UI allows turning audio off, execution silently drops it".
         """
         from dataclasses import fields
 
@@ -250,7 +253,7 @@ class TestVideoCapabilitySingleSourceOfTruth:
         assert not {n for n in names if "audio" in n}
 
     def test_every_registry_video_model_resolves_backend_capabilities(self):
-        """每个内置视频模型都能从 backend 取到能力声明——单一真相源须覆盖全部内置供应商。"""
+        """Every built-in video model can get its capability declaration from the backend -- the single source of truth must cover all built-in providers."""
         from lib.backends.backend_assembly.specs import builtin_video_capabilities_for_model
         from lib.catalog import query as catalog
         from lib.config.registry import PROVIDER_REGISTRY

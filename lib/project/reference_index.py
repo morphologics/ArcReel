@@ -1,17 +1,22 @@
-"""引用索引：按项目数据的引用关系给项目内任意路径定角色（文件视图、未引用校验、Agent 删除共用）。
+"""Reference index: assigns a role to any path in the project from the project data's reference relations (shared by
+the file view, unreferenced checks and Agent deletion).
 
-角色只由引用关系判定，不由路径推断。数据源：
+Roles are determined only by reference relations, never inferred from paths. Data sources:
 
-- 产物清单（current 正式文件）、版本历史（历史版本）；
-- ``project.json``（资产图、参考图、参考音频、风格参考图、BGM、分集账本、整本源文清单）；
-- 剧本（分镜条目与视频单元的媒体、尾帧、宫格）。
+- the artifact manifest (current formal files), version history (historical versions);
+- ``project.json`` (sheets, reference images, reference audio, style reference image, BGM, episode ledger,
+  whole-source list);
+- scripts (media of shot entries and video units, end frames, grids).
 
-例外是目录本身就是存储的内容：剪辑时间线按 ``edit_timelines/episode_N/<id>.json`` 存放，项目记忆在
-``.arcreel/memory/``；Agent 配置是 profile 物化的落点 ``CLAUDE.md`` 与 ``.claude/``，项目独有、未登记进
-物化清单的 skill 同样算 Agent 配置，所以不必读物化清单。
-点前缀路径、迁移备份这类基础设施文件归 :attr:`FileRole.INFRASTRUCTURE`，文件视图不返回。
+The exception is where the directory itself is the stored content: edit timelines are stored as
+``edit_timelines/episode_N/<id>.json``, project memory in ``.arcreel/memory/``; Agent config is the profile
+materialization targets ``CLAUDE.md`` and ``.claude/``, and project-specific skills not registered in the
+materialization manifest also count as Agent config, so the materialization manifest need not be read.
+Infrastructure files such as dot-prefixed paths and migration backups belong to :attr:`FileRole.INFRASTRUCTURE`
+and are not returned by the file view.
 
-索引是构建那一刻的只读快照，不取锁；要据此删除的调用方在项目锁内重建一次再判定。
+The index is a read-only snapshot at build time and takes no lock; callers that delete based on it rebuild it once
+under the project lock before deciding.
 """
 
 from __future__ import annotations
@@ -73,11 +78,12 @@ _ROLE_PRIORITY = {
 
 @dataclass(frozen=True, slots=True)
 class FileOwner:
-    """文件所属的界面对象，供「跳到所属界面」使用。
+    """The UI object a file belongs to, for "jump to owning view".
 
-    ``kind``：``asset``（``asset_type`` + ``id`` 为资产名）、``segment`` / ``reference_unit``
-    （``episode`` + ``id`` 为条目 ID）、``grid``、``episode``、``timeline``（``id`` 为时间线 ID）、
-    ``source``（分集视图处理）、``memory``（``id`` 为记忆文件名）、``project``（项目设置）。
+    ``kind``: ``asset`` (``asset_type`` + ``id`` is the asset name), ``segment`` / ``reference_unit``
+    (``episode`` + ``id`` is the entry ID), ``grid``, ``episode``, ``timeline`` (``id`` is the timeline ID),
+    ``source`` (handled by the episode view), ``memory`` (``id`` is the memory file name), ``project`` (project
+    settings).
     """
 
     kind: str
@@ -120,9 +126,10 @@ _ASSET_RESOURCE_TYPES = frozenset({*_ASSET_TYPE_BY_BUCKET, CHARACTER_DERIVATIVE_
 
 
 def is_infrastructure_path(rel: str) -> bool:
-    """锁、迁移备份、清单与内部元数据：文件视图隐藏它们。
+    """Locks, migration backups, manifests and internal metadata: the file view hides them.
 
-    ``CLAUDE.md`` / ``.claude/`` 是 Agent 配置，``.arcreel/memory/`` 是项目记忆，其余点前缀路径一律算基础设施。
+    ``CLAUDE.md`` / ``.claude/`` are Agent config, ``.arcreel/memory/`` is project memory, all other dot-prefixed
+    paths count as infrastructure.
     """
     parts = PurePosixPath(rel).parts
     if not parts:
@@ -139,7 +146,7 @@ def is_infrastructure_path(rel: str) -> bool:
 
 
 def _normalize(value: object) -> str | None:
-    """项目数据里记下的相对路径；外部 URL、绝对路径、点段与脏数据一律丢弃。"""
+    """Relative paths recorded in project data; external URLs, absolute paths, dot segments and dirty data are dropped."""
     if not isinstance(value, str) or not value or "\\" in value or "://" in value:
         return None
     path = PurePosixPath(value.removeprefix("./"))
@@ -155,7 +162,9 @@ def _read_json(path: Path) -> Any:
 
 
 class ReferenceIndex:
-    """一个项目的引用快照：:meth:`role_of` 对任意项目内相对路径给出角色，:meth:`contains_resource` 判资源是否仍在。"""
+    """A project's reference snapshot: :meth:`role_of` gives the role of any project-relative path,
+    :meth:`contains_resource` tells whether a resource is still present.
+    """
 
     def __init__(self, project_dir: Path) -> None:
         self._project_dir = project_dir
@@ -163,11 +172,14 @@ class ReferenceIndex:
         self._refs: dict[str, FileReference] = {}
         self._resources: set[tuple[str, str]] = set()
         self._item_episodes: dict[str, int] = {}
+        #: Whole-source file stem -> role; the original upload kept as ``source/raw/<stem>.<original ext>`` follows it.
         self._source_stems: dict[str, FileReference] = {}
 
     @classmethod
     def build(cls, project_dir: Path) -> ReferenceIndex:
-        """读取项目数据构建索引。项目数据损坏时照常抛出：宁可拒绝，不把在用文件误判为未引用。"""
+        """Build the index by reading project data. Corrupt project data raises as usual: better to refuse than misjudge an
+        in-use file as unreferenced.
+        """
         index = cls(project_dir)
         project = _read_json(project_dir / "project.json") or {}
         index._mark("project.json", FileRole.STRUCTURE, _PROJECT)
@@ -181,7 +193,7 @@ class ReferenceIndex:
         return index
 
     def reference_of(self, rel: str) -> FileReference:
-        """项目内相对 POSIX 路径（文件）的角色与所属对象。"""
+        """Role and owning object of a project-relative POSIX path (file)."""
         rel = self._canonical(rel)
         if is_infrastructure_path(rel):
             return _INFRASTRUCTURE
@@ -200,13 +212,18 @@ class ReferenceIndex:
                 FileRole.STRUCTURE, FileOwner("timeline", id=PurePosixPath(timeline).stem, episode=episode)
             )
         if parts[:2] == ("source", "raw") and len(parts) == 3:
+            # The original upload is added/removed together with the normalized text; when the corresponding source file isn't
+            # included in the whole source, it is also left to the episode view.
             return self._source_stems.get(PurePosixPath(rel).stem, FileReference(FileRole.UNREFERENCED, _SOURCE))
         if is_whole_source_file_path(rel):
+            # Source files not included in the whole source and not the source of any episode: handled by the episode view.
             return FileReference(FileRole.UNREFERENCED, _SOURCE)
         return _UNREFERENCED
 
     def _storage_path(self, rel: str) -> str:
-        """存储目录用标准拼写识别；只接受文件系统确认属于同一目录的别名。"""
+        """Storage directories are recognized by their canonical spelling; only aliases the file system confirms are the same
+        directory are accepted.
+        """
         parts = PurePosixPath(rel).parts
         for prefix in ("source/raw", "source", ".claude", f"{ARCREEL_DIRNAME}/{MEMORY_DIRNAME}"):
             expected = PurePosixPath(prefix).parts
@@ -218,13 +235,15 @@ class ReferenceIndex:
         return self.reference_of(rel).role
 
     def contains_resource(self, resource_type: str, resource_id: str) -> bool:
-        """资源（``lib/project/resource_paths`` 的资源类型 + 资源 ID）是否仍在项目数据中；资产名按 NFC 比对。"""
+        """Whether a resource (resource type from ``lib/project/resource_paths`` + resource ID) is still in the project data;
+        asset names are compared in NFC.
+        """
         if resource_type in _ASSET_RESOURCE_TYPES:
             resource_id = normalize_asset_name(resource_id)
         return (resource_type, resource_id) in self._resources
 
     def _canonical(self, rel: str) -> str:
-        """采用磁盘上的实际名称，统一大小写及 Unicode 别名，不合并独立存在的文件。"""
+        """Use the actual on-disk name, unifying case and Unicode aliases, without merging independently existing files."""
         normalized = _normalize(rel)
         if normalized is None:
             return rel
@@ -256,6 +275,10 @@ class ReferenceIndex:
         except (FileNotFoundError, NotADirectoryError):
             return rel
         except OSError as exc:
+            # An asset entry's string fields also hold long text such as a voice style, which is not a path: past the
+            # file-name length limit stat raises ENAMETOOLONG, and the value is recorded as is. Other I/O errors are raised
+            # as usual: swallowing them would index a file in use under the project's spelling, and a lookup by the
+            # on-disk spelling would then judge it unreferenced.
             if exc.errno != errno.ENAMETOOLONG:
                 raise
             return rel
@@ -345,7 +368,9 @@ class ReferenceIndex:
         self._mark(f"grids/{grid_id}.png", FileRole.REFERENCED, owner)
 
     def _index_grid_records(self, project_dir: Path) -> None:
-        """排队中或失败的宫格记录还没有产物登记与剧本引用，也由宫格流程持有；放在最后，已知所属集的引用优先。"""
+        """Queued or failed grid records have no artifact registration or script reference yet and are also owned by the grid
+        flow; put them last so references with a known episode take priority.
+        """
         for record in sorted((project_dir / "grids").glob("grid_*.json")):
             self._index_grid(record.stem, None)
 
@@ -360,6 +385,8 @@ class ReferenceIndex:
             if origin is SourceOrigin.NONE:
                 continue
             owner = FileOwner("episode", episode=entry["episode"])
+            # Episode files of split-out episodes are derived from the ledger; an episode file with its own source text is that
+            # episode's source.
             role = FileRole.DERIVED if origin is SourceOrigin.WHOLE_SOURCE else FileRole.STRUCTURE
             self._mark(episode_source_relpath(entry["episode"]), role, owner)
 

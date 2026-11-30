@@ -1,10 +1,10 @@
-"""预设 Anthropic 兼容供应商目录。
+"""Catalog of preset Anthropic-compatible providers.
 
-每条 PresetProvider 提供 messages_url + discovery_url + 「获取 API Key」链接，
-让用户在 UI 上选 chip 即填好 URL。`default_model` 仅作为输入框 placeholder
-提示，不再自动预填到表单。
+Each PresetProvider supplies messages_url + discovery_url + a "get API Key" link, so the user picks a chip in the UI
+and the URLs are filled in. `default_model` is only used as the input placeholder hint and is no longer auto-filled
+into the form.
 
-新增 entries 在此文件添加；前端 ICON_LOADERS 通过 icon_key 与 @lobehub/icons 对齐。
+Add new entries in this file; the frontend ICON_LOADERS aligns with @lobehub/icons via icon_key.
 """
 
 from __future__ import annotations
@@ -157,7 +157,7 @@ PRESET_PROVIDERS: dict[str, PresetProvider] = {
         api_key_pattern=r"^sk-[A-Za-z0-9]+$",
         is_recommended=False,
     ),
-    # 模型清单与 Base URL 来源：https://www.volcengine.com/docs/82379/1928262 「模型配置」
+    # Source of model list and Base URL: https://www.volcengine.com/docs/82379/1928262 "Model configuration"
     "ark-coding-plan": PresetProvider(
         id="ark-coding-plan",
         display_name="Volcengine Ark Coding Plan",
@@ -183,8 +183,8 @@ PRESET_PROVIDERS: dict[str, PresetProvider] = {
         api_key_pattern=None,
         is_recommended=False,
     ),
-    # Base URL 来源：https://www.volcengine.com/docs/82379/2373740 「配置 Claude Code」
-    # 模型清单来源：https://www.volcengine.com/docs/82379/2366394 「支持模型及 Harness」
+    # Base URL source: https://www.volcengine.com/docs/82379/2373740 "Configure Claude Code"
+    # Model list source: https://www.volcengine.com/docs/82379/2366394 "Supported models and Harness"
     "ark-agent-plan": PresetProvider(
         id="ark-agent-plan",
         display_name="Volcengine Ark Agent Plan",
@@ -214,6 +214,7 @@ PRESET_PROVIDERS: dict[str, PresetProvider] = {
 }
 
 
+# Display order: explicitly defined; Anthropic Official always first, ArcReel second, the rest grouped by region
 PRESET_ORDER: tuple[str, ...] = (
     "anthropic-official",
     "arcreel",

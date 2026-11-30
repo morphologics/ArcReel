@@ -1,7 +1,7 @@
-"""用户自主上传资产图、衍生资产图、分镜图与视频的 finalize 服务层。
+"""Finalize service layer for user-uploaded sheets, derivative sheets, storyboard images and videos.
 
-复用生成链路的元数据回写、缩略图与版本记录原语，让上传产出的资产
-在状态推导、SSE 刷新、版本回滚上与 AI 生成的资产行为一致。
+Reuses the generation pipeline's metadata write-back, thumbnail and version record primitives, so uploaded assets
+behave the same as AI-generated ones in status derivation, SSE refresh and version rollback.
 """
 
 from __future__ import annotations
@@ -35,9 +35,13 @@ from server.services.tasks.generation_tasks import emit_generation_success_batch
 
 logger = logging.getLogger(__name__)
 
+# source value marking "manual user upload" in version records; the frontend shows the translated text based on it
 UPLOAD_VERSION_SOURCE = MANUAL_UPLOAD_VERSION_SOURCE
 
 UPLOAD_IMAGE_EXTENSIONS: tuple[str, ...] = IMAGE_FILE_EXTENSIONS
+# webm is not accepted: bytes are stored as is as canonical .mp4, VP8/VP9 cannot be decoded on the Safari/JianYing
+# side, and the wrong extension would mislead troubleshooting; mp4/mov/m4v belong to the same ISO BMFF container
+# family
 UPLOAD_VIDEO_EXTENSIONS: tuple[str, ...] = (".mp4", ".mov", ".m4v")
 UPLOAD_IMAGE_MAX_BYTES = 30 * 1024 * 1024
 UPLOAD_VIDEO_MAX_BYTES = 200 * 1024 * 1024
@@ -46,7 +50,7 @@ _COPY_CHUNK_SIZE = 1024 * 1024
 
 
 class UploadValidationError(Exception):
-    """上传校验失败。路由层按 (status_code, key, params) 翻译为 HTTP 响应。"""
+    """Upload validation failed. The route layer translates it into an HTTP response by (status_code, key, params)."""
 
     def __init__(self, key: str, *, status_code: int = 400, **params: object):
         super().__init__(key)
@@ -56,7 +60,7 @@ class UploadValidationError(Exception):
 
 
 class UploadTooLargeError(UploadValidationError):
-    """上传字节数超过上限。"""
+    """The upload's byte count exceeds the limit."""
 
     def __init__(self, max_bytes: int):
         super().__init__("upload_too_large", status_code=413, max_mb=max_bytes // (1024 * 1024))
@@ -64,9 +68,11 @@ class UploadTooLargeError(UploadValidationError):
 
 
 def validate_upload(filename: str | None, declared_size: int | None, *, kind: Literal["image", "video"]) -> int:
-    """按上传策略校验文件名扩展名与申报大小，返回该类型的字节上限。
+    """Validate the file name extension and declared size against the upload policy, and return the byte limit for that
+    type.
 
-    declared_size 只做 Content-Length 预拒；实际写入字节数由落盘函数兜底。
+    declared_size only does Content-Length pre-rejection; the actual number of bytes written is enforced by the
+    write function.
     """
     if kind == "image":
         extensions, max_bytes = UPLOAD_IMAGE_EXTENSIONS, UPLOAD_IMAGE_MAX_BYTES
@@ -86,7 +92,9 @@ def validate_upload(filename: str | None, declared_size: int | None, *, kind: Li
 
 
 def _upload_tmp_path(target: Path) -> Path:
-    """同目录 dot-tmp 路径，带每次调用唯一的后缀，避免并发上传交错写同一 tmp 文件。"""
+    """dot-tmp path in the same directory with a per-call unique suffix, so concurrent uploads do not interleave writes
+    to the same tmp file.
+    """
     return target.with_name(f".{target.stem}.{uuid.uuid4().hex[:8]}.tmp{target.suffix}")
 
 
@@ -104,11 +112,11 @@ def _copy_limited(src: BinaryIO, dst_path: Path, max_bytes: int) -> None:
 
 
 async def save_uploaded_video_stream(src: BinaryIO, target: Path, *, max_bytes: int) -> None:
-    """把上传流分块写入 target（不整体读入内存）。
+    """Write the upload stream into target in chunks (without reading it all into memory).
 
-    先写同目录 dot-tmp 再 ``Path.replace``：跨卷 rename 在 Windows 会失败，
-    且避免半截文件被 canonical 路径的读取方看到。超限抛 UploadTooLargeError。
-    改名前尽力做 faststart（moov 挪到 mdat 之前），失败时保留上传的原样字节。
+    Write a dot-tmp in the same directory first, then ``Path.replace``: a cross-volume rename fails on Windows, and
+    this keeps readers of the canonical path from seeing a half-written file. Raises UploadTooLargeError over the
+    limit. Before renaming, try faststart (moving moov before mdat); on failure the uploaded bytes are kept as is.
     """
     tmp_path = _upload_tmp_path(target)
 
@@ -126,7 +134,9 @@ async def save_uploaded_video_stream(src: BinaryIO, target: Path, *, max_bytes: 
 
 
 async def stage_uploaded_video_stream(src: BinaryIO, target: Path, *, max_bytes: int) -> Path:
-    """把上传视频写入 canonical 同目录的唯一 staging 路径，尚不改变正式选择。"""
+    """Write the uploaded video to a unique staging path in the canonical directory, without changing the official
+    selection yet.
+    """
 
     staged_file = _upload_tmp_path(target)
     try:
@@ -138,10 +148,12 @@ async def stage_uploaded_video_stream(src: BinaryIO, target: Path, *, max_bytes:
 
 
 def write_bytes_atomic(content: bytes, target: Path) -> None:
-    """同步版本：把内存中的内容原子写入 target（同 dot-tmp + replace + 失败清理）。
+    """Synchronous version: atomically write in-memory content into target (same dot-tmp + replace + cleanup on
+    failure).
 
-    阻塞 I/O，供调用方自行决定线程化时机——需要与其它阻塞操作（如剧本锁）共享
-    同一临界区时（见 `server/services/project/end_frame.py`），不能各自套一层 `asyncio.to_thread`。
+    Blocking I/O, leaving the caller to decide when to thread it -- when it must share one critical section with
+    other blocking operations (such as the script lock) (see `server/services/project/end_frame.py`), each cannot be
+    wrapped in its own `asyncio.to_thread`.
     """
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = _upload_tmp_path(target)
@@ -167,7 +179,7 @@ def stage_uploaded_bytes(content: bytes, target: Path) -> Path:
 
 
 async def save_uploaded_bytes(content: bytes, target: Path) -> None:
-    """把内存中的上传内容原子写入 target（同 dot-tmp + replace + 失败清理）。"""
+    """Atomically write in-memory upload content into target (same dot-tmp + replace + cleanup on failure)."""
     await run_sync_transaction(write_bytes_atomic, content, target)
 
 
@@ -441,11 +453,13 @@ async def commit_manual_video_upload(
     original_filename: str | None,
     commit_metadata: ManualVideoMetadataCommit,
 ) -> int:
-    """把手动视频、版本选择、缩略图、剧本元数据与清单登记作为一个正式提交。
+    """Make the manual video, version selection, thumbnail, script metadata and manifest registration one official
+    commit.
 
-    缩略图先从不可见的 staging 视频生成。正式提交随后复用 ProjectManager 的剧本/项目
-    事务、VersionManager 的 staged activation 与 Manifest 自身的事务补偿；任一步失败
-    都会逐层恢复旧选择。同步提交一旦开始便不可被请求取消打断。
+    The thumbnail is first generated from the invisible staging video. The official commit then reuses
+    ProjectManager's script/project transaction, VersionManager's staged activation and the Manifest's own
+    transaction compensation; if any step fails, the old selection is restored layer by layer. Once the synchronous
+    commit starts it cannot be interrupted by request cancellation.
     """
 
     staged_thumbnail = _upload_tmp_path(thumbnail_file)
@@ -458,6 +472,8 @@ async def commit_manual_video_upload(
 
             def _activate(_script_path: Path) -> None:
                 def _claim() -> None:
+                    # What is selected is already this upload; the planner projects the basis from the uploaded bytes,
+                    # and forgets it if it cannot.
                     register_current_resource_artifact(
                         project_path,
                         resource_type=resource_type,
@@ -512,7 +528,7 @@ async def finalize_shot_video_upload(
     versions: VersionManager,
     original_filename: str | None,
 ) -> int:
-    """通过共享正式写入 seam 提交分镜视频及其所有 sidecar。"""
+    """Commit the shot video and all its sidecars through the shared official write seam."""
 
     def _commit_metadata(thumb_rel: str | None, on_commit: Callable[[Path], None]) -> None:
         get_project_manager().batch_update_scene_assets(

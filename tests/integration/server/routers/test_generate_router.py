@@ -40,6 +40,8 @@ class _FakePM:
     def __init__(self, project_path: Path):
         self.project_path = project_path
         self.project = {
+            # Production projects are always on the current schema, and scripts are always bound in the episodes ledger --
+            # the artifact manifest is the single source for reading generated artifacts; missing either is not a real shape.
             "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
             "episodes": [{"episode": 1, "script_file": "episode_1.json"}],
             "generation_mode": "storyboard",
@@ -128,16 +130,18 @@ class _FakePM:
         }
 
     def sync_disk(self):
-        """把内存态项目与剧本落盘——产物清单按磁盘上的真实项目做比对。"""
+        """Persist the in-memory project and script -- the artifact manifest compares against the real project on disk."""
 
         (self.project_path / "scripts").mkdir(parents=True, exist_ok=True)
         (self.project_path / "project.json").write_text(json.dumps(self.project), encoding="utf-8")
         (self.project_path / "scripts" / "episode_1.json").write_text(json.dumps(self.script), encoding="utf-8")
 
     def register_storyboards(self) -> None:
-        """把已落盘的资产图与分镜图依次登记进产物清单——未登记的产物不被生产准入。
+        """Register the persisted sheets and storyboard images into the artifact manifest in turn -- unregistered artifacts
+        are not admitted to production.
 
-        资产图先于分镜图：分镜图的依据引用资产图，引用的资产图未登记时分镜图不成立。
+        Sheets before storyboard images: a storyboard image's basis references sheets, and it does not hold when the
+        referenced sheet is unregistered.
         """
 
         self.sync_disk()
@@ -193,13 +197,18 @@ def _client(monkeypatch, fake_pm, fake_queue, *, register_storyboards=True, user
     use_project_manager(monkeypatch, fake_pm)
     monkeypatch.setattr("lib.generation.generation_queue.get_generation_queue", lambda: fake_queue)
     use_generation_queue(monkeypatch, fake_queue)
+    # The video bucket pre-check needs the DB (system_settings); router unit tests have no DB, the capability gate
+    # behavior is covered by test_config_resolver / test_validators_video_bucket; here we only keep the happy path open
     monkeypatch.setattr(generate, "require_video_bucket_capability", _noop_bucket_precheck)
+    # Same for the audio switch pre-check; its behavior is covered by test_validators_audio_switch
     monkeypatch.setattr(generate, "require_audio_switch_supported", _noop_bucket_precheck)
 
     app = FastAPI()
     register_error_handlers(app)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id=user_id, sub="testuser", role="admin")
     app.include_router(generate.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    # raise_server_exceptions=False: after the app-level Exception handler builds the 500 response, Starlette re-raises,
+    # and the default config would throw it into the test instead of returning the response
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -227,6 +236,7 @@ class TestGenerateRouter:
             assert body["task_id"] == "task-1"
             assert "message" in body
 
+            # Verify enqueue was called correctly
             call = fake_queue.calls[0]
             assert call["project_name"] == "demo"
             assert call["task_type"] == "storyboard"
@@ -400,7 +410,9 @@ class TestGenerateRouter:
         assert fake_queue.calls == []
 
     def test_storyboard_refuses_a_pending_image_prompt_before_enqueue(self, tmp_path, monkeypatch):
-        """正式剧本里该分镜的 image_prompt 尚未填写（None）：单条端点 409，不入队。"""
+        """The shot's image_prompt in the final script is not filled in yet (None): the single endpoint returns 409 and does
+        not enqueue.
+        """
         project_path = _prepare_files(tmp_path)
         fake_pm = _FakePM(project_path)
         fake_pm.script["segments"][1]["image_prompt"] = None
@@ -462,7 +474,9 @@ class TestGenerateRouter:
             assert call["payload"]["duration_seconds"] == 5
 
     def test_video_payload_is_identical_for_tts_and_post_production_projects(self, tmp_path, monkeypatch):
-        """项目的旁白交付方式不参与视频请求：入队的请求时长与请求事实只取自请求与剧本。"""
+        """The project's narration delivery does not take part in the video request: the enqueued request duration and
+        request facts come only from the request and the script.
+        """
         payloads = []
         for index, narration in enumerate(
             (
@@ -610,7 +624,9 @@ class TestGenerateRouter:
     def test_narrator_video_request_admits_the_saved_unit_not_the_request_prompt(
         self, tmp_path, monkeypatch, content_mode, root, id_field, narrator_field
     ):
-        """worker 按盘上 video_prompt 执行：盘上单元只有旁白时，请求 prompt 里的角色台词不拦截入队。"""
+        """The worker executes the on-disk video_prompt: when the on-disk unit has only narration, character dialogue in the
+        request prompt does not block the enqueue.
+        """
         project_path = _prepare_files(tmp_path)
         fake_pm = _FakePM(project_path)
         fake_pm.project["content_mode"] = content_mode
@@ -682,7 +698,9 @@ class TestGenerateRouter:
         assert fake_queue.calls == []
 
     def test_video_enqueue_bucket_capability_error_returns_400(self, tmp_path, monkeypatch):
-        """i2v 桶预检失败（如默认模型缺首帧能力）→ 提交入口 400 + 修复指引，不入队。"""
+        """i2v bucket pre-check fails (e.g. the default model lacks first-frame capability) -> the submit entry returns 400 +
+        fix guidance and does not enqueue.
+        """
         from lib.infra.api_errors import BadRequestError
 
         project_path = _prepare_files(tmp_path)
@@ -710,9 +728,10 @@ class TestGenerateRouter:
 
     @pytest.mark.parametrize("delivery", ["post_production", "use_tts"])
     def test_video_enqueue_rejected_when_audio_switch_unsupported(self, tmp_path, monkeypatch, delivery):
-        """恒有声模型遇到「关闭音频」的配置 → 提交入口 400，不入队（无声裁剪不得带着不可能实现的意图执行）。
+        """An always-with-sound model meets an "audio off" config -> the submit entry returns 400 and does not enqueue (silent
+        trimming must not run carrying an impossible intent).
 
-        项目的旁白交付方式不改变这道闸：两种项目走同一条预检。
+        The project's narration delivery does not change this gate: both kinds of project go through the same pre-check.
         """
         from lib.infra.api_errors import BadRequestError
 
@@ -746,7 +765,7 @@ class TestGenerateRouter:
         assert fake_queue.calls == []
 
     def test_video_enqueue_grid_mode_uses_first_frame(self, tmp_path, monkeypatch):
-        """宫格模式：storyboard 写入 _first.png 并记录于 generated_assets，路由应识别该路径。"""
+        """Grid mode: storyboard writes _first.png and records it in generated_assets; the route should recognize that path."""
         project_path = _prepare_files(tmp_path)
         (project_path / "storyboards" / "scene_E1S02_first.png").write_bytes(b"png")
 
@@ -767,8 +786,10 @@ class TestGenerateRouter:
             assert video.json()["success"] is True
 
     def test_video_generated_assets_non_dict_is_refused_without_attribute_error(self, tmp_path, monkeypatch):
-        """generated_assets 容器本身被外部编辑损坏为非 dict（如 list）时按「没有登记的分镜图」
-        拒绝，而不是抛未捕获 AttributeError（脏数据非 dict 上没有 .get()）。"""
+        """When the generated_assets container itself is corrupted by an external edit into a non-dict (e.g. list), refuse as
+        "no registered storyboard image" rather than raising an uncaught AttributeError (dirty non-dict data has no
+        .get()).
+        """
         project_path = _prepare_files(tmp_path)
         fake_pm = _FakePM(project_path)
         fake_pm.script["segments"][0]["generated_assets"] = ["bad"]
@@ -839,6 +860,7 @@ class TestGenerateRouter:
         project_path = _prepare_files(tmp_path)
         fake_pm = _FakePM(project_path)
         fake_queue = _FakeQueue()
+        # The storyboard image is on disk but not in the artifact manifest -- admission is based on manifest registration.
         client = _client(monkeypatch, fake_pm, fake_queue, register_storyboards=False)
 
         with client:
@@ -870,8 +892,9 @@ class TestGenerateRouter:
         assert fake_queue.calls == []
 
     def test_video_storyboard_image_non_string_returns_400(self, tmp_path, monkeypatch):
-        """storyboard_image 是剧本 JSON 里的脏数据（非字符串）时应 400 可读失败，
-        而不是让 `project_path / storyboard_rel` 抛未处理 TypeError 变成 500。"""
+        """When storyboard_image is dirty data in the script JSON (non-string) it should fail readably with 400, rather than
+        let `project_path / storyboard_rel` raise an unhandled TypeError and become 500.
+        """
         project_path = _prepare_files(tmp_path)
         fake_pm = _FakePM(project_path)
         fake_pm.script["segments"][0]["generated_assets"] = {"storyboard_image": 123}
@@ -888,7 +911,7 @@ class TestGenerateRouter:
             assert fake_queue.calls == []
 
     def test_video_storyboard_image_absolute_path_returns_400(self, tmp_path, monkeypatch):
-        """storyboard_image 是绝对路径时应 400 可读失败，不越权引用项目外文件。"""
+        """When storyboard_image is an absolute path it should fail readably with 400, not reference files outside the project."""
         project_path = _prepare_files(tmp_path)
         fake_pm = _FakePM(project_path)
         fake_pm.script["segments"][0]["generated_assets"] = {"storyboard_image": "/etc/passwd"}
@@ -905,7 +928,9 @@ class TestGenerateRouter:
             assert fake_queue.calls == []
 
     def test_video_storyboard_image_path_traversal_returns_400(self, tmp_path, monkeypatch):
-        """storyboard_image 含 `..` 越出项目目录时应 400 可读失败，不越权引用项目外文件。"""
+        """When storyboard_image contains `..` escaping the project directory it should fail readably with 400, not reference
+        files outside the project.
+        """
         project_path = _prepare_files(tmp_path)
         fake_pm = _FakePM(project_path)
         fake_pm.script["segments"][0]["generated_assets"] = {"storyboard_image": "../../outside.png"}
@@ -922,12 +947,12 @@ class TestGenerateRouter:
             assert fake_queue.calls == []
 
     def test_video_dirty_script_fail_fast_400(self, tmp_path, monkeypatch):
-        """脏脚本(分镜数组键损坏)时,/generate/video 应在路由层 4xx 失败,
-        而不是 silently 走 default storyboard 路径继续 enqueue —— 后者会让用户
-        先收到「提交成功」,worker 解析脚本时再确定失败,撕裂提交-执行预期。
+        """With a dirty script (shot array key corrupted), /generate/video should fail with 4xx at the router layer, rather
+        than silently take the default storyboard path and keep enqueueing -- the latter would show the user "submitted
+        successfully" first, then fail only when the worker parses the script, breaking the submit-execute expectation.
 
-        本测试保 default `storyboards/scene_E1S01.png` 存在(否则会被 line 192 的
-        「先生成分镜图」分支挡住,无法暴露 surprise 路径)。
+        This test keeps the default `storyboards/scene_E1S01.png` present (otherwise the "generate the storyboard image
+        first" branch at line 192 would block it and the surprise path could not be exposed).
         """
         from lib.script.script_editor import ScriptEditError
 
@@ -951,21 +976,23 @@ class TestGenerateRouter:
                 },
             )
             assert video.status_code == 400, video.text
+            # detail goes through i18n and does not expose the internal str(e) directly
             assert (
                 "segments" not in video.json()["detail"]
                 or "script" in video.json()["detail"].lower()
                 or "kịch bản" in video.json()["detail"]
                 or "损坏" in video.json()["detail"]
             )
+            # Task not enqueued
             assert fake_queue.calls == []
 
     def test_video_missing_script_fail_fast_404(self, tmp_path, monkeypatch):
-        """剧本文件缺失（FileNotFoundError）时,/generate/video 应 404 fail-fast,
-        而不是 silently 走 default storyboard 路径继续 enqueue —— 后者会让用户
-        先收到「提交成功」,worker 解析脚本时再确定失败,撕裂提交-执行预期。
+        """When the script file is missing (FileNotFoundError), /generate/video should fail fast with 404, rather than
+        silently take the default storyboard path and keep enqueueing -- the latter would show the user "submitted
+        successfully" first, then fail only when the worker parses the script, breaking the submit-execute expectation.
 
-        本测试保 default `storyboards/scene_E1S01.png` 存在（旧宫格项目遗留场景），
-        验证即使 default 文件恰好存在，脚本缺失也不能被悄悄放过。
+        This test keeps the default `storyboards/scene_E1S01.png` present (a leftover from old grid projects), verifying
+        that even when the default file happens to exist, a missing script is not quietly let through.
         """
         project_path = _prepare_files(tmp_path)
         fake_pm = _FakePM(project_path)
@@ -989,14 +1016,16 @@ class TestGenerateRouter:
             )
             assert video.status_code == 404, video.text
             assert str(missing_script_path) not in video.text
+            # Task not enqueued
             assert fake_queue.calls == []
 
     def test_video_missing_segment_404(self, tmp_path, monkeypatch):
-        """segment_id 在脚本中根本不存在时,/generate/video 应 404,而不是
-        悄悄走 default storyboard 路径——即使 default 文件恰好存在(如与旧
-        数据撞名),也不能把不存在的 segment 当成校验通过而入队。
+        """When segment_id does not exist in the script at all, /generate/video should return 404 rather than quietly take the
+        default storyboard path -- even if the default file happens to exist (e.g. a name collision with old data), a
+        nonexistent segment must not be treated as passing validation and enqueued.
         """
         project_path = _prepare_files(tmp_path)
+        # The default path happens to exist: it collides with the default file name of a nonexistent segment
         (project_path / "storyboards" / "scene_E1S99.png").write_bytes(b"png")
         fake_pm = _FakePM(project_path)
         fake_queue = _FakeQueue()
@@ -1012,6 +1041,7 @@ class TestGenerateRouter:
                 },
             )
             assert video.status_code == 404, video.text
+            # Task not enqueued
             assert fake_queue.calls == []
 
     def test_character_enqueue_success(self, tmp_path, monkeypatch):
@@ -1033,6 +1063,7 @@ class TestGenerateRouter:
             assert call["task_type"] == "character"
             assert call["media_type"] == "image"
             assert call["resource_id"] == "Alice"
+            # The description comes only from the stored entry; the enqueue carries no prompt snapshot.
             assert call["payload"] == {}
 
     @pytest.mark.parametrize(
@@ -1061,8 +1092,10 @@ class TestGenerateRouter:
         assert fake_queue.calls == []
 
     def test_character_enqueue_resolves_nfd_registered_key(self, tmp_path, monkeypatch):
-        """路径参数与桶 key 形态可以不同：登记闸口落 NFC 后，仍须能按 NFD 原文发起生成，
-        且入队的 resource_id 用真实落盘 key，不新造一种编码形式。"""
+        """The path parameter and the bucket key can differ in form: after the registration gate normalizes to NFC,
+        generation must still be startable with the NFD original, and the enqueued resource_id uses the real persisted key,
+        not a newly invented encoding.
+        """
         import unicodedata
 
         name_nfc = unicodedata.normalize("NFC", "Hiếu")
@@ -1160,18 +1193,21 @@ class TestGenerateRouter:
         client = _client(monkeypatch, fake_pm, fake_queue)
 
         with client:
+            # Bad storyboard prompt (structured but missing scene)
             bad_prompt = client.post(
                 "/api/v1/projects/demo/generate/storyboard/E1S02",
                 json={"script_file": "episode_1.json", "prompt": {"composition": {}}},
             )
             assert bad_prompt.status_code == 400
 
+            # Nonexistent segment
             not_found = client.post(
                 "/api/v1/projects/demo/generate/storyboard/MISSING",
                 json={"script_file": "episode_1.json", "prompt": "test"},
             )
             assert not_found.status_code == 404
 
+            # Video without storyboard
             (project_path / "storyboards" / "scene_E1S01.png").unlink()
             no_storyboard = client.post(
                 "/api/v1/projects/demo/generate/video/E1S01",
@@ -1179,18 +1215,22 @@ class TestGenerateRouter:
             )
             assert no_storyboard.status_code == 400
 
+            # Bad video prompt
             bad_video_prompt = client.post(
                 "/api/v1/projects/demo/generate/video/E1S01",
                 json={"script_file": "episode_1.json", "prompt": {"action": ""}},
             )
             assert bad_video_prompt.status_code in (400, 500)
 
+            # Empty string prompt for storyboard route (segment exists, prompt is empty str)
             empty_storyboard_prompt = client.post(
                 "/api/v1/projects/demo/generate/storyboard/E1S02",
                 json={"script_file": "episode_1.json", "prompt": ""},
             )
             assert empty_storyboard_prompt.status_code == 400
 
+            # Whitespace-only string prompt for video route — ensure storyboard exists first
+            # so we hit the prompt check, not the missing-storyboard check
             (project_path / "storyboards" / "scene_E1S02.png").write_bytes(b"png")
             empty_video_prompt = client.post(
                 "/api/v1/projects/demo/generate/video/E1S02",
@@ -1198,18 +1238,21 @@ class TestGenerateRouter:
             )
             assert empty_video_prompt.status_code == 400
 
+            # Missing character
             fake_pm.project["characters"] = {}
             missing_char = client.post(
                 "/api/v1/projects/demo/generate/character/Alice",
             )
             assert missing_char.status_code == 404
 
+            # Missing scene
             fake_pm.project["scenes"] = {}
             missing_scene = client.post(
                 "/api/v1/projects/demo/generate/scene/祠堂",
             )
             assert missing_scene.status_code == 404
 
+            # Missing prop
             fake_pm.project["props"] = {}
             missing_prop = client.post(
                 "/api/v1/projects/demo/generate/prop/玉佩",
@@ -1218,12 +1261,12 @@ class TestGenerateRouter:
 
 
 class TestUnexpectedErrorMapsTo500:
-    """未预期异常 → 通用 500 且不泄露内部异常细节。
+    """Unexpected exception -> generic 500 without leaking internal exception details.
 
-    每个端点最早调用 get_project_manager()（storyboard/video/tts 在 _sync 内，
-    character/scene/prop/product 经 _enqueue_asset_generation 的 _sync 内），将其 monkeypatch
-    成抛 RuntimeError。RuntimeError 绕过 FileNotFoundError/ScriptEditError 等专属处理器，
-    落到 app 级 Exception handler，断言 500 且哨兵串不出现在响应体。
+    Each endpoint calls get_project_manager() first (storyboard/video/tts inside _sync, character/scene/prop/product
+    inside _sync of _enqueue_asset_generation); monkeypatch it to raise RuntimeError. RuntimeError bypasses dedicated
+    handlers like FileNotFoundError/ScriptEditError and lands in the app-level Exception handler; assert 500 and that
+    the sentinel string does not appear in the response body.
     """
 
     def _client_with_leak(self, monkeypatch, sentinel: str) -> TestClient:
@@ -1315,13 +1358,15 @@ class TestUnexpectedErrorMapsTo500:
 
 
 class TestVideoRouteGate:
-    """逐条视频生成端点按项目生成模式定轴：参考生视频在提交入口即拒绝。"""
+    """Per-item video generation endpoints are routed by the project generation mode: reference-to-video is rejected at
+    the submit entry.
+    """
 
     def _reference_pm(self, project_path: Path, *, storyboard_script: bool = False) -> _FakePM:
-        """参考生视频项目。
+        """Reference-to-video project.
 
-        ``storyboard_script`` 为真时保留 ``_FakePM`` 的分镜族默认剧本，模拟与当前生成模式
-        不匹配的存量剧本与分镜图产物。
+        When ``storyboard_script`` is true, keep ``_FakePM``'s storyboard-family default script, simulating a legacy script
+        and storyboard image artifacts that do not match the current generation mode.
         """
         fake_pm = _FakePM(project_path)
         fake_pm.project["generation_mode"] = "reference_video"
@@ -1334,7 +1379,7 @@ class TestVideoRouteGate:
         return fake_pm
 
     def test_reference_route_rejected_with_route_guidance(self, tmp_path, monkeypatch):
-        """参考生视频：拒绝并指引走参考生视频流程，而非「先生成分镜图」。"""
+        """Reference-to-video: reject and guide to the reference-to-video flow, not "generate the storyboard image first"."""
         project_path = _prepare_files(tmp_path)
         fake_pm = self._reference_pm(project_path)
         fake_queue = _FakeQueue()
@@ -1350,8 +1395,11 @@ class TestVideoRouteGate:
         assert fake_queue.calls == []
 
     def test_reference_route_rejected_even_with_leftover_storyboard(self, tmp_path, monkeypatch):
-        """残留分镜图不改变判定：生成模式以 project.json 为唯一真相源，不按磁盘产物换路径。"""
+        """Leftover storyboard images do not change the decision: the generation mode takes project.json as the single source
+        of truth, and does not switch paths by on-disk artifacts.
+        """
         project_path = _prepare_files(tmp_path)
+        # Storyboard image artifact scene_E1S01.png is written by _prepare_files
         fake_pm = self._reference_pm(project_path, storyboard_script=True)
         fake_queue = _FakeQueue()
         client = _client(monkeypatch, fake_pm, fake_queue)
@@ -1366,7 +1414,7 @@ class TestVideoRouteGate:
         assert fake_queue.calls == []
 
     def test_storyboard_route_enqueues_with_i2v_bucket(self, tmp_path, monkeypatch):
-        """分镜图生视频：行为不变，桶预检仍按 i2v。"""
+        """Storyboard mode: behavior unchanged; the bucket pre-check is still by i2v."""
         project_path = _prepare_files(tmp_path)
         fake_pm = _FakePM(project_path)
         fake_pm.project["generation_mode"] = "storyboard"
@@ -1391,7 +1439,9 @@ class TestVideoRouteGate:
 
 
 class TestReferenceAdmissionAtGenerationEntries:
-    """分镜图与图生视频的提交入口：引用有缺口即拒绝并列名，不建任务、不计费。"""
+    """Submit entries for storyboard images and image-to-video: a reference gap rejects and lists names; no task is
+    created, nothing is billed.
+    """
 
     @pytest.mark.parametrize("endpoint", ["storyboard", "video"], ids=["storyboard image", "图生视频"])
     def test_unregistered_reference_blocks_and_names_it(self, tmp_path, monkeypatch, endpoint: str):
@@ -1413,7 +1463,9 @@ class TestReferenceAdmissionAtGenerationEntries:
 
     @pytest.mark.parametrize("endpoint", ["storyboard", "video"], ids=["storyboard image", "图生视频"])
     def test_deleted_asset_leaves_a_blocking_reference(self, tmp_path, monkeypatch, endpoint: str):
-        """删除资产后残留的引用与从未登记的名字同一出路，不被静默丢弃。"""
+        """A reference left after deleting an asset has the same way out as a name never registered; it is not silently
+        dropped.
+        """
         project_path = _prepare_files(tmp_path)
         fake_pm = _FakePM(project_path)
         del fake_pm.project["scenes"]["祠堂"]
@@ -1432,7 +1484,9 @@ class TestReferenceAdmissionAtGenerationEntries:
 
     @pytest.mark.parametrize("endpoint", ["storyboard", "video"], ids=["storyboard image", "图生视频"])
     def test_character_without_sheet_blocks_even_with_an_original(self, tmp_path, monkeypatch, endpoint: str):
-        """原图只是生成资产图的输入，不顶替资产图放行这次生成。"""
+        """The original image is only an input for generating the sheet; it does not stand in for the sheet to let this
+        generation through.
+        """
         project_path = _prepare_files(tmp_path)
         fake_pm = _FakePM(project_path)
         fake_pm.project["characters"]["Alice"]["character_sheet"] = ""
@@ -1450,7 +1504,7 @@ class TestReferenceAdmissionAtGenerationEntries:
         assert fake_queue.calls == []
 
     def test_product_without_sheet_still_enqueues(self, tmp_path, monkeypatch):
-        """商品原图是保真验收锚点，没有资产图不阻断（ADR 0034）。"""
+        """A product original image is the fidelity acceptance anchor; lacking a sheet does not block (ADR 0034)."""
         project_path = _prepare_files(tmp_path)
         fake_pm = _FakePM(project_path)
         fake_pm.script["segments"][0]["products_in_shot"] = ["保温杯"]
@@ -1468,7 +1522,9 @@ class TestReferenceAdmissionAtGenerationEntries:
 
 
 class TestAdStoryboardRegeneration:
-    """ad 剧本（平铺 shots[]）沿用既有分镜生成/重生成端点——人工审核后重生成同一入口。"""
+    """Ad scripts (flat shots[]) keep using the existing shot generation/regeneration endpoints -- regeneration after
+    manual review uses the same entry.
+    """
 
     def _ad_pm(self, project_path: Path) -> _FakePM:
         fake_pm = _FakePM(project_path)
@@ -1528,10 +1584,10 @@ class TestAdStoryboardRegeneration:
 
 
 class TestNoServerPathLeak:
-    """404/400/500 响应形状：detail 不得含服务器绝对路径片段。
+    """404/400/500 response shape: detail must not contain fragments of absolute server paths.
 
-    lib 层 FileNotFoundError 的消息携带绝对路径（如 load_script 的
-    「剧本文件不存在: /abs/path」），app 级 handler 必须脱敏为通用 404 文案。
+    The message of a lib-layer FileNotFoundError carries an absolute path (e.g. load_script's "script file does not
+    exist: /abs/path"); the app-level handler must sanitize it into a generic 404 message.
     """
 
     _PATH_SENTINELS = ("/Users", "/var", "/private", "\\Users")
@@ -1544,7 +1600,9 @@ class TestNoServerPathLeak:
             assert sentinel not in detail, f"detail 泄露路径片段 {sentinel!r}: {detail}"
 
     def _client_project_missing(self, tmp_path, monkeypatch) -> TestClient:
-        """load_project 抛携带服务器绝对路径的 FileNotFoundError（各端点第一步都会触发）。"""
+        """load_project raises FileNotFoundError carrying an absolute server path (every endpoint triggers it as its first
+        step).
+        """
         fake_pm = _FakePM(tmp_path / "projects" / "demo")
 
         def _raise(*args, **kwargs):
@@ -1573,7 +1631,7 @@ class TestNoServerPathLeak:
                 self._assert_no_path(resp)
 
     def test_script_file_not_found_404_hides_path(self, tmp_path, monkeypatch):
-        """load_script 的 FileNotFoundError 是原始泄漏源（消息含绝对路径）。"""
+        """load_script's FileNotFoundError is the original leak source (the message contains an absolute path)."""
         project_path = _prepare_files(tmp_path)
         fake_pm = _FakePM(project_path)
 
@@ -1592,7 +1650,7 @@ class TestNoServerPathLeak:
             self._assert_no_path(resp)
 
     def test_bad_prompt_400_shape(self, tmp_path, monkeypatch):
-        """TaskSpecValidationError → app 级 handler 翻译为 400，无路径片段。"""
+        """TaskSpecValidationError -> the app-level handler translates it to 400, with no path fragments."""
         project_path = _prepare_files(tmp_path)
         client = _client(monkeypatch, _FakePM(project_path), _FakeQueue())
 
@@ -1605,7 +1663,7 @@ class TestNoServerPathLeak:
             self._assert_no_path(resp)
 
     def test_unexpected_error_500_hides_path(self, tmp_path, monkeypatch):
-        """未预期异常消息含路径时，500 响应仍为通用文案。"""
+        """When an unexpected exception message contains a path, the 500 response is still the generic message."""
         fake_pm = _FakePM(tmp_path / "projects" / "demo")
 
         def _raise(*args, **kwargs):
@@ -1625,7 +1683,7 @@ class TestNoServerPathLeak:
 
 
 class _FakeDedupeHitQueue(_FakeQueue):
-    """模拟 dedupe 索引命中：返回既有任务行而非新建。"""
+    """Simulates a dedupe index hit: returns the existing task row instead of creating one."""
 
     async def enqueue_task(self, **kwargs):
         self.calls.append(kwargs)
@@ -1633,7 +1691,9 @@ class _FakeDedupeHitQueue(_FakeQueue):
 
 
 class TestDedupedPassthrough:
-    """入队响应透出队列层的 deduped 事实，供前端识别「本次未新建任务」。"""
+    """The enqueue response exposes the queue layer's deduped fact, so the frontend can tell "no new task was created
+    this time".
+    """
 
     def test_fresh_enqueue_reports_deduped_false(self, tmp_path, monkeypatch):
         project_path = _prepare_files(tmp_path)

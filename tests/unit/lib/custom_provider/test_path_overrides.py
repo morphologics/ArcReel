@@ -1,4 +1,4 @@
-"""路径覆盖的校验、生效值与续跑比对标识。"""
+"""Validation of path overrides, effective values and the resume comparison identifier."""
 
 from __future__ import annotations
 
@@ -70,6 +70,8 @@ def test_layer_matches_base_url_paths_with_percent_escapes_and_keeps_them():
 
 @pytest.mark.parametrize("version", ["", "/v1"])
 async def test_resume_after_base_path_change_still_hits_the_overrides(tmp_path: Path, version: str):
+    # At submit base_url was relay.test/old; after changing it to /new mid-flight and restarting to resume,
+    # polling and fetching hit the override by the submit-time base
     overrides = {"poll": "/api/tasks/{{ task_id }}", "download": "/api/tasks/{{ task_id }}/file"}
     provider = SimpleNamespace(provider_id="cp", base_url=f"https://relay.test/new{version}", api_key="k")
     backend = ENDPOINT_REGISTRY["openai-video"].build_backend(cast("Any", provider), "sora-2", overrides)

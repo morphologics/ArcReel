@@ -1,4 +1,6 @@
-"""Python 端点的路径覆盖：经端点注册表构造调用通道，respx 捕获 transport 层改写后的真实请求。"""
+"""Path overrides for Python endpoints: build the call channel through the endpoint registry, and capture
+with respx the real request after the transport layer rewrites it.
+"""
 
 from __future__ import annotations
 
@@ -50,6 +52,8 @@ async def test_sdk_endpoint_override_is_relative_to_the_raw_base_url_and_expands
         )
         with contextlib.suppress(Exception):
             await backend.generate(VideoGenerationRequest(prompt="p", output_path=Path("unused.mp4")))
+        # A 400 is retried; requests to undeclared routes raise and are swallowed, so compare the total
+        # request count
         assert submit.called
         assert router.calls.call_count == submit.call_count
 

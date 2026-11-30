@@ -170,6 +170,8 @@ class ScriptBatchEditResult(BaseModel):
     revision: str
     affected_ids: tuple[str, ...] = ()
     problems: tuple[ScriptBatchEditProblem, ...] = ()
+    #: Hints for affected entries after a successful commit (e.g. an ``@[name]`` in a scene description not bound to a reference image),
+    #: locale-neutral ``{"key", "params"}`` entries; they do not affect ``success``.
     warnings: tuple[dict[str, Any], ...] = ()
 
 
@@ -224,6 +226,10 @@ class ScriptBatchEditor:
         is not marked in ``fresh_insert_indexes`` (a re-insert of the same identity).
         """
 
+        # The migration verdict comes before any parsing or writing: the manifest is the only basis for reading generated artifacts, and
+        # a non-upgraded project has no manifest to write. It sits at the entry rather than at commit because there are several early
+        # returns before commit (e.g. no manifest commit is prepared when the script's episode number is invalid); gating each one would
+        # miss some, while one gate at the entry holds for all paths at once.
         verdict = load_migration_verdict(self._pm.get_project_path(project_name))
         if verdict is not None:
             return self._failure(
@@ -273,11 +279,13 @@ class ScriptBatchEditor:
             resolved_script = bound_script
             return resolved_script
 
+        # Entries leaving the script (ID -> entry array key) and the structure file before rewriting; filled in after candidate validation under the lock passes.
         departed: dict[str, str] = {}
         removed_ids: set[str] = set()
         before_files: dict[str, bytes] = {}
 
         def finalize_manifest(_script_path: Path) -> None:
+            # Still holding the script lock: no new artifact may land before the media of removed entries is moved away. The deletion record is created first, while the manifest in the snapshot still carries the registrations.
             trash_entries(
                 self._pm.get_project_path(project_name),
                 episode=episode_number or 0,
@@ -345,6 +353,7 @@ class ScriptBatchEditor:
                 last_touch: dict[str, int] = {}
                 speech_change: dict[str, int] = {}
                 removed_items: dict[str, dict[str, Any]] = {}
+                # IDs of entries added in this batch are issued by the server: caller-supplied ID -> issued ID; later operations in this batch are redirected by it.
                 issued_ids: dict[str, str] = {}
                 id_floor = (
                     self._pm.item_id_floor(project, candidate, episode_value)
@@ -354,6 +363,7 @@ class ScriptBatchEditor:
                 operations: list[ScriptBatchOperation] = []
 
                 for index, requested in enumerate(command.operations):
+                    # When the inserted id is not the same entry deleted-then-inserted in this batch, it is a brand-new identity: issue a new ID never used in this episode.
                     fresh_insert = isinstance(requested, InsertAfterOperation) and (
                         index in fresh_insert_indexes or _operation_id(requested) not in removed_items
                     )
@@ -514,6 +524,9 @@ class ScriptBatchEditor:
                     for rel in (f"scripts/{resolved_script}", ProjectManager.PROJECT_FILE):
                         before_files[rel] = (project_dir / rel).read_bytes()
                 except ProjectMigrationError:
+                    # The project is not upgraded to the current data version; hand it to the outer layer to answer per the migration rules. It is
+                    # both an ArtifactManifestError and a ValueError, and if not caught first it would be generalized by the clause below into
+                    # "manifest unavailable, please retry".
                     raise
                 except (ArtifactManifestError, OSError, UnicodeError, ValueError) as exc:
                     raise _AbortEdit(
@@ -540,6 +553,8 @@ class ScriptBatchEditor:
                 next_action="refresh_script",
             )
         except ProjectMigrationError as exc:
+            # Projects not upgraded to the current data version are blocked when committing the manifest. This must go back with the
+            # migration's reason and action: generalizing it into commit_failed/retry would make the caller retry as is, and retrying never makes the project finish migrating.
             return self._failure(
                 script=resolved_script,
                 episode=episode_number,
@@ -626,6 +641,7 @@ class ScriptBatchEditor:
         )
 
 
+#: Empty entry content fields per entry form in storyboard mode (storyboard-to-video); duration follows the anchor shot, the visual layer stays empty pending authoring.
 _BLANK_ITEM_FIELDS: dict[str, dict[str, Any]] = {
     "segments": {
         "segment_break": False,
@@ -653,16 +669,18 @@ _BLANK_ITEM_FIELDS: dict[str, dict[str, Any]] = {
 
 
 def blank_item_after(script: dict[str, Any], after_id: str | None) -> dict[str, Any]:
-    """构造紧随 ``after_id`` 插入的空分镜（分镜图生视频的 segments / scenes / shots）。
+    """Build an empty shot inserted right after ``after_id`` (storyboard-to-video segments / scenes / shots).
 
-    id 只是占位：批量编辑提交时为新增条目另发编号（``ScriptBatchEditor.execute``）。时长沿用锚点分镜；``after_id`` 为
-    ``None``（空脚本里的第一条）时取 8 秒。视觉层留空，由批量编辑 insert 置待编写。
+    The id is only a placeholder: on batch-edit commit a new ID is issued for added entries (``ScriptBatchEditor.execute``). The
+    duration follows the anchor shot; when ``after_id`` is ``None`` (the first entry in an empty script) it is 8 seconds. The visual
+    layer stays empty and is set to pending authoring by the batch-edit insert.
     """
     items, id_field, kind = resolve_items(script)
     if kind not in _BLANK_ITEM_FIELDS:
         raise ScriptEditError(f"{kind} does not support blank item insertion")
     duration = None if after_id is None else items[_find_index(items, id_field, after_id)].get("duration_seconds")
     if isinstance(duration, float) and duration.is_integer():
+        # 5.0 and 5 in JSON are the same integer duration; script structure validation accepts it too.
         duration = int(duration)
     return {
         id_field: new_item_id(script),
@@ -674,7 +692,7 @@ def blank_item_after(script: dict[str, Any], after_id: str | None) -> dict[str, 
 
 
 def _with_issued_ids(operation: ScriptBatchOperation, issued_ids: Mapping[str, str]) -> ScriptBatchOperation:
-    """把操作里指向本批新增条目的编号（调用方带来的编号）改指服务端发出的编号。"""
+    """Redirect IDs in operations that point at entries added in this batch (caller-supplied IDs) to the IDs issued by the server."""
     if not issued_ids:
         return operation
     update: dict[str, Any] = {}
@@ -743,6 +761,7 @@ def _apply_operation(
                     location=("fields", *_parse_path(field)),
                 ) from exc
         roots = {field.split(".", 1)[0] for field in operation.fields}
+        # A hand-written visual layer counts as authored: once the visual layer is complete after writing, pending authoring is cleared and default authoring no longer overwrites it.
         if roots & set(VISUAL_LAYER_FIELDS[kind]) and visual_layer_complete(kind, item):
             item.pop(PENDING_AUTHORING_FIELD, None)
         if kind == "video_units":
@@ -778,6 +797,8 @@ def _apply_operation(
         removed = removed_items.pop(item_id, None)
         if not preserve_removed_assets:
             removed = None
+        # The pending-authoring marker does not accept a caller-supplied value; it only checks whether the inserted entry has a complete
+        # visual layer. Re-inserting the same id (split anchor, delete-then-insert) is judged the same way.
         item.pop(PENDING_AUTHORING_FIELD, None)
         if not visual_layer_complete(kind, item):
             item[PENDING_AUTHORING_FIELD] = True
@@ -834,10 +855,11 @@ def _source_text_problems(
     candidate: dict[str, Any],
     operations: list[ScriptBatchOperation],
 ) -> tuple[ScriptBatchEditProblem, ...]:
-    """本次写入的对应原文须是本集源文的逐字子串，与参考生视频拆分工具同一判定口径。
+    """Source text written this time must be a verbatim substring of the episode's source, the same check as the reference-to-video split tool.
 
-    只查新增或改动过的非空 ``source_text``：未动的条目即使源文后来变了也不拦无关编辑，清空
-    对应原文始终允许。比对源文见 :func:`_anchor_sources`；项目没有源文时不校验。
+    Only new or changed non-empty ``source_text`` is checked: untouched entries do not block unrelated edits even if the source
+    changed later, and clearing the source text is always allowed. See :func:`_anchor_sources` for the comparison sources; no check
+    when the project has no source.
     """
     items, id_field, kind = resolve_items(candidate)
     original_items, original_id_field, _original_kind = resolve_items(original)
@@ -879,11 +901,13 @@ def _source_text_problems(
 
 
 def _anchor_sources(project_dir: Path, project: Mapping[str, Any], episode: int | None) -> list[str]:
-    """对应原文的比对源文。
+    """Comparison sources for source text.
 
-    账本记录本集有原文、且集文件 ``source/episode_N.txt`` 可读且非空时只认它，与拆分工具生成对应原文时
-    读的是同一份；本集无原文、集文件缺失或集号未知时回落到整本源文（命中任一份即可），项目也没有源文时
-    返回空列表。无原文的集不读盘上与它同名的文件。
+    When the ledger records that this episode has episode source and the episode file ``source/episode_N.txt`` is readable and
+    non-empty, only that is used -- the same file the split tool reads when generating source text; when the episode has no source,
+    the episode file is missing or the episode number is unknown, it falls back to the whole source (a hit in any one is enough);
+    when the project has no source either, an empty list is returned. For an episode without source, a file on disk with the same
+    name is not read.
     """
     entry = None if episode is None else episode_entry(project, episode)
     episode_source = (

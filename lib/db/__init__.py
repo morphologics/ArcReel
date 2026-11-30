@@ -34,6 +34,7 @@ async def init_db() -> None:
     from sqlalchemy import inspect as sa_inspect
     from sqlalchemy import text
 
+    # Detect pre-Alembic databases (tables exist but no version tracking)
     async with async_engine.connect() as conn:
         tables = await conn.run_sync(lambda c: sa_inspect(c).get_table_names())
         has_app_tables = any(t in tables for t in ("tasks", "agent_sessions", "api_calls"))
@@ -49,6 +50,8 @@ async def init_db() -> None:
     from alembic import command
 
     def _run_alembic():
+        # Build Config programmatically without reading alembic.ini,
+        # thereby skipping env.py's fileConfig() and protecting the app's logging config
         project_root = Path(__file__).parent.parent.parent
         cfg = Config()
         cfg.set_main_option("script_location", str(project_root / "alembic"))

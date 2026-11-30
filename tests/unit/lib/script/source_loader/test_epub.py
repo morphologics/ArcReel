@@ -46,6 +46,7 @@ def test_epub_excludes_nav_with_nonstandard_id(epub_factory):
     result = EpubExtractor().extract(src)
     assert result.chapter_count == 1
     assert "真实正文" in result.text
+    # Nav document HTML must not appear
     assert "<nav" not in result.text
 
 

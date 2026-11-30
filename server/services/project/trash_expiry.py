@@ -1,4 +1,4 @@
-"""项目回收站与已删除项目的过期清理：应用启动时清一次，之后定期清理。"""
+"""Expiry cleanup of the project trash and deleted projects: once at application startup, then periodically."""
 
 from __future__ import annotations
 
@@ -24,6 +24,8 @@ async def _sweep_loop(layout: DataRootLayout) -> None:
         except Exception:
             logger.warning("Project trash expiry cleanup failed to list projects, will retry next round", exc_info=True)
             project_dirs = []
+        # One transaction per project: on shutdown only wait for the project currently being cleaned; a failure in one
+        # project does not affect the others.
         for project_dir in project_dirs:
             try:
                 count = await run_sync_transaction(project_trash.purge_expired, project_dir)
@@ -55,7 +57,7 @@ async def _release_deleted_project(tombstone: str) -> None:
 
 
 def start_trash_expiry(layout: DataRootLayout) -> asyncio.Task[None]:
-    """启动后台清理循环：立即清一次，之后每隔 :data:`SWEEP_INTERVAL_SECONDS` 一次。"""
+    """Start the background cleanup loop: clean once immediately, then every :data:`SWEEP_INTERVAL_SECONDS`."""
     return asyncio.get_running_loop().create_task(_sweep_loop(layout), name="project-trash-expiry")
 
 

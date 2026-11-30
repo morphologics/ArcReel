@@ -43,9 +43,12 @@ class CallErrorCode(StrEnum):
     CONTENT_POLICY = "content_policy"
     TIMEOUT = "timeout"
     DOWNLOAD_FAILED = "download_failed"
+    # A process restart cut this call off in pending: there is no exception object to classify; the startup cleanup writes it as "no task identity".
     INTERRUPTED = "interrupted"
 
 
+# The ``code`` in an upstream error body meaning "content blocked by policy". OpenAI-compatible protocols (official, Azure,
+# various relays) put it in the error body's code field and the SDK attaches it to the exception; it's a machine field, not message text.
 CONTENT_POLICY_PROVIDER_CODES: frozenset[str] = frozenset(
     {
         "content_filter",
@@ -58,12 +61,14 @@ _TIMEOUT_STATUS_CODES: frozenset[int] = frozenset({408, 504})
 
 _RATE_LIMIT_STATUS_CODE = 429
 
+# Stable code for "artifact download exhausted". Built-in backends raise ``ArtifactDownloadError``, custom declarative backends
+# raise ``DeclarativeRuntimeError`` with the same ``code`` -- recognized by code rather than type, so both paths land in the same category.
 _ARTIFACT_DOWNLOAD_FAILED_CODE = ArtifactDownloadError.code
 
 
 @dataclass(frozen=True, slots=True)
 class CallFailure:
-    """失败调用落库的三元组：原文 + 机器码 + 参数。认不出的异常只有原文。"""
+    """The triple stored for a failed call: original text + machine code + parameters. Unrecognized exceptions only have the original text."""
 
     error_message: str
     error_code: str | None = None
@@ -115,16 +120,20 @@ def classify_call_failure(exc: BaseException | str) -> CallFailure:
 def _classify_single(exc: BaseException) -> tuple[CallErrorCode, dict[str, Any]] | None:
     status = _http_status(exc)
     if status == _RATE_LIMIT_STATUS_CODE:
+        # 429 covers openai.RateLimitError (response attached to the exception) and google's ResourceExhausted
+        # (status code on the exception's own code), without enumerating each SDK's types.
         return CallErrorCode.RATE_LIMITED, _retry_after_params(exc)
     if _provider_error_code(exc) in CONTENT_POLICY_PROVIDER_CODES:
         return CallErrorCode.CONTENT_POLICY, {}
     if isinstance(exc, TimeoutError | httpx.TimeoutException | APITimeoutError) or status in _TIMEOUT_STATUS_CODES:
+        # TimeoutError covers the builtin and the asyncio alias (that's what video polling timeouts raise); httpx and openai
+        # timeout exceptions each have their own base class, not inheriting TimeoutError, so they must be listed explicitly.
         return CallErrorCode.TIMEOUT, {}
     return None
 
 
 def _cause_chain(exc: BaseException) -> list[BaseException]:
-    """从外到内的显式因果链（``raise ... from``）；隐式的 ``__context__`` 不算。"""
+    """Explicit causal chain from outside in (``raise ... from``); the implicit ``__context__`` doesn't count."""
     chain: list[BaseException] = []
     current: BaseException | None = exc
     while current is not None and current not in chain:
@@ -134,40 +143,43 @@ def _cause_chain(exc: BaseException) -> list[BaseException]:
 
 
 def _download_params(exc: BaseException) -> dict[str, Any]:
-    """产物下载失败的参数：能问出 HTTP 状态就带上。
+    """Parameters for an artifact download failure: include the HTTP status if it can be found.
 
-    下载失败异常自身只有 detail 文本，状态码在它包裹的下载异常上（``raise ... from exc``），
-    沿 ``__cause__`` 链取。
+    The download failure exception itself only has detail text; the status code is on the download exception it wraps
+    (``raise ... from exc``), taken along the ``__cause__`` chain.
     """
     status = _http_status_in_chain(exc)
     return {} if status is None else {"status": status}
 
 
 def _retry_after_params(exc: BaseException) -> dict[str, Any]:
-    """限流的参数：响应带整数秒 ``Retry-After`` 时带上重试等待秒数。"""
+    """Parameters for rate limiting: include the retry wait seconds when the response carries an integer-seconds ``Retry-After``."""
     headers = getattr(getattr(exc, "response", None), "headers", None)
     if headers is None:
         return {}
     raw = headers.get("Retry-After")
+    # Retry-After in HTTP-date form is not parsed: the read side wants "how many seconds to wait", and turning an absolute time into
+    # seconds requires knowing the response time, which can't be reliably obtained here.
     if not isinstance(raw, str) or not raw.strip().isdigit():
         return {}
     return {"retry_after_seconds": int(raw.strip())}
 
 
 def _http_status(exc: BaseException) -> int | None:
-    """异常携带的 HTTP 状态码：httpx 系挂在 ``response`` 上，google 系挂在异常自身。"""
+    """HTTP status code carried by the exception: on ``response`` for the httpx family, on the exception itself for the google family."""
     status = getattr(getattr(exc, "response", None), "status_code", None)
     if isinstance(status, int):
         return status
     for attr in ("code", "status_code"):
         value = getattr(exc, attr, None)
+        # bool is a subclass of int, exclude it; ``code`` on this repo's capability exceptions is a string, which isinstance also blocks.
         if isinstance(value, int) and not isinstance(value, bool):
             return value
     return None
 
 
 def _http_status_in_chain(exc: BaseException) -> int | None:
-    """沿 ``__cause__`` 链找出第一个带 HTTP 状态的异常。"""
+    """Find the first exception with an HTTP status along the ``__cause__`` chain."""
     seen: set[int] = set()
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
@@ -180,6 +192,6 @@ def _http_status_in_chain(exc: BaseException) -> int | None:
 
 
 def _provider_error_code(exc: BaseException) -> str | None:
-    """上游错误体的 ``code``（字符串形态）；没有或不是字符串返回 ``None``。"""
+    """The upstream error body's ``code`` (string form); returns ``None`` if absent or not a string."""
     code = getattr(exc, "code", None)
     return code if isinstance(code, str) else None

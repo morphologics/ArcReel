@@ -1,4 +1,6 @@
-"""剪辑时间线服务命令的批量编辑：在真实临时项目目录上经公开命令验证操作、逐条报错与乐观并发。"""
+"""Batch editing via edit timeline service commands: verify operations, per-item errors and optimistic concurrency
+through the public commands on a real temp project directory.
+"""
 
 from __future__ import annotations
 
@@ -134,6 +136,7 @@ async def test_stale_base_still_applies_when_its_clips_were_untouched(service: E
     assert [(item.number, item.author) for item in result.concurrent_revisions] == [(2, AGENT)]
     assert "someone else wrote revision(s) 2" in result.message
     readout = await service.read("demo", timeline_id)
+    # Changes by others in the meantime are kept; this batch applies on the latest revision
     assert [(clip.source_volume, clip.hold) for clip in readout.clips] == [(1.0, 0.5), (0.3, 0.0), (0.4, 0.0)]
 
 
@@ -141,14 +144,19 @@ async def test_stale_base_still_applies_when_its_clips_were_untouched(service: E
 @pytest.mark.parametrize(
     ("concurrent", "mine", "conflicting"),
     [
+        # The clip someone else changed is exactly the clip this batch changes
         ({"op": "set_volume", "clip": "c2", "volume": 0.4}, {"op": "set_hold", "clip": "c2", "hold": 1}, ["c2"]),
+        # Someone else deleted the clip this batch uses as an anchor
         ({"op": "delete", "clip": "c2"}, {"op": "insert", "unit_id": "E1U3", "after": "c2"}, ["c2"]),
+        # Someone else moved the clip this batch changes
         ({"op": "move", "clip": "c3", "after": None}, {"op": "set_reason", "clip": "c3", "reason": "收尾"}, ["c3"]),
+        # This batch would incidentally clear the transition on c1, which someone else just changed
         (
             {"op": "set_transition", "clip": "c1", "transition": {"type": "fade_black", "duration": 0.4}},
             {"op": "insert", "unit_id": "E1U3", "after": "c1"},
             ["c1"],
         ),
+        # Someone else inserted a clip after c2, so the c2->c3 cut this batch adds a transition to no longer exists
         (
             {"op": "insert", "unit_id": "E1U1", "after": "c2"},
             {"op": "set_transition", "clip": "c2", "transition": {"type": "dissolve", "duration": 0.2}},
@@ -212,6 +220,7 @@ async def test_trim_is_voided_after_the_current_video_version_changes(
         ("trim_ignored", "info", ("c1",))
     ]
     assert readout.issues[0].params == {"basis_version": 1, "current_version": 2}
+    # After the trim is voided, the full video is used for now
     assert (readout.clips[0].duration, readout.duration) == (3.0, 5.0)
 
 
@@ -228,6 +237,7 @@ async def test_clips_report_the_full_length_of_their_current_video(
     readout = await service.read("demo", timeline_id)
 
     assert [(clip.duration, clip.source_duration) for clip in trimmed.clips] == [(1.25, 2.0)]
+    # Clips without a usable video take the planned duration as a placeholder; full length unknown
     assert [(clip.id, clip.source_duration) for clip in readout.clips] == [("c1", 2.0), ("c2", None), ("c3", 1.0)]
 
 
@@ -245,6 +255,7 @@ async def test_total_duration_adds_trims_and_holds_and_ignores_transitions(servi
         {"op": "set_transition", "clip": "c2", "transition": {"type": "push_left", "duration": 0.3}},
     )
 
+    # 1.0 + 0.75 + (0.5 + 2.5)
     assert result.duration == 4.75
     assert [(clip.id, clip.start, clip.duration) for clip in result.clips] == [
         ("c1", 0.0, 1.0),
@@ -260,6 +271,8 @@ async def test_total_duration_adds_trims_and_holds_and_ignores_transitions(servi
 async def test_transitions_must_fit_within_the_clips_they_straddle(service: EditTimelineService) -> None:
     timeline_id = await _create(service)
 
+    # c3 is only 0.5 seconds: transitions in and out each take half, so it fits an incoming transition of at most 1.0
+    # second
     with pytest.raises(EditTimelineError) as excinfo:
         await _edit(
             service,
@@ -298,10 +311,12 @@ async def test_inserted_clips_reuse_units_with_voice_defaults_and_keep_one_narra
     ]
     readout = await service.read("demo", timeline_id)
     assert [clip.id for clip in readout.clips] == ["c5", "c1", "c3", "c4"]
+    # After the clip carrying the narration is deleted, it moves to the unit's remaining clip, starting at its start
     narration = readout.clips[3].narration
     assert narration is not None
     assert (narration.start, narration.end) == (3.0, 3.8)
 
+    # Ids are not reused: the deleted c2 is never allocated again
     again = await _edit(service, timeline_id, 2, {"op": "insert", "unit_id": "E1U3", "after": "c4"})
     assert [clip.id for clip in again.clips] == ["c6"]
 
@@ -319,6 +334,7 @@ async def test_cuts_whose_neighbours_change_fall_back_to_hard_cuts(service: Edit
 
     result = await _edit(service, timeline_id, 2, {"op": "move", "clip": "c2", "after": "c3"})
 
+    # Both cuts c1->c2 and c2->c3 no longer exist, each reverts to a hard cut; this batch's affected clips are returned too
     assert [(clip.id, clip.transition_to_next) for clip in result.clips] == [("c1", None), ("c2", None)]
     readout = await service.read("demo", timeline_id)
     assert [clip.id for clip in readout.clips] == ["c1", "c3", "c2"]
@@ -529,6 +545,8 @@ async def test_a_moved_cut_is_reported_as_a_conflict_before_the_new_neighbour_is
     timeline_id = await _create(service)
     await _edit(service, timeline_id, 1, {"op": "insert", "unit_id": "E1U3", "after": "c1"})
 
+    # c1->c2 fits a 1.2-second transition; the c4 someone else inserted is only 0.5 seconds, but the cut this batch saw no
+    # longer exists, so a conflict should be reported first.
     with pytest.raises(EditTimelineError) as excinfo:
         await _edit(
             service,
@@ -551,6 +569,8 @@ async def test_stale_transition_is_checked_against_the_latest_neighbour_lengths(
         service, timeline_id, 2, {"op": "set_trim", "clip": "c2", "trim": {"source_in": 0.0, "source_out": 1.5}}
     )
 
+    # On the base revision c2 is only 0.25 seconds and cannot fit a 0.8-second transition; on the latest revision c2 is
+    # whole again, so this batch is legal.
     result = await _edit(
         service,
         timeline_id,

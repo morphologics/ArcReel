@@ -45,8 +45,15 @@ AGENT_TOOLSET: tuple[AgentToolDeclaration, ...] = (
     *PROJECT_TRASH_TOOLS,
 )
 
+# Tool ids are short names (the SDK adds the ``mcp__arcreel__`` prefix at registration). Frontend display names are
+# under the ``tool_name_<id>`` keys in ``frontend/src/i18n/{zh,en,vi}/dashboard.ts``, and the summary format of step
+# rows is registered in ``frontend/src/components/copilot/chat/arcreel-tool-summaries.ts``;
+# ``tests/unit/test_frontend_mcp_tool_i18n.py`` checks that every id has a translation in all languages and has a
+# registered summary format.
 ARCREEL_MCP_TOOL_IDS: tuple[str, ...] = tuple(declaration.name for declaration in AGENT_TOOLSET)
 
+# Tools refused at the shared declaration entry when the project migration verdict is failure, derived from each
+# declaration's migration-blocking policy.
 MIGRATION_BLOCKED_TOOL_IDS: frozenset[str] = frozenset(
     declaration.name
     for declaration in AGENT_TOOLSET

@@ -73,6 +73,7 @@ def test_composite_key_format_uses_slash():
 
 
 def test_tolerates_null_entries():
+    # project.json may be hand-edited to a null value; it should neither crash nor be treated as configured.
     project = {
         "model_settings": {"gemini-aistudio/b": None},
         "video_model_settings": {"m": None},
@@ -82,26 +83,31 @@ def test_tolerates_null_entries():
 
 
 def test_tolerates_top_level_field_as_string():
+    # Hand-edited dirty data: the model_settings / video_model_settings top level itself written as a string.
     project = {"model_settings": "oops", "video_model_settings": "also-broken"}
     assert project_resolution(project, "gemini-aistudio", "m") is None
 
 
 def test_tolerates_top_level_field_as_list():
+    # Hand-edited dirty data: the model_settings / video_model_settings top level itself written as a list.
     project = {"model_settings": ["gemini-aistudio/m"], "video_model_settings": ["m"]}
     assert project_resolution(project, "gemini-aistudio", "m") is None
 
 
 def test_tolerates_composite_key_entry_as_string():
+    # Hand-edited dirty data: the entry of a specific composite key in model_settings written as a string instead of a dict.
     project = {"model_settings": {"gemini-aistudio/m": "1080p"}}
     assert project_resolution(project, "gemini-aistudio", "m") is None
 
 
 def test_tolerates_legacy_model_entry_as_list():
+    # Hand-edited dirty data: the entry of a specific model in legacy video_model_settings written as a list.
     project = {"video_model_settings": {"m": ["1080p"]}}
     assert project_resolution(project, "gemini-aistudio", "m") is None
 
 
 def test_dirty_model_settings_falls_through_to_legacy():
+    # Dirty data at the model_settings top level should not drag down normal resolution on the legacy fallback path.
     project = {
         "model_settings": "oops",
         "video_model_settings": {"m": {"resolution": "1080p"}},
@@ -147,37 +153,41 @@ async def test_falls_through_to_custom_when_project_empty_string(resolver: Confi
     assert (project_resolution(project, provider_id, "m") or target.snapshot.default_resolution) == "1K"
 
 
+# Declares {1080p:[8], 4k:[8]} + reference images [8]
 _VEO = ("gemini-aistudio", "veo-3.1-generate-preview")
 _HAILUO = ("minimax", "MiniMax-Hailuo-2.3")
 
 
 def test_constrain_durations_by_resolution():
-    """已登记且有声明时按声明收窄，大小写不敏感。"""
+    """Registered with a declaration: narrow by the declaration, case-insensitive."""
     assert constrain_durations(*_VEO, [4, 6, 8], resolution="4K") == [8]
     assert constrain_durations(*_VEO, [4, 6, 8], resolution="1080p") == [8]
 
 
 def test_constrain_durations_by_reference_images():
-    """参考图约束独立于分辨率触发；未走参考图路径时不施加。"""
+    """The reference image constraint triggers independently of resolution; not applied when the reference image path is not taken."""
     assert constrain_durations(*_VEO, [4, 6, 8], uses_reference_images=True) == [8]
     assert constrain_durations(*_VEO, [4, 6, 8], uses_reference_images=False) == [4, 6, 8]
     assert constrain_durations(*_HAILUO, [6, 10], uses_reference_images=True) == [6, 10]
 
 
 def test_constrain_durations_drops_vidu_r2v_ghost_tiers():
-    """Vidu 参考生视频端点时长下限为 3 秒：走参考图路径时 1s / 2s 幽灵档位被剔除。"""
+    """The Vidu reference-to-video endpoint has a 3-second duration minimum: on the reference image path the ghost 1s / 2s tiers are removed.
+
+    If they are not removed, a user picking 1s in an r2v project gets silently bumped to 3 seconds by the backend after submit and billed for 3 seconds.
+    """
     full = list(range(1, 17))
     assert constrain_durations("vidu", "viduq3-turbo", full, uses_reference_images=True) == list(range(3, 17))
     assert constrain_durations("vidu", "viduq3-turbo", full, uses_reference_images=False) == full
 
 
 def test_constrain_durations_both_dimensions_intersect():
-    """两条约束同时生效时取交集。"""
+    """When both constraints apply, take the intersection."""
     assert constrain_durations(*_HAILUO, [6, 10], resolution="1080p", uses_reference_images=True) == [6]
 
 
 def test_constrain_durations_falls_back():
-    """无声明 / 未登记型号 / 交集为空 / 缺参数时返回原候选，不把候选清空。"""
+    """No declaration / unregistered model / empty intersection / missing parameters: return the original candidates, never emptying them."""
     assert constrain_durations(*_VEO, [4, 6, 8], resolution="720p") == [4, 6, 8]
     assert constrain_durations("unknown", "unknown-model", [5, 10], resolution="720p") == [5, 10]
     assert constrain_durations(*_VEO, [], resolution="4K") == []

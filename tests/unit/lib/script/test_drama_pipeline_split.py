@@ -1,9 +1,11 @@
-"""drama 两段式流水线切分（script_plan 内容 / prompt_authoring 视觉）的模型与校验测试。
+"""Model and validation tests for the drama two-stage pipeline split (script_plan content / prompt_authoring
+visuals).
 
-覆盖：
-- DramaScene.source_text 字段
-- script_plan 内容模型 DramaSceneContent / DramaNormalizedScript（含 duration 枚举硬约束）
-- prompt_authoring 视觉模型 DramaSceneVisual / DramaVisualScript
+Covers:
+- the DramaScene.source_text field
+- the script_plan content models DramaSceneContent / DramaNormalizedScript (including the hard duration
+  enum constraint)
+- the prompt_authoring visual models DramaSceneVisual / DramaVisualScript
 """
 
 from __future__ import annotations
@@ -110,6 +112,8 @@ class TestDramaSceneContent:
             )
 
     def test_content_scene_rejects_empty_scene_id(self):
+        # An empty scene_id should be refused at the schema layer: merge treats an empty scene_id as an error,
+        # so fail fast earlier at validation
         with pytest.raises(ValidationError):
             DramaSceneContent.model_validate(_content_scene(scene_id=""))
 
@@ -138,6 +142,8 @@ class TestDramaSceneVisual:
             DramaSceneVisual.model_validate(_visual_scene(utterances=[]))
 
     def test_visual_scene_rejects_empty_scene_id(self):
+        # The alignment anchor scene_id must not be an empty string, otherwise it only surfaces at the merge
+        # stage
         with pytest.raises(ValidationError):
             DramaSceneVisual.model_validate(_visual_scene(scene_id=""))
 
@@ -160,7 +166,7 @@ class TestDramaSceneVisual:
 
 
 class TestEpisodeOutlineContext:
-    """分集大纲（故事节点 / 钩子）是 script_plan 内容生成的规划输入。"""
+    """The episode outline (story beats / hooks) is planning input for script_plan content generation."""
 
     def _project(self) -> dict:
         return {
@@ -221,6 +227,8 @@ class TestEpisodeOutlineContext:
         assert cur["story_beats"] == []
 
     def test_non_string_story_beats_items_filtered(self):
+        # Non-string items in the list (hand-edited corruption) are filtered out too, so dirty data does not
+        # go into the script_plan prompt as-is
         project = {"episodes": [{"episode": 1, "hook": "钩子", "outline": {"story_beats": ["下山", 42, None, "遇敌"]}}]}
         cur, _ = episode_outline_context(project, 1)
         assert cur is not None

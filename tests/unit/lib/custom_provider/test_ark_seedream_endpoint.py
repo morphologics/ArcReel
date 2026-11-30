@@ -1,7 +1,9 @@
-"""自定义供应商的方舟 Seedream 图片端点：经端点注册表构造调用通道，respx 捕获真实发出的请求。
+"""Ark Seedream image endpoint of a custom provider: build the call channel through the endpoint registry,
+and capture the real outgoing request with respx.
 
-方舟没有 ``/images/edits``，文生图与带参考图生成都走 ``/images/generations``，参考图放在 JSON 的
-``image`` 字段。参考图上限、尺寸推导与计量都与内置方舟后端同一份。
+Ark has no ``/images/edits``; text-to-image and generation with reference images both go to
+``/images/generations``, with reference images in the JSON ``image`` field. The reference image limit,
+size derivation and metering are the same as the built-in Ark backend.
 """
 
 from __future__ import annotations
@@ -171,7 +173,9 @@ def test_estimate_matches_the_builtin_ark_backend(reference_count):
 
 
 async def test_seedream_saved_on_openai_images_explains_the_404_from_images_edits(tmp_path: Path):
-    """OpenAI 图片端点上的 Seedream 配置：带参考图遇到 404 时提示更换端点。"""
+    """Seedream configured on the OpenAI image endpoint: on a 404 with reference images, hint to switch
+    endpoints.
+    """
     backend = ENDPOINT_REGISTRY["openai-images"].build_backend(_PROVIDER, _MODEL)
     with capture_http() as router:
         router.post("https://relay.example/proxy/v1/images/edits").mock(

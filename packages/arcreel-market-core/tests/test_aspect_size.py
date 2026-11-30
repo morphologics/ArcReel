@@ -1,6 +1,6 @@
-"""测试统一尺寸机制 arcreel_market_core/aspect_size.py：
+"""Tests for the unified size mechanism arcreel_market_core/aspect_size.py:
 
-核心不变量——比例零偏差 + 长宽被 round_to 整除 + 夹取保持比例（t≥1 floor）。
+Core invariants: zero ratio deviation, width and height divisible by round_to, and clamping preserves the ratio (t>=1 floor).
 """
 
 import logging
@@ -175,10 +175,12 @@ def test_a_short_edge_that_lands_on_a_tier_says_that_tier(short_edge, expected):
 
 @pytest.mark.parametrize("short_edge", [848, 600, 1100, 4000])
 def test_a_short_edge_between_tiers_says_the_pixels_it_really_is(short_edge):
+    # Borrowing the nearest tier word for "what you get without selecting a tier" would mislead: selecting 720p gives a short edge of 720, not 848.
     assert short_edge_to_resolution(short_edge, tier_map=VIDEO_TIER_SHORT_EDGE) == f"{short_edge}px"
 
 
 def test_the_tier_table_decides_the_vocabulary():
+    # The same short edge hits a different word in the image tier table, and no tier at all in the video table.
     assert short_edge_to_resolution(1024, tier_map=IMAGE_TIER_SHORT_EDGE) == "1K"
     assert short_edge_to_resolution(1024, tier_map=VIDEO_TIER_SHORT_EDGE) == "1024px"
 

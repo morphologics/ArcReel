@@ -74,6 +74,8 @@ class InspectedImage:
     version: int | None
     status: ImageStatus
     available_versions: tuple[int, ...] = ()
+    #: The prompt registered when this version was generated; None for versions without a registered prompt, such as
+    #: manual uploads.
     prompt: str | None = None
     detail: str | None = None
     jpeg: bytes | None = None
@@ -86,7 +88,9 @@ class InspectImagesResult:
 
 
 def _storyboard_images(services: Services, project_name: str) -> dict[str, str | None]:
-    """项目全部剧本里的分镜 ID 与登记的当前图；参考生视频的剧本没有分镜。"""
+    """Shot IDs and registered current images across all scripts of the project; reference-to-video scripts have no
+    shots.
+    """
     found: dict[str, str | None] = {}
     for script_name in sorted(services.projects.list_scripts(project_name)):
         try:
@@ -105,7 +109,7 @@ def _storyboard_images(services: Services, project_name: str) -> dict[str, str |
 def _resolve_ids(
     services: Services, project_name: str, resource_type: str, ids: list[str]
 ) -> tuple[list[tuple[str, str | None]], list[str]]:
-    """返回归一后的 ID 与登记的当前图，以及不存在的请求 ID。"""
+    """Return the normalized IDs with their registered current images, and the requested IDs that do not exist."""
     if resource_type == "storyboard":
         known = _storyboard_images(services, project_name)
         return [(item_id, known[item_id]) for item_id in ids if item_id in known], [
@@ -131,7 +135,7 @@ def _available_versions(versions: VersionManager, resource_type: str, resource_i
 
 
 def _read_image(path: Path) -> tuple[bytes | None, str | None]:
-    """读快照并缩成 JPEG；读不出或解不开时返回原因。"""
+    """Read the snapshot and shrink it to JPEG; return the reason when it cannot be read or decoded."""
     try:
         return compress_image_bytes(path.read_bytes(), max_long_edge=MAX_IMAGE_EDGE, quality=_JPEG_QUALITY), None
     except OSError as exc:
@@ -191,6 +195,8 @@ async def inspect_images(
                     if version is not None
                     else None
                 )
+                # Only archives of current artifacts may omit history; with no versions, only read the registered
+                # current image and do not write a version record.
                 if version is None and pointer:
                     current_path = try_safe_join(project_path, pointer, require_file=True)
                     found = (current_path, {}) if current_path is not None else None

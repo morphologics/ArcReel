@@ -17,18 +17,21 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+# (api_format, media_type) → endpoint
 _UPGRADE_ENDPOINT_MAP = {
     ("openai", "text"): "openai-chat",
     ("openai", "image"): "openai-images",
     ("openai", "video"): "openai-video",
     ("google", "text"): "gemini-generate",
     ("google", "image"): "gemini-image",
+    # Fallback: use the OpenAI SDK path, more generally applicable than newapi-video across the relay-station ecosystem.
     ("google", "video"): "openai-video",
     ("newapi", "text"): "openai-chat",
     ("newapi", "image"): "openai-images",
     ("newapi", "video"): "newapi-video",
 }
 
+# api_format → discovery_format
 _UPGRADE_DISCOVERY_MAP = {
     "openai": "openai",
     "google": "google",
@@ -51,6 +54,7 @@ def upgrade() -> None:
     with op.batch_alter_table("custom_provider", schema=None) as batch_op:
         batch_op.add_column(sa.Column("discovery_format", sa.String(length=32), nullable=True))
 
+    # 2) provider backfill: one UPDATE per api_format, then a fail-loud check for full coverage.
     provider_total = bind.execute(sa.text("SELECT COUNT(*) FROM custom_provider")).scalar() or 0
     provider_mapped = 0
     for src, dst in _UPGRADE_DISCOVERY_MAP.items():
@@ -65,6 +69,7 @@ def upgrade() -> None:
     with op.batch_alter_table("custom_provider_model", schema=None) as batch_op:
         batch_op.add_column(sa.Column("endpoint", sa.String(length=32), nullable=True))
 
+    # 4) model backfill: at most 9 UPDATEs by (api_format, media_type) combination, with a fail-loud check.
     model_total = bind.execute(sa.text("SELECT COUNT(*) FROM custom_provider_model")).scalar() or 0
     model_mapped = 0
     for (api_format, media_type), endpoint in _UPGRADE_ENDPOINT_MAP.items():
@@ -94,12 +99,14 @@ def upgrade() -> None:
 def downgrade() -> None:
     bind = op.get_bind()
 
+    # 1) provider table: add api_format and backfill by discovery_format (NewAPI information is already lost, so fall back uniformly to openai).
     with op.batch_alter_table("custom_provider", schema=None) as batch_op:
         batch_op.add_column(sa.Column("api_format", sa.String(length=32), nullable=True))
 
     bind.execute(sa.text("UPDATE custom_provider SET api_format = 'google' WHERE discovery_format = 'google'"))
     bind.execute(sa.text("UPDATE custom_provider SET api_format = 'openai' WHERE discovery_format != 'google'"))
 
+    # 2) model table: add media_type and look it up in reverse by endpoint -> media_type (one UPDATE per endpoint, fail-loud).
     with op.batch_alter_table("custom_provider_model", schema=None) as batch_op:
         batch_op.add_column(sa.Column("media_type", sa.String(length=16), nullable=True))
 

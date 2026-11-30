@@ -1,10 +1,10 @@
-"""GeminiAudioBackend — Gemini TTS 语音合成后端（``generateContent`` + ``response_modalities=["AUDIO"]``）。
+"""GeminiAudioBackend — Gemini TTS speech synthesis backend (``generateContent`` + ``response_modalities=["AUDIO"]``).
 
-内置 Gemini（AI Studio / Vertex）与自定义供应商的 ``gemini-tts`` 端点共用本后端。音频在
-``candidates[0].content.parts[].inline_data`` 里返回：Gemini 3.8 TTS 的非流式请求默认给完整 WAV，
-更早的 TTS 模型给不带头的 16-bit PCM（``audio/L16;codec=pcm;rate=24000``）。后者按 mime 声明的
-采样率与声道封装为 WAV，落盘产物一律可直接播放和剪辑。schema 依据
-docs/api-docs/endpoints/gemini-tts.md 所列官方文档。
+Built-in Gemini (AI Studio / Vertex) and custom providers' ``gemini-tts`` endpoint share this backend. Audio is returned
+in ``candidates[0].content.parts[].inline_data``: non-streaming requests to Gemini 3.8 TTS give a complete WAV by
+default, earlier TTS models give headerless 16-bit PCM (``audio/L16;codec=pcm;rate=24000``). The latter is wrapped as
+WAV using the sample rate and channels declared in the mime, so artifacts on disk are always directly playable and
+editable. The schema follows the official docs listed in docs/api-docs/endpoints/gemini-tts.md.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ _PCM_SAMPLE_WIDTH = 2
 
 
 def _pcm_params(mime_type: str | None) -> tuple[int, int]:
-    """从 ``audio/L16;codec=pcm;rate=24000`` 形态的 mime 读出 (采样率, 声道数)。"""
+    """Read (sample rate, channel count) from a mime of the form ``audio/L16;codec=pcm;rate=24000``."""
     params: dict[str, str] = {}
     for item in (mime_type or "").split(";")[1:]:
         key, _, value = item.partition("=")
@@ -56,6 +56,7 @@ def _write_audio(data: bytes, mime_type: str | None, output_path: Path) -> None:
     if data[:4] == b"RIFF":
         output_path.write_bytes(data)
         return
+    # Only raw PCM can be wrapped as WAV; when a relay returns a compressed format like mp3, forcing a wrapper would only produce noise
     if mime_type and not mime_type.lower().startswith(("audio/l16", "audio/pcm")):
         raise RuntimeError(f"Gemini speech synthesis returned an unsupported audio format: {mime_type}")
     rate, channels = _pcm_params(mime_type)
@@ -67,7 +68,7 @@ def _write_audio(data: bytes, mime_type: str | None, output_path: Path) -> None:
 
 
 class GeminiAudioBackend:
-    """Gemini TTS 语音合成后端，支持 AI Studio 与 Vertex AI。"""
+    """Gemini TTS speech synthesis backend, supporting AI Studio and Vertex AI."""
 
     def __init__(
         self,
@@ -86,6 +87,7 @@ class GeminiAudioBackend:
         self._types = types
         self._backend_type = backend_type.strip().lower()
         self._model = model or DEFAULT_MODEL
+        # When a custom provider connects via gemini-tts, bill with the real provider, consistent with the wrapper's .name
         self._provider_name = provider_name or f"gemini-{self._backend_type}"
 
         if self._backend_type == "vertex":
@@ -117,6 +119,7 @@ class GeminiAudioBackend:
 
     @property
     def capabilities(self) -> set[AudioCapability]:
+        # Don't declare SPEECH_SPEED: Gemini TTS has no speed parameter; speed can only be written into the style instruction, which can't give a reproducible multiplier.
         return {AudioCapability.TEXT_TO_SPEECH}
 
     def _profile(self) -> AudioProfile:
@@ -129,6 +132,8 @@ class GeminiAudioBackend:
         self._profile().validate(request.voice, None)
         if request.speed is not None:
             logger.debug("Gemini TTS does not support the speed parameter speed=%s, ignored", request.speed)
+        # language_type is not sent: Gemini TTS detects the language from the input text automatically.
+        # The billed call is separate from writing to disk: retries only wrap the API call, and a disk write failure never reruns the synthesis request that would bill again.
         data, mime_type, usage = await self._request_speech(request)
         await run_noninterruptible_sync(_write_audio, data, mime_type, request.output_path)
 
@@ -146,8 +151,9 @@ class GeminiAudioBackend:
     async def _request_speech(
         self, request: AudioSynthesisRequest
     ) -> tuple[bytes, str | None, GenerateContentResponseUsageMetadata | None]:
-        """提交合成请求（计费段），返回音频字节、mime 与这次调用的 usage。"""
+        """Submit the synthesis request (billed stage), returning the audio bytes, mime and this call's usage."""
         types = self._types
+        # prebuilt_voice_config is accepted by both old and new TTS models; voice_config.voice added in 3.8 isn't recognized by old models
         config = types.GenerateContentConfig(
             response_modalities=["AUDIO"],
             speech_config=types.SpeechConfig(
@@ -170,4 +176,5 @@ class GeminiAudioBackend:
             for part in (candidate.content.parts if candidate.content else None) or []:
                 if part.inline_data is not None and part.inline_data.data:
                     return part.inline_data.data, part.inline_data.mime_type, response.usage_metadata
+        # Synthesis is already billed on the provider side; retrying would bill again, so fail directly and let the task layer handle it
         raise RuntimeError("Gemini speech synthesis returned no audio")

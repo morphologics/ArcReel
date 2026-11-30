@@ -25,7 +25,7 @@ class _FakePM:
 
 
 class _MultiProjectPM:
-    """接受多个合法项目名的 PM，用于跨项目会话隔离测试。"""
+    """PM that accepts multiple valid project names, for cross-project session isolation tests."""
 
     def __init__(self, valid_projects):
         self.valid_projects = set(valid_projects)
@@ -51,7 +51,7 @@ class _FakeMetaStore:
 
 
 class _FakeEventLogService:
-    """No-op 事件日志：单测聚焦 service 编排，不触达真实 DB。"""
+    """No-op event log: unit tests focus on service orchestration and do not touch the real DB."""
 
     def __init__(self):
         self.backfilled = []
@@ -110,6 +110,7 @@ class _FakeSessionManager:
 class TestAssistantService:
     @pytest.mark.asyncio
     async def test_service_init_interrupts_stale_running_sessions(self, tmp_path, db_factory):
+        # Create an in-memory async store and seed data
         store = SessionMetaStore(session_factory=db_factory)
 
         running = await store.create("demo", "sdk-running-1")
@@ -118,9 +119,11 @@ class TestAssistantService:
         await store.update_status(completed.id, "completed")
 
         service = AssistantService(project_root=tmp_path)
+        # Replace the service's meta_store with our test store
         service.meta_store = store
         service.session_manager.meta_store = store
 
+        # Manually run the interrupt logic (normally done in startup())
         await service._interrupt_stale_running_sessions()
 
         refreshed_running = await service.meta_store.get(running.id)
@@ -176,11 +179,13 @@ class TestAssistantService:
         fetched_live = await service.get_session("s1")
         assert fetched_live.status == "running"
 
+        # send_or_create — new session (no session_id)
         new_result = await service.send_or_create("demo", "hello")
         assert new_result == {"status": "accepted", "session_id": "sdk-new-id", "entry": None, "queued_message": None}
         assert len(sm.new_sessions) == 1
         assert sm.new_sessions[0][0] == "demo"
 
+        # send_or_create — existing session
         existing_result = await service.send_or_create("demo", "world", session_id="s1")
         assert existing_result == {
             "status": "accepted",
@@ -190,12 +195,15 @@ class TestAssistantService:
         }
         assert sm.sent == [("s1", "world")]
 
+        # send_or_create — empty message raises ValueError
         with pytest.raises(ValueError, match=r"Message content must not be empty"):
             await service.send_or_create("demo", "   ")
 
+        # send_or_create — missing session raises FileNotFoundError
         with pytest.raises(FileNotFoundError):
             await service.send_or_create("demo", "hello", session_id="missing")
 
+        # send_or_create — project mismatch raises FileNotFoundError
         with pytest.raises(FileNotFoundError):
             await service.send_or_create("other_project", "hello", session_id="s1")
 
@@ -248,8 +256,9 @@ class TestAssistantService:
 
     @pytest.mark.asyncio
     async def test_send_or_create_concurrent_same_client_key_creates_one_session(self, tmp_path):
-        """同一 client_key 的并发新建请求应在 send_new_session 完成前互斥等待，
-        不因在途窗口各自建会话、重复执行同一 prompt。"""
+        """Concurrent new-session requests with the same client_key should wait on each other until send_new_session completes,
+        rather than each creating a session in the in-flight window and running the same prompt twice.
+        """
         service = AssistantService(project_root=tmp_path)
         sm = _FakeSessionManager()
         service.pm = _FakePM(valid_project="demo")
@@ -291,12 +300,14 @@ class TestAssistantService:
 
     @pytest.mark.asyncio
     async def test_send_or_create_recovers_client_key_mapping_from_db_after_restart(self, tmp_path, db_factory):
-        """进程内幂等映射重启丢失后，受理已落库（新会话首条条目 seq 0 携带
-        client_key）的重试应经 DB 兜底命中既有会话，不再重复建会话。"""
+        """After the in-process idempotency map is lost on restart, a retry whose acceptance is already persisted (the new session's first entry, seq 0, carries
+        the client_key) should hit the existing session via the DB fallback instead of creating another session.
+        """
         from server.agent_runtime.event_log import EventLogStore, build_user_entry
 
         store = EventLogStore(session_factory=db_factory)
 
+        # First acceptance (before restart): the new session's first user entry was persisted with the client_key
         accepted_entry = build_user_entry([{"type": "text", "text": "hello"}])
         await store.append("sdk-prev", [accepted_entry], client_key="ck-restart")
 
@@ -319,7 +330,7 @@ class TestAssistantService:
 
     @pytest.mark.asyncio
     async def test_send_or_create_recovers_client_key_after_lru_eviction(self, tmp_path, db_factory):
-        """进程内 LRU 淘汰旧键后，同键重试经 DB 兜底命中原会话。"""
+        """After the in-process LRU evicts an old key, a retry with the same key hits the original session via the DB fallback."""
         from server.agent_runtime.event_log import EventLogStore
 
         store = EventLogStore(session_factory=db_factory)
@@ -333,6 +344,7 @@ class TestAssistantService:
         service.event_log_store = store
         service._new_session_client_keys_max = 1
 
+        # Simulate SessionManager's acceptance persistence: the new session's first entry is written with the client_key
         async def send_new_session(project_name, prompt, *, user_entry=None, client_key=None, **kwargs):
             sid = f"sdk-{len(sm.new_sessions)}"
             sm.new_sessions.append((project_name, prompt))
@@ -353,7 +365,7 @@ class TestAssistantService:
 
     @staticmethod
     def _make_project_scoped_service(tmp_path, store, sm, meta_store):
-        """装配一个跨项目 send_new_session 会落地 meta + 事件日志的 service。"""
+        """Assemble a service whose cross-project send_new_session persists meta + event log."""
         service = AssistantService(project_root=tmp_path)
         service.pm = _MultiProjectPM({"proj_a", "proj_b"})
         service.session_manager = sm
@@ -374,9 +386,10 @@ class TestAssistantService:
 
     @pytest.mark.asyncio
     async def test_new_session_client_key_project_scoped_via_map_hit(self, tmp_path, db_factory):
-        """项目 A 已受理的新会话 client_key，用相同 client_key 对项目 B 调
-        send_or_create（无 session_id）→ 返回项目 B 下新建的会话，而非静默接回 A
-        的会话。覆盖进程内映射命中的快路径。"""
+        """A new-session client_key already accepted for project A, used with the same client_key to call
+        send_or_create for project B (no session_id), returns a new session under project B instead of silently reattaching to A's
+        session. Covers the fast path of an in-process map hit.
+        """
         from server.agent_runtime.event_log import EventLogStore
 
         store = EventLogStore(session_factory=db_factory)
@@ -398,8 +411,9 @@ class TestAssistantService:
 
     @pytest.mark.asyncio
     async def test_new_session_client_key_project_scoped_via_db_fallback(self, tmp_path, db_factory):
-        """清空进程内映射（模拟重启）后，DB 兜底恢复路径同样按项目隔离：
-        项目 A 的 client_key 对项目 B 恢复时视为未命中，在 B 下新建会话。"""
+        """After clearing the in-process map (simulating a restart), the DB fallback recovery path is also project-isolated:
+        project A's client_key is treated as a miss when recovering for project B, and a session is created under B.
+        """
         from server.agent_runtime.event_log import EventLogStore
 
         store = EventLogStore(session_factory=db_factory)
@@ -414,14 +428,16 @@ class TestAssistantService:
 
         second = await service.send_or_create("proj_b", "hello", client_key="ck-shared")
 
+        # DB fallback hits A's session but the project differs, so create B
         assert second["session_id"] == "sdk-1"
         assert meta_store.metas["sdk-1"].project_name == "proj_b"
         assert sm.new_sessions == [("proj_a", "hello"), ("proj_b", "hello")]
 
     @pytest.mark.asyncio
     async def test_new_session_client_key_same_project_retry_still_idempotent(self, tmp_path, db_factory):
-        """同项目内幂等语义不回归：相同 client_key 在同一项目重发，仍命中原会话、
-        不重复建会话（分别经映射快路径与 DB 兜底路径）。"""
+        """Same-project idempotency does not regress: resending the same client_key in the same project still hits the original session
+        and creates no duplicate (via both the map fast path and the DB fallback path).
+        """
         from server.agent_runtime.event_log import EventLogStore
 
         store = EventLogStore(session_factory=db_factory)
@@ -444,8 +460,9 @@ class TestAssistantService:
 
     @pytest.mark.asyncio
     async def test_send_or_create_hit_refreshes_lru_position(self, tmp_path, db_factory):
-        """命中进程内映射时刷新 LRU 位置：被频繁重试命中的 key 不因插入顺序
-        在先，被之后新到达但只访问一次的 key 挤出缓存（退化为 FIFO）。"""
+        """A hit in the in-process map refreshes the LRU position: a key hit by frequent retries is not pushed out of the cache
+        just because it was inserted earlier, by keys that arrive later but are accessed only once (degrading to FIFO).
+        """
         from server.agent_runtime.event_log import EventLogStore
 
         store = EventLogStore(session_factory=db_factory)
@@ -472,10 +489,12 @@ class TestAssistantService:
         await service.send_or_create("demo", "hello-b", client_key="ck-b")
         assert list(service._new_session_client_keys) == ["ck-a", "ck-b"]
 
+        # Hit ck-a (idempotent retry, no new session): ck-a should be refreshed to the most-recently-used end
         hit = await service.send_or_create("demo", "hello-a", client_key="ck-a")
         assert hit["session_id"] == "sdk-0"
         assert list(service._new_session_client_keys) == ["ck-b", "ck-a"]
 
+        # A third key arrives and overflows the cache: the least-recently-used ck-b should be evicted, not the just-hit ck-a
         await service.send_or_create("demo", "hello-c", client_key="ck-c")
 
         assert "ck-a" in service._new_session_client_keys
@@ -486,9 +505,10 @@ class TestAssistantService:
     async def test_send_or_create_hit_survives_concurrent_eviction_during_db_lookup(
         self, tmp_path, monkeypatch, db_factory
     ):
-        """命中路径在 `await find_by_client_key(...)` 期间，该 key 被其他并发
-        请求的淘汰逻辑移除：刷新 LRU 位置的收尾步骤须安全处理键已不存在的
-        情形（不能直接 move_to_end 抛 KeyError 把幂等命中打成未处理异常）。"""
+        """While the hit path awaits `await find_by_client_key(...)`, the key is removed by another concurrent
+        request's eviction logic: the final step that refreshes the LRU position must safely handle the key
+        no longer existing (a bare move_to_end must not raise KeyError and turn an idempotent hit into an unhandled exception).
+        """
         from server.agent_runtime.event_log import EventLogStore
 
         store = EventLogStore(session_factory=db_factory)
@@ -529,9 +549,10 @@ class TestAssistantService:
 
     @pytest.mark.asyncio
     async def test_send_or_create_falls_back_when_cached_mapping_points_to_deleted_session(self, tmp_path, db_factory):
-        """进程内映射指向的会话条目已不存在（如会话被删除后映射未清）时，
-        不应把幽灵 "accepted" 响应（entry=None）返回给调用方——应清掉失效
-        映射并按正常路径新建会话，而不是让调用方连接一个不存在的会话。"""
+        """When the session entry the in-process map points to no longer exists (e.g. the map was not cleared after the session was deleted),
+        a ghost "accepted" response (entry=None) must not be returned to the caller: the stale mapping should be cleared
+        and a new session created on the normal path, instead of having the caller connect to a nonexistent session.
+        """
         from server.agent_runtime.event_log import EventLogStore
 
         store = EventLogStore(session_factory=db_factory)
@@ -543,6 +564,7 @@ class TestAssistantService:
         service.meta_store = _FakeMetaStore([])
         service.event_log = _FakeEventLogService()
         service.event_log_store = store
+        # Simulate the session having been deleted while the in-process map was not cleared (delete_session is unaware of the map).
         service._new_session_client_keys["ck-stale"] = "sdk-deleted"
 
         result = await service.send_or_create("demo", "hello", client_key="ck-stale")
@@ -554,10 +576,11 @@ class TestAssistantService:
 
     @pytest.mark.asyncio
     async def test_ghost_mapping_cleanup_does_not_clobber_concurrent_fresh_mapping(self, tmp_path):
-        """幽灵映射清理在 `await find_by_client_key(...)` 期间该 key 被其他
-        并发请求写入了新的有效映射：清理不应无条件 pop，否则会误删并发
-        写入的新映射（即便 DB 兜底之后仍能查回正确会话，也不应制造这层
-        可避免的抖动窗口）。"""
+        """During ghost-mapping cleanup, while awaiting `await find_by_client_key(...)`, another concurrent request
+        wrote a new valid mapping for the key: cleanup must not pop unconditionally, or it would wrongly delete the
+        concurrently written mapping (even though the DB fallback could still find the right session afterwards, this
+        avoidable jitter window should not be created).
+        """
         service = AssistantService(project_root=tmp_path)
         service.pm = _FakePM(valid_project="demo")
         service.session_manager = _FakeSessionManager()
@@ -565,6 +588,7 @@ class TestAssistantService:
         service.event_log = _FakeEventLogService()
 
         async def find_by_client_key(session_id, client_key):
+            # Simulate another concurrent request updating this key to a new valid mapping during this lookup.
             service._new_session_client_keys[client_key] = "sdk-fresh"
             return
 
@@ -579,14 +603,16 @@ class TestAssistantService:
 
         result = await service._find_accepted_new_session("ck-a", "demo")
 
+        # This test's fallback lookup returns None, which does not affect the point of this assertion
         assert result is None
         assert service._new_session_client_keys["ck-a"] == "sdk-fresh"
 
     @pytest.mark.asyncio
     async def test_recovered_mapping_does_not_overwrite_concurrent_fresher_mapping(self, tmp_path):
-        """DB 兜底恢复在 `await find_new_session_by_client_key(...)` 期间该 key
-        已被其他并发请求记入更新的映射：不应用本次查到的（较旧）session_id
-        覆盖并发写入的映射。"""
+        """While the DB fallback recovery awaits `await find_new_session_by_client_key(...)`, the key was already
+        recorded with a newer mapping by another concurrent request: the (older) session_id found here must not
+        overwrite the concurrently written mapping.
+        """
         service = AssistantService(project_root=tmp_path)
         service.pm = _FakePM(valid_project="demo")
         service.session_manager = _FakeSessionManager()
@@ -597,6 +623,7 @@ class TestAssistantService:
             return None
 
         async def find_new_session_by_client_key(client_key):
+            # Simulate another concurrent request having already created a new session and recorded the mapping during this lookup.
             service._new_session_client_keys[client_key] = "sdk-fresh"
             return "sdk-old", {"seq": 0, "type": "user"}
 
@@ -758,6 +785,7 @@ class TestAssistantService:
             encoding="utf-8",
         )
 
+        # Create a fallback skill for metadata parsing test
         fallback_skill_dir = profile_root / ".claude" / "skills" / "s2"
         fallback_skill_dir.mkdir(parents=True)
         (fallback_skill_dir / "SKILL.md").write_text(

@@ -6,6 +6,8 @@ from lib.project.asset_derivatives import derivative_sheet_relative_path
 from lib.project.asset_fingerprints import compute_asset_fingerprints
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, version_snapshot_relative_path
 
+#: The two mtimes hard-coded in the fingerprint tests; they only need to differ, the values themselves mean
+#: nothing.
 _MTIME_BEFORE = 1_700_000_000
 _MTIME_AFTER = _MTIME_BEFORE + 60
 
@@ -64,7 +66,9 @@ class TestComputeAssetFingerprints:
         assert "products/手镯.png" in result
 
     def test_includes_audio_and_bgm(self, tmp_path):
-        """配音与项目 BGM 也走公开媒体端点，全量刷新后指纹不能丢。"""
+        """Voiceover audio and project BGM also go through the public media endpoint, so their fingerprints
+        must not be lost after a full refresh.
+        """
         for subdir, name in [("audio", "segment_E1S01.wav"), ("bgm", "theme.mp3")]:
             (tmp_path / subdir).mkdir()
             (tmp_path / subdir / name).write_bytes(b"x")
@@ -86,10 +90,11 @@ class TestComputeAssetFingerprints:
         assert result == {}
 
     def test_fingerprint_changes_when_file_modified(self, tmp_path):
-        """改过的文件必须换指纹。
+        """A modified file must get a new fingerprint.
 
-        两次的 mtime 用 ``os.utime`` 写死而不是靠 sleep 等时钟走动：文件系统的 mtime 粒度
-        依平台而异，等多久都是猜，写死才既确定又不占时间。
+        Both mtimes are hard-coded with ``os.utime`` instead of sleeping for the clock to move:
+        filesystem mtime granularity varies by platform, so any wait is a guess, while hard-coding is
+        both deterministic and instant.
         """
         (tmp_path / "storyboards").mkdir()
         f = tmp_path / "storyboards" / "scene_E1S01.png"
@@ -113,7 +118,9 @@ class TestComputeAssetFingerprints:
         assert isinstance(result["characters/refs/Hero.png"], int)
 
     def test_scans_character_derivative_sheets(self, tmp_path):
-        """衍生资产图落在第三级，与本体资产图同为项目加载时下发的指纹。"""
+        """Derivative asset sheets live at the third level and, like base-look asset sheets, are
+        fingerprints sent when the project loads.
+        """
         sheet_path = tmp_path / derivative_sheet_relative_path("Hero", "重甲")
         sheet_path.parent.mkdir(parents=True)
         sheet_path.write_bytes(b"derivative")
@@ -125,15 +132,21 @@ class TestComputeAssetFingerprints:
     @pytest.mark.parametrize(
         "snapshot_rel",
         [
+            # The real location of the snapshot bucket: project root versions/{subdir}/, kept out of the scan
+            # by the _MEDIA_SUBDIRS allowlist.
             version_snapshot_relative_path(
                 CHARACTER_DERIVATIVE_RESOURCE_TYPE, "Hero/重甲", version=1, timestamp="20260101_000000"
             ),
+            # A same-named directory inside a media subdirectory: blocked by the versions skip, effective at
+            # the second and fourth levels alike.
             "storyboards/versions/scene_E1S01_v1_20260101_000000.png",
             "characters/derivatives/Hero/versions/重甲_v1_20260101_000000.png",
         ],
     )
     def test_ignores_version_snapshots(self, tmp_path, snapshot_rel):
-        """快照按版本号定址、由文件路由按路径设 immutable，不参与 cache-bust。"""
+        """Snapshots are addressed by version number and marked immutable by path in the file route, so they
+        take no part in cache-busting.
+        """
         snapshot = tmp_path / snapshot_rel
         snapshot.parent.mkdir(parents=True)
         snapshot.write_bytes(b"old")
@@ -141,7 +154,7 @@ class TestComputeAssetFingerprints:
         assert compute_asset_fingerprints(tmp_path) == {}
 
     def test_ignores_symlinked_media_directories(self, tmp_path):
-        """目录软链不下探：链接目标不是项目自己的媒体。"""
+        """Directory symlinks are not descended into: the link target is not the project's own media."""
         derivatives = tmp_path / "characters" / "derivatives"
         derivatives.mkdir(parents=True)
         outside = tmp_path / "outside"
@@ -152,7 +165,9 @@ class TestComputeAssetFingerprints:
         assert compute_asset_fingerprints(tmp_path) == {}
 
     def test_ignores_a_symlinked_media_subdir_itself(self, tmp_path):
-        """媒体子目录本身是软链时同样不下探，与其内部各层同口径。"""
+        """When a media subdirectory itself is a symlink it is not descended into either, the same rule as
+        for the levels inside it.
+        """
         outside = tmp_path / "outside"
         (outside / "refs").mkdir(parents=True)
         (outside / "Hero.png").write_bytes(b"elsewhere")

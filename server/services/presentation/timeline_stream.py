@@ -267,7 +267,7 @@ async def _build(build: tuple[str, str]) -> None:
                     )
                     await asyncio.to_thread(os.replace, partial, stream_dir / f"{key}.mp4")
                 finally:
-                    await asyncio.to_thread(shutil.rmtree, workspace, True)
+                    await asyncio.to_thread(shutil.rmtree, workspace, True)  # hard-delete: temp -- this build's scratch folder
         job = _JOBS[build]
         wanted = {f"{key}.mp4" for key in job.keys}
         final_dir = job.stream_dir

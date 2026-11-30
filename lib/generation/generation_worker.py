@@ -78,10 +78,10 @@ if TYPE_CHECKING:
 
 
 class TaskExecutor(Protocol):
-    """任务执行器：按任务类型执行一个已认领的任务，返回任务结果。
+    """Task executor: run a claimed task by task type and return the task result.
 
-    ``claimed_provider_id`` 是认领时路由到的容量桶；图片、音频、视频任务据此在执行入口核对 provider，
-    不一致时在调用供应商之前抛 ``DispatchProviderChanged``。
+    ``claimed_provider_id`` is the capacity bucket routed to at claim time; image, audio and video tasks check the provider
+    against it at the execution entry, and on mismatch raise ``DispatchProviderChanged`` before calling the provider.
     """
 
     def __call__(self, task: dict[str, Any], *, claimed_provider_id: str | None) -> Awaitable[dict[str, Any]]: ...
@@ -89,10 +89,14 @@ class TaskExecutor(Protocol):
 
 logger = logging.getLogger(__name__)
 
+# Only when the lease has been lost for more than ``lease_ttl * _ORPHAN_RESCAN_LEASE_LOST_MULT`` is it considered a real
+# owner switch (another worker process held the lease and wrote new orphans), requiring a rescan; a short flap (renewal
+# jitter) doesn't trigger it. lease_ttl defaults to 10s -> threshold 30s. A constant for easy injection in unit tests and tuning.
 _ORPHAN_RESCAN_LEASE_LOST_MULT = 3
 _TEXT_INFLIGHT_LIMIT = 16
 _TEXT_CLAIM_LIMIT = 4
 
+# Default provider used when a task payload does not specify one.
 DEFAULT_PROVIDER = "gemini-aistudio"
 
 
@@ -107,14 +111,16 @@ def _read_int_env(name: str, default: int, minimum: int = 1) -> int:
     return max(minimum, value)
 
 
+#: Default concurrency per lane for ComfyUI protocol providers: a ComfyUI server usually has only one GPU behind it.
 COMFYUI_LANE_DEFAULT = 1
 
 
 def _parse_lane_max(config: dict[str, str], key: str, default: int, provider_id: str) -> int:
-    """逐 key 容错解析单条 lane 的并发上限。
+    """Parse one lane's concurrency limit tolerantly, key by key.
 
-    解析失败回退默认值并告警，不让单个坏值（写入校验上线前的存量脏数据）拖垮
-    整表加载；可解析的负数沿用 clamp 语义（→0，即该 lane fail-fast）并告警。
+    On parse failure fall back to the default and warn, so a single bad value (legacy dirty data from before write
+    validation shipped) doesn't take down loading of the whole table; parseable negative numbers keep the clamp semantics
+    (-> 0, i.e. that lane fails fast) with a warning.
     """
     raw = config.get(key)
     if raw is None:
@@ -138,14 +144,15 @@ class CapacityTable:
     """
 
     _limits: dict[str, dict[str, int]]
+    # {"image": 5, "video": 3, "audio": 10}, lazy default for unknown providers
     _defaults: dict[str, int]
 
     def get(self, provider_id: str, media_type: str) -> int:
-        """返回 ``(provider, media)`` 的并发上限。
+        """Return the concurrency limit for ``(provider, media)``.
 
-        - provider 已知 + lane 在表 → 登记值（可能 0=不支持该 lane）
-        - provider 已知 + lane 不在表 → 0（不支持）
-        - provider 整个未知 → ``_defaults[media_type]``（纯查询，不写回表）
+        - provider known + lane in the table -> registered value (possibly 0 = lane not supported)
+        - provider known + lane not in the table -> 0 (not supported)
+        - provider entirely unknown -> ``_defaults[media_type]`` (pure lookup, not written back to the table)
         """
         if media_type == RENDER_MEDIA_TYPE:
             return RENDER_LANE_CONCURRENCY if provider_id == RENDER_PROVIDER_ID else 0
@@ -155,14 +162,14 @@ class CapacityTable:
         return lanes.get(media_type, 0)
 
     def replace(self, new_limits: dict[str, dict[str, int]]) -> None:
-        """整表换数字（reload 入口）。占用台账与默认值不受影响。"""
+        """Replace the numbers of the whole table (reload entry). The occupancy ledger and defaults are unaffected."""
         self._limits = new_limits
 
     @staticmethod
     def _lane_limits(media_types: Any, image: int, video: int, audio: int) -> dict[str, int]:
-        """按 provider 支持的 media_types 把上限投影成 lane 字典；不支持的 lane → 0。
+        """Project limits into a lane dict by the provider's supported media_types; unsupported lanes -> 0.
 
-        容量装载的单一映射点：新增 lane 时在这里加一行即可。
+        The single mapping point for capacity loading: when adding a lane, just add a line here.
         """
         return {
             "image": image if "image" in media_types else 0,
@@ -172,23 +179,25 @@ class CapacityTable:
 
     @staticmethod
     def _lane_default(meta: ProviderMeta, lane: str, global_default: int) -> int:
-        """某条 lane 在用户未配时的回退默认：供应商注册表声明默认（若有）→ 否则全局默认。
+        """Fallback default for a lane when the user hasn't configured it: the provider registry's declared default (if any) -> otherwise the global default.
 
-        三层回退的中间层单点：from_env / from_db 共用，避免两路漂移。声明默认的合法性
-        （key 是合法 lane、值为 >=1 整数）由 ProviderMeta.__post_init__ 在 import 期保证。
+        The single point for the middle layer of the three-layer fallback: shared by from_env / from_db so the two paths don't
+        drift. The validity of declared defaults (key is a valid lane, value an integer >= 1) is guaranteed by
+        ProviderMeta.__post_init__ at import time.
         """
         return meta.default_concurrency.get(lane, global_default)
 
     @staticmethod
     def _custom_lane_default(provider: Any, column: int | None, global_default: int) -> int:
-        """自定义供应商某条 lane 的上限：列有值取列值，列为 NULL 取协议默认。
+        """Limit for one lane of a custom provider: the column value if set, the protocol default if the column is NULL.
 
-        ComfyUI 协议的供应商是用户自己的一张显卡，图像与视频各开 1 条即占满；全局默认（视频 3、
-        图像 5）会让几个任务同时抢同一张卡，排队都排在远端、本地看不见。用户仍可把列显式调高。
-        其余协议面向的是商业 API，按全局默认走。
+        A ComfyUI protocol provider is the user's own single GPU, and opening 1 lane each for image and video fills it; the
+        global defaults (video 3, image 5) would make several tasks compete for the same card, all queuing remotely and
+        invisible locally. The user can still raise the column explicitly. Other protocols target commercial APIs and use the
+        global defaults.
 
-        与 :meth:`_lane_default` 分开：那一条读的是内置供应商注册表的声明默认，自定义供应商没有
-        注册表条目，声明来源只有协议本身。
+        Separate from :meth:`_lane_default`: that one reads declared defaults from the built-in provider registry; custom
+        providers have no registry entry, and the only source of a declaration is the protocol itself.
         """
         if column is not None:
             return column
@@ -196,10 +205,11 @@ class CapacityTable:
 
     @classmethod
     def from_env(cls) -> CapacityTable:
-        """从环境变量 / 默认值构造（DB 不可用前或测试用）。"""
+        """Build from environment variables"""
         image_max = _read_int_env("IMAGE_MAX_WORKERS", 5, minimum=1)
         video_max = _read_int_env("VIDEO_MAX_WORKERS", 3, minimum=1)
         audio_max = _read_int_env("AUDIO_MAX_WORKERS", 10, minimum=1)
+        # Loading path without user config: each lane takes the declared default (if any) -> otherwise the global default
         limits = {
             pid: cls._lane_limits(
                 catalog.provider_media_types(pid),
@@ -221,7 +231,7 @@ class CapacityTable:
 
     @classmethod
     async def from_db(cls) -> CapacityTable:
-        """从 ConfigService + PROVIDER_REGISTRY + 自定义供应商加载容量表。"""
+        """Load the capacity table from ConfigService + PROVIDER_REGISTRY + custom providers."""
         default_image = _read_int_env("IMAGE_MAX_WORKERS", 5, minimum=1)
         default_video = _read_int_env("VIDEO_MAX_WORKERS", 3, minimum=1)
         default_audio = _read_int_env("AUDIO_MAX_WORKERS", 10, minimum=1)
@@ -232,6 +242,8 @@ class CapacityTable:
             all_configs = await svc.get_all_provider_configs()
             for provider_id, meta in PROVIDER_REGISTRY.items():
                 config = all_configs.get(provider_id, {})
+                # When the user hasn't configured a lane, _parse_lane_max falls back to the default given here --
+                # i.e. the declared default (if any) -> otherwise the global default; if the user configured it, the parsed value overrides it
                 image_max = _parse_lane_max(
                     config, "image_max_workers", cls._lane_default(meta, "image", default_image), provider_id
                 )
@@ -241,15 +253,18 @@ class CapacityTable:
                 audio_max = _parse_lane_max(
                     config, "audio_max_workers", cls._lane_default(meta, "audio", default_audio), provider_id
                 )
+                # _lane_limits uniformly handles "unsupported lane -> 0"; the three loading paths share the same projection point
                 limits[provider_id] = cls._lane_limits(
                     catalog.provider_media_types(provider_id), image_max, video_max, audio_max
                 )
 
             repo = CustomProviderRepository(session)
             get_custom_endpoint = CustomEndpointRepository(session).get
+            # The same endpoint may be attached to several rows and even several providers; media type is cached per endpoint key, so the whole table reads the DB only once.
             media_type_by_endpoint: dict[str, str] = {}
             for provider, models in await repo.list_providers_with_models():
-                pid = provider.provider_id
+                pid = provider.provider_id  # "custom-{id}"
+                # Model rows can carry ce- endpoints, whose media type is written in their definition and can only be obtained by parsing the spec.
                 media_types: set[str] = set()
                 for m in models:
                     if not m.is_enabled:
@@ -263,6 +278,9 @@ class CapacityTable:
                             continue
                         media_type_by_endpoint[m.endpoint] = media_type
                     media_types.add(media_type)
+                # Custom providers are not in the built-in registry and have no declared-default layer -> two-layer fallback: the column
+                # value if set, the protocol default if the column is NULL (see _custom_lane_default). Projection is still left to
+                # _lane_limits, which handles unsupported lanes uniformly.
                 image_max = cls._custom_lane_default(provider, provider.image_max_workers, default_image)
                 video_max = cls._custom_lane_default(provider, provider.video_max_workers, default_video)
                 audio_max = cls._custom_lane_default(provider, provider.audio_max_workers, default_audio)
@@ -282,11 +300,11 @@ class CapacityTable:
 
 @dataclass
 class _Occupant:
-    """一条占用：执行体 + phase 标志。
+    """One occupancy: the execution body + a phase flag.
 
-    ``pending=True`` 仅由 video 的 sem-throttled dispatcher 在 sub-task 排队期产生；
-    image / audio 无 sem dispatcher（audio 后端同步），一律 ``pending=False``。promote
-    只翻这个标志（天然原子），避免"两层容器间瞬时既不在 pending 也不在 inflight"的窗口。
+    ``pending=True`` is only produced by video's sem-throttled dispatcher while a sub-task is queued; image / audio have no
+    sem dispatcher (the audio backend is synchronous) and are always ``pending=False``. promote only flips this flag
+    (naturally atomic), avoiding a window where "it is transiently in neither pending nor inflight between two containers".
     """
 
     task: asyncio.Future[Any]
@@ -319,14 +337,14 @@ class SlotTable:
         *,
         pending: bool = False,
     ) -> None:
-        """登记占用；幂等覆盖。bucket 不存在时自动创建。"""
+        """Register an occupancy; idempotent overwrite. The bucket is created automatically if missing."""
         self._slots.setdefault((provider, media), {})[task_id] = _Occupant(task=task, pending=pending)
 
     def promote(self, provider: str, media: str, task_id: str) -> None:
-        """PENDING→INFLIGHT：sem.acquire 成功后调用，只翻 ``pending`` 标志。
+        """PENDING->INFLIGHT: called after sem.acquire succeeds, only flips the ``pending`` flag.
 
-        占用对象已是同一 sub-task（``asyncio.current_task()`` 即登记时的 task），
-        无需替换 task。不存在则 no-op。
+        The occupancy object is already the same sub-task (``asyncio.current_task()`` is the task at registration), so there
+        is no need to replace the task. No-op if it doesn't exist.
         """
         bucket = self._slots.get((provider, media))
         if bucket is None:
@@ -336,7 +354,7 @@ class SlotTable:
             occ.pending = False
 
     def release(self, provider: str, media: str, task_id: str) -> None:
-        """释放，不论 phase；幂等；清空后移除该 ``(provider,media)`` bucket。"""
+        """Release regardless of phase; idempotent; once empty, remove the ``(provider,media)`` bucket."""
         bucket = self._slots.get((provider, media))
         if bucket is None:
             return
@@ -345,23 +363,23 @@ class SlotTable:
             del self._slots[(provider, media)]
 
     def has_room(self, provider: str, media: str, capacity: int) -> bool:
-        """``capacity>0`` 且 占用数（含 pending）< capacity。"""
+        """``capacity>0`` and occupancy count (including pending) < capacity."""
         if capacity <= 0:
             return False
         bucket = self._slots.get((provider, media))
         return (0 if bucket is None else len(bucket)) < capacity
 
     def occupied(self, provider: str, media: str) -> int:
-        """当前占用数（含 pending）。"""
+        """Current occupancy count (including pending)."""
         bucket = self._slots.get((provider, media))
         return 0 if bucket is None else len(bucket)
 
     def occupied_providers(self, media: str) -> set[str]:
-        """该 ``media`` 下有占用(≥1)的 provider；空 bucket 不计（黑名单源，含未知 provider）。"""
+        """Providers with occupancy (>=1) under this ``media``; empty buckets don't count (the blacklist source, including unknown providers)."""
         return {provider for (provider, m), bucket in self._slots.items() if m == media and bucket}
 
     def drain_finished(self) -> list[tuple[str, asyncio.Future[Any]]]:
-        """移除并返回所有 done 的 INFLIGHT 占用（pending 不动）。``(task_id, task)``。"""
+        """Remove and return all done INFLIGHT occupancies (pending untouched). ``(task_id, task)``."""
         finished: list[tuple[str, asyncio.Future[Any]]] = []
         for key in list(self._slots.keys()):
             bucket = self._slots[key]
@@ -372,15 +390,15 @@ class SlotTable:
         return finished
 
     def active_task_ids(self) -> set[str]:
-        """所有占用的 task_id（pending+inflight）：self-active 扫描用。"""
+        """task_ids of all occupancies (pending+inflight): for the self-active scan."""
         return {tid for bucket in self._slots.values() for tid in bucket}
 
     def all_active_tasks(self) -> list[asyncio.Future[Any]]:
-        """所有占用的执行体（pending+inflight）：shutdown wait 用。"""
+        """Execution bodies of all occupancies (pending+inflight): for the shutdown wait."""
         return [occ.task for bucket in self._slots.values() for occ in bucket.values()]
 
     def clear(self) -> None:
-        """清空全表（shutdown 收尾）。"""
+        """Clear the whole table (shutdown wrap-up)."""
         self._slots.clear()
 
 
@@ -405,12 +423,16 @@ async def _extract_provider(task: dict[str, Any]) -> str:
     raw_payload = task.get("payload")
     payload = raw_payload if isinstance(raw_payload, dict) else {}
     if task.get("task_type") == "reference_video" and isinstance(task.get("script_file"), str):
+        # Task.script_file is the immutable queue coordinate. The payload copy is retained only for old/direct
+        # callers and must not be able to redirect claim-time current-state projection to a different script.
         payload = {**payload, "script_file": task["script_file"]}
     is_video = task.get("media_type") == "video" or task.get("task_type") in ("video", "reference_video")
     is_audio = task.get("media_type") == "audio" or task.get("task_type") == "tts"
     if task.get("media_type") == RENDER_MEDIA_TYPE:
         return RENDER_PROVIDER_ID
 
+    # Catch-all: any failure, including project loading (the queue may hold leftover tasks pointing at deleted/unreadable
+    # projects, and load_project raises FileNotFoundError), falls back to DEFAULT_PROVIDER and never bubbles up to block the claim loop (see docstring).
     try:
         project: dict | None = None
         if project_name:
@@ -466,12 +488,15 @@ class GenerationWorker:
     ):
         self.queue = queue or get_generation_queue()
         self.text_progress = TaskProgressTable()
+        # Infer the provider from the project's current state: only for legacy tasks without a record, the fixed-provider text and render lanes, and restart self-healing.
         self._provider_projection = provider_projection
         self._executor = executor
         self._lanes = lanes
         self.lease_name = lease_name
         self.owner_id = f"worker-{uuid.uuid4().hex[:10]}"
 
+        # Capacity table (limits, driven by user config) and occupancy ledger (runtime bookkeeping) are separate: the former is
+        # the config truth, and reload only swaps its numbers; the latter holds inflight/pending, and the occupancy container references stay constant and are never rebuilt.
         self._capacity: CapacityTable = capacity or CapacityTable.from_env()
         self._slots: SlotTable = slots or SlotTable()
         logger.info("worker initial capacity table: %s", self._capacity._limits)
@@ -484,7 +509,12 @@ class GenerationWorker:
         self._stop_event = asyncio.Event()
         self._wake_event = asyncio.Event()
         self._owns_lease = False
+        # One-shot scan switch: under the single-lease mutual exclusion architecture, once the process has scanned orphans it
+        # doesn't rescan; together with the _lease_lost_monotonic threshold it is reset on a "real owner switch" and not on a "short flap".
         self._orphan_handled_once: bool = False
+        # This worker's construction time: earlier than the web layer starting to accept requests. The first settlement only
+        # settles taskless call rows started before this -- those started afterwards are still running in this process; later
+        # rescans happen while the process is alive and never touch taskless rows.
         self._constructed_at = datetime.now(UTC)
         self._startup_settled: bool = False
         self._lease_lost_monotonic: float | None = None
@@ -510,6 +540,7 @@ class GenerationWorker:
             reload_limits=lambda: self.reload_limits(),
             provider_projection=provider_projection,
             resume=self._resume,
+            # Startup settlement entry point (a public method of the accounting layer). By default uses the same persistence wiring as the queue.
             settle_interrupted_calls=settle_interrupted_calls or self._settle_interrupted_calls_via_ledger,
         )
 
@@ -558,7 +589,9 @@ class GenerationWorker:
         """Wake the local worker without changing cross-process polling."""
         self._wake_event.set()
 
+    # upper bound of the local wake-up wait, implemented with asyncio.wait_for; the repo has no trio/anyio cancel scope
     async def _wait_for_wake(self, timeout: float) -> None:  # noqa: ASYNC109 -- 本地唤醒的等待上限，由 asyncio.wait_for 实现；仓库无 trio/anyio cancel scope
+        # No local wake is normal; cross-process work is discovered on the polling timeout.
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self._wake_event.wait(), timeout=timeout)
         self._wake_event.clear()
@@ -569,7 +602,16 @@ class GenerationWorker:
                 try:
                     await self._run_cycle()
                 except Exception:
+                    # An error in any step of a round (renewing the lease, draining, claiming) must not end the main loop:
+                    # ending it releases the lease in finally, the process has no worker left, and every enqueue reports
+                    # worker offline until the process restarts. The usual source is a connection-pool timeout under peak
+                    # load; waiting one heartbeat interval and retrying recovers.
                     logger.exception("worker main loop round failed, retrying in %.1fs", self.heartbeat_interval)
+                    # The failed round may leave running rows: a task that failed after being claimed but before being
+                    # registered in a slot is not in this process's slots; while renewals keep failing, another process
+                    # may take the lease and crash. Rescan orphans the next time the lease is held to settle them;
+                    # tasks in this process's slots are excluded by handle_orphans. _startup_settled stays: rescans while
+                    # the process is alive only settle call rows bound to a task.
                     self._orphan_handled_once = False
                     if not self._stop_event.is_set():
                         await self._wait_for_wake(self.heartbeat_interval)
@@ -596,6 +638,8 @@ class GenerationWorker:
 
         await self._drain_finished_tasks()
 
+        # Lease state change tracking: record the time when the lease is first lost; after regaining the lease decide
+        # "real owner switch" (>= 3× ttl) -> reset the switch; "renewal flap" (< 3× ttl) -> keep it.
         if had_lease and not self._owns_lease and self._lease_lost_monotonic is None:
             self._lease_lost_monotonic = time.monotonic()
         if self._owns_lease and self._lease_lost_monotonic is not None:
@@ -610,10 +654,15 @@ class GenerationWorker:
                 self._orphan_handled_once = False
             self._lease_lost_monotonic = None
 
+        # One-shot scan: once the process holds the lease it scans orphans only once; the main loop doesn't rescan afterwards.
+        # Single-lease mutual exclusion guarantees no concurrent scan with another worker; cross-process takeover is covered by the threshold above.
         if self._owns_lease and not self._orphan_handled_once:
             self._orphan_handled_once = True
             await self._recovery.handle_orphans()
             async with self._call_settlement_lock:
+                # The first settlement is process startup: taskless pending rows started before construction time (text calls, endpoint
+                # trial runs) have nobody to resume them and are turned terminal too. Rescans triggered by a long lease loss happen while
+                # the process is alive, when taskless rows may be running in this process, so only rows bound to a task are settled.
                 await self._recovery.settle_interrupted_calls(
                     taskless_started_before=None if self._startup_settled else self._constructed_at
                 )
@@ -633,16 +682,16 @@ class GenerationWorker:
             await self._wait_for_wake(self.poll_interval)
 
     def _pool_full_providers(self, media_type: str) -> frozenset[str]:
-        """返回当前 cycle ``media_type`` 已满的 provider_id 集合（黑名单，用于 claim SQL）。
+        """Return the set of provider_ids whose ``media_type`` pool is full this cycle (blacklist, used in the claim SQL).
 
-        黑名单源是**有占用的 provider**（``SlotTable.occupied_providers``），而非容量表
-        已知 provider 全集：只有占着槽的 provider 才可能"满"。空 provider 本就 has_room、
-        不该进黑名单；"未知但有占用"的 provider（首次 reload 前的启动窗口 / 运行中途被删的
-        custom provider）照旧能进黑名单，避免其池满任务每 cycle 被 claim→requeue 刷屏。
+        The blacklist source is **providers with occupancy** (``SlotTable.occupied_providers``), not the full set of providers
+        known to the capacity table: only providers holding slots can be "full". Empty providers have room anyway and should not
+        be blacklisted; "unknown but occupied" providers (the startup window before the first reload / a custom provider deleted
+        mid-run) can still be blacklisted, so their pool-full tasks aren't claimed -> requeued every cycle, flooding the log.
 
-        守卫 ``cap > 0`` 保留：``has_room`` 在 ``cap == 0`` 时也返回 False，若不加守卫
-        会把"不支持该 lane 的 provider"也归入黑名单，让 SQL 把这些 task 静默 drop，
-        而不是走 worker 二次校验的 ``cap == 0`` fail-fast mark_failed 路径。
+        The ``cap > 0`` guard stays: ``has_room`` also returns False when ``cap == 0``, and without the guard "providers that
+        don't support this lane" would also be blacklisted, letting the SQL silently drop those tasks instead of taking the
+        worker's secondary-check ``cap == 0`` fail-fast mark_failed path.
         """
         return frozenset(
             pid
@@ -671,6 +720,7 @@ class GenerationWorker:
                         break
                     pool_full = frozenset()
                 else:
+                    # Recompute the pool-full set each round: a task just claimed may push some provider into the full state
                     pool_full = self._pool_full_providers(media_type)
                 task = await self.queue.claim_next_task(
                     media_type=media_type,
@@ -700,6 +750,7 @@ class GenerationWorker:
                             return claimed_any
 
                         if cap <= 0:
+                            # The provider doesn't support this media type (capacity <= 0): fail directly (consistent with the has_room guard)
                             logger.warning(
                                 "provider %s does not support %s generation, marking task %s failed",
                                 provider_id,
@@ -718,19 +769,26 @@ class GenerationWorker:
                             continue
 
                         if not self._slots.has_room(provider_id, media_type, cap):
+                            # The provider inferred after claim escaped the SQL filter (NULL legacy tasks etc.) and its pool is full
+                            # -> requeue and wait for the next cycle (FIFO order kept by queued_at).
+                            # Must never mark_failed: NULL does not mean "invalid task", and this path must stay retryable.
                             logger.info(
                                 "provider %s %s pool full, task %s requeued for the next cycle",
                                 provider_id,
                                 media_type,
                                 task["task_id"],
                             )
+                            # Write the inferred provider back to the record before requeuing, so the next round's SQL blacklist can filter it,
+                            # instead of claim -> requeue every cycle. A failed write-back only loses filtering precision.
                             if not recorded:
                                 recorded = await self._record_provider(task["task_id"], provider_id)
                             await self._requeue_single_task(task["task_id"], project_name=project_name)
                             if recorded:
+                                # The record already points to a pool-full provider; the next round's SQL excludes it and keeps looking for runnable tasks of other providers.
                                 continue
                             break
 
+                    # Dispatch: register the occupancy (INFLIGHT); the bucket is created automatically by register
                     claimed_any = True
                     # Announced here rather than at claim: a claim put straight back (pool full) never started.
                     emit_task_lifecycle_events([task])
@@ -769,7 +827,7 @@ class GenerationWorker:
         return provider_id, await self._record_provider(task["task_id"], provider_id)
 
     async def _record_provider(self, task_id: str, provider_id: str) -> bool:
-        """best-effort 写回任务行的 provider 记录，返回是否写入成功。"""
+        """Best-effort write-back of the task row's provider record; return whether the write succeeded."""
         try:
             await self.queue.persist_execution_provider_id(task_id, provider_id)
         except Exception:
@@ -818,7 +876,14 @@ class GenerationWorker:
 
     async def _drain_finished_tasks(self) -> None:
         for task_id, finished_task in self._slots.drain_finished():
+            # Decide cancel/exception synchronously: drain_finished() only returns done() tasks, so no await is needed.
+            # Without await there is no suspension point, so it naturally cannot swallow a cancel signal aimed at _run_loop itself.
             if finished_task.cancelled():
+                # The sub-task was interrupted for a process-level reason. On the normal path _process_task has already set the terminal
+                # state and re-raised; but the interruption may land before _process_task enters try (the coroutine hasn't started
+                # executing), when the sub-task has no chance to set a terminal state. The drain side is the fallback --
+                # the SQL guard only lets queued / running through, so an already terminal task gives 0 rows with no side effects, keeping
+                # the task from staying in running forever and being repeatedly revived by restart self-healing.
                 try:
                     await self.queue.mark_task_interrupted(task_id)
                 except Exception:
@@ -832,6 +897,7 @@ class GenerationWorker:
     async def _wait_inflight_completion(self) -> None:
         if self._handoffs:
             await asyncio.gather(*self._handoffs, return_exceptions=True)
+        # shutdown: first wait for the restart self-healing dispatcher to dispatch its last batch of sub-tasks, then wait for all active tasks.
         await self._recovery.wait_dispatchers()
 
         active_tasks = self._slots.all_active_tasks()
@@ -886,6 +952,7 @@ class GenerationWorker:
         try:
             # audition_video: YouReel Director's audition videos (server/services/tasks/audition_tasks.py)
             if task_type in ("video", "reference_video", "audition_video"):
+                # At dispatch, write the current global polling timeout into the task dict; both the executor and the resume executor read it from here.
                 task["video_poll_timeout_seconds"] = await read_video_poll_timeout_seconds()
             result = await self._executor(task, claimed_provider_id=provider_id)
         except asyncio.CancelledError:
@@ -930,6 +997,9 @@ class GenerationWorker:
         self, task: dict[str, Any], claim: TaskProjectClaim, exc: DispatchProviderChanged
     ) -> None:
         task_id = task["task_id"]
+        # The execution entry resolves the provider from the project's current state; if it has drifted from the slot at claim,
+        # it must not submit to the new provider while holding the old slot. Refresh the advisory column and requeue, so the next
+        # cycle runs it after capacity checks on the new slot. No provider has been called yet, so no duplicate charge.
         try:
             await run_noninterruptible_async(self.queue.persist_execution_provider_id(task_id, exc.actual_provider_id))
         except Exception:
@@ -976,6 +1046,7 @@ class GenerationWorker:
         )
 
     async def _settle_interrupted_calls_via_ledger(self, *, taskless_started_before: datetime | None) -> int:
+        # Share the same session factory as the queue: the task row and its call rows must land in the same database.
         ledger = Ledger(session_factory=self.queue.session_factory)
         return await ledger.settle_interrupted_calls(taskless_started_before=taskless_started_before)
 

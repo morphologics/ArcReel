@@ -29,9 +29,11 @@ class TemplateError(ValueError):
     """模版加载或渲染失败。"""
 
 
+#: All axes a template may declare; the settings page looks up display copy by axis name, unlisted keys fail loud at load time.
 TemplateAxis = Literal["content_mode", "generation_mode", "source_kind", "asset_type", "ad_duration_tier"]
 
 
+#: The workflow step a template belongs to; the settings page shows the step name by value, unlisted values fail loud at load time.
 TemplateStage = Literal[
     "source_overview",
     "episode_plan",
@@ -184,6 +186,7 @@ class PromptTemplates:
                 text = self._partials[name].render({**context.get_all(), **kwargs}).rstrip("\n")
             finally:
                 depth -= 1
+            # Nested fragments are expanded in place; only references in the body carry the marker and take part in the block-level check.
             if depth:
                 return _Fragment(text)
             dedupe = _DEDUPE if metadata.idempotent and "lists" not in name.split("/") else _INJECT
@@ -194,6 +197,7 @@ class PromptTemplates:
             return partial(context, f"{family}/{axis_value}", **kwargs)
 
         try:
+            # The first pass only projects body data; the second pass uses it to decide whether a block-level fragment is already in the body.
             body = template.render({**slots, "partial": _blank, "variant": _blank})
             rendered = template.render({**slots, "partial": partial, "variant": variant})
         except JinjaError as exc:

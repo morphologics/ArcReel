@@ -1,4 +1,6 @@
-"""任务对项目的认领：项目删除使认领作废后，任务上下文里对该项目的落盘复核失败。"""
+"""A task's claim on a project: after project deletion voids the claim, the on-disk recheck for that project
+in the task context fails.
+"""
 
 import asyncio
 
@@ -24,6 +26,8 @@ async def test_revoked_claim_blocks_only_the_claimed_project_inside_the_task_con
 
 
 def test_restored_claim_lets_the_task_write_again():
+    # When an overwriting import fails to replace the directory and the project is kept as-is, the voided
+    # claim is restored along with it.
     revoke_task_project_claims(["t2"])
     restore_task_project_claims(["t2"])
     with claim_task_project("t2", "demo") as claim:

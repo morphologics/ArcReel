@@ -23,6 +23,7 @@ _DERIVATIVE_SPECS = [spec for spec in ASSET_SPECS.values() if spec.supports_deri
 
 _FRONTEND_SRC = Path(__file__).resolve().parents[5] / "frontend" / "src"
 
+# Evidence-based shapes of each skeleton kind: content_mode and the entry array key jointly decide resolve_script_kind's discrimination.
 _KIND_CONTENT_MODES = {
     "segments": "narration",
     "scenes": "drama",
@@ -76,6 +77,7 @@ def _triples(changes: list[dict]) -> list[tuple]:
 def test_asset_lifecycle_follows_the_asset_type_registry(spec):
     empty = ProjectState(project=_project(), scripts={})
     added = ProjectState(project=_project(**{spec.bucket_key: {"甲": {"description": "d"}}}), scripts={})
+    # A change to any field counts as an update, including fields not declared by the asset type table and stamped by the system.
     edited = ProjectState(
         project=_project(**{spec.bucket_key: {"甲": {"description": "d", "system_stamped_at": "t1"}}}),
         scripts={},
@@ -98,7 +100,7 @@ def test_asset_lifecycle_follows_the_asset_type_registry(spec):
 
 @pytest.mark.parametrize("spec", list(ASSET_SPECS.values()), ids=list(ASSET_SPECS))
 def test_frontend_routes_and_names_every_asset_pane(spec):
-    """前端定位窗格联合含每个资产表名（路由表按该联合穷尽），分组文案含每个资产类型。"""
+    """The frontend locator pane union contains every asset table name (the route table is exhaustive over that union), and the group labels contain every asset type."""
     types_source = (_FRONTEND_SRC / "types" / "workspace.ts").read_text(encoding="utf-8")
     pane_union = re.search(r"export type ProjectChangePane =([^;]+);", types_source)
     assert pane_union is not None
@@ -121,6 +123,7 @@ def test_derivatives_are_separate_events_addressed_by_owner_slash_name(spec):
     focus = {"pane": spec.bucket_key, "anchor_type": spec.asset_type, "anchor_id": "甲"}
     label_key = f"named_entity_{spec.asset_type}_derivative"
 
+    # Base-look entry comparison excludes the derivative table: adding, removing or editing derivatives does not also report a base-look update.
     [created] = _diff(bare, added)
     assert _triples([created]) == [(spec.asset_type, "created", "甲/战甲")]
     assert (created["label_key"], created["label_params"], created["focus"]) == (label_key, {"id": "甲/战甲"}, focus)
@@ -163,6 +166,7 @@ def test_script_item_lifecycle_follows_the_skeleton_registry(kind):
     video["generated_assets"]["video_clip"] = "videos/X1.mp4"
     assert _triples(_diff(state([storyboard]), state([video]))) == [(SKELETON_ENTITY_TYPES[kind], "video_ready", "X1")]
 
+    # Other generated_assets changes belong to explicit events; the snapshot diff does not report them.
     status_only = copy.deepcopy(video)
     status_only["generated_assets"]["status"] = "completed"
     assert _diff(state([video]), state([status_only])) == []
@@ -178,6 +182,7 @@ def test_residual_item_array_of_another_skeleton_does_not_vote():
             project=_project(), scripts={"episode_1.json": _script("shots", [shot], video_units=[unit])}
         )
 
+    # Artifact write-backs to leftover arrays report neither entry events nor episode updates as script-level fields; the current skeleton reports ready as usual.
     changes = _diff(state(None, None), state("videos/E1S01.mp4", "videos/E1U01.mp4"))
 
     assert _triples(changes) == [("shot", "video_ready", "E1S01")]
@@ -234,6 +239,7 @@ def test_script_level_changes_report_their_episode_once():
     assert (script_only["script_file"], script_only["episode"]) == ("scripts/episode_1.json", 1)
 
     assert _triples(_diff(state("旧"), state("新", "改名"))) == [("episode", "updated", "1")]
+    # A script file is generated for the first time or deleted while the episode entry is unchanged: report the episode update, not per-entry additions/removals.
     assert _triples(_diff(state(None), state("新"))) == [("episode", "updated", "1")]
     assert _triples(_diff(state("旧"), state(None))) == [("episode", "updated", "1")]
 

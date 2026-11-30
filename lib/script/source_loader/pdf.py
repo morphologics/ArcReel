@@ -1,4 +1,4 @@
-"""PDF 抽取：pdf_oxide 主线，扫描件检测后明确报错。"""
+"""PDF extraction: pdf_oxide main path, explicit error after scan detection."""
 
 from pathlib import Path
 
@@ -43,6 +43,8 @@ class PdfOxideExtractor:
         full = "\n\n".join(pages_text).strip()
         page_count = max(page_count, 1)
 
+        # Only when the chars API succeeded on at least one page and the total char count is 0 is it a strong "no text layer"
+        # signal; otherwise fall back to the character density threshold. Avoids misjudging an all-page chars API failure as a scan.
         chars_indicates_scanned = chars_api_ok_pages > 0 and total_chars_via_chars_api == 0
         if chars_indicates_scanned or len(full) / page_count < _SCANNED_CHARS_PER_PAGE:
             raise CorruptFileError(

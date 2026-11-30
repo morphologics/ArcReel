@@ -1,4 +1,4 @@
-"""模型名对应条目（ADR 0105）：三步归一化、命中先后、两栖模型按媒体类型取、绑定优先。"""
+"""Model name to entry mapping (ADR 0105): three-step normalization, match precedence, dual-media models picked by media type, bindings first."""
 
 from dataclasses import replace
 
@@ -56,6 +56,7 @@ _ALL = (
         ("gpt-4o-2024-08-06", None, _GPT),
         ("GPT-4O", None, _GPT),
         ("omni-v3", None, _MIXED),
+        # Strip the namespace up to and including the last /; with several namespace levels only the last segment is kept
         ("openai/gpt-4o", None, _GPT),
         ("vendor/openai/gpt-4o", None, _GPT),
         ("openai/GPT-4o-2024-08-06", None, _GPT),
@@ -70,10 +71,12 @@ _ALL = (
         ("deepseek-v3.1-preview", None, None),
         ("gpt-4o-preview", None, None),
         ("Omni-V3", None, _MIXED),
+        # On equal matches an official model name beats a model alias: beta is both an alias of _ALIAS_OWNER and the official name of _NAME_OWNER
         ("beta", None, _NAME_OWNER),
         ("BETA", None, _NAME_OWNER),
         ("", None, None),
         ("unknown-model", None, None),
+        # Dual-media model: the entry whose media type matches; with no media type given, no choice can be made
         ("kling-v3-omni", "video", _OMNI_VIDEO),
         ("kling-v3-omni", "image", _OMNI_IMAGE),
         ("kling/Kling-V3-Omni", "image", _OMNI_IMAGE),
@@ -145,6 +148,7 @@ def test_lookup_follows_current_catalog_without_storing_result(monkeypatch: pyte
     install_catalog(monkeypatch, before)
     assert catalog.find_entry("deepseek-v3.1-0324") is None
 
+    # After an official sync brings a new alias to an entry, the live lookup result for the same model name changes with it
     after = replace(before, entries=(replace(_PLAIN, aliases=("deepseek-v3.1-0324",)),))
     install_catalog(monkeypatch, after)
     found = catalog.find_entry("DeepSeek/deepseek-v3.1-0324")

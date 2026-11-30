@@ -40,14 +40,14 @@ class TestTaskSpecFromRequest:
         assert spec.payload == {"prompt": "一个奔跑的镜头", "script_file": "episode_1.json"}
 
     def test_blank_resource_id_is_rejected(self):
-        """纯空白的 resource_id 与空的同样不可用：它会在执行期变成一段空白文件名。"""
+        """An all-whitespace resource_id is as unusable as an empty one: at execution time it would become a blank file name."""
 
         with pytest.raises(TaskSpecValidationError) as excinfo:
             TaskSpec.from_request(task_type="video", media_type="video", resource_id="   ", prompt="镜头平移")
         assert excinfo.value.code == "resource_id_required"
 
     def test_path_like_resource_id_is_rejected(self):
-        """带路径片段的 resource_id 在结构守卫处就拒，不留到执行期拼产物路径时才发现。"""
+        """A resource_id with path fragments is rejected at the structural guard, not discovered only when the artifact path is built at execution time."""
 
         with pytest.raises(TaskSpecValidationError) as excinfo:
             TaskSpec.from_request(task_type="video", media_type="video", resource_id="../bad", prompt="镜头平移")
@@ -95,6 +95,7 @@ class TestTaskSpecFromRequest:
         assert exc.value.code == "video_prompt_action_empty"
 
     def test_video_null_action_rejected(self):
+        # Explicit null: str(None) gives the truthy "None", so it must be rejected as empty rather than let through.
         with pytest.raises(TaskSpecValidationError) as exc:
             TaskSpec.from_request(task_type="video", media_type="video", resource_id="S01", prompt={"action": None})
         assert exc.value.code == "video_prompt_action_empty"
@@ -138,6 +139,8 @@ class TestTaskSpecFromRequest:
 
     @pytest.mark.parametrize("scene", [123, ["a"], {"text": "a"}, True])
     def test_storyboard_non_string_scene_rejected(self, scene):
+        # The enqueue guard and the render exit share require_storyboard_scene:
+        # a non-string scene is rejected at enqueue, not deferred to execution.
         with pytest.raises(TaskSpecValidationError) as exc:
             TaskSpec.from_request(
                 task_type="storyboard", media_type="image", resource_id="S01", prompt={"scene": scene}
@@ -154,12 +157,14 @@ class TestTaskSpecFromRequest:
         assert exc.value.code == "prompt_text_empty"
 
     def test_storyboard_non_mapping_composition_accepted(self):
+        # The enqueue check only looks at scene: the composition form takes no part in admission, and prompt goes into the payload as is.
         prompt = {"scene": "黄昏的码头", "composition": "medium"}
         spec = TaskSpec.from_request(task_type="storyboard", media_type="image", resource_id="S01", prompt=prompt)
         assert spec.payload == {"prompt": prompt}
 
     @pytest.mark.parametrize("task_type", ["character", "scene", "prop", "product"])
     def test_asset_sheet_spec_carries_no_prompt(self, task_type):
+        # The asset sheet description is read from the stored entry by the execution layer; enqueue stores no snapshot.
         spec = TaskSpec.from_request(task_type=task_type, media_type="image", resource_id="张三")
         assert spec.payload == {}
 
@@ -169,6 +174,7 @@ class TestTaskSpecFromRequest:
             TaskSpec.from_request(task_type="character", media_type="image", resource_id="张三", prompt=prompt)
 
     def test_reference_video_validates_prompt_without_snapshotting_it(self):
+        # Current shots are validated only at the enqueue guard point; the worker re-reads the latest content from script_file + resource_id.
         spec = TaskSpec.from_request(
             task_type="reference_video",
             media_type="video",
@@ -180,6 +186,7 @@ class TestTaskSpecFromRequest:
         assert spec.payload == {"script_file": "episode_1.json"}
 
     def test_reference_video_empty_prompt_rejected(self):
+        # All shots[*].text concatenated leave only whitespace → rejected at the guard point, no longer leaking into the execution layer.
         with pytest.raises(TaskSpecValidationError) as exc:
             TaskSpec.from_request(
                 task_type="reference_video",
@@ -191,6 +198,7 @@ class TestTaskSpecFromRequest:
         assert exc.value.code == "prompt_text_empty"
 
     def test_tts_null_prompt_builds_spec(self):
+        # The narration text is read from the script's novel_text by the execution layer by default; an empty prompt is valid.
         spec = TaskSpec.from_request(task_type="tts", media_type="audio", resource_id="E1S01", prompt=None)
         assert spec.payload == {"prompt": None}
 
@@ -204,11 +212,13 @@ class TestTaskSpecFromRequest:
         assert exc.value.code == "prompt_text_empty"
 
     def test_tts_object_prompt_rejected(self):
+        # tts only accepts a non-empty string or empty; object types get a dedicated error code stating the actual constraint.
         with pytest.raises(TaskSpecValidationError) as exc:
             TaskSpec.from_request(task_type="tts", media_type="audio", resource_id="E1S01", prompt={"text": "x"})
         assert exc.value.code == "tts_prompt_must_be_string_or_null"
 
     def test_tts_extra_payload_text_rejected(self):
+        # text is the field the tts execution layer reads first; it must go through the guard point together with prompt and must not bypass it via extra_payload.
         with pytest.raises(ValueError, match=r"extra_payload contains reserved keys: text") as exc:
             TaskSpec.from_request(
                 task_type="tts",
@@ -248,6 +258,7 @@ class TestTaskSpecFromRequest:
         assert "reserved" in str(exc.value)
 
     def test_webui_and_sdk_same_input_same_spec(self):
+        # The same invalid input goes through from_request on both paths (WebUI / SDK), with the same result.
         kwargs = {"task_type": "video", "media_type": "video", "resource_id": "S01", "prompt": {"action": ""}}
         with pytest.raises(TaskSpecValidationError) as web:
             TaskSpec.from_request(**kwargs)
@@ -340,6 +351,7 @@ class TestGenerationQueueClient:
             script_file="episode_01.json",
             source="skill",
         )
+        # After cancelling the task, wait_for_task should return normally (no exception) with status cancelled
         await generation_queue.cancel_task(task["task_id"])
 
         result = await wait_for_task(
@@ -353,7 +365,7 @@ class TestGenerationQueueClient:
     @patch("lib.generation.generation_queue_client.wait_for_task", new_callable=AsyncMock)
     @patch("lib.generation.generation_queue_client.enqueue_task_only", new_callable=AsyncMock)
     async def test_enqueue_and_wait_raises_task_cancelled_error(self, mock_enqueue, mock_wait, generation_queue):
-        """enqueue_and_wait 应在 wait_for_task 返回 cancelled 状态时抛出 TaskCancelledError。"""
+        """enqueue_and_wait should raise TaskCancelledError when wait_for_task returns the cancelled status."""
         mock_enqueue.return_value = {"task_id": "task-cancelled-123"}
         mock_wait.return_value = {"status": "cancelled", "task_id": "task-cancelled-123"}
 
@@ -531,6 +543,7 @@ class TestBatchEnqueueAndWaitSync:
         assert failures[0].task_id == ""
         assert failures[0].status == "failed"
         assert "queue backend unavailable" in (failures[0].error or "")
+        # The spec after the failing one is still enqueued and awaited.
         assert mock_enqueue.call_count == 3
         assert mock_wait.call_count == 2
 
@@ -555,6 +568,7 @@ class TestBatchEnqueueAndWaitSync:
 
         assert successes == []
         assert {f.resource_id for f in failures} == {"S01", "S02"}
+        # S02 never attempts an enqueue call once its dependency failed.
         assert mock_enqueue.call_count == 1
         assert mock_wait.call_count == 0
 
@@ -605,9 +619,11 @@ class TestBatchEnqueueAndWaitSync:
         ]
         batch_enqueue_and_wait_sync(project_name="demo", specs=specs)
 
+        # First enqueue: no dependency
         first_call = mock_enqueue.call_args_list[0]
         assert first_call.kwargs.get("dependency_task_id") is None
 
+        # Second enqueue: dependency_task_id resolved to "t-first"
         second_call = mock_enqueue.call_args_list[1]
         assert second_call.kwargs["dependency_task_id"] == "t-first"
         assert second_call.kwargs["dependency_group"] == "ep1:group:1"
@@ -645,6 +661,7 @@ class TestBatchEnqueueAndWaitSync:
             on_failure=on_failure,
         )
 
+        # Return value and callback use the same measure: the terminal state decides where it goes, and both sides must be able to tell which resource it is
         assert [r.resource_id for r in successes] == ["A"]
         assert [r.resource_id for r in failures] == ["B"]
         assert [r.status for r in failures] == ["failed"]
@@ -686,7 +703,7 @@ class TestBatchEnqueueAndWaitSync:
 
 
 class TestBatchEnqueueOnly:
-    """入队中断不撤销已创建的任务，没轮到的目标逐 ID 报出来。"""
+    """An interrupted enqueue does not undo tasks already created; targets that never got their turn are reported by ID."""
 
     @patch("lib.generation.generation_queue_client.enqueue_task_only", new_callable=AsyncMock)
     async def test_projects_all_memberships_in_the_enqueue_transaction(self, mock_enqueue):
@@ -756,7 +773,7 @@ class TestBatchEnqueueOnly:
     @patch("lib.generation.generation_queue_client.get_generation_queue")
     @patch("lib.generation.generation_queue_client.enqueue_task_only", new_callable=AsyncMock)
     async def test_keeps_created_tasks_and_reports_the_rest_when_a_spec_fails(self, mock_enqueue, mock_queue):
-        """已创建的任务是准入通过的完整付费单元：不撤销，照常执行。"""
+        """Tasks already created are complete paid units that passed admission: not undone, executed as usual."""
 
         mock_enqueue.side_effect = [
             {"task_id": "t1", "deduped": False},
@@ -784,7 +801,7 @@ class TestBatchEnqueueOnly:
 
     @patch("lib.generation.generation_queue_client.enqueue_task_only", new_callable=AsyncMock)
     async def test_specs_after_the_interruption_are_reported_without_another_attempt(self, mock_enqueue):
-        """中断后不再逐个重试：同一个系统性故障会被撞 N 次，结果还是一个都建不出来。"""
+        """No per-item retry after the interruption: the same systemic fault would be hit N times and still none could be created."""
 
         mock_enqueue.side_effect = [
             {"task_id": "t1", "deduped": False},
@@ -805,7 +822,7 @@ class TestBatchEnqueueOnly:
 
 
 async def test_batch_enqueue_only_keeps_created_tasks_when_the_caller_is_cancelled(monkeypatch):
-    """调用方在中途被取消：取消语义原样上抛，已创建的任务留在队列里照常执行。"""
+    """The caller is cancelled midway: the cancellation propagates unchanged, and tasks already created stay in the queue and run as usual."""
     import asyncio as _asyncio
 
     from lib.generation import generation_queue_client as mod

@@ -1,8 +1,9 @@
-"""OpenAIResponsesTextBackend — 经 OpenAI Responses API（``POST /v1/responses``）生成文本。
+"""OpenAIResponsesTextBackend — generates text via the OpenAI Responses API (``POST /v1/responses``).
 
-``o3-pro``、``gpt-5.5-pro``、``gpt-5.3-codex`` 等模型只开放 Responses，Chat Completions 调不了。
-结构化输出编码为 ``text.format``（json_schema）；供应商拒收或未强制 schema 时降级到 prompt
-注入路径，降级仍走 Responses，只支持 Responses 的模型也能完成。
+Models such as ``o3-pro``, ``gpt-5.5-pro`` and ``gpt-5.3-codex`` are only available via Responses and cannot be
+called through Chat Completions. Structured output is encoded as ``text.format`` (json_schema); when the provider
+rejects it or does not enforce the schema, it falls back to the prompt injection path; the fallback still uses
+Responses, so Responses-only models can complete too.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from lib.backends.transport_layer import TransportLayer
 
 
 class OpenAIResponsesTextBackend:
-    """OpenAI Responses 文本后端：原生 ``text.format`` 优先，不合规时降级到 prompt 注入。"""
+    """OpenAI Responses text backend: native ``text.format`` first, falling back to prompt injection when non-conforming."""
 
     def __init__(
         self,
@@ -42,6 +43,7 @@ class OpenAIResponsesTextBackend:
         transport_layer: TransportLayer | None = None,
         provider_name: str = PROVIDER_OPENAI,
     ):
+        # Disable the SDK's built-in retries; this layer's _generate_once() manages the retry strategy
         self._client = create_openai_client(
             api_key=api_key,
             base_url=base_url,
@@ -75,13 +77,18 @@ class OpenAIResponsesTextBackend:
         )
 
     async def _stream(self, request: TextGenerationRequest) -> AsyncGenerator[TextDelta | TextGenerationResult]:
+        # Requests with images need to read local images and encode data URIs; build them in a thread to avoid blocking the event loop
         input_items = await asyncio.to_thread(_build_input, request)
+        # store=False: consistent with the Chat Completions default; the conversation is not stored on the OpenAI side.
         kwargs: dict = {"model": self._model, "input": input_items, "store": False}
         if request.system_prompt:
             kwargs["instructions"] = request.system_prompt
         if request.max_output_tokens is not None:
             kwargs["max_output_tokens"] = request.max_output_tokens
         if request.response_schema is not None:
+            # Do not declare strict: strict requires every property in required and additionalProperties forbidden on every
+            # object, which business schemas with optional fields and defaults generally do not meet; declaring it would just get
+            # the whole request rejected. Conformance is decided by re-validation.
             kwargs["text"] = {
                 "format": {
                     "type": "json_schema",
@@ -182,7 +189,7 @@ def _tokens(usage: ResponseUsage | None) -> RequestTokens:
 
 
 def _build_input(request: TextGenerationRequest) -> list[dict]:
-    """将 TextGenerationRequest 转为 Responses 的 input 列表；system_prompt 走 instructions。"""
+    """Convert a TextGenerationRequest to the Responses input list; system_prompt goes into instructions."""
     if not request.images:
         return [{"role": "user", "content": request.prompt}]
 

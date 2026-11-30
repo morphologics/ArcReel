@@ -1,4 +1,4 @@
-"""图片生成服务层公共 API。"""
+"""Public API of the image generation service layer."""
 
 from lib.backends.image_backends.base import (
     ImageBackend,
@@ -21,6 +21,7 @@ __all__ = [
     "get_registered_backends",
     "register_backend",
 ]
+# Backend auto-registration
 from lib.backends.image_backends.gemini import GeminiImageBackend
 from lib.backends.providers import PROVIDER_ARK, PROVIDER_ARK_AGENT_PLAN, PROVIDER_GEMINI
 

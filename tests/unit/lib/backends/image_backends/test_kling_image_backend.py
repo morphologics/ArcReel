@@ -39,7 +39,7 @@ _GENERATIONS_URL = "https://api-beijing.klingai.com/v1/images/generations"
 
 
 class _KlingImageRoutes(NamedTuple):
-    """Kling 图像的三条出站流量：建任务、任务轮询、成图下载。"""
+    """The three outbound flows of Kling images: task creation, task polling, result-image download."""
 
     submit: respx.Route
     poll: respx.Route
@@ -104,6 +104,7 @@ class TestConstructionAndCapabilities:
         assert b.model == "kling-image-o1"
 
     def test_explicit_model_keeps_registry_key(self):
+        # The model property = the registry key (result.model / billing lookup key), even when it has an API-name alias.
         b = _jwt_backend("kling-v3-omni-image", api_model_name="kling-v3-omni")
         assert b.model == "kling-v3-omni-image"
 
@@ -140,6 +141,7 @@ class TestAuthHeaders:
 
 class TestApiModelNameResolution:
     def test_alias_key_sends_api_model_name(self, tmp_path):
+        # Alias key (registry key != API name): the request body's model_name sends the real API name.
         b = _jwt_backend("kling-v3-omni-image", api_model_name="kling-v3-omni")
         payload = b._build_payload(_request(tmp_path))
         assert payload["model_name"] == "kling-v3-omni"
@@ -183,6 +185,7 @@ class TestPayloadBuilding:
         assert exc.value.code == "image_reference_images_unreadable"
 
     def test_empty_filename_path_uses_index_placeholder(self, tmp_path):
+        # "." resolves to an empty file name (not a file): the error identifies it by index #N, with no empty token leaking.
         bad = ReferenceImage(path=".")
         with pytest.raises(ImageCapabilityError) as exc:
             _jwt_backend()._build_payload(_request(tmp_path, reference_images=[bad]))
@@ -272,6 +275,8 @@ class TestGenerateHappyPath:
             assert routes.download.call_count == 0
 
     async def test_http_error_raises_and_no_retry_on_4xx(self, tmp_path):
+        # A 4xx in the submit phase raises HTTPStatusError via raise_for_status; a definitive 4xx is not retried
+        # (non-idempotent task-creation POST), the submit is sent only once, no duplicate task + double billing.
         with _kling_image_api() as routes, bounded_poll_clock():
             routes.submit.mock(return_value=httpx.Response(400, text="Bad Request"))
 

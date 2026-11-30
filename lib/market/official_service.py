@@ -1,12 +1,14 @@
-"""官方服务：地址与开关、实例标识，以及经共享 HTTP 客户端的出站调用。
+"""Official service: URL and switch, instance identity, and outbound calls via the shared HTTP client.
 
-官方服务是市场之上的覆盖层（``docs/adr/0093``）。地址随版内置，可由环境变量
-``ARCREEL_OFFICIAL_SERVICE_URL`` 覆盖，覆盖为空即关闭；用户可见的总开关、首次告知标记与实例标识存系统设置。
-地址为空或开关关闭时 :meth:`OfficialServiceGateway.open` 返回 None，调用方据此对官方服务零出站。
+The official service is an overlay on top of the market (``docs/adr/0093``). The URL is built into the release and can
+be overridden by the environment variable ``ARCREEL_OFFICIAL_SERVICE_URL``; overriding with empty disables it. The
+user-visible master switch, first-notice flag and instance identity are stored in system settings. When the URL is
+empty or the switch is off, :meth:`OfficialServiceGateway.open` returns None and callers make zero outbound calls to the official service.
 
-出站复用共享 httpx 客户端，单请求使用独立短超时、不重试。官方服务的非 2xx 响应体 ``{code, params}`` 转为
-:class:`OfficialServiceError`：状态码原样，文案键为 ``official_service_error_<code>``（目录未登记的 code
-落到通用键），``code`` 与 ``params`` 原样挂在诊断上；取不回或响应不可用时为 502 ``official_service_unavailable``。
+Outbound calls reuse the shared httpx client with a separate short timeout per request and no retries. Non-2xx
+response bodies ``{code, params}`` from the official service become :class:`OfficialServiceError`: status code kept,
+message key ``official_service_error_<code>`` (codes not in the catalogue fall back to a generic key), ``code`` and
+``params`` attached to diagnostics as is; when nothing is retrieved or the response is unusable: 502 ``official_service_unavailable``.
 """
 
 from __future__ import annotations
@@ -45,13 +47,13 @@ _UNKNOWN_ERROR_KEY = "official_service_error_unknown"
 
 
 def official_service_url() -> str:
-    """环境变量存在（含空串）即以它为准；为空表示关闭。"""
+    """If the environment variable exists (including empty string) it wins; empty means disabled."""
     raw = os.environ.get(OFFICIAL_SERVICE_URL_ENV)
     return (DEFAULT_OFFICIAL_SERVICE_URL if raw is None else raw).strip().rstrip("/")
 
 
 class OfficialServiceError(ApiError):
-    """官方服务以 ``{code, params}`` 拒绝了请求；状态码与 code 原样带回本地响应。"""
+    """The official service rejected the request with ``{code, params}``; status code and code are carried back into the local response as is."""
 
     def __init__(self, status_code: int, code: str, params: Mapping[str, Any]) -> None:
         key = _ERROR_KEY_PREFIX + code
@@ -69,7 +71,7 @@ def _unavailable(reason: str) -> BadGatewayError:
 
 @dataclass(frozen=True)
 class EntryRef:
-    """官方服务的条目引用；``source`` 为官方市场源的规范键。"""
+    """Entry reference for the official service; ``source`` is the canonical key of the official market source."""
 
     type: str
     source: str
@@ -89,7 +91,7 @@ class EntryAggregate:
 
 @dataclass(frozen=True)
 class SubmissionStatus:
-    """官方服务上一次分享提交的状态；``status`` 为 ``open`` / ``merged`` / ``closed``。"""
+    """Status of the last share submission to the official service; ``status`` is ``open`` / ``merged`` / ``closed``."""
 
     token: str
     type: str
@@ -110,7 +112,7 @@ class OfficialServiceState:
 
 
 class OfficialServiceClient:
-    """已开启的官方服务的一次会话：每个请求携带实例标识头。"""
+    """A session with the enabled official service: every request carries the instance identity header."""
 
     def __init__(self, *, base_url: str, instance_id: str, http_client: httpx.AsyncClient, timeout: float) -> None:
         self._base_url = base_url
@@ -119,7 +121,7 @@ class OfficialServiceClient:
         self._timeout = timeout
 
     async def request(self, method: str, path: str, *, json: object | None = None) -> httpx.Response:
-        """``path`` 相对 ``/api/v1``；2xx 原样返回，其余抛 :class:`OfficialServiceError` 或 502。"""
+        """``path`` is relative to ``/api/v1``; 2xx returned as is, otherwise raises :class:`OfficialServiceError` or 502."""
         try:
             response = await self._http_client.request(
                 method,
@@ -151,7 +153,7 @@ class OfficialServiceClient:
         await self.request("PUT", "/market/ratings", json={**ref.to_json(), "stars": stars})
 
     async def aggregates(self, refs: Sequence[EntryRef]) -> list[EntryAggregate]:
-        """按请求顺序返回；超过单次上限时分批查询。"""
+        """Returned in request order; queried in batches when over the per-call limit."""
         aggregates: list[EntryAggregate] = []
         for start in range(0, len(refs), AGGREGATES_BATCH_SIZE):
             batch = refs[start : start + AGGREGATES_BATCH_SIZE]
@@ -164,7 +166,7 @@ class OfficialServiceClient:
     async def create_submission(
         self, *, type: str, slug: str, files: Mapping[str, bytes], github_username: str | None
     ) -> SubmissionStatus:
-        """文件内容按标准 base64 发送；同实例同 slug 的开放中提交由官方服务推到同一 PR，令牌不变。"""
+        """File contents are sent as standard base64; open submissions from the same instance with the same slug are pushed to the same PR by the official service, token unchanged."""
         meta = {"github_username": github_username} if github_username else {}
         response = await self.request(
             "POST",
@@ -183,7 +185,7 @@ class OfficialServiceClient:
 
 
 def _parse_submission(response: httpx.Response, *, expected: Mapping[str, str]) -> SubmissionStatus:
-    """``expected`` 是请求所指的字段；响应属于另一个提交时按不可用处理。"""
+    """``expected`` is the field the request refers to; a response belonging to another submission is treated as unavailable."""
     try:
         body = response.json()
         fields = {name: body[name] for name in ("token", "type", "slug", "status", "pr_url")}
@@ -214,6 +216,7 @@ def _parse_aggregates(response: httpx.Response, refs: Sequence[EntryRef]) -> lis
                 and (average is None or (isinstance(average, int | float) and not isinstance(average, bool)))
             ):
                 raise TypeError("aggregate field types")
+            # Out-of-range values mean the response cannot be trusted: the whole batch is treated as unavailable and the frontend shows no numbers.
             if installs < 0 or count < 0 or (average is not None and not 1 <= average <= 5):
                 raise ValueError("aggregate field range")
             parsed.append(
@@ -234,10 +237,10 @@ def _is_enabled(raw: str) -> bool:
 
 
 class OfficialServiceGateway:
-    """官方服务的开关与实例标识，以及按当前设置开出的 :class:`OfficialServiceClient`。
+    """The official service switch and instance identity, plus the :class:`OfficialServiceClient` opened per current settings.
 
-    生产环境经 :func:`get_official_service_gateway` 共享一个实例；设置读写使用自己的数据库会话，
-    不牵连调用方的事务。
+    In production one instance is shared via :func:`get_official_service_gateway`; settings reads/writes use their own DB
+    session and do not involve the caller's transaction.
     """
 
     def __init__(
@@ -275,14 +278,14 @@ class OfficialServiceGateway:
         return await self.state()
 
     async def reset_instance_id(self) -> OfficialServiceState:
-        """删除实例标识；下次出站时生成新的，官方服务把它当作新实例。"""
+        """Delete the instance identity; a new one is generated on the next outbound call and the official service treats it as a new instance."""
         async with self._session_factory() as session:
             await SystemSettingRepository(session).delete(INSTANCE_ID_SETTING)
             await session.commit()
         return await self.state()
 
     async def open(self) -> OfficialServiceClient | None:
-        """关闭时返回 None 且不生成实例标识；开启时按需生成实例标识。"""
+        """Returns None when disabled without generating an instance identity; when enabled generates one if needed."""
         if not self._base_url:
             return None
         async with self._session_factory() as session:
@@ -297,14 +300,14 @@ class OfficialServiceGateway:
         )
 
     async def require(self) -> OfficialServiceClient:
-        """同 :meth:`open`，关闭时抛 409 ``official_service_disabled``。"""
+        """Same as :meth:`open`, but raises 409 ``official_service_disabled`` when disabled."""
         client = await self.open()
         if client is None:
             raise ConflictError("official_service_disabled")
         return client
 
     async def report_install(self, ref: EntryRef, *, version: str, app_version: str) -> None:
-        """安装事务提交后的旁路上报：关闭时不出站；任何失败只记日志，不重试。"""
+        """Side-channel report after the install transaction commits: no outbound call when disabled; any failure is only logged, no retry."""
         try:
             client = await self.open()
             if client is not None:
@@ -313,7 +316,7 @@ class OfficialServiceGateway:
             logger.warning("Official service install report failed for %s/%s", ref.type, ref.slug, exc_info=True)
 
     async def _create_instance_id(self) -> str:
-        """并发首次生成时以先落库者为准；先落库的标识随即被重置删除时重新生成。"""
+        """On concurrent first generation, the first one persisted wins; if that identity is then reset and deleted, generate again."""
         while True:
             candidate = str(uuid.uuid4())
             async with self._session_factory() as session:
@@ -331,7 +334,7 @@ _gateway: OfficialServiceGateway | None = None
 
 
 def get_official_service_gateway() -> OfficialServiceGateway:
-    """进程内共享的实例：地址在进程启动后首次使用时从环境变量读定。"""
+    """Instance shared in process: the URL is read from the environment variable on first use after process start."""
     global _gateway
     if _gateway is None:
         from lib.db import async_session_factory

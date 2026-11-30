@@ -1,9 +1,10 @@
-"""会话事件日志 — UI 时间线唯一读源。
+"""Session event log -- the single read source of the UI timeline.
 
-条目在写入点定型：SDK 消息流在入日志一处完成规范化（tool_result 定型为独立
-条目、subagent 消息带 parent_tool_use_id 标记、stream_event 不进日志），
-渲染端与读取端不做语义嗅探、不做去重。日志是 SDK transcript 的物化视图：
-仅有 transcript 的旧会话首次访问时重放重建（懒生成）。
+Entries are finalized at the write point: the SDK message stream is normalized in one place on entering the log
+(tool_result finalized as standalone entries, subagent messages tagged with parent_tool_use_id, stream_event kept
+out of the log), so the rendering and reading sides do no semantic sniffing and no deduplication. The log is a
+materialized view of the SDK transcript: old sessions that only have a transcript are rebuilt by replay on first
+access (lazy generation).
 """
 
 from __future__ import annotations
@@ -49,12 +50,24 @@ SYSTEM_SUBTYPE_SKILL_INVOCATION = "skill_invocation"
 
 _TASK_SUBTYPES = {"task_started", "task_progress", "task_notification"}
 
+# Recognition prefix for user messages injected by a skill. Semantic sniffing is only allowed at this one write point:
+# after finalization the log stores only the skill name and arguments, and the reading and rendering sides never touch
+# the injected text again.
 _SKILL_INJECTION_PREFIXES = ("Base directory for this skill:", "Skill content:")
 
+# Case variants of the subagent ownership key in SDK messages and transcript payloads; the write point normalizes them
+# all to parent_tool_use_id.
 _PARENT_KEY_VARIANTS = ("parent_tool_use_id", "parentToolUseID", "parentToolUseId")
 
+# Prefix of the interrupt echo injected by the CLI. The exact wording is an internal CLI implementation detail (not a
+# stable API), so prefix recognition happens only once at the write point, and the reading side does not sniff after
+# finalization.
 _INTERRUPT_ECHO_PREFIX = "[Request interrupted"
 
+# Continuation summary injected by the CLI after context compaction. The transcript payload carries the structured
+# marker isCompactSummary (backfilled by the adapter as is_compact_summary); the parsed result of live messages does
+# not carry this marker, so it can only be recognized by the fixed wording at the start of the summary. The wording is
+# an internal CLI implementation detail and is recognized only once at the write point.
 _COMPACT_SUMMARY_PREFIX = "This session is being continued from a previous conversation"
 
 _SUBAGENT_DESCRIPTION_MAX_CHARS = 200
@@ -66,17 +79,26 @@ _ASK_USER_QUESTION_TOOL = "askuserquestion"
 _MAX_APPEND_RETRY = 16
 _APPEND_BACKOFF_CAP_S = 0.05
 
+# SQLSTATE of a PostgreSQL unique constraint violation (asyncpg exposes it via SQLAlchemy's adapter as
+# exc.orig.sqlstate / pgcode).
 _PG_UNIQUE_VIOLATION_SQLSTATE = "23505"
 
+# Extended error names of a SQLite unique constraint violation: a composite primary key gives PRIMARYKEY and a plain
+# unique index gives UNIQUE; for this table both mean a unique constraint violation.
 _SQLITE_UNIQUE_ERRORNAMES = {"SQLITE_CONSTRAINT_UNIQUE", "SQLITE_CONSTRAINT_PRIMARYKEY"}
 
+# Marks a copy of a user message replayed by the CLI (the entry was already written when the message was accepted), so
+# the write point skips it. Lives only on the in-process message dict and is not persisted to any layer.
 REPLAYED_USER_ECHO_KEY = "_replayed_user_echo"
 
+# Event log user entry uuid carried with the replay copy: the write point uses it to write the "server message id <->
+# SDK transcript entry uuid" mapping table. Like the previous key it is an in-process marker and does not go into the
+# entry payload.
 REPLAYED_USER_ECHO_ENTRY_UUID_KEY = "_replayed_user_echo_entry_uuid"
 
 
 def _extract_parent(message: dict[str, Any]) -> str | None:
-    """写入点归一化 subagent 归属键（大小写变体只在此处识别）。"""
+    """Normalize the subagent ownership key at the write point (case variants are only recognized here)."""
     for key in _PARENT_KEY_VARIANTS:
         parent = message.get(key)
         if isinstance(parent, str) and parent.strip():
@@ -95,7 +117,9 @@ def _is_skill_injection_text(text: str) -> bool:
 
 
 def _parse_skill_name_from_injection(text: str) -> str | None:
-    """从注入首行的 skill 基目录路径提取名称（无先行 Skill tool_use 时的兜底）。"""
+    """Extract the name from the skill base directory path in the injected first line (fallback when there is no
+    preceding Skill tool_use).
+    """
     first_line = text.split("\n", 1)[0].strip()
     prefix = "Base directory for this skill:"
     if not first_line.startswith(prefix):
@@ -112,7 +136,7 @@ def build_interrupt_entry(
     uuid: str | None = None,
     timestamp: str | None = None,
 ) -> dict[str, Any]:
-    """构造中断的 typed 条目（时间线事件，进日志）。"""
+    """Build the typed interrupt entry (a timeline event, goes into the log)."""
     return {
         "type": ENTRY_TYPE_SYSTEM,
         "subtype": ENTRY_SUBTYPE_INTERRUPT,
@@ -130,7 +154,9 @@ def _blocks_text(blocks: list[dict[str, Any]]) -> str:
 
 
 def _is_interrupt_echo(blocks: list[dict[str, Any]]) -> bool:
-    """整条内容即单个中断回显文本块时才判定，正文中途出现同字样不误判。"""
+    """Only matches when the whole content is a single interrupt echo text block; the same words appearing mid-text are
+    not mistaken for it.
+    """
     if len(blocks) != 1 or blocks[0].get("type") != "text":
         return False
     return str(blocks[0].get("text") or "").strip().startswith(_INTERRUPT_ECHO_PREFIX)
@@ -143,7 +169,7 @@ def _is_compact_summary(message: dict[str, Any], blocks: list[dict[str, Any]]) -
 
 
 def _extract_task_notifications(blocks: list[dict[str, Any]]) -> list[dict[str, str]]:
-    """提取消息文本中的全部 task-notification XML（同一 tick 可能批了多条）。"""
+    """Extract all task-notification XML from the message text (one tick may batch several)."""
     text = _blocks_text(blocks)
 
     def _tag(xml: str, name: str) -> str:
@@ -162,7 +188,7 @@ def _extract_task_notifications(blocks: list[dict[str, Any]]) -> list[dict[str, 
 
 
 def _extract_structured_answers(message: dict[str, Any]) -> dict[str, str] | None:
-    """从消息级 tool_use_result（CLI 的结构化工具结果）提取答案映射。"""
+    """Extract the answer mapping from the message-level tool_use_result (the CLI's structured tool result)."""
     tool_use_result = message.get("tool_use_result")
     if not isinstance(tool_use_result, dict):
         return None
@@ -177,7 +203,9 @@ def build_user_entry(
     *,
     timestamp: str | None = None,
 ) -> dict[str, Any]:
-    """构造用户消息的权威条目：身份在发送时分配，消息被 Agent 接纳时写入日志。"""
+    """Build the authoritative entry of a user message: the identity is assigned at send time, and it is written to the
+    log when the Agent accepts the message.
+    """
     return {
         "type": ENTRY_TYPE_USER,
         "content": normalize_content(content_blocks),
@@ -214,7 +242,7 @@ def _build_turn_failure_entry(
 
 
 def build_failure_entry(observation: dict[str, Any]) -> dict[str, Any]:
-    """把已脱敏的故障观测定型为系统事件。"""
+    """Finalize an already-redacted failure observation as a system event."""
     timestamp = observation.get("timestamp")
     return {
         "type": ENTRY_TYPE_SYSTEM,
@@ -226,35 +254,40 @@ def build_failure_entry(observation: dict[str, Any]) -> dict[str, Any]:
 
 
 class SdkMessageNormalizer:
-    """写入点定型器：把 SDK 消息 dict 规范化为零或多个日志条目。
+    """Write-point finalizer: normalizes an SDK message dict into zero or more log entries.
 
-    - assistant(error) → 暂存到 result 后定型为单条 agent_turn_failure 系统
-      条目；普通 assistant → 单条 assistant 条目（携带 message_id，供 draft 精确替换）；
-      AskUserQuestion 的 tool_use_id 登记进实例状态，供答复定型；Skill
-      tool_use 登记进实例状态，供随后到达的注入消息定型为 skill_invocation
-      系统条目
-    - user → interrupt 回显定型为 system/interrupt 条目；task 通知 XML
-      （同一 tick 可能批多条）定型为 system/task_notification 条目；
-      AskUserQuestion 的 tool_result 定型为 user/question_answer 条目
-      （结构化答案取自消息级 tool_use_result）；skill 注入文本定型为
-      skill_invocation 系统条目（只记 skill 名与入参，注入全文不进日志）；
-      其余 tool_result 块定型为独立条目（引用 tool_use_id）；剩余内容以
-      通用 user 条目收录；SDK 回放副本（已打标）不入日志
-    - system(task_*) → typed system 条目
-    - result(error) → 与暂存的 assistant(error) 合并为 agent_turn_failure；
-      stream_event / 其它 → 不进日志
+    - assistant(error) -> held until the result, then finalized as a single agent_turn_failure system entry; plain
+      assistant -> a single assistant entry (carrying message_id, for exact draft replacement); the tool_use_id of
+      AskUserQuestion is registered in instance state for finalizing the answer; a Skill tool_use is registered in
+      instance state so the injected message that arrives afterwards is finalized as a skill_invocation system entry
+    - user -> the interrupt echo is finalized as a system/interrupt entry; task notification XML (one tick may batch
+      several) is finalized as system/task_notification entries; the tool_result of AskUserQuestion is finalized as
+      a user/question_answer entry (the structured answer comes from the message-level tool_use_result);
+      skill-injected text is finalized as a skill_invocation system entry (only the skill name and arguments are
+      recorded, the injected full text does not go into the log); the remaining tool_result blocks are finalized as
+      standalone entries (referencing tool_use_id); remaining content is recorded as a generic user entry; SDK
+      replay copies (already tagged) do not go into the log
+    - system(task_*) -> typed system entries
+    - result(error) -> merged with the held assistant(error) into agent_turn_failure; stream_event / others -> not
+      logged
 
-    实例维护跨消息关联状态：Skill tool_use → 随后到达的注入用户消息；
-    AskUserQuestion tool_use → 随后到达的答复 tool_result。Skill 状态按
-    归属上下文（parent_tool_use_id，主线为 None）分槽——live 流中主线与各
-    subagent 的消息交错到达，各自独立关联。live 管道与懒生成重放共用本类，
-    保证两条路径产出相同的 typed 条目。
+    The instance keeps cross-message linking state: Skill tool_use -> the injected user message arriving afterwards;
+    AskUserQuestion tool_use -> the answering tool_result arriving afterwards. Skill state is slotted by owning
+    context (parent_tool_use_id, None for the main thread) -- in the live stream, messages from the main thread and
+    each subagent arrive interleaved and are linked independently. The live pipeline and lazy-generation replay
+    share this class, which guarantees both paths produce the same typed entries.
     """
 
     def __init__(self, *, capture_failures: bool = True) -> None:
         self._capture_failures = capture_failures
+        # Context -> FIFO queue of Skill tool_use metadata not yet consumed by an injected message. One context may
+        # start several Skill calls concurrently (several tool_use blocks in the same assistant message); they are
+        # consumed one by one in call order so a later one does not overwrite an earlier one.
         self._pending_skills: dict[str | None, list[dict[str, Any]]] = {}
         self.question_tool_use_ids: set[str] = set()
+        # Messages from the main thread and several subagents arrive interleaved; wait for each one's result
+        # separately by parent context, and never combine the failure objects of two execution contexts into a false
+        # observation.
         self._pending_turn_failures: dict[str | None, dict[str, Any]] = {}
 
     def normalize(
@@ -360,6 +393,9 @@ class SdkMessageNormalizer:
                 ]
             task_infos = _extract_task_notifications(blocks)
             if task_infos:
+                # A single notification (the vast majority of cases) keeps the original uuid unchanged; only when one
+                # message batches several is a sequence suffix added to tell them apart, so multiple system entries
+                # with the same uuid do not overwrite each other when the frontend merges/looks them up.
                 multiple = len(task_infos) > 1
                 notification_entries = [
                     {
@@ -382,10 +418,10 @@ class SdkMessageNormalizer:
                         notification_entry["parent_tool_use_id"] = parent
                 return notification_entries
 
-        # tool_use_result 是消息级字段（CLI 单条 toolUseResult，非按 tool_use_id
-        # 分片）：仅当本消息只批了一个待答复的 tool_result 时，才能确定该结构化
-        # 答案属于它；同一消息里批了多个提问的 tool_result 时无法判定各自归属，
-        # 宁可回退到原始文本也不要把同一份答案错配给多个问题。
+        # tool_use_result is a message-level field (the CLI's single toolUseResult, not split by tool_use_id): only
+        # when this message batches exactly one tool_result awaiting an answer can that structured answer be known to
+        # belong to it; when one message batches tool_results for several questions, ownership cannot be determined,
+        # so fall back to the raw text rather than mismatching the same answer to several questions.
         question_result_count = sum(
             1
             for block in tool_results
@@ -487,13 +523,14 @@ class SdkMessageNormalizer:
 
 
 def normalize_sdk_message_to_entries(message: Any) -> list[dict[str, Any]]:
-    """一次性定型单条消息（skill 注入/AskUserQuestion 的跨消息关联需持有
-    SdkMessageNormalizer 实例）。"""
+    """Finalize a single message in one go (cross-message linking for skill injection/AskUserQuestion requires holding
+    an SdkMessageNormalizer instance).
+    """
     return SdkMessageNormalizer().normalize(message)
 
 
 def _assistant_tool_use_ids(message: Any) -> list[str]:
-    """assistant 消息内 tool_use 块的 id 列表（subagent 子时间线的锚定候选）。"""
+    """List of ids of tool_use blocks in an assistant message (anchor candidates for a subagent's sub-timeline)."""
     if not isinstance(message, dict) or message.get("type") != "assistant":
         return []
     content = message.get("content")
@@ -513,13 +550,16 @@ def infer_subagent_outcome(
     messages: list[dict[str, Any]],
     description: str | None = None,
 ) -> dict[str, Any] | None:
-    """为主线缺锚点 tool_use 的子代理，按子时间线推断描述与终态。
+    """For a subagent whose anchoring tool_use is missing from the main thread, infer its description and terminal
+    state from the sub-timeline.
 
-    压缩续接后，主线从续接摘要开始，摘要之前发起的子代理没有锚点，也就没有
-    调用参数里的描述与 tool_result。描述优先用原始载荷里调用参数的
-    ``description``（由调用方传入），没有时取子时间线的首条指令；多行合并为
-    一行再截断。最后一条是不再调用工具的回答时视为已完成，结论即回答正文；
-    最后一条带 SDK 错误标记时视为失败；其余（停在工具调用中途）视为已停止。
+    After a compaction continuation, the main thread starts from the continuation summary; subagents started before
+    the summary have no anchor, and so no description from the call arguments and no tool_result. The description
+    prefers the ``description`` of the call arguments in the raw payload (passed in by the caller); otherwise it
+    takes the first instruction of the sub-timeline; multiple lines are merged into one and then truncated. If the
+    last item is an answer that no longer calls tools, it is treated as completed and the conclusion is the answer
+    text; if the last item carries an SDK error marker it is treated as failed; otherwise (stopped mid tool call) it
+    is treated as stopped.
     """
     conversation = [m for m in messages if m.get("type") in (ENTRY_TYPE_USER, ENTRY_TYPE_ASSISTANT)]
     if not conversation:
@@ -561,13 +601,15 @@ def infer_subagent_outcome(
 
 
 def _first_driver_attr(exc: IntegrityError, *attr_names: str) -> Any:
-    """沿 ``exc.orig`` 的 ``__cause__``/``__context__`` 链查找首个非 None 的驱动侧属性值。
+    """Walk the ``__cause__``/``__context__`` chain of ``exc.orig`` to find the first non-None driver-side attribute
+    value.
 
-    SQLAlchemy 的 asyncpg 适配把原始驱动异常挂在翻译后异常的 cause 上，
-    唯一约束判定与 client_key 冲突判定都需要沿此链探测驱动暴露的属性。
-    优先取显式 ``__cause__``（``raise ... from ...``）；驱动或中间层改为隐式
-    包装（裸 ``raise``）时回退 ``__context__``。按 ``id()`` 记录已访问异常，
-    防御性异常链本身出现环（正常传播不会产生，但不排除病态构造）导致死循环。
+    SQLAlchemy's asyncpg adapter hangs the original driver exception on the cause of the translated exception, and
+    both the unique-constraint check and the client_key conflict check need to probe driver-exposed attributes along
+    this chain. The explicit ``__cause__`` (``raise ... from ...``) is preferred; when the driver or an intermediate
+    layer wraps implicitly (bare ``raise``) it falls back to ``__context__``. Visited exceptions are recorded by
+    ``id()`` to defend against an infinite loop if the exception chain itself has a cycle (normal propagation does
+    not produce one, but a pathological construction cannot be ruled out).
     """
     err: BaseException | None = exc.orig
     seen: set[int] = set()
@@ -582,11 +624,11 @@ def _first_driver_attr(exc: IntegrityError, *attr_names: str) -> Any:
 
 
 def _is_unique_violation(exc: IntegrityError) -> bool:
-    """判定唯一约束冲突：错误码优先（PostgreSQL SQLSTATE / SQLite errorname），
-    文案子串仅作兜底。
+    """Detect a unique constraint violation: the error code takes priority (PostgreSQL SQLSTATE / SQLite errorname),
+    with a message substring only as a fallback.
 
-    PostgreSQL 错误文案随服务端 lc_messages 本地化，非英文环境下不含
-    "duplicate key" 字样，子串匹配会把可重试的竞态误判为真实错误。
+    PostgreSQL error messages are localized by the server's lc_messages; in a non-English environment they do not
+    contain "duplicate key", and substring matching would misjudge a retryable race as a real error.
     """
     sqlstate = _first_driver_attr(exc, "sqlstate", "pgcode")
     if sqlstate is not None:
@@ -599,14 +641,15 @@ def _is_unique_violation(exc: IntegrityError) -> bool:
 
 
 def _is_client_key_violation(exc: IntegrityError) -> bool:
-    """判定冲突是否落在 client_key 唯一索引：约束名优先（不随 locale 翻译），
-    驱动未暴露约束名时回退错误文本——两个后端的文案都会带索引/列名。
+    """Detect whether the conflict is on the client_key unique index: the constraint name takes priority (not
+    translated by locale); when the driver does not expose the constraint name, fall back to the error text -- both
+    backends' messages include the index/column name.
 
-    ``exc.orig`` 为 None 时的兜底不能直接用 ``str(exc)`` 全文匹配：
-    SQLAlchemy 的 ``StatementError`` 文本里带 ``[SQL: INSERT INTO ...
-    client_key ...]``，INSERT 语句本身的列名就含 "client_key"，会让任何
-    （包括与 client_key 无关的 seq 主键竞争）异常都误判为 client_key 冲突，
-    需先剥离 ``[SQL: ...]`` 之后的部分再匹配。
+    The fallback when ``exc.orig`` is None must not match against the full ``str(exc)``: SQLAlchemy's
+    ``StatementError`` text includes ``[SQL: INSERT INTO ... client_key ...]``, and the column names of the INSERT
+    statement itself contain "client_key", which would make any exception (including seq primary-key contention
+    unrelated to client_key) look like a client_key conflict; the part after ``[SQL: ...]`` must be stripped before
+    matching.
     """
     constraint = _first_driver_attr(exc, "constraint_name")
     if constraint:
@@ -616,7 +659,7 @@ def _is_client_key_violation(exc: IntegrityError) -> bool:
 
 
 class EventLogStore:
-    """事件日志 DB 访问：seq 单调分配（append-only）+ 幂等键查重。"""
+    """Event log DB access: monotonic seq allocation (append-only) + idempotency-key duplicate check."""
 
     def __init__(self, *, session_factory=None, user_id: str = DEFAULT_USER_ID):
         self._session_factory = session_factory or safe_session_factory
@@ -629,10 +672,10 @@ class EventLogStore:
         *,
         client_key: str | None = None,
     ) -> list[dict[str, Any]]:
-        """追加条目并返回带 seq 的权威条目列表。
+        """Append entries and return the list of authoritative entries with seq.
 
-        seq 分配采用 max+1 + 主键冲突重试（与 DbSessionStore.append 同模式）；
-        ``client_key`` 只对单条 user 条目有意义，唯一索引兜底并发重试。
+        seq allocation uses max+1 + retry on primary-key conflict (same pattern as DbSessionStore.append);
+        ``client_key`` only matters for a single user entry, and the unique index backs up concurrent retries.
         """
         if not entries:
             return []
@@ -641,12 +684,22 @@ class EventLogStore:
                 return await self._append_once(session_id, entries, client_key)
             except IntegrityError as exc:
                 unique_violation = _is_unique_violation(exc)
+                # When client_key is None this write has no client_key value at all, so it cannot be a client_key
+                # unique constraint violation -- even if _is_client_key_violation misjudges via the fallback text
+                # match, it is ruled out structurally here so it does not turn off retries for ordinary seq
+                # contention.
                 client_key_conflict = unique_violation and client_key is not None and _is_client_key_violation(exc)
                 if client_key_conflict and client_key is not None:
+                    # Concurrent idempotency-key conflict: another request already wrote an entry with the same key;
+                    # return its authoritative entry.
                     existing = await self.find_by_client_key(session_id, client_key)
                     if existing is not None:
                         return [existing]
                     raise
+                # The table has only two unique constraints (the (session_id, seq) primary key + the client_key unique
+                # index); ruling out a client_key conflict is enough to know it is seq contention, without relying on
+                # driver/config-dependent error wording (different drivers' DETAIL text for primary-key conflicts does
+                # not necessarily contain "seq").
                 is_seq_race = unique_violation and not client_key_conflict
                 if not is_seq_race or attempt == _MAX_APPEND_RETRY - 1:
                     raise
@@ -694,10 +747,14 @@ class EventLogStore:
         *,
         client_key: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
-        """幂等追加用户条目：同一幂等键重试返回既有条目，不产生重复。
+        """Idempotently append a user entry: a retry with the same idempotency key returns the existing entry and does
+        not create a duplicate.
 
         Returns:
-            (权威条目, 是否新写入)
+            (authoritative entry, whether newly written)
+
+
+        Returns:
         """
         if client_key:
             existing = await self.find_by_client_key(session_id, client_key)
@@ -705,6 +762,8 @@ class EventLogStore:
                 return existing, False
         appended = await self.append(session_id, [entry], client_key=client_key)
         authoritative = appended[0]
+        # On an idempotency-key conflict append returns the existing entry; use the uuid to tell whether it was
+        # written by this call.
         created = authoritative.get("uuid") == entry.get("uuid")
         return authoritative, created
 
@@ -722,12 +781,14 @@ class EventLogStore:
         return {"seq": int(row.seq), **row.payload}
 
     async def find_new_session_by_client_key(self, client_key: str) -> tuple[str, dict[str, Any]] | None:
-        """跨会话按幂等键定位新会话的受理条目（seq 0），返回 (session_id, 权威条目)。
+        """Locate the accepted entry (seq 0) of a new session by idempotency key across sessions; returns (session_id,
+        authoritative entry).
 
-        client_key 唯一索引按 (session_id, client_key) 分区，覆盖不到
-        session_id 尚不存在的新会话受理；进程内映射在重启 / LRU 淘汰后丢失时，
-        由本查询兜底让重试命中既有会话，而非重复建会话。限定 seq 0 是因为只有
-        新会话的首条用户条目落在该位置，常规消息的幂等键不参与匹配。
+        The client_key unique index is partitioned by (session_id, client_key) and does not cover the acceptance of
+        a new session whose session_id does not exist yet; when the in-process mapping is lost after a restart / LRU
+        eviction, this query is the fallback that lets a retry hit the existing session instead of creating a
+        duplicate session. It is limited to seq 0 because only a new session's first user entry lands there;
+        idempotency keys of regular messages do not take part in the match.
         """
         async with self._session_factory() as session:
             result = await session.execute(
@@ -767,10 +828,11 @@ class EventLogStore:
         user_entry_uuid: str,
         sdk_entry_uuid: str,
     ) -> None:
-        """记录用户消息条目 ↔ SDK transcript entry 的身份映射（幂等）。
+        """Record the identity mapping between a user message entry and an SDK transcript entry (idempotent).
 
-        同一条目重复记录（回放副本被二次处理）不产生第二行，也不改写既有映射：
-        transcript entry 身份一旦确定就不再变化，首次写入即权威。
+        Recording the same entry again (a replay copy processed twice) does not create a second row and does not
+        rewrite the existing mapping: once a transcript entry's identity is determined it never changes, and the
+        first write is authoritative.
         """
         now_dt = utc_now()
         try:
@@ -791,7 +853,7 @@ class EventLogStore:
                 raise
 
     async def find_user_message_link(self, session_id: str, user_entry_uuid: str) -> str | None:
-        """按事件日志用户条目 uuid 查回 SDK transcript entry uuid；无映射返回 None。"""
+        """Look up the SDK transcript entry uuid from an event log user entry uuid; return None if there is no mapping."""
         async with self._session_factory() as session:
             result = await session.execute(
                 select(AgentSessionUserMessageLink.sdk_entry_uuid).where(
@@ -818,7 +880,7 @@ class EventLogStore:
             return bool(result.scalar())
 
     async def last_entry(self, session_id: str) -> dict[str, Any] | None:
-        """尾条条目（interrupt 相邻去重的写入点检查用）。"""
+        """The last entry (used by the write-point check for adjacent interrupt deduplication)."""
         async with self._session_factory() as session:
             result = await session.execute(
                 select(AgentSessionEventLogEntry.seq, AgentSessionEventLogEntry.payload)
@@ -833,7 +895,7 @@ class EventLogStore:
 
 
 class TranscriptReader(Protocol):
-    """懒生成读取 transcript 的最小接口（SdkTranscriptAdapter 满足）。"""
+    """Minimal interface for reading transcripts during lazy generation (satisfied by SdkTranscriptAdapter)."""
 
     async def read_raw_messages(
         self,
@@ -856,11 +918,13 @@ class TranscriptReader(Protocol):
 
 
 class EventLogService:
-    """事件日志读取入口：懒生成 + 游标列举。"""
+    """Event log read entry point: lazy generation + cursor listing."""
 
     def __init__(self, store: EventLogStore, transcript_adapter: TranscriptReader):
         self._store = store
         self._adapter = transcript_adapter
+        # One lazy-generation lock per session: reclaimed automatically when no coroutine holds/waits on it, so locks
+        # of empty sessions do not linger in memory
         self._backfill_locks = KeyedLocks()
 
     @property
@@ -868,11 +932,11 @@ class EventLogService:
         return self._store
 
     async def ensure_backfilled(self, session_id: str, project_cwd: Path | str | None) -> None:
-        """仅有 transcript 的旧会话首次访问时重放重建日志。
+        """Rebuild the log by replay on first access for old sessions that only have a transcript.
 
-        合并 transcript 的 subagent subpath：子时间线条目带 parent_tool_use_id
-        标记，插在携带对应 Task tool_use 的主线条目之后，子组内部按自身顺序，
-        无需全局排序。
+        Merges the transcript's subagent subpaths: sub-timeline entries carry the parent_tool_use_id tag and are
+        inserted after the main-thread entry carrying the matching Task tool_use; within a subgroup they keep their
+        own order, so no global sort is needed.
         """
         if await self._store.has_entries(session_id):
             return
@@ -886,6 +950,8 @@ class EventLogService:
             except Exception:
                 logger.exception("Failed to read subagent sub-timeline, skipping merge session_id=%s", session_id)
                 subagent_groups = {}
+            # A historical transcript only rebuilds the existing timeline; ADR 0052 explicitly forbids inferring and
+            # adding failure events from it. Failure finalization only happens at the live write point.
             normalizer = SdkMessageNormalizer(capture_failures=False)
             entries: list[dict[str, Any]] = []
             project_name = Path(project_cwd).name if project_cwd is not None else None
@@ -899,10 +965,14 @@ class EventLogService:
                         project_name=project_name,
                         session_id=session_id,
                     ):
+                        # Adjacent interrupt echoes (SDK echo + race copy) are collapsed into one, matching the
+                        # tail-check deduplication semantics of the live write point.
                         if is_interrupt_entry(entry) and entries and is_interrupt_entry(entries[-1]):
                             continue
                         entries.append(entry)
                 except Exception:
+                    # Fault tolerance: historical transcripts evolve across versions, and a single dirty record should
+                    # not make lazy generation of an entire old session's history fail.
                     logger.exception("Failed to normalize history message, skipping it session_id=%s", session_id)
 
             for message in raw_messages:
@@ -910,6 +980,10 @@ class EventLogService:
                 for tool_use_id in _assistant_tool_use_ids(message):
                     for sub_message in subagent_groups.pop(tool_use_id, []):
                         _consume(sub_message, tool_use_id)
+            # Leftover groups whose anchoring tool_use is missing from the main thread (common after compaction
+            # continuation) still go fully into the log: the frontend groups by parent and shows them as standalone
+            # cards when there is no anchor, so no sub-timeline data is lost. Each group ends with an inferred
+            # description and terminal state, which the card displays instead of always showing "stopped".
             descriptions: dict[str, str] = {}
             if subagent_groups:
                 try:
@@ -926,6 +1000,10 @@ class EventLogService:
                     entries.append(outcome)
             if entries:
                 await self._store.append(session_id, entries)
+                # Clear the lock reference only after the write succeeds: from then on has_entries is always true, so
+                # both waiters on the old lock and latecomers creating a new lock short-circuit at the second check.
+                # With an empty transcript the lock is kept, otherwise a latecomer's setdefault would create a new
+                # lock and replay concurrently with the old lock's waiters, filling entries twice.
                 self._backfill_locks.discard(session_id)
 
     async def list_entries(
@@ -944,19 +1022,20 @@ class EventLogService:
         entry_uuid: str,
         project_cwd: Path | str | None,
     ) -> str | None:
-        """把事件日志里的用户条目 uuid 解析为 transcript 域的 entry uuid。
+        """Resolve a user entry uuid in the event log into an entry uuid in the transcript domain.
 
-        两段：身份映射表优先，未命中时按恒等性回退。映射表是活跃路径的唯一
-        通路——POST 受理时 mint 的 ``user-<hex>`` 先于 SDK 分配 uuid，两个域
-        天然不同名，只能靠映射对上。其余条目的两域 uuid 本就相同：懒生成时
-        用户条目直接取 transcript 条目的 uuid，前缀分叉复制时 uuid 原样保留，
-        因此分支的分支同样成立。
+        Two stages: the identity mapping table first, falling back to identity on a miss. The mapping table is the
+        only path for the active route -- the ``user-<hex>`` minted at POST acceptance comes before the SDK assigns
+        a uuid, so the two domains naturally have different names and can only be matched via the mapping. For other
+        entries the uuids of the two domains are the same anyway: during lazy generation user entries take the
+        transcript entry's uuid directly, and prefix-fork copying keeps the uuid unchanged, so it also holds for
+        branches of branches.
 
-        回退只接受主线 plain user 条目（无 subtype、无 parent_tool_use_id）：
-        问答回复、tool_result、skill 注入等条目的 uuid 都是派生或定型产物，
-        作锚点没有意义。返回的 uuid 未经 transcript 存在性校验——映射缺失的
-        活跃路径条目会走到这里并返回一个 transcript 查无此条的 uuid，由前缀
-        分叉在切片时 fail loud，不静默改切别处。
+        The fallback only accepts plain main-thread user entries (no subtype, no parent_tool_use_id): the uuids of
+        question answers, tool_results, skill injections and similar entries are derived or finalized artifacts and
+        are meaningless as anchors. The returned uuid is not checked for existence in the transcript -- an
+        active-path entry whose mapping is missing reaches here and returns a uuid the transcript does not have, and
+        the prefix fork then fails loud when slicing instead of silently slicing somewhere else.
         """
         linked = await self._store.find_user_message_link(session_id, entry_uuid)
         if linked is not None:

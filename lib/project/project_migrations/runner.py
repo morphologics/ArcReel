@@ -1,4 +1,4 @@
-"""Runner: 扫描 projects/ 并按版本顺序跑迁移器。"""
+"""Runner: scan projects/ and run migrators in version order."""
 
 from __future__ import annotations
 
@@ -81,11 +81,20 @@ logger = logging.getLogger(__name__)
 
 CURRENT_SCHEMA_VERSION = CURRENT_PROJECT_SCHEMA_VERSION
 
+#: All file names under which migrations may leave backups in draft directories. Backups are named by the file name at
+#: the moment of writing, and these drafts were renamed in v9->v10, so backups awaiting reclamation may remain on both
+#: sides of the rename; reclamation therefore enumerates both sides.
 _DRAFT_BACKUP_NAMES: tuple[str, ...] = (*DRAFT_FILE_RENAMES, *DRAFT_FILE_RENAMES.values())
 
+#: Migrator return value: the steps that rewrite the artifact manifest return the artifacts registered and skipped in
+#: that step, and the runner folds the last one on the chain into the migration report. Steps that changed user data by
+#: deterministic rules (e.g. v6->v7 renumbering) append the changes to the ``record`` passed in by the runner, which go
+#: into the report's "adjusted".
 MIGRATORS: dict[int, Callable[[Path], ArtifactBackfillOutcome | None]] = {}
 _MIGRATORS_WITH_OWNED_BACKUP = frozenset({7, 8, 9, 12, 14, 20})
 
+# Read-only pre-check: runs before the runner writes any backup; on refusal not a single byte of the project directory
+# has been touched.
 _MIGRATOR_PREFLIGHTS: dict[int, Callable[[Path], None]] = {5: ensure_disk_headroom}
 
 
@@ -141,13 +150,15 @@ def _load_schema_version(project_dir: Path) -> int:
 
 
 def _backup_project_json(project_dir: Path, from_version: int) -> None:
-    """同一起点版本、内容相同的 ``project.json`` 只留一份备份。"""
+    """For the same starting version and identical content, keep only one ``project.json`` backup."""
 
     ensure_versioned_backup(project_dir / "project.json", from_version)
 
 
 def _hardlink_backup_clues(project_dir: Path, from_version: int) -> None:
-    """v0→v1 专用：硬链接备份 clues/ 到 clues.bak.v0-<ts>/，失败则 copytree。0 磁盘开销且可完整回滚。"""
+    """v0->v1 only: back up clues/ to clues.bak.v0-<ts>/ via hard links, falling back to copytree on failure. Zero disk
+    overhead and fully rollback-able.
+    """
     src = project_dir / "clues"
     if not src.is_dir():
         return
@@ -207,6 +218,8 @@ def migrate_project_dir(
         return changed
     start_version = version
     outcome: ArtifactBackfillOutcome | None = None
+    # Legacy shapes normalized by a chain that didn't finish last time are already on disk, and this normalization won't
+    # find them again: continue recording from the unfinished report.
     carried = load_migration_report(project_dir)
     if carried is not None and not carried.complete:
         start_version = min(start_version, carried.from_schema_version)
@@ -223,6 +236,8 @@ def migrate_project_dir(
             if version == initial_version:
                 prepare_legacy_history(project_dir, version, adjusted)
             if not normalized and version >= NORMALIZE_FROM_SCHEMA_VERSION:
+                # Legacy shape normalization runs before the chain's first artifact target-state plan, which doesn't recognize these
+                # shapes.
                 normalize_legacy_shapes(project_dir, schema_version=version, record=adjusted)
                 normalized = True
             if version not in _MIGRATORS_WITH_OWNED_BACKUP:
@@ -252,6 +267,8 @@ def migrate_project_dir(
                         if outcome is not None
                         else (previous_report.skipped if previous_report is not None else ())
                     )
+                    # For artifacts registered after this step, the earlier skip records no longer hold (e.g. v17->v18 back-registered
+                    # artifacts skipped because of input gaps).
                     still_skipped = [skip for skip in previous_skips if skip.identity not in step_outcome.resolved]
                     step_outcome = ArtifactBackfillOutcome(
                         registered=step_outcome.registered,
@@ -261,6 +278,8 @@ def migrate_project_dir(
                 outcome = step_outcome
             version += 1
         if outcome is not None or adjusted:
+            # The last manifest rewrite on the chain describes the full manifest as of migration completion; the report keeps only
+            # that one.
             write_migration_report(
                 project_dir,
                 build_migration_report(
@@ -272,6 +291,10 @@ def migrate_project_dir(
             )
         finish_history_upgrade(project_dir)
     except BaseException:
+        # If the final report write fails, or it fails only after the last step committed the current version, an unfinished
+        # report is likewise left: on the next startup the project is seen at the current version, and
+        # ``_finish_unfinished_report`` completes the report. When the chain has completed, ``outcome`` is the full manifest
+        # and the skipped items stay with the report; on a mid-way failure the retry recomputes them.
         finished = outcome if version >= CURRENT_SCHEMA_VERSION else None
         if adjusted or finished is not None:
             _record_unfinished_report(project_dir, finished, adjusted, from_version=start_version, to_version=version)
@@ -280,10 +303,12 @@ def migrate_project_dir(
 
 
 def _finish_unfinished_report(project_dir: Path) -> None:
-    """项目已在当前版本、报告却仍未完成时补写成完成的报告；写不下只记日志，下次启动再补。
+    """When the project is already at the current version but the report is still unfinished, complete it; if it can't be
+    written, only log, and complete it on the next startup.
 
-    链在提交当前版本之后才失败（最后一步提交后报错，或收尾那次写报告失败）时，重跑不会再进链，
-    未完成的报告不补写就永远不对用户显示。
+    When the chain fails only after committing the current version (an error after the last step committed, or the
+    final report write failing), a rerun won't enter the chain again, and without completion the unfinished report would
+    never be shown to the user.
     """
 
     try:
@@ -301,7 +326,9 @@ def _record_unfinished_report(
     from_version: int,
     to_version: int,
 ) -> None:
-    """链失败时留下已落盘的规整记录（链已走完时连同清单结果）；写不下只记日志，不盖过链本身的失败。"""
+    """When the chain fails, leave the normalization records already on disk (together with the manifest result if the
+    chain completed); if it can't be written, only log, without masking the chain's own failure.
+    """
 
     try:
         write_migration_report(
@@ -344,10 +371,16 @@ def migrate_project_with_verdict(
         migrate_project_dir(project_dir, recorded_episode_ids=recorded_episode_ids)
     except Exception as exc:
         logger.error("迁移失败 %s: %s", project_dir.name, exc)
+        # The persisted verdict is what the production status, the production plan
+        # and every generation entry read to refuse work on this project.
         _append_error_log(project_dir, traceback.format_exc())
         return record_migration_failure(project_dir, exc, schema_version=_load_schema_version(project_dir))
     version = _load_schema_version(project_dir)
     if version != CURRENT_SCHEMA_VERSION:
+        # ``migrate_project_dir`` returns without raising for a directory it cannot
+        # place on the chain at all — no readable ``project.json``, or a version the
+        # chain does not cover. Reaching the current schema is the only evidence the
+        # project is repaired, so anything else keeps it blocked.
         return record_migration_failure(
             project_dir,
             ProjectMigrationError(
@@ -356,6 +389,8 @@ def migrate_project_with_verdict(
             ),
             schema_version=version,
         )
+    # A retry that finally lands clears the verdict, so the project stops being
+    # reported as blocked without any further user action.
     clear_migration_failure(project_dir)
     return None
 
@@ -363,7 +398,7 @@ def migrate_project_with_verdict(
 def run_project_migrations(
     projects_dir: Path, *, recorded_episode_ids: RecordedEpisodeIds | None = None
 ) -> MigrationSummary:
-    """扫项目目录下每个项目，升级到 CURRENT_SCHEMA_VERSION。"""
+    """Scan every project under the projects directory and upgrade it to CURRENT_SCHEMA_VERSION."""
     summary = MigrationSummary()
     if not projects_dir.exists():
         return summary
@@ -372,10 +407,14 @@ def run_project_migrations(
         version = _load_schema_version(child)
         if version < 0:
             continue
+        # Persisting the verdict is itself disk work: one project whose directory
+        # cannot be written must not abort the pass for every project after it.
         try:
             if version >= CURRENT_SCHEMA_VERSION and not (
                 version == SQLITE_HISTORY_SCHEMA_VERSION and _current_history_needs_activation(child)
             ):
+                # A project that reached the current schema by any route is not blocked;
+                # a verdict left over from an earlier attempt would strand it forever.
                 clear_migration_failure(child)
                 _finish_unfinished_report(child)
                 summary.skipped.append(child.name)
@@ -393,12 +432,17 @@ def run_project_migrations(
 
 
 def cleanup_stale_backups(projects_dir: Path, max_age_days: int = 7) -> None:
-    """删除超过 max_age_days、且可归属到迁移输入的版本化备份与目录交换中间目录。"""
+    """Delete versioned backups and directory-swap intermediate directories older than max_age_days that can be attributed
+    to migration inputs.
+    """
     if not projects_dir.exists():
         return
     cutoff = time.time() - max_age_days * 86400
     cleanup_completed_swap_dirs(projects_dir, cutoff)
     for project_dir in list_project_dirs(projects_dir):
+        # Each step's input backups are kept until that step's version bump is confirmed: while the project still sits at v<N>,
+        # ``*.bak.v<N>-*`` is the only recovery clue after that step fails, so only backups whose starting version is already
+        # below the current schema are reclaimed.
         schema_version = _load_schema_version(project_dir)
         project_backup_versions = tuple(
             version for version in range(CURRENT_SCHEMA_VERSION) if version < schema_version
@@ -411,8 +455,13 @@ def cleanup_stale_backups(projects_dir: Path, max_age_days: int = 7) -> None:
                 if schema_version >= SQLITE_HISTORY_SCHEMA_VERSION
                 else project_backup_versions,
             ),
+            # The manifest isn't rewritten only in the activation step: v9->v10 changes its keys and draft paths, v12->v13
+            # re-projects it entirely, v13->v14 rewrites entries affected by style value normalization and style description
+            # back-fill, v14->v15 rewrites script registrations, v15->v16 rewrites presentation model registrations.
             (project_dir / ".arcreel_artifacts.json", project_backup_versions),
             *((source, project_backup_versions) for source in _bound_script_sources(project_dir)),
+            # v17->v18 removes the Agent turn from edit timeline revisions; backups must still be reclaimed after timelines are
+            # deleted.
             *((source, project_backup_versions) for source in timeline_backup_sources(project_dir)),
             *(
                 (source, (20,))

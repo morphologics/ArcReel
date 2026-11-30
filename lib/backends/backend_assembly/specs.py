@@ -33,7 +33,8 @@ class ProviderSpec:
     """内置供应商经一个内置调用端点调用时的元数据规格：端点与注册表键。"""
 
     provider_id: str
-    media_type: str
+    media_type: str  # "image" | "video" | "audio" | "text"
+    # which media backend registry name it maps to (merging the two PROVIDER_ID_TO_BACKEND tables)
     registry_backend: str
     endpoint: str
 

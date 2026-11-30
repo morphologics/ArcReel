@@ -1,7 +1,7 @@
 """
-API 调用统计路由
+API call statistics routes
 
-提供调用记录查询和统计摘要接口。
+Provides call record queries and summary statistics endpoints.
 """
 
 import asyncio
@@ -36,12 +36,13 @@ from server.services.project.episode_item_refs import with_episode_item_refs
 
 router = APIRouter()
 
+# Two views of usage records: "generation calls" excludes Agent records, "Agent sessions" contains only Agent records.
 UsageView = Literal["generation", "agent"]
 _VIEW_DESCRIPTION = "View: generation (generation calls, default, no Agent records) or agent (Agent session records)"
 
 
 def _view_filter(view: UsageView) -> bool:
-    """视图 → ``UsageFilters.agent``。"""
+    """View -> ``UsageFilters.agent``."""
     return view == "agent"
 
 
@@ -67,6 +68,8 @@ class EpisodeItemRef(BaseModel):
     episode_title: str
     episode_position: int
     item_id: str
+    # Current position (1-based) of the shot or video unit in this episode's entry array; None when the entry is no
+    # longer in the script.
     item_position: int | None = None
     item_excerpt: str = ""
     item_thumbnail: str | None = None
@@ -77,6 +80,8 @@ class UsageRecord(BaseModel):
 
     id: int
     project_name: str
+    # Project title; None when the project was deleted, cannot be read or has no title, and the UI falls back to the
+    # project name.
     project_title: str | None = None
     purpose: str | None = None
     task_id: str | None = None
@@ -95,8 +100,11 @@ class UsageRecord(BaseModel):
     finished_at: str | None = None
     duration_ms: int | None = None
     cost_amount: float | None
+    # Reason code for being unpriced (``lib.billing.metering.UnpricedReason``); None for priced records.
     unpriced_reason: str | None = None
     currency: str
+    # input_tokens is the total input, including cache reads and writes; uncached input = input_tokens - cache reads -
+    # both cache write tiers.
     input_tokens: int | None = None
     output_tokens: int | None = None
     cache_read_tokens: int | None = None
@@ -113,8 +121,6 @@ class UsageRecord(BaseModel):
     session_id: str | None = None
     # Client label the call was made for (the creating task's source, or the X-Client of the request that made it);
     # None for records written before it was recorded and for Agent session turns.
-    # 调用所属的客户端标签（创建任务的 source，或发起它的请求的 X-Client）；记录该字段之前写入的记录与 Agent
-    # 会话轮次为 None。
     client: str | None = None
 
 
@@ -124,6 +130,9 @@ class UsageRecordDetail(UsageRecord):
     prompt: str | None = None
     inputs: Any = None
     last_provider_response: Any = None
+    #: The call's provider is still in the provider settings (a built-in provider, or a custom provider that was not
+    #: deleted); the details link to the provider model settings based on this. ``False`` for Agent credentials,
+    #: deleted custom providers and old values that are no longer built in.
     provider_in_settings: bool = False
 
 
@@ -134,16 +143,19 @@ class UsageRecordPage(BaseModel):
     next_cursor: str | None = None
     total: int
     # Server clock when the read started (UTC ISO); pass it as the next ``updated_since`` (API G24).
-    # 读取开始时的服务器时钟（UTC ISO）；作为下一次的 ``updated_since`` 传回（API G24）。
     server_time: str | None = None
 
 
+# UTC range representable by the time parameters: one day of margin, so no time zone offset, the minus-one-microsecond
+# of the half-open right end, or local-day conversion crosses datetime's bounds.
 _EARLIEST_INSTANT = datetime(1, 1, 2, tzinfo=UTC)
 _LATEST_INSTANT = datetime(9999, 12, 30, tzinfo=UTC)
 
 
 def _utc_instant(value: datetime | None) -> datetime | None:
-    """时间参数换算到 UTC；落在可表示区间之外的时刻 422，而不是在换算或折日时溢出成 500。"""
+    """Convert the time parameter to UTC; moments outside the representable range get 422 rather than overflowing into
+    a 500 during conversion or day folding.
+    """
     if value is None:
         return None
     aware = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
@@ -153,12 +165,13 @@ def _utc_instant(value: datetime | None) -> datetime | None:
 
 
 #: Public name for other routers' time query parameters (``updated_since`` on tasks and generation records).
-#: 供其他路由的时间查询参数使用的公开名（任务与生成记录的 ``updated_since``）。
 utc_query_instant = _utc_instant
 
 
 def _multi(value: str | None) -> tuple[str, ...]:
-    """逗号分隔的多选参数；空串与纯空白项丢弃，整体为空表示该维度不筛。"""
+    """Comma-separated multi-select parameter; empty strings and whitespace-only items are dropped, and an empty whole
+    means this dimension is not filtered.
+    """
     if not value:
         return ()
     return tuple(item.strip() for item in value.split(",") if item.strip())
@@ -228,10 +241,11 @@ def _with_segment_refs(items: list[dict[str, Any]], translate: Callable[..., str
 
 
 def _project_titles(project_names: Iterable[str]) -> dict[str, str]:
-    """项目名 → 标题，只含读得到且标题非空的项目。
+    """Project name -> title, only for projects that can be read and have a non-empty title.
 
-    记录按项目名（目录名）落账，界面显示标题。已删除项目的记录挂在墓碑名上，读不到项目，
-    与读取失败、未设标题的项目一样不进映射，由界面回退显示项目名。
+    Records are booked by project name (directory name), and the UI shows the title. Records of deleted projects
+    hang on the tombstone name and the project cannot be read; like projects that fail to read or have no title,
+    they are not in the map, and the UI falls back to showing the project name.
     """
     projects = get_project_manager()
     titles: dict[str, str] = {}
@@ -266,7 +280,9 @@ async def get_usage_record(record_id: int, _t: Translator) -> UsageRecordDetail:
 
 
 async def _provider_in_settings(session: AsyncSession, provider_id: str) -> bool:
-    """供应商设置里还有这个供应商：内置供应商恒在；自定义供应商要求没有删除。"""
+    """The provider is still in the provider settings: built-in providers are always there; custom providers must not
+    be deleted.
+    """
     if provider_id in PROVIDER_REGISTRY:
         return True
     if not is_custom_provider(provider_id):
@@ -282,6 +298,8 @@ class UsageAgentSession(BaseModel):
     """一个 Agent 会话在会话列表里的一行；合计只含落在筛选内的记录。"""
 
     session_id: str
+    # Session title is taken from the session metadata; None when the metadata has been deleted (``session_deleted``
+    # is also true); an empty string means not named yet.
     title: str | None
     session_deleted: bool
     project_name: str
@@ -290,6 +308,8 @@ class UsageAgentSession(BaseModel):
     calls: int
     input_tokens: int
     output_tokens: int
+    # Cost of priced records, totaled separately per currency; unpriced (NULL) records are not counted, see
+    # unpriced_calls for their number.
     cost: dict[str, float]
     unpriced_calls: int
     first_started_at: str
@@ -313,6 +333,8 @@ class UsageAgentSessionRecord(BaseModel):
     prompt: str | None = None
     provider: str
     model: str
+    # input_tokens is the total input, including cache reads and writes; uncached input = input_tokens - cache reads -
+    # both cache write tiers.
     input_tokens: int | None = None
     output_tokens: int | None = None
     cache_read_tokens: int | None = None
@@ -383,6 +405,8 @@ class UsageStats(BaseModel):
     failed: int
     cancelled: int
     success_rate: float | None
+    # Only priced calls are totaled; unpriced calls are not counted in the amount, see unpriced_calls for their
+    # number.
     cost: dict[str, float]
     unpriced_calls: int
 
@@ -478,6 +502,8 @@ class UsageModelOption(BaseModel):
 
 class UsageFilterOptionsResponse(BaseModel):
     projects: list[str]
+    # The candidate projects whose titles can be read: project name -> title. Project names in the breakdown table and
+    # items needing attention are also within the candidate range.
     project_titles: dict[str, str] = Field(default_factory=dict)
     providers: list[UsageProviderOption]
     models: list[UsageModelOption]
@@ -521,6 +547,8 @@ async def get_usage_summary(
     since / until 展开的日桶超过 ``MAX_DAILY_BUCKETS`` 返回 422：桶数由这两个时刻直接决定，
     不设上界会让一对离谱的时刻在服务端同步铺出几百万个桶。
     """
+    # An unparseable time zone name gets 422 directly, without silently falling back to UTC: with the wrong day cut,
+    # the whole trend chart would be misaligned.
     try:
         zone = await asyncio.to_thread(ZoneInfo, tz)
     except (KeyError, ValueError, OSError) as exc:
@@ -545,6 +573,9 @@ async def get_usage_summary(
         rows = await repo.fetch_summary_rows(filters=filters)
         options = await repo.fetch_usage_filter_options(agent=_view_filter(view), locale=locale)
 
+    # The repository gives display names from the catalog in the default language; built-in providers with a
+    # translation table are rewritten in the request language, and names users filled in for custom providers are kept
+    # as is; same table as the /providers catalog.
     localized = UsageFilterOptions(
         projects=options.projects,
         providers=[

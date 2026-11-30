@@ -84,7 +84,7 @@ def _backfill_preset(model_id: str) -> list[int]:
 
 
 def _as_json(raw: object) -> object:
-    """JSON 列在 SQLite 上可能以文本读回。"""
+    """JSON columns may be read back as text on SQLite."""
     if isinstance(raw, str):
         try:
             return json.loads(raw)
@@ -103,7 +103,7 @@ def _stored_durations(raw: object) -> list[int] | None:
 
 
 def _endpoint_facts(endpoint: str, custom_endpoints: Mapping[int, tuple[str, str, object]]) -> tuple[str | None, Any]:
-    """端点的媒体类型，以及 ComfyUI 端点的定义（其余端点为 ``None``）。端点已不存在时媒体类型为 ``None``。"""
+    """The endpoint's media type, and the definition of a ComfyUI endpoint (`None` for other endpoints). When the endpoint no longer exists, the media type is `None`."""
     from lib.custom_provider import is_custom_endpoint, parse_endpoint_key
 
     if is_custom_endpoint(endpoint):
@@ -131,7 +131,7 @@ def _migrated_overrides(
     max_output_tokens: int | None,
     overrides: dict[str, object],
 ) -> dict[str, object]:
-    """按 docs/adr/0106 把存量可选时长与最大输出 token 并入能力覆盖；已有的同名覆盖优先。"""
+    """Per docs/adr/0106, merge existing selectable durations and max output tokens into capability overrides; an existing override with the same name takes priority."""
     from arcreel_catalog_core import TextFacts, VideoFacts
     from lib.catalog.query import find_entry
     from lib.custom_provider.duration_presets import infer_supported_durations
@@ -214,6 +214,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Old prices have been discarded and are empty after rollback; capability overrides are kept, and old versions read them the same way, with "override first".
     with op.batch_alter_table("custom_provider_model", schema=None) as batch_op:
         batch_op.drop_column("entry_binding")
         batch_op.drop_column("multiplier")

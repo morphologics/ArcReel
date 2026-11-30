@@ -45,6 +45,7 @@ def test_snapshot_lists_exactly_the_registry_providers():
 
 @pytest.mark.parametrize("provider_id", list(PROVIDER_REGISTRY))
 def test_every_listed_model_resolves_to_an_entry(provider_id: str):
+    # Provider models that reference no entry are skipped at query time; here the list must map one to one onto the query result.
     listing = catalog.factory_snapshot().builtin_providers[provider_id]
     assert len(catalog.list_models(provider_id)) == len(listing.models)
 
@@ -67,6 +68,7 @@ def test_every_listed_model_with_a_price_table_is_priceable():
 
 
 def test_every_entry_survives_a_user_copy_round_trip():
+    # A user edit stores a whole copy: any snapshot entry (including its price table) must round-trip unchanged when written back and read in
     for entry in catalog.factory_snapshot().entries:
         assert parse_entry(dump_entry(entry)) == entry, entry.key
 

@@ -1,7 +1,8 @@
-"""宫格切分服务：把宫格当前联合图切割落格到各分镜。
+"""Grid split service: cut the grid's current grid composite and land the cells onto each shot.
 
-切分是覆写分镜格的唯一步骤，与联合图的产生（生成任务 / 手动上传 / 版本还原）解耦：
-联合图内容变更只刷新联合图自身，落格必须经本服务显式执行。HTTP 路由与 Agent 工具共用。
+Splitting is the only step that overwrites shot cells, decoupled from how the grid composite is produced (generation
+task / manual upload / version restore): a change to the composite only refreshes the composite itself, and landing
+cells must be done explicitly through this service. Shared by the HTTP route and the Agent tool.
 """
 
 from __future__ import annotations
@@ -59,7 +60,7 @@ def _register_split_entries_atomically(
 
 
 class GridImageNotReadyError(Exception):
-    """宫格尚无联合图（未生成完成且未上传），无法切分。"""
+    """The grid has no grid composite yet (generation not finished and nothing uploaded), so it cannot be split."""
 
 
 @dataclass
@@ -143,6 +144,9 @@ async def _apply_grid_split(
             source_key, source_entry, source_status = _registered_grid_source()
             project_snapshot = frozen_project
 
+        # Use the ratio frozen in the record: after the project's aspect_ratio changes, cutting a historical composite
+        # with a center crop at the new ratio would shave off most of each cell (cutting a landscape image as
+        # portrait). Old records lack this field and fall back to the project's current setting.
         video_aspect_ratio = grid.video_aspect_ratio or get_aspect_ratio(project_snapshot, "videos")
 
         def _snapshot_and_split() -> tuple[Path, list[Any]]:
@@ -155,8 +159,9 @@ async def _apply_grid_split(
             try:
                 with os.fdopen(fd, "wb") as handle:
                     handle.write(grid_image_file.read_bytes())
-                # Image.open 惰性读取并持有文件句柄。先复制联合图的完整字节，再从同一快照
-                # 切格与建 basis；上传/还原可在随后替换 canonical PNG，不会混入半新半旧证据。
+                # Image.open reads lazily and holds a file handle. Copy the composite's full bytes first, then cut
+                # cells and build the basis from that same snapshot; an upload/restore may replace the canonical PNG
+                # afterwards without mixing half-new, half-old evidence.
                 with Image.open(snapshot) as src:
                     src.load()
                     return snapshot, split_grid_image(src, grid.rows, grid.cols, video_aspect_ratio)
@@ -173,6 +178,11 @@ async def _apply_grid_split(
             storyboards_dir = project_path / "storyboards"
             storyboards_dir.mkdir(parents=True, exist_ok=True)
 
+            # batch_update_scene_assets fails loud and rolls back the whole batch when any scene_id misses -- to avoid
+            # orphan PNGs left when cell.save() has already written PNGs to disk and then the whole batch rolls back
+            # on KeyError, load the current script here first to get the set of valid ids; shots in frame_chain that
+            # no longer exist (the agent split/removed them in the script after the grid plan was generated) skip
+            # saving the cell PNG + are collected into the missing list + a warning.
             items, id_field, _kind = resolve_items(script)
             valid_ids = {str(item.get(id_field)) for item in items if isinstance(item, dict)}
 
@@ -181,6 +191,8 @@ async def _apply_grid_split(
             missing_ids: list[str] = []
             cell_assignments: list[tuple[int, str, str]] = []
 
+            # Cells stay invisible until the script, complete version batch, grid
+            # record, and complete Manifest claim set can all commit.
             for cell, frame in zip(cells, grid.frame_chain, strict=True):
                 if frame.frame_type == "placeholder":
                     continue

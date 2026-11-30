@@ -90,7 +90,6 @@ async def _records(
     names: DisplayNames,
 ) -> list[GenerationRecord]:
     # Result versions: one versions.json read per project on the page, off the event loop.
-    # 结果版本：本页每个项目读一次 versions.json，不占事件循环。
     versions = await asyncio.to_thread(load_result_versions, tasks, get_project_manager().get_project_path)
     records: list[GenerationRecord] = []
     for task in tasks:
@@ -151,7 +150,6 @@ async def list_generations(
         raise UnprocessableError("generation_cursor_invalid") from exc
     include_prompts = "prompts" in extras
     # Taken before the read, so a change committed while it runs is in the next window.
-    # 在读取之前取，读取期间提交的变化落在下一个窗口里。
     server_time = datetime.now(UTC).isoformat()
     filters = GenerationFilters(
         project_name=project,

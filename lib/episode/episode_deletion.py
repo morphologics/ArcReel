@@ -1,16 +1,21 @@
-"""删除一集：移进项目回收站，按删除内容确认（ADR 0096、ADR 0107）。
+"""Delete an episode: move it into the project trash, confirmed against what will be deleted (ADR 0096, ADR 0107).
 
-删除前先预览这一集要删除的内容（:class:`EpisodeDeletionImpact`），服务端成文确认文本
-（:func:`render_episode_deletion_text`），Web 确认框只呈现这份文本。创作者确认后带上预览的 ``revision`` 重新调用；
-锁内复核出的清单与预览不一致时退回确认，不写入。
+Before deleting, preview what this episode's deletion would remove (:class:`EpisodeDeletionImpact`); the server
+writes the confirmation text (:func:`render_episode_deletion_text`) and the Web confirmation dialog only shows that
+text. After the creator confirms, the call is repeated with the preview's ``revision``; if the list re-checked under
+the lock differs from the preview, it goes back to confirmation and nothing is written.
 
-- 切出集删除后，它的原文范围变回未切分的原文：删的是按源文位置最后一个切出集时，接续规划的起点随之回退；
-  删的是中间一集时留下空段，一键规划不回填空段。
-- 集原文、正式脚本、脚本规划与草稿、条目媒体与版本历史、宫格联合图、配音字幕呈现、剪辑时间线与成片
-  一起成为一条删除记录（:func:`episode_content`），恢复见 :mod:`lib.episode.episode_trash`。
-  集 ID 不回收，历史最高号不回退；任务与调用记录作为历史保留。
+- After a cut episode is deleted, its source range becomes unsplit source again: when the deleted one is the last
+  cut episode by source position, the starting point of continued planning moves back accordingly; when a middle
+  episode is deleted, a gap is left, and one-click planning does not backfill gaps.
+- Episode source, final script, script plan and drafts, entry media and version history, grid composites, voice
+  and subtitle presentation, edit timeline and final cut together become one deletion record
+  (:func:`episode_content`); for restore see :mod:`lib.episode.episode_trash`.
+  Episode IDs are not reclaimed and the historical highest number does not go back; tasks and call records are
+  kept as history.
 
-账本、删除记录、产物清单与版本历史在同一把项目锁内提交，任一步失败都撤回删除记录、账本回到删除前。
+The ledger, deletion record, artifact manifest and version history are committed under the same project lock; if
+any step fails, the deletion record is withdrawn and the ledger goes back to its pre-deletion state.
 """
 
 from __future__ import annotations
@@ -58,8 +63,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: Object type of the deletion record; object description ``{"kind": "episode", "id": episode ID, "title": title}``.
 EPISODE_KIND = "episode"
 
+#: Directories holding entry media: file names carry the entry ID (``scene_E3S01.png``, ``E3U1.mp4``).
 _ITEM_MEDIA_DIRS = (
     "storyboards",
     "end_frames",
@@ -74,7 +81,7 @@ _EPISODE_DIRS = ("subtitles", "presentations", "edit_timelines", "renders")
 
 @dataclass(frozen=True)
 class EpisodeDeletionImpact:
-    """删除一集会丢失的内容。``revision`` 是这份清单的指纹，确认时回传。"""
+    """What deleting an episode loses. ``revision`` is the fingerprint of this list, sent back on confirmation."""
 
     episode: int
     origin: str
@@ -88,6 +95,7 @@ class EpisodeDeletionImpact:
     grid_count: int
     edit_timeline_count: int
     final_cut_count: int
+    #: The cut episodes (episode IDs) before and after this cut episode by source position; both None when it is not a placed cut episode.
     cut_before: int | None
     cut_after: int | None
     placed: bool
@@ -112,7 +120,7 @@ class EpisodeDeletionImpact:
 
     @property
     def recoverable(self) -> bool:
-        """删除不丢失任何无法在项目内重建的内容：没有产物，原文也不是只存在于这一集里。"""
+        """Deleting loses nothing that cannot be rebuilt within the project: no artifacts, and the source does not exist only in this episode."""
         return self.origin != SourceOrigin.OWN.value and not self.has_products
 
     @property
@@ -126,7 +134,7 @@ class EpisodeDeletionImpact:
 
 @dataclass(frozen=True)
 class EpisodeDeletionConfirmationRequired:
-    """等待确认；返回本对象时没有发生任何写入。"""
+    """Awaiting confirmation; when this object is returned, nothing has been written."""
 
     impact: EpisodeDeletionImpact
 
@@ -169,7 +177,7 @@ def _count_files(directory: Path, *, skip_suffix: str | None = None) -> int:
 
 
 def _grid_records(project_dir: Path, episode: int) -> list[str]:
-    """``grids/`` 里属于这一集的宫格记录 ID。"""
+    """Grid record IDs in ``grids/`` that belong to this episode."""
     found: list[str] = []
     for path in sorted((project_dir / "grids").glob("grid_*.json")):
         try:
@@ -182,7 +190,7 @@ def _grid_records(project_dir: Path, episode: int) -> list[str]:
 
 
 def episode_deletion_impact(project_dir: Path, project: Mapping[str, Any], episode: int) -> EpisodeDeletionImpact:
-    """删除这一集会丢失的内容。"""
+    """What deleting this episode loses."""
     entry = _ledger_entry(project, episode)
     origin = episode_source_origin(entry)
     source_units = 0
@@ -232,16 +240,17 @@ def _language(project: Mapping[str, Any]) -> str | None:
 
 @dataclass(frozen=True)
 class EpisodeContent:
-    """一集在项目里的全部内容。"""
+    """All the content of an episode in the project."""
 
     files: list[str]
+    #: Version records of this episode's resources (bucketed by resource type); the snapshot files are in ``files``.
     versions: dict[str, dict[str, Any]]
     leftovers: list[Path] = field(default_factory=list)
     dirs: list[Path] = field(default_factory=list)
 
 
 def episode_content(project_dir: Path, project: Mapping[str, Any], episode: int) -> EpisodeContent:
-    """``project_dir`` 里属于这一集的内容；删集时取当前项目，恢复时取迁移后的临时项目。不跟随符号链接。"""
+    """This episode's content in ``project_dir``; on deletion this is the current project, on restore the migrated temporary project. Symlinks are not followed."""
     files: list[Path] = []
     leftovers: list[Path] = []
     source_dir = project_dir / "source"
@@ -283,7 +292,7 @@ def episode_content(project_dir: Path, project: Mapping[str, Any], episode: int)
 
 
 def episode_trash_record(project_dir: Path, episode: int) -> project_trash.TrashRecord | None:
-    """这一集的删除记录：集已删除、还能随集恢复时有；集 ID 不复用，至多一条。"""
+    """This episode's deletion record: present when the episode is deleted and can still be restored with it; episode IDs are not reused, so at most one."""
     return next(
         (
             record
@@ -297,7 +306,7 @@ def episode_trash_record(project_dir: Path, episode: int) -> project_trash.Trash
 def delete_episode(
     pm: ProjectManager, project_name: str, episode: int, *, revision: str | None = None
 ) -> EpisodeDeletionResult | EpisodeDeletionConfirmationRequired:
-    """删除一集，移进项目回收站。``revision`` 与当前丢失清单的指纹不符（含未传）时只返回清单，不写入。"""
+    """Delete an episode, moving it into the project trash. When ``revision`` does not match the fingerprint of the current loss list (including when not passed), only return the list and write nothing."""
     project_dir = pm.get_project_path(project_name)
     project = pm.load_project(project_name)
     if project.get("content_mode") == "ad":
@@ -313,6 +322,7 @@ def delete_episode(
         locked_impact = episode_deletion_impact(project_dir, p, episode)
         if locked_impact.revision != revision:
             raise _StaleConfirmation(locked_impact)
+        # The structure snapshot needs the pre-deletion ledger: project.json on disk has not been rewritten yet at this point
         committed["before"] = project_file.read_bytes()
         committed["content"] = episode_content(project_dir, p, episode)
         committed["title"] = str(_ledger_entry(p, episode).get("title") or "")
@@ -325,6 +335,7 @@ def delete_episode(
         try:
             snapshot = ProjectArtifactManifestAdapter(project_dir).snapshot_entries()
         except ArtifactManifestError:
+            # If the manifest cannot be read, there cannot be a valid registration for this episode; deletion proceeds as usual
             snapshot = {}
         committed["expected"] = {key: entry for key, entry in snapshot.items() if key.episode_number == episode}
         committed["project"] = p
@@ -334,6 +345,7 @@ def delete_episode(
         from lib.artifacts.artifact_activation import register_artifact_entries_atomically
 
         content: EpisodeContent = committed["content"]
+        # Create the deletion record first: the artifact manifest and version history in the structure snapshot still carry this episode's registrations, which are taken back from there on restore
         record = project_trash.record_deletion(
             project_dir,
             {"kind": EPISODE_KIND, "id": episode, "title": committed["title"]},
@@ -357,10 +369,12 @@ def delete_episode(
             raise
         for path in content.leftovers:
             with contextlib.suppress(OSError):
+                # this episode's lock file; the content has all been moved into the project trash
                 path.unlink()  # hard-delete: infra -- 这一集的锁文件，内容都已移进项目回收站
         for directory in content.dirs:
             _remove_empty_dirs(directory)
 
+    # If a step after removing the version records fails, the version history goes back to its pre-deletion state together with the ledger.
     formal_paths = [
         VersionManager(project_dir).versions_file,
         *(source_snapshot_path(project_dir, rel) for rel in whole_source_files(project)),
@@ -377,11 +391,12 @@ def delete_episode(
 def _remove_empty_dirs(directory: Path) -> None:
     for dirpath, _dirnames, _filenames in os.walk(directory, topdown=False):
         with contextlib.suppress(OSError):
+            # the files have all been moved into the project trash; only the empty directory is left
             os.rmdir(dirpath)  # hard-delete: derived -- 文件都已移进项目回收站，只剩空目录
 
 
 def _versioned_resources(project_dir: Path, episode: int, grid_ids: Iterable[str]) -> list[tuple[str, str]]:
-    """版本历史里属于这一集的资源：条目 ID 带这一集的前缀，或是这一集的宫格。"""
+    """Resources in the version history that belong to this episode: entry IDs with this episode's prefix, or this episode's grids."""
     store = VersionManager(project_dir).sqlite
     if store.path.is_file():
         grids = set(grid_ids)
@@ -421,7 +436,7 @@ _LOSS_COUNTS: tuple[tuple[str, str], ...] = (
 def render_episode_loss_items(
     impact: Mapping[str, Any], project: Mapping[str, Any], translate: Callable[..., str]
 ) -> list[str]:
-    """丢失清单的逐项文本：自带原文、正式脚本、脚本规划与各类产物的计数；计数为 0 的项不出现。"""
+    """Per-item text of the loss list: counts of own source, final script, script plan and each kind of artifact; items with a count of 0 do not appear."""
     items: list[str] = []
     if impact["origin"] == SourceOrigin.OWN.value:
         unit = "words" if reading_unit_noun(_language(project)) == "词" else "chars"
@@ -437,7 +452,7 @@ def render_episode_loss_items(
 def render_episode_deletion_text(
     impact: Mapping[str, Any] | EpisodeDeletionImpact, project: Mapping[str, Any], translate: Callable[..., str]
 ) -> str:
-    """把丢失清单渲染成确认文本：集以标题或播出位置指称。Web 确认框只呈现这份文本。"""
+    """Render the loss list as confirmation text: the episode is referred to by title or episode position. The Web confirmation dialog only shows this text."""
     data = impact.to_dict() if isinstance(impact, EpisodeDeletionImpact) else dict(impact)
 
     def name(episode: int) -> str:

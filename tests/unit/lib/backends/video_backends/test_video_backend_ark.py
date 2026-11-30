@@ -1,4 +1,4 @@
-"""ArkVideoBackend 单元测试 — mock Ark SDK。"""
+"""ArkVideoBackend unit tests -- mock Ark SDK."""
 
 import asyncio
 import json
@@ -32,6 +32,7 @@ from tests.fakes import (
 )
 from tests.http_capture import capture_http, only_request
 
+# Ark-compatible relays may still offer Seedance 1.5 Pro; the backend's request building for it is still covered.
 _SEEDANCE_1_5_PRO = "doubao-seedance-1-5-pro-251215"
 
 
@@ -55,10 +56,10 @@ def ark_backend(mock_ark_client):
 
 
 def _mock_httpx_stream(data: bytes = b"fake-mp4-data"):
-    """成片下载的出站流：respx 在 transport 层拦截，任一下载 URL 都回给定字节。
+    """Outbound flow of the final-video download: respx intercepts at the transport layer and returns the given bytes for any download URL.
 
-    保留 start/stop 形态（调用方以 try/finally 收尾），换掉的是拦截层——落在断言范围内的
-    是真实序列化后的流式 GET，而不是客户端替身记录的调用参数。
+    The start/stop shape is kept (callers close with try/finally); what changed is the interception layer -- the assertions cover
+    the real serialized streaming GET, not the call args recorded by a client stand-in.
     """
     router = respx.mock(assert_all_called=False)
     router.start()
@@ -73,7 +74,7 @@ class TestArkProperties:
 
 class TestArkGenerate:
     async def test_text_to_video(self, ark_backend, tmp_path):
-        """文生视频：无 start_image。"""
+        """Text-to-video: no start_image."""
         output = tmp_path / "out.mp4"
 
         create_result = MagicMock()
@@ -108,7 +109,7 @@ class TestArkGenerate:
         assert result.task_id == "cgt-20250101-test"
 
     async def test_image_to_video(self, ark_backend, tmp_path):
-        """图生视频：有 start_image，必须带 role=first_frame。"""
+        """Image-to-video: has start_image, must carry role=first_frame."""
         output = tmp_path / "out.mp4"
         frame = tmp_path / "scene_E1S01.png"
         frame.write_bytes(image_bytes())
@@ -148,7 +149,7 @@ class TestArkGenerate:
         assert content_arg[1]["role"] == "first_frame"
 
     async def test_start_image_encoding_keeps_event_loop_running(self, ark_backend, tmp_path, monkeypatch):
-        """首帧 base64 编码要读整张图，必须卸载到线程，否则事件循环被读堵住。"""
+        """Base64-encoding the first frame reads the whole image, so it must be offloaded to a thread or the event loop blocks on the read."""
         output = tmp_path / "out.mp4"
         frame = tmp_path / "scene_E1S01.png"
         frame.write_bytes(image_bytes())
@@ -186,8 +187,9 @@ class TestArkGenerate:
         assert content_arg[1]["image_url"]["url"].startswith("data:image/png;base64,")
 
     async def test_first_last_frame_role_fields(self, ark_backend, tmp_path):
-        """首尾帧：start_image/end_image 必须分别带 role=first_frame / role=last_frame，
-        image_url 对象不带 position，位置由 role 表达。"""
+        """First and last frames: start_image/end_image must carry role=first_frame / role=last_frame respectively; the image_url
+        object carries no position, the position is expressed by role.
+        """
         output = tmp_path / "out.mp4"
         first = tmp_path / "first.png"
         first.write_bytes(image_bytes())
@@ -227,7 +229,7 @@ class TestArkGenerate:
         assert "position" not in image_items[1]["image_url"]
 
     async def test_reference_images_role(self, ark_backend, tmp_path):
-        """参考图：每张 reference_images 必须带 role=reference_image（Ark 多图触发条件）。"""
+        """Reference images: each of reference_images must carry role=reference_image (Ark's multi-image trigger condition)."""
         output = tmp_path / "out.mp4"
         ref1 = tmp_path / "ref1.jpg"
         ref1.write_bytes(image_bytes())
@@ -264,7 +266,7 @@ class TestArkGenerate:
         assert all(item["role"] == "reference_image" for item in image_items)
 
     async def test_missing_end_image_fails_loud(self, ark_backend, tmp_path):
-        """尾帧文件不存在时中止提交：静默跳过会照常计费并产出没有尾帧的成片。"""
+        """Abort the submit when the end-frame file does not exist: silently skipping would bill as usual and produce a final video without the end frame."""
         ark_backend._client.content_generation.tasks.create = MagicMock()
 
         request = VideoGenerationRequest(
@@ -278,7 +280,7 @@ class TestArkGenerate:
         ark_backend._client.content_generation.tasks.create.assert_not_called()
 
     async def test_missing_reference_image_fails_loud(self, ark_backend, tmp_path):
-        """参考图缺失时中止提交，理由同尾帧：少一张仍会出片，成片却与意图不符。"""
+        """Abort the submit when a reference image is missing, for the same reason as the end frame: one fewer still produces a video, but not the intended one."""
         present = tmp_path / "ref1.jpg"
         present.write_bytes(image_bytes())
         ark_backend._client.content_generation.tasks.create = MagicMock()
@@ -348,10 +350,10 @@ class TestArkGenerate:
 
 
 class TestArkRetryBehavior:
-    """测试任务创建与轮询的重试分离行为。"""
+    """Tests that retries for task creation and polling are separate."""
 
     async def test_poll_transient_error_retries_without_recreating_task(self, ark_backend, tmp_path):
-        """轮询阶段瞬态错误应重试轮询，而不是重新创建任务。"""
+        """A transient error in the polling phase should retry the poll, not re-create the task."""
         output = tmp_path / "out.mp4"
 
         create_result = MagicMock()
@@ -382,7 +384,7 @@ class TestArkRetryBehavior:
         assert ark_backend._client.content_generation.tasks.get.call_count == 2
 
     async def test_create_retries_on_transient_error(self, ark_backend, tmp_path):
-        """任务创建阶段的瞬态错误应由 @with_retry_async 重试。"""
+        """Transient errors in the task-creation phase should be retried by @with_retry_async."""
         output = tmp_path / "out.mp4"
 
         create_result = MagicMock()
@@ -413,7 +415,7 @@ class TestArkRetryBehavior:
         assert ark_backend._client.content_generation.tasks.create.call_count == 2
 
     async def test_poll_non_retryable_error_propagates(self, ark_backend, tmp_path):
-        """轮询阶段不可重试的错误应直接抛出。"""
+        """Non-retryable errors in the polling phase should be raised directly."""
         output = tmp_path / "out.mp4"
 
         create_result = MagicMock()
@@ -517,14 +519,15 @@ class TestArkModelCapabilities:
 
     @pytest.mark.parametrize("aspect_ratio", ["16:9", "9:16"])
     def test_seedance_2_5_first_frame_request_ratio_resolves_to_adaptive(self, aspect_ratio: str):
-        """能力声明经共享解析器落到实际下发值：带首帧时任何用户比例都被覆盖成 adaptive。
+        """The capability declaration reaches the actually sent value via the shared resolver: with a first frame any user ratio is overridden to adaptive.
 
-        单测 caps 标志位只锁住声明，锁不住「首帧任务 ratio 恒为 adaptive」这条对外承诺——
-        承诺是声明与 resolve_first_frame_aspect_ratio 合起来才成立的，故在此合测。
+        Unit-testing the caps flag only locks the declaration, not the external promise "ratio is always adaptive for first-frame
+        tasks" -- the promise only holds with the declaration and resolve_first_frame_aspect_ratio together, so they are tested together here.
         """
         caps = Seedance25VideoBackend.video_capabilities_for_model("doubao-seedance-2-5-260628")
         resolved = resolve_first_frame_aspect_ratio(caps=caps, aspect_ratio=aspect_ratio, has_first_frame=True)
         assert resolved == FIRST_FRAME_ADAPTIVE_RATIO
+        # Pure text-to-video / reference-images-only requests without a first frame are unaffected; the user ratio is sent as is.
         assert (
             resolve_first_frame_aspect_ratio(caps=caps, aspect_ratio=aspect_ratio, has_first_frame=False)
             == aspect_ratio
@@ -662,7 +665,7 @@ def _ark_task_json(task_id: str) -> dict:
 
 
 class TestArkSubmittedBaseUrlReplay:
-    """挂在自定义供应商下的 Ark 协议：提交时落下实际请求域名，续跑按该域名轮询（真实 SDK，respx 拦截）。"""
+    """Ark protocol mounted under a custom provider: the actual request domain is stored on submit and resume polls that domain (real SDK, respx interception)."""
 
     async def test_generate_persists_request_base_url(self, tmp_path):
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids() as persisted:
@@ -681,6 +684,7 @@ class TestArkSubmittedBaseUrlReplay:
         assert [(r["job_id"], r["base_url"]) for r in persisted] == [("cgt-a", _RELAY_A)]
 
     async def test_resume_polls_submitted_base_url_after_config_change(self, tmp_path):
+        # Domain at submit was A; before resume the config was changed to B: the task is only queryable on A, credentials use the current set.
         with capture_http() as router, bounded_poll_clock():
             submitted = router.get(f"{_RELAY_A}/contents/generations/tasks/cgt-a").mock(
                 return_value=httpx.Response(200, json=_ark_task_json("cgt-a"))
@@ -703,8 +707,9 @@ class TestArkSubmittedBaseUrlReplay:
 
 
 class TestIsArkNotFound:
-    """用 task_not_found / tasknotfound 精确匹配，剔除宽泛 "not found" 兜底；
-    保留 "expired" 字串识别（_poll_until_done 把 status=expired 转 RuntimeError）。"""
+    """Use exact task_not_found / tasknotfound matching and drop the broad "not found" fallback; keep recognizing the "expired"
+    string (_poll_until_done turns status=expired into RuntimeError).
+    """
 
     def test_excludes_business_not_found(self):
         from lib.backends.video_backends.ark import _is_ark_not_found
@@ -731,7 +736,7 @@ class TestIsArkNotFound:
 
 
 class TestArkReferenceAudio:
-    """Seedance 2.0 参考音频：content 数组条目 + 顺序契约。"""
+    """Seedance 2.0 reference audio: content array entries + the order contract."""
 
     @staticmethod
     def _seedance_2_backend():
@@ -739,9 +744,10 @@ class TestArkReferenceAudio:
             return Seedance2VideoBackend(api_key="test", model="doubao-seedance-2-0-260128")
 
     def test_request_log_view_collapses_media_without_base64(self):
-        """素材不进日志：content 内的图片与音频都是 base64 data URI，原样交给日志格式化
-        只会截断成前缀而非剔除，等于把素材内容（音频还可能带 mp3 的 ID3 元数据）写进 info 日志。
-        prompt 是用户文本、排查生成效果要用，保留。"""
+        """Materials stay out of the logs: images and audio in content are base64 data URIs; handing them to log formatting as is would
+        only truncate them to a prefix rather than remove them, writing material content (audio may even carry mp3 ID3 metadata) into
+        info logs. prompt is user text needed to debug generation results, so it is kept.
+        """
         from lib.backends.video_backends.ark import _safe_create_params_for_log
 
         view = _safe_create_params_for_log(
@@ -778,7 +784,7 @@ class TestArkReferenceAudio:
         assert _effective("doubao-seedance-1-5-pro-251215").reference_audio_mode is ReferenceAudioMode.NONE
 
     async def test_reference_audio_sent_as_audio_url_entries(self, tmp_path):
-        """每段音频发一条 type=audio_url + role=reference_audio，且顺序与请求字段一致。"""
+        """Each audio segment sends one type=audio_url + role=reference_audio entry, in the same order as the request field."""
         ark_backend = self._seedance_2_backend()
         first_audio = tmp_path / "a.mp3"
         first_audio.write_bytes(b"id3-first")
@@ -802,11 +808,12 @@ class TestArkReferenceAudio:
         audio_items = [c for c in content if c["type"] == "audio_url"]
         assert len(audio_items) == 2
         assert [c["role"] for c in audio_items] == ["reference_audio", "reference_audio"]
+        # The order is the "audio N" numbering in the prompt: the first segment must be the first one in the request.
         assert audio_items[0]["audio_url"]["url"].startswith("data:audio/mp3;base64,")
         assert audio_items[1]["audio_url"]["url"].startswith("data:audio/wav;base64,")
 
     async def test_reference_audio_encoding_keeps_event_loop_running(self, tmp_path, monkeypatch):
-        """参考音频 base64 编码要读整段音频，必须卸载到线程，否则事件循环被读堵住。"""
+        """Base64-encoding reference audio reads the whole segment, so it must be offloaded to a thread or the event loop blocks on the read."""
         ark_backend = self._seedance_2_backend()
         audio = tmp_path / "voice.mp3"
         audio.write_bytes(b"ID3" + b"\x00" * 100)
@@ -847,7 +854,7 @@ class TestArkReferenceAudio:
         assert not [c for c in content if c["type"] == "audio_url"]
 
     async def test_unsupported_audio_format_raises(self, tmp_path):
-        """格式不受支持时抛错而非跳过：跳过会让其后所有音频编号整体前移、错绑角色音色。"""
+        """An unsupported format raises rather than skipping: skipping would shift the numbering of all later audio forward and bind voices to the wrong characters."""
         ark_backend = self._seedance_2_backend()
         bad = tmp_path / "a.ogg"
         bad.write_bytes(b"ogg")

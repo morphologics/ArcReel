@@ -1,16 +1,21 @@
 """
-Gemini 共享工具模块
+Gemini shared utility module
 
-从 gemini_client.py 提取的非 GeminiClient 工具，供 image_backends / video_backends /
-providers / media_generator 等模块复用，避免循环依赖。
+Non-GeminiClient utilities extracted from gemini_client.py, reused by image_backends / video_backends / providers /
+media_generator and other modules to avoid circular dependencies.
 
-包含：
+Contains:
 - VERTEX_SCOPES — Vertex AI OAuth scopes
-- RETRYABLE_ERRORS — Gemini 专用可重试错误类型（扩展自 BASE_RETRYABLE_ERRORS）
-- RateLimiter — 多模型滑动窗口限流器
+- RETRYABLE_ERRORS — Gemini-specific retryable error types (extending BASE_RETRYABLE_ERRORS)
+- RateLimiter — multi-model sliding-window rate limiter
 - _rate_limiter_limits_from_env / get_shared_rate_limiter / refresh_shared_rate_limiter
-- with_retry_async — 从 lib.infra.retry re-export 的通用重试装饰器
-- gemini_http_options — AI Studio 客户端的 http_options（base_url 与 transport 注入）
+- with_retry_async — generic retry decorator re-exported from lib.infra.retry
+- gemini_http_options — http_options for the AI Studio client (base_url and transport injection)
+
+
+
+- VERTEX_SCOPES — Vertex AI OAuth scopes
+- _rate_limiter_limits_from_env / get_shared_rate_limiter / refresh_shared_rate_limiter
 """
 
 from __future__ import annotations
@@ -44,6 +49,7 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
+# OAuth scopes required by the Vertex AI service account (shared constant, reused by gemini_client / video_backends / providers)
 VERTEX_SCOPES = [
     "https://www.googleapis.com/auth/cloud-platform",
     "https://www.googleapis.com/auth/generative-language",
@@ -65,23 +71,26 @@ except ImportError:
 
 class RateLimiter:
     """
-    多模型滑动窗口限流器
+    Multi-model sliding-window rate limiter
     """
 
     def __init__(self, limits_dict: dict[str, int] | None = None, *, request_gap: float = 3.1):
         """
         Args:
-            limits_dict: {model_name: rpm} 字典。例如 {"gemini-3-pro-image": 20}
-            request_gap: 最小请求间隔（秒），默认 3.1
+            limits_dict: {model_name: rpm} dict. E.g. {"gemini-3-pro-image": 20}
+            request_gap: minimum request interval (seconds), default 3.1
+
+        Args:
         """
         self.limits = limits_dict or {}
         self.request_gap = request_gap
+        # Stores request timestamps: {model_name: deque([timestamp1, timestamp2, ...])}
         self.request_logs: dict[str, deque] = {}
         self.lock = threading.Lock()
 
     def acquire(self, model_name: str):
         """
-        阻塞直到获得令牌
+        Block until a token is obtained
         """
         if model_name not in self.limits:
             return
@@ -102,6 +111,9 @@ class RateLimiter:
                 while log and now - log[0] > 60:
                     log.popleft()
 
+                # Enforce a request interval (user requires > 3s)
+                # Even after getting a token, ensure at least 3s since the last request
+                # Get the latest request time (possibly just written by another thread)
                 min_gap = self.request_gap
                 if log:
                     last_request = log[-1]
@@ -114,13 +126,15 @@ class RateLimiter:
                     log.append(time.time())
                     return
 
+                # Limit reached, compute the wait time
+                # Wait until the earliest record expires
                 wait_time = 60 - (now - log[0]) + 0.1
                 if wait_time > 0:
                     time.sleep(wait_time)
 
     async def acquire_async(self, model_name: str):
         """
-        异步阻塞直到获得令牌
+        Asynchronously block until a token is obtained
         """
         if model_name not in self.limits:
             return
@@ -175,10 +189,11 @@ def resolve_gemini_api_key(api_key: str | None = None) -> str:
 def gemini_http_options(
     base_url: str | None, transport_layer: TransportLayer | None
 ) -> HttpOptions | HttpOptionsDict | None:
-    """AI Studio 客户端的 http_options；未注入时只带非空的 ``base_url``。
+    """http_options for the AI Studio client; when nothing is injected it only carries a non-empty ``base_url``.
 
-    注入的 ``transport_layer`` 叠在同步与异步两条 httpx 通道上。异步通道必须显式交给 SDK：未传
-    ``httpx_async_client`` 时，装有 aiohttp 的环境里异步请求走 aiohttp，注入层看不到。SDK 不关闭外部传入的客户端。
+    The injected ``transport_layer`` is layered on both the sync and async httpx channels. The async channel must be passed
+    to the SDK explicitly: without ``httpx_async_client``, in environments with aiohttp installed async requests go through
+    aiohttp and the injected layer can't see them. The SDK does not close externally passed clients.
     """
     if transport_layer is None:
         return {"base_url": base_url} if base_url else None
@@ -227,12 +242,12 @@ def get_shared_rate_limiter(
     request_gap: float | None = None,
 ) -> RateLimiter:
     """
-    获取进程内共享的 RateLimiter
+    Get the in-process shared RateLimiter
 
-    首次调用时根据参数或环境变量创建实例，后续调用返回同一实例。
+    On the first call an instance is created from the arguments or environment variables; later calls return the same instance.
 
-    - image_rpm / video_rpm：每分钟请求数限制（None 时从环境变量读取）
-    - request_gap：最小请求间隔（None 时从环境变量 GEMINI_REQUEST_GAP 读取，默认 3.1）
+    - image_rpm / video_rpm: requests-per-minute limits (read from environment variables when None)
+    - request_gap: minimum request interval (read from env var GEMINI_REQUEST_GAP when None, default 3.1)
     """
     global _shared_rate_limiter
     with _shared_rate_limiter_lock:

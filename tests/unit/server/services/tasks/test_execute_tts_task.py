@@ -1,6 +1,7 @@
-"""execute_tts_task 执行链单测：文本来源三分支 / 写回 narration_audio /
-_get_or_create_audio_backend 缓存与自定义供应商路径 /
-compute_affected_fingerprints tts 分支 / 任务注册表。"""
+"""Unit tests for the execute_tts_task execution chain: three text-source branches / write-back of narration_audio /
+_get_or_create_audio_backend cache and the custom provider path /
+compute_affected_fingerprints tts branch / task registry.
+"""
 
 from __future__ import annotations
 
@@ -49,7 +50,7 @@ def _audio_ctx(
     configured_model="qwen3-tts-flash",
     backend_model="qwen3-tts-flash",
 ):
-    """把 audio lane 解析产物拼成假 GenerationContext，替换 resolve_generation_context 单点。"""
+    """Assemble the audio lane resolution products into a fake GenerationContext, replacing resolve_generation_context at a single point."""
     ctx = GenerationContext(
         generator=generator,
         audio_lane=AudioLaneResult(
@@ -146,6 +147,7 @@ class _FakeAudioGenerator:
         self.audio_calls.append(kwargs)
         output = self.project_path / "audio" / f"segment_{kwargs['resource_id']}.wav"
         staged = output.with_name(f".{output.stem}.staged{output.suffix}")
+        # The production backend persists artifacts in a worker thread; the stand-in likewise stays off the event loop
         await write_backend_output(staged, b"RIFF-current-audio")
         if before_commit := kwargs.get("before_commit"):
             await before_commit(staged)
@@ -271,6 +273,7 @@ def tts_env(monkeypatch, tmp_path):
         json.dumps(pm.script, ensure_ascii=False),
         encoding="utf-8",
     )
+    # Production projects are always on the current schema, and the script together with its evidence chain (episode source -> script_plan) is registered in the artifact manifest.
     (pm.project_path / "source").mkdir()
     (pm.project_path / "source" / "episode_1.txt").write_text("原文", encoding="utf-8")
     (pm.project_path / "drafts" / "episode_1").mkdir(parents=True)
@@ -291,7 +294,7 @@ def tts_env(monkeypatch, tmp_path):
 
 
 def _forget_script_claim(project_path: Path) -> None:
-    """撤掉剧本的清单认领——清单没有认领即没有可读的产物。"""
+    """Withdraw the script's manifest claim: without a manifest claim there is no readable artifact."""
 
     adapter = ProjectArtifactManifestAdapter(project_path)
     assert ArtifactManifest(adapter).forget_entry_transactionally(ArtifactKey.episode_script(1))
@@ -313,7 +316,7 @@ class TestExecuteTtsTask:
         assert gen.audio_calls == []
 
     async def test_script_claim_withdrawn_before_provider_call_blocks_tts(self, tts_env, monkeypatch):
-        """认领在执行途中被撤掉：提交前那道复核挡住，不触达供应商。"""
+        """The claim is withdrawn mid-execution: the recheck before submission blocks it, and the provider is not reached."""
 
         pm, gen = tts_env
         original_generate = gen.generate_audio_async
@@ -401,7 +404,7 @@ class TestExecuteTtsTask:
 
     @pytest.mark.parametrize(("claimed", "drifted"), [("openai", True), ("dashscope", False)])
     async def test_provider_changed_since_claim_is_raised_before_synthesis(self, tts_env, claimed, drifted):
-        """执行入口解析出的供应商与认领槽不一致时，在合成之前抛出，交给 worker 改记录并回队。"""
+        """When the provider resolved at the execution entry differs from the claimed slot, raise before synthesis and leave it to the worker to update the record and requeue."""
         _pm, gen = tts_env
         task = {
             "task_id": "task-tts",
@@ -438,6 +441,7 @@ class TestExecuteTtsTask:
         assert call["resource_id"] == "E1S01"
         assert not (pm.project_path / "audio" / "segment_E1S01.wav").exists()
         assert gen.version_records[-1]["tts_basis_digest"] is None
+        # No script_file: only save the paid history, without writing back narration_audio or taking over current
         assert pm.updated_assets == []
 
     async def test_text_from_script_segment_and_writeback(self, tts_env):

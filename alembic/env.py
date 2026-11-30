@@ -19,14 +19,19 @@ from lib.db.engine import get_database_url
 from lib.db.models import register_models as register_db_models
 from lib.db.upgrade_source import SourceRecorder
 
+# Register all ORM models on Base.metadata; otherwise the comparison scope of autogenerate depends on the import chain
 register_agent_session_models()
 register_db_models()
 
+# Alembic Config object
 config = context.config
 
+# Set up loggers from alembic.ini (only effective when alembic is run directly from the CLI;
+# init_db() uses an empty Config(), config_file_name is None, so this is skipped automatically)
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
+# Use ORM metadata for autogenerate
 target_metadata = Base.metadata
 
 
@@ -53,6 +58,7 @@ def _compare_type(context, inspected_column, metadata_column, inspected_type, me
             return False
         if isinstance(inspected_type, DateTime) and isinstance(metadata_type, String):
             return False
+    # Return None to let Alembic use its default comparison for all other cases
     return None
 
 

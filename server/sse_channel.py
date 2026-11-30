@@ -1,16 +1,19 @@
-"""参数化订阅广播组件：订阅/退订、广播、空闲心跳、溢出处理。
+"""Parameterized subscribe-and-broadcast component: subscribe/unsubscribe, broadcast, idle heartbeat, overflow
+handling.
 
-会话流（SessionManager）与项目事件流（ProjectEventService）共用本组件做
-SSE fanout，两处的语义差异全部经参数表达：
+The session stream (SessionManager) and the project event stream (ProjectEventService) share this component for SSE
+fanout; all semantic differences between the two are expressed through parameters:
 
-- 溢出策略：会话流用 :class:`EvictNonCriticalAndSignal`（关键消息挤掉一条
-  非关键消息；仍满则清空队列并结束该订阅者的流——流结束即重连信号），
-  项目事件流用 :class:`DropSubscriber`（队列满即移除订阅者并结束其流，
-  客户端重连后由初始快照对齐）。
-- 首/末订阅者生命周期钩子可选（项目事件流用于启停后台扫描）。
+- Overflow policy: the session stream uses :class:`EvictNonCriticalAndSignal` (a critical message evicts one
+  non-critical message; if still full, clear the queue and end that subscriber's stream; ending the stream is the
+  reconnect signal), the project event stream uses :class:`DropSubscriber` (when the queue is full, remove the
+  subscriber and end its stream; after reconnecting the client realigns from the initial snapshot).
+- Optional first/last-subscriber lifecycle hooks (the project event stream uses them to start/stop the background
+  scan).
 
-开场白（会话流的缓冲回放、项目事件流的初始快照）不进组件：订阅与开场白
-的原子性由消费方持锁/同步临界区保证（见 docs/adr/0046）。
+The opening (the session stream's buffer replay, the project event stream's initial snapshot) is not part of the
+component: atomicity of subscribing and the opening is guaranteed by the consumer holding a lock / synchronous
+critical section (see docs/adr/0046).
 """
 
 from __future__ import annotations
@@ -22,10 +25,10 @@ from typing import Any
 
 
 class _IdleMarker:
-    """空闲心跳标记：idle_timeout 内无消息时由 :meth:`SseChannel.iterate` 产出。
+    """Idle heartbeat marker: produced by :meth:`SseChannel.iterate` when no message arrives within idle_timeout.
 
-    消费方将其映射为各自的心跳事件（会话流 ``Heartbeat``、项目事件流
-    ``{"type": "_idle"}``），并在其上执行断线自检。用单例 ``IDLE`` 做身份比较。
+    Consumers map it to their own heartbeat event (session stream ``Heartbeat``, project event stream ``{"type":
+    "_idle"}``) and run their disconnect self-check on it. Compare by identity with the singleton ``IDLE``.
     """
 
     __slots__ = ()
@@ -36,6 +39,9 @@ class _IdleMarker:
 
 IDLE = _IdleMarker()
 
+# Overflow signal sentinel: injected by the overflow policy after clearing a removed subscriber's queue; iterate ends
+# the stream on seeing it (ending the stream is the reconnect signal). Invisible outside the component; consumers only
+# see the stream end.
 _END_OF_STREAM = object()
 
 
@@ -51,12 +57,14 @@ def _end_stream(queue: asyncio.Queue) -> None:
 
 
 class EvictNonCriticalAndSignal:
-    """溢出策略：关键消息挤掉一条非关键消息；仍满则结束该订阅者的流。
+    """Overflow policy: a critical message evicts one non-critical message; if still full, end that subscriber's
+    stream.
 
-    ``is_critical`` 判定消息关键性。队列满时非关键消息静默丢弃（订阅者
-    保留）；关键消息先逐出队内一条非关键消息腾位重试；重试仍满（队内全是
-    关键消息）说明订阅者已无可救药地落后——清空其队列并注入溢出信号，
-    :meth:`SseChannel.iterate` 遇信号即结束流，消费方以重连恢复。
+    ``is_critical`` decides message criticality. When the queue is full, non-critical messages are silently dropped
+    (the subscriber stays); a critical message first evicts one non-critical message from the queue to make room and
+    retries; if the retry is still full (the queue is all critical messages), the subscriber is hopelessly behind:
+    clear its queue and inject the overflow signal; :meth:`SseChannel.iterate` ends the stream on the signal, and
+    the consumer recovers by reconnecting.
     """
 
     def __init__(self, *, is_critical: Callable[[Any], bool]) -> None:
@@ -83,7 +91,7 @@ class EvictNonCriticalAndSignal:
         pass
 
     def _evict_one_non_critical(self, queue: asyncio.Queue) -> None:
-        """从 *queue* 中移除一条非关键消息，其余按原序放回。"""
+        """Remove one non-critical message from *queue* and put the rest back in original order."""
         temp: list[Any] = []
         evicted = False
         while not queue.empty():
@@ -103,11 +111,12 @@ class EvictNonCriticalAndSignal:
 
 
 class DropSubscriber:
-    """溢出策略：队列满即移除订阅者，并结束它的流。
+    """Overflow policy: when the queue is full, remove the subscriber and end its stream.
 
-    流若不结束，客户端只会收到空闲心跳、不会重连，此后的事件全部静默丢失；
-    结束后客户端重连，由初始快照重新对齐，积压随之丢弃。``on_removed`` 在
-    单次广播移除订阅者后收到移除数量（记日志用）。
+    If the stream did not end, the client would only receive idle heartbeats and never reconnect, and all later
+    events would be silently lost; after it ends the client reconnects and realigns from the initial snapshot,
+    discarding the backlog. ``on_removed`` receives the number removed after a single broadcast removes subscribers
+    (for logging).
     """
 
     def __init__(self, *, on_removed: Callable[[int], None] | None = None) -> None:
@@ -137,10 +146,11 @@ async def empty_stream() -> AsyncIterator[Any]:
 
 
 class SseChannel:
-    """一组订阅队列的注册表 + 广播扇出。
+    """Registry of a group of subscription queues + broadcast fanout.
 
-    ``subscribe`` 同步执行，消费方可在同一同步临界区内完成开场白快照与
-    订阅注册，保证回放/直播无缝衔接（开场白本身不进组件）。
+    ``subscribe`` runs synchronously, so the consumer can take the opening snapshot and register the subscription
+    within the same synchronous critical section, ensuring a seamless handoff from replay to live (the opening
+    itself is not part of the component).
     """
 
     def __init__(
@@ -166,12 +176,13 @@ class SseChannel:
         return len(self._subscribers)
 
     def subscribe(self) -> asyncio.Queue:
-        """注册并返回一个新订阅队列。
+        """Register and return a new subscription queue.
 
-        注册前集合为空时触发 ``on_first_subscriber``（注册完成后才调用，
-        钩子内可见新订阅者——项目事件流的后台扫描以 has_subscribers 判存活）。
-        钩子抛异常时回退这个新队列再向上抛出：调用方拿不到队列、无从退订，
-        队列不能滞留集合。
+        If the set was empty before registration, ``on_first_subscriber`` is triggered (called only after
+        registration completes, so the hook can see the new subscriber; the project event stream's background scan
+        uses has_subscribers to decide liveness).
+        If the hook raises, the new queue is rolled back before re-raising: the caller gets no queue and cannot
+        unsubscribe, so the queue must not linger in the set.
         """
         was_empty = not self._subscribers
         queue: asyncio.Queue = asyncio.Queue(maxsize=self._queue_maxsize)
@@ -185,20 +196,23 @@ class SseChannel:
         return queue
 
     async def unsubscribe(self, queue: asyncio.Queue) -> None:
-        """移除订阅队列；移除后集合为空则触发并等待 ``on_last_subscriber``。
+        """Remove a subscription queue; if the set is empty after removal, trigger and await ``on_last_subscriber``.
 
-        按「移除后集合为空」而非严格 1→0 转变触发：被溢出移除的订阅者事后
-        退订时仍能触发收尾（溢出移除本身不触发钩子），钩子实现需幂等。
+        Triggered on "set empty after removal" rather than a strict 1->0 transition: a subscriber removed by
+        overflow can still trigger the teardown when it later unsubscribes (overflow removal itself does not trigger
+        the hook), so hook implementations must be idempotent.
         """
         self._subscribers.discard(queue)
         if not self._subscribers and self._on_last_subscriber is not None:
             await self._on_last_subscriber()
 
     def unsubscribe_nowait(self, queue: asyncio.Queue) -> bool:
-        """同步移除订阅队列，不触发生命周期钩子；返回移除后是否已无订阅者。
+        """Remove a subscription queue synchronously without triggering lifecycle hooks; returns whether no subscribers
+        remain after removal.
 
-        供不可 ``await`` 的清理路径使用（如取消处理中，await 可能被二次取消
-        打断致收尾半途而废），后台任务收尾由调用方自理。
+        For cleanup paths that cannot ``await`` (e.g. during cancellation handling, where an await could be
+        interrupted by a second cancel and leave the teardown half done); background task teardown is handled by the
+        caller.
         """
         self._subscribers.discard(queue)
         return not self._subscribers
@@ -209,7 +223,9 @@ class SseChannel:
         self._subscribers.clear()
 
     def broadcast(self, item: Any) -> None:
-        """把 *item* 投递给全部订阅队列；投递失败的订阅者按溢出策略移除。"""
+        """Deliver *item* to all subscription queues; subscribers that fail delivery are removed per the overflow
+        policy.
+        """
         stale: list[asyncio.Queue] = [queue for queue in self._subscribers if not self._overflow.deliver(queue, item)]
         for queue in stale:
             self._overflow.finalize_removal(queue)

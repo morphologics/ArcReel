@@ -1,9 +1,9 @@
-"""市场源地址解析：用户输入 → 索引地址 + 规范键。
+"""Market source address parsing: user input → index address + canonical key.
 
-接受四种形态：``owner/repo``、``owner/repo@ref``、``https://github.com/owner/repo``（可带
-``/tree/<ref>``）、以 ``arcreel-market.json`` 结尾的任意 ``https://`` 直链。GitHub 形态默认 ref
-``HEAD``，解析到 raw 文件地址；规范键是 ``github:owner/repo@ref`` 或 ``url:<index_url>``，同键
-视为同一个市场源。``http://``、本地路径与 ``git@`` 一律拒绝。纯逻辑，不发请求。
+Four forms are accepted: `owner/repo`, `owner/repo@ref`, `https://github.com/owner/repo` (optionally with
+`/tree/<ref>`), and any direct `https://` link ending in `arcreel-market.json`. The GitHub forms default to ref
+`HEAD` and resolve to a raw file address; the canonical key is `github:owner/repo@ref` or `url:<index_url>`, and the same key
+means the same market source. `http://`, local paths and `git@` are all rejected. Pure logic, no requests.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from .issues import INDEX_FILENAME
 
 GITHUB_RAW_HOST = "raw.githubusercontent.com"
 DEFAULT_GITHUB_REF = "HEAD"
+# Maximum length of the parsed index address and canonical key, matching the corresponding column widths of the `market_source` table.
 MAX_RESOLVED_LENGTH = 2048
 
 _OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
@@ -44,7 +45,7 @@ class ResolvedSourceAddress:
 
 
 def resolve_source_address(address: str) -> ResolvedSourceAddress:
-    """解析一个市场源地址；不合法时抛 :class:`SourceAddressError`。"""
+    """Parse a market source address; raise :class:`SourceAddressError` if it is invalid."""
     text = address.strip()
     if not text:
         raise SourceAddressError(SourceAddressErrorCode.EMPTY)
@@ -65,7 +66,7 @@ def github_source(owner: str, repo: str, ref: str = DEFAULT_GITHUB_REF) -> Resol
 
 
 def source_identity(canonical_key: str) -> str:
-    """规范键的身份形态，相等即同一市场源：GitHub owner/repo 折叠大小写，ref 与直链保持原样。"""
+    """Identity form of the canonical key; equal means the same market source: GitHub owner/repo is case-folded, while ref and direct links are kept as is."""
     prefix = "github:"
     repository, separator, ref = canonical_key.removeprefix(prefix).rpartition("@")
     if not canonical_key.startswith(prefix) or not separator:

@@ -1,7 +1,7 @@
 """
-自定义供应商管理 API。
+Custom provider management API.
 
-提供自定义供应商 CRUD、模型管理、模型发现和连通性检查端点。
+Provides endpoints for custom provider CRUD, model management, model discovery and connectivity checks.
 """
 
 from __future__ import annotations
@@ -78,15 +78,22 @@ from server.i18n import Translator
 
 
 def _validate_endpoint(value: str) -> str:
-    """Pydantic 层校验内置键或合法的自定义端点键形状；存在性由写入事务异步确认。"""
+    """Pydantic layer validates the shape of a built-in key or a valid custom endpoint key; existence is confirmed
+    asynchronously by the write transaction.
+    """
     if value not in ENDPOINT_REGISTRY and not is_custom_endpoint(value):
         raise ValueError(f"unknown endpoint: {value!r}")
     return value
 
 
+# On the write path the endpoint field always goes through runtime validation; the key set follows ENDPOINT_REGISTRY
+# automatically.
+# The response path needs no validation, plain str.
 EndpointType = Annotated[str, AfterValidator(_validate_endpoint)]
 DiscoveryFormatLiteral = Literal["openai", "google", "comfyui", "elevenlabs"]
 
+# Concurrency-limit field type: nullable positive integer (>=1); None = unset -> capacity loading falls back to the
+# global default.
 MaxWorkers = Annotated[int | None, Field(default=None, ge=1)]
 
 CAPABILITY_OVERRIDE_ALLOWLIST = frozenset().union(*OVERRIDE_KEYS.values(), LEGACY_AUDIO_KEYS)
@@ -99,12 +106,14 @@ _IMAGE_CAPABILITY_BY_OVERRIDE_KEY: dict[str, ImageCapability] = {
 
 
 def _comfyui_override_keys(media_type: str) -> frozenset[str]:
-    """ComfyUI 端点上接受的覆盖维度：只有视频行的可选时长（docs/adr/0104）。"""
+    """Override dimensions accepted on a ComfyUI endpoint: only the selectable durations of video rows (docs/adr/0104)."""
     return COMFYUI_VIDEO_OVERRIDE_KEYS if media_type == "video" else frozenset()
 
 
 def _narrow_to_allowlist(overrides: dict[str, object]) -> dict[str, object]:
-    """收窄至开放白名单。写入侧与回显侧共用，两处键集合同源而非各自推导后靠注释约定一致。"""
+    """Narrow down to the open allowlist. Shared by the write side and the echo side, so both key sets come from one
+    source instead of being derived separately and kept consistent only by comment convention.
+    """
     return {k: v for k, v in overrides.items() if k in CAPABILITY_OVERRIDE_ALLOWLIST}
 
 
@@ -114,8 +123,12 @@ router = APIRouter(prefix="/custom-providers", tags=["Custom Providers"])
 
 _CONNECTIVITY_CHECK_TIMEOUT = 15
 
+#: Connectivity probe path for ComfyUI. On a zero-auth base install it can also be accessed anonymously, so it doubles
+#: as the test for "is the address right".
 _COMFYUI_SYSTEM_STATS_PATH = "/system_stats"
 
+# Keys in the global DB settings that may reference a custom provider (dangling references are cleaned up when
+# deleting a provider / model)
 _BACKEND_SETTING_KEYS = (
     "default_video_backend",
     "default_image_backend",
@@ -127,6 +140,13 @@ _BACKEND_SETTING_KEYS = (
     "text_backend_complex",
 )
 
+# Project-level override keys in project.json (named differently from the global keys: the resolver reads
+# video_backend / audio_backend / image_provider_* per medium; text tier keys and the project default model keys share
+# names with the global ones); this set is used when cleaning dangling project references.
+# Deliberately excludes the video bucket keys (video_provider_i2v / video_provider_r2v): dangling video bucket
+# references are caught by the resolve gate _ensure_video_bucket_capability raising an error, and the write side does
+# not cascade-clean them (docs/adr/0054); image buckets have no matching capability gate, so they are still cleaned
+# here
 _PROJECT_BACKEND_KEYS = (
     "video_backend",
     "audio_backend",
@@ -138,6 +158,9 @@ _PROJECT_BACKEND_KEYS = (
     "default_text_backend",
 )
 
+# All keys in the global DB settings that may reference a custom model; references are rewritten from this set when a
+# model's ID changes. Maintained separately from _BACKEND_SETTING_KEYS: the latter defines the cascade-cleanup scope
+# on delete, where video bucket keys are excluded per ADR 0054, but an ID change must still follow them.
 _GLOBAL_BUCKET_REFERENCE_KEYS = (
     *_BACKEND_SETTING_KEYS,
     "default_video_backend_i2v",
@@ -152,7 +175,14 @@ class ModelInput(BaseModel):
     is_default: bool = False
     is_enabled: bool = True
     resolution: str | None = None
+    # Sparse override dict: model-fact dimensions and video channel-fact dimensions (docs/adr/0104); None or a missing
+    # key = follow the entry and the channel declaration.
+    # Saving the model list has whole-replacement semantics; this field must be sent back with the list, or existing
+    # overrides are cleared.
     capability_overrides: dict[str, object] | None = None
+    # Path overrides: request name -> fully replaced path (docs/adr/0101); like capability_overrides it must be sent
+    # back with the list.
+    # An empty dict collapses to None.
     path_overrides: dict[str, str] | None = None
 
     @field_validator("path_overrides")
@@ -160,14 +190,21 @@ class ModelInput(BaseModel):
     def _empty_path_overrides_to_none(cls, value: dict[str, str] | None) -> dict[str, str] | None:
         return value or None
 
+    # Provider model multiplier (docs/adr/0100); multiplied with the provider multiplier and applied to the whole
+    # reference cost.
     multiplier: float = Field(default=1.0, ge=0, allow_inf_nan=False)
+    # Entry binding (docs/adr/0105): "model maker/official model name"; None = match the entry by name. Like the
+    # overrides, it must be sent back with the list.
     entry_binding: str | None = None
 
     @field_validator("entry_binding")
     @classmethod
     def _entry_binding_shape(cls, value: str | None) -> str | None:
-        """条目绑定只校验形状「模型厂商/官方模型名」，不校验条目是否还在目录里：官方数据删掉条目后，存量绑定
-        随整表 PUT 回传时不能把与它无关的编辑堵在 422 上；读取侧对找不到的绑定回到按名字对应。"""
+        """Entry binding only validates the shape "model maker/official model name", not whether the entry is still in
+        the catalog: after the official data drops an entry, an existing binding sent back with a whole-table PUT
+        must not block unrelated edits with a 422; the read side falls back to name matching for bindings it cannot
+        find.
+        """
         value = (value or "").strip() or None
         if value is not None and binding_key(value, "text") is None:
             raise ValueError("entry_binding must look like 'maker/name'")
@@ -176,12 +213,14 @@ class ModelInput(BaseModel):
     @field_validator("capability_overrides")
     @classmethod
     def _keep_open_capabilities_only(cls, value: dict[str, object] | None) -> dict[str, object] | None:
-        """静默剔除开放白名单外的覆盖键，空字典收敛为 None。
+        """Silently drop override keys outside the open allowlist; an empty dict collapses to None.
 
-        白名单外的键只能由手工改库产生：界面既不显示也没有入口能删，写入侧若为此报错，用户
-        会被堵在一个自己无法处置的 422 上，连改显示名都保存不了。剔除即这类键的唯一出口，
-        落库的覆盖字典因此只含当前开放的维度。剔除对用户静默，但落一条 warning：这是数据被
-        丢弃的唯一痕迹，运维排查"我改的库值怎么没了"时需要它。
+        Keys outside the allowlist can only come from manual DB edits: the UI neither shows them nor offers a way to
+        delete them, so if the write side raised an error for them the user would be stuck on a 422 they cannot
+        resolve, unable even to save a display-name change. Dropping is the only exit for such keys, so the stored
+        override dict only contains the currently open dimensions. The drop is silent to the user but logs a
+        warning: it is the only trace of discarded data, needed when ops investigate "why did the DB value I changed
+        disappear".
         """
         if not value:
             return None
@@ -191,16 +230,20 @@ class ModelInput(BaseModel):
         return kept or None
 
     def to_db_dict(self, endpoint_spec: EndpointSpec) -> dict:
-        """返回适合写入数据库的字典。
+        """Return a dict suitable for writing to the database.
 
-        价格不在模型行上：模型按所对应条目的价目表计价（docs/adr/0106）。可选时长与最大输出 token 只以能力覆盖
-        的形式保存，保存时不预填：预设只用于新建模型条目时预填与运行时回落（``docs/adr/0105``）。
+        Prices are not on the model row: a model is priced by the price table of its matching entry (docs/adr/0106).
+        Selectable durations and max output tokens are stored only as capability overrides and are not pre-filled on
+        save: presets are only used to pre-fill when creating a model entry and as the runtime fallback
+        (``docs/adr/0105``).
 
-        ComfyUI 视频端点的可选时长默认只含 workflow 的原生时长，用户增删后的档位存为 ``durations`` 覆盖
-        （``docs/adr/0082``、``0104``）：与端点推导的档位相同时不存；端点驱动不了时长（档位为空集）时一律不存，
-        这一维由 workflow 固定。
+        Selectable durations of a ComfyUI video endpoint default to just the workflow's native duration; options
+        after the user adds or removes some are stored as a ``durations`` override (``docs/adr/0082``, ``0104``):
+        not stored when identical to the options derived from the endpoint; never stored when the endpoint cannot
+        drive duration (empty option set), since that dimension is fixed by the workflow.
 
-        媒体类型读调用方已解析好的 spec：``ce-`` 端点的媒体类型写在它那份定义里，键前缀推不出来。
+        The media type is read from the spec the caller already resolved: a ``ce-`` endpoint's media type is written
+        in its own definition and cannot be inferred from the key prefix.
         """
         d = self.model_dump()
         overrides = d.get("capability_overrides")
@@ -243,12 +286,16 @@ class FullUpdateProviderRequest(BaseModel):
     base_url: str
     api_key: str | None = None
     models: list[ModelInput] | None = None
+    # The concurrency limit is submitted in full with the PUT (empty input -> None -> global default); None means
+    # clear, not "do not modify".
     image_max_workers: MaxWorkers
     video_max_workers: MaxWorkers
     audio_max_workers: MaxWorkers
 
 
 class ConnectivityCheckRequest(BaseModel):
+    # The connectivity check deliberately accepts any string; _run_connectivity_check soft-fails with 200 +
+    # success=False.
     discovery_format: str
     base_url: str
     api_key: str
@@ -272,15 +319,24 @@ class ModelResponse(BaseModel):
     is_default: bool
     is_enabled: bool
     resolution: str | None = None
+    # System-derived values (all four fields); only video endpoints have them; None for non-video or when the endpoint
+    # declaration is broken.
     system_capabilities: dict[str, object] | None = None
     audio_track: VideoAudioMode | None = None
     reference_route_audio_track: VideoAudioMode | None = None
     voice_consistency: VoiceConsistency | None = None
+    # User overrides (sparse dict); a plain merge with system_capabilities gives the effective values.
     capability_overrides: dict[str, object] | None = None
+    # Effective path overrides (docs/adr/0101): request names no longer present in the endpoint definition are not
+    # echoed, and are dropped on the next save.
     path_overrides: dict[str, str] | None = None
+    # Requests of the current endpoint whose path can be overridden (request name, display name key, default path),
+    # used by the UI to render the request address.
     requests: list[EndpointRequestDescriptor] = []
     multiplier: float = 1.0
     entry_binding: str | None = None
+    # Summary of the matched entry (maker / name / media_type / display_name / priced); None when no entry matches,
+    # and calls of this model are recorded as unpriced.
     matched_entry: dict[str, object] | None = None
     qualities: list[str] = []
 
@@ -306,6 +362,10 @@ class ConnectivityCheckResponse(BaseModel):
 
 class DiscoverResponse(BaseModel):
     models: list[dict] = []
+    # This protocol has no enumerable model list. A ComfyUI "model" is a node choice inside the workflow, and the
+    # server cannot give a list that maps to model rows; returning an empty list would be read as "none discovered",
+    # and the frontend would show "please check the credential".
+    # The frontend uses this flag to replace the "Discover models" button with an explanation.
     not_applicable: bool = False
     reason: str | None = None
 
@@ -321,19 +381,44 @@ class EndpointDescriptor(BaseModel):
     key: str
     media_type: str
     family: str
+    # Implementation form: "python" (backend code) | "declarative" (declarative definition) | "comfyui" (workflow plus
+    # node bindings). The frontend uses this to decide whether "Copy as mine / View definition" is visible (only valid
+    # for declarative endpoints), and to filter the endpoint selector's options by provider protocol.
     kind: str
+    # Endpoint source: built-in (shipped with the release, not editable or deletable) or user-defined (stored in the
+    # custom_endpoint table).
+    # The frontend groups by this and only allows editing and deleting for custom.
     source: Literal["builtin", "custom"] = "builtin"
     display_name_key: str
+    # Display name of a declarative endpoint (meta.name in the definition; proper nouns are not translated); None for
+    # Python built-ins, where the frontend takes the i18n text by display_name_key. Exactly one of the two is set; the
+    # frontend checks this field first when picking a name.
     display_name: str | None = None
     request_method: str
     request_path_template: str
     image_capabilities: list[str] | None = None
+    # Whether this endpoint's execution layer actually passes down the end frame constraint; only meaningful for
+    # video. The frontend uses it to narrow the "force on" choice in the last_frame override control; otherwise users
+    # would only find out this path is closed by hitting a 422 on the write side.
     end_image_capable: bool = False
+    # Four parameter constraints; only ComfyUI endpoints take non-default values (``docs/adr/0082``): whether ArcReel
+    # can drive the size / duration dimensions is decided by node bindings, and when it cannot, the corresponding
+    # selector is disabled with an explicit note; native_resolution is the tier this workflow actually produces when
+    # no tier is chosen, used as the empty-value placeholder of the resolution selector.
     size_fixed: bool = False
     duration_fixed: bool = False
+    # Second cause of empty options: frames is bound but no frame-rate source can be read. Like duration_fixed, it is
+    # a flag that only picks the wording.
     duration_frame_rate_missing: bool = False
+    # Options cannot be produced at all (frames not bound, bound but no frame-rate source, or a frame rate exists but
+    # cannot be converted to whole-second options): the duration dimension is not driven by ArcReel; the option editor
+    # of the model row is read-only and the project page does not render the duration control. The two flags above are
+    # subsets of this one and only decide whether the wording says "inherently fixed", "missing frame-rate source, add
+    # one" or "cannot convert to whole-second durations".
     duration_tier_empty: bool = False
     native_resolution: str | None = None
+    # Requests whose path can be overridden (docs/adr/0101); empty list = this endpoint does not allow changing
+    # request addresses.
     requests: list[EndpointRequestDescriptor] = []
 
 
@@ -390,10 +475,11 @@ async def _read_endpoint_specs(
     *,
     on_unknown: Callable[[str], None] | None = None,
 ) -> dict[str, EndpointSpec]:
-    """逐个不同的 endpoint 解析一次 spec，供整批模型共用。
+    """Resolve the spec once per distinct endpoint, shared by the whole batch of models.
 
-    ``on_unknown`` 决定解析不出来时的去向：回显侧只记日志、把该行按存量脏配置降级渲染；
-    写入侧传入抛 422 的回调，不让一行引用不存在的端点入库。
+    ``on_unknown`` decides what happens when resolution fails: the echo side only logs and renders that row degraded
+    as legacy dirty config; the write side passes a callback that raises 422, so a row referencing a nonexistent
+    endpoint is not stored.
     """
     repo = CustomEndpointRepository(session)
     specs: dict[str, EndpointSpec] = {}
@@ -504,10 +590,11 @@ def _provider_to_response(
 async def _clear_global_provider_refs(
     session: AsyncSession, provider_id: int, model_ids: set[str] | None = None
 ) -> None:
-    """清空全局 settings 中指向该 provider 的悬空引用，只动 _BACKEND_SETTING_KEYS；不提交事务。
+    """Clear dangling references to this provider in the global settings, touching only _BACKEND_SETTING_KEYS; does not
+    commit the transaction.
 
-    ``model_ids`` 为 None 时清理指向该 provider 任一模型的键（删除供应商），否则只清指向其中
-    模型的键（保存时删掉的模型）。
+    When ``model_ids`` is None, clears keys pointing to any model of this provider (provider deletion); otherwise
+    only clears keys pointing to those models (models removed on save).
     """
     if model_ids is not None and not model_ids:
         return
@@ -528,7 +615,9 @@ async def _clear_global_provider_refs(
 
 
 async def _rename_global_provider_refs(session: AsyncSession, provider_id: int, old_id: str, new_id: str) -> None:
-    """模型改 ID 后，把全局 settings 里指向旧 ID 的引用改写成新 ID（含视频桶键）；不提交事务。"""
+    """After a model ID change, rewrite references to the old ID in the global settings to the new ID (including video
+    bucket keys); does not commit the transaction.
+    """
     from lib.config.service import ConfigService
 
     svc = ConfigService(session)
@@ -540,7 +629,9 @@ async def _rename_global_provider_refs(session: AsyncSession, provider_id: int, 
 
 
 def _mutate_all_projects(mutate: Callable[[dict], None]) -> None:
-    """对每个项目的 project.json 应用 ``mutate``；读取失败或项目不可写的跳过（非致命）。"""
+    """Apply ``mutate`` to every project's project.json; projects that fail to read or are not writable are skipped
+    (non-fatal).
+    """
     from lib.project.project_manager import get_project_manager
 
     pm = get_project_manager()
@@ -552,11 +643,13 @@ def _mutate_all_projects(mutate: Callable[[dict], None]) -> None:
 
 
 def _cleanup_project_refs(prefix: str, setting_keys: tuple[str, ...], model_ids: set[str] | None = None) -> None:
-    """删除 provider 或其中的模型后，清理所有项目 project.json 中的悬空引用。
+    """After deleting a provider or some of its models, clean dangling references in all projects' project.json.
 
-    ``model_ids`` 为 None 时清理指向该 provider 任一模型的引用（删除供应商），否则只清指向其中模型的引用。
-    ``model_settings`` 里这些模型的条目不受 ``setting_keys`` 约束一律清掉：被删模型的分辨率覆盖已没有用处，
-    留着还会被之后同 ID 的新模型接管。
+    When ``model_ids`` is None, clears references to any model of this provider (provider deletion); otherwise only
+    references to those models.
+    Entries of these models in ``model_settings`` are always cleared regardless of ``setting_keys``: resolution
+    overrides of a deleted model are useless, and if kept they would be taken over by a later new model with the
+    same ID.
     """
     if model_ids is not None and not model_ids:
         return
@@ -582,7 +675,9 @@ def _cleanup_project_refs(prefix: str, setting_keys: tuple[str, ...], model_ids:
 
 
 def _rename_project_refs(prefix: str, old_id: str, new_id: str) -> None:
-    """模型改 ID 后，把所有项目里指向旧 ID 的引用改写成新 ID：10 个引用键与 ``model_settings`` 的键。"""
+    """After a model ID change, rewrite references to the old ID in all projects to the new ID: the 10 reference keys
+    and the keys of ``model_settings``.
+    """
     old_ref, new_ref = f"{prefix}{old_id}", f"{prefix}{new_id}"
 
     def _mutate(p: dict) -> None:
@@ -597,7 +692,9 @@ def _rename_project_refs(prefix: str, old_id: str, new_id: str) -> None:
 
 
 async def cleanup_project_model_refs(provider_id: int, model_ids: set[str]) -> None:
-    """已提交的模型删除之后，清理项目里指向这些模型的引用（同步文件 I/O，放到线程池）。"""
+    """After a committed model deletion, clean project references to these models (synchronous file I/O, run in the
+    thread pool).
+    """
     if model_ids:
         await run_sync_transaction(
             _cleanup_project_refs, f"{make_provider_id(provider_id)}/", _PROJECT_BACKEND_KEYS, model_ids
@@ -605,13 +702,17 @@ async def cleanup_project_model_refs(provider_id: int, model_ids: set[str]) -> N
 
 
 async def rename_project_model_refs(provider_id: int, old_id: str, new_id: str) -> None:
-    """已提交的模型改 ID 之后，把项目里指向旧 ID 的引用改写成新 ID（同步文件 I/O，放到线程池）。"""
+    """After a committed model ID change, rewrite project references to the old ID to the new ID (synchronous file I/O,
+    run in the thread pool).
+    """
     if old_id != new_id:
         await run_sync_transaction(_rename_project_refs, f"{make_provider_id(provider_id)}/", old_id, new_id)
 
 
 def _check_duplicate_model_ids(models: list[ModelInput], _t: Callable[..., str]) -> None:
-    """校验模型列表：同一供应商下 API 模型名唯一；启用模型有合法 model_id 和 endpoint。"""
+    """Validate the model list: API model names are unique within one provider; enabled models have a valid model_id
+    and endpoint.
+    """
     seen: set[str] = set()
     for m in models:
         if m.is_enabled and not m.model_id.strip():
@@ -723,6 +824,9 @@ def _check_capability_overrides(
                     expected=model_fact_type_name(key),
                 ),
             )
+        # Image text-to-image / image-to-image overrides replace the model-fact side; the effective capability is
+        # still intersected with the channel declaration: a capability the endpoint does not implement cannot be
+        # turned on by an override, so reject it here instead of letting the UI show it as on.
         if key in _IMAGE_CAPABILITY_BY_OVERRIDE_KEY and value is True:
             implemented = resolved_spec.image_capabilities or frozenset()
             if _IMAGE_CAPABILITY_BY_OVERRIDE_KEY[key] not in implemented:
@@ -767,9 +871,11 @@ def _check_model_path_overrides(
     specs: Mapping[str, EndpointSpec],
     _t: Callable[..., str],
 ) -> None:
-    """路径覆盖的写入校验：请求名属于当前端点，路径以 ``/`` 开头、占位符在该请求允许的范围内。
+    """Write-side validation of path overrides: the request name belongs to the current endpoint, the path starts with
+    ``/``, and placeholders are within what that request allows.
 
-    ComfyUI 端点与没有声明请求的端点没有可覆盖的请求，任何覆盖都按请求名不属于端点拒绝。
+    ComfyUI endpoints and endpoints that declare no requests have no overridable requests; any override is rejected
+    as the request name not belonging to the endpoint.
     """
     for m in models:
         requests = {r.name: r for r in specs[m.endpoint].requests}
@@ -793,10 +899,11 @@ def _check_model_path_overrides(
 
 
 def _drop_rebound_path_overrides(m: ModelInput, stored: CustomProviderModel | None) -> ModelInput:
-    """更换调用端点时丢弃原有路径覆盖（docs/adr/0101）。
+    """Drop existing path overrides when the call endpoint changes (docs/adr/0101).
 
-    整表 PUT 会把原有覆盖原样回传：换了端点的行，与库里同名同值的条目即原有覆盖，丢弃；换端点后
-    新填的条目保留，交给 :func:`_check_model_path_overrides` 按新端点校验。
+    A whole-table PUT sends existing overrides back as-is: for a row whose endpoint changed, entries with the same
+    name and value as in the DB are the existing overrides and are dropped; entries newly filled in after the
+    endpoint change are kept and handed to :func:`_check_model_path_overrides` to validate against the new endpoint.
     """
     if stored is None or stored.endpoint == m.endpoint or not m.path_overrides:
         return m
@@ -811,20 +918,25 @@ def _check_protocol_constraints(
     specs: Mapping[str, EndpointSpec],
     _t: Callable[..., str],
 ) -> None:
-    """ComfyUI 协议特有的两条写入约束：端点挂接双向配对，能力覆盖关闭。
+    """Two write constraints specific to the ComfyUI protocol: endpoint attachment is paired both ways, and capability
+    overrides are closed.
 
-    挂接配对是双向的（``docs/adr/0081``）：ComfyUI 端点的运行时只对 ComfyUI 服务有意义，声明式
-    端点对 ComfyUI 服务同样无意义。错挂在保存期毫无征兆，要等发起生成才在传输层露出来，故两个
-    方向都在写入侧拒。判定本身在 :func:`endpoint_attachment_holds`，此处只负责挑出违规的那个方向。
+    Attachment pairing is two-way (``docs/adr/0081``): a ComfyUI endpoint's runtime only makes sense for a ComfyUI
+    service, and declarative endpoints make no sense for a ComfyUI service either. A wrong attachment gives no sign
+    at save time and only surfaces in the transport layer when a generation is started, so both directions are
+    rejected on the write side. The check itself is in :func:`endpoint_attachment_holds`; here we only pick out
+    which direction is violated.
 
-    本判定须排在 :func:`_check_model_capability_overrides` 之前：ComfyUI 端点的能力位全空，
-    它的覆盖同样过不了通用校验，先判协议才给得出「该协议不支持覆盖」这条专用文案，而不是
-    「endpoint 不支持尾帧」。
+    This check must run before :func:`_check_model_capability_overrides`: a ComfyUI endpoint's capability flags are
+    all empty, so its overrides would also fail the generic validation; checking the protocol first is what yields
+    the dedicated message "this protocol does not support overrides" instead of "endpoint does not support end
+    frame".
 
-    能力覆盖对该协议关闭：ComfyUI 端点的能力由节点绑定推导，覆盖值在执行层没有对应物。回显侧
-    的对应处置是忽略存量值（见 :func:`lib.custom_provider.capabilities.filter_valid_overrides`）。
+    Capability overrides are closed for this protocol: a ComfyUI endpoint's capabilities are derived from node
+    bindings, and override values have no counterpart in the execution layer. The matching handling on the echo side
+    is to ignore existing values (see :func:`lib.custom_provider.capabilities.filter_valid_overrides`).
 
-    只对 comfyui 协议生效，其余协议的自由挂接与覆盖编辑一概不变。
+    Only applies to the comfyui protocol; free attachment and override editing for other protocols are unchanged.
     """
     comfyui_provider = is_comfyui_protocol(discovery_format)
     for m in models:
@@ -854,7 +966,7 @@ async def _resolve_model_endpoint_specs(
     models: list[ModelInput],
     _t: Callable[..., str],
 ) -> dict[str, EndpointSpec]:
-    """写入侧解析：任一模型行引用的端点不存在即 422，不落库。"""
+    """Write-side resolution: if any model row references a nonexistent endpoint, return 422 and store nothing."""
 
     def reject(endpoint: str) -> None:
         raise HTTPException(status_code=422, detail=_t("unknown_endpoint", endpoint=endpoint))
@@ -863,14 +975,15 @@ async def _resolve_model_endpoint_specs(
 
 
 def _check_unique_defaults(models: list[ModelInput], specs: dict[str, EndpointSpec], _t: Callable[..., str]) -> None:
-    """校验默认模型互斥。
+    """Validate mutual exclusion of default models.
 
-    - 非 image endpoint（text / video / audio）：同一 media_type 至多 1 个 is_default=True。
-    - image endpoint：image capability 集合两两不相交（即同一 capability 至多 1 个默认）。
+    - Non-image endpoints (text / video / audio): at most 1 is_default=True per media_type.
+    - Image endpoints: image capability sets are pairwise disjoint (i.e. at most 1 default per capability).
 
-    媒体类型与能力位都读 ``specs`` 里已解析好的 spec：``ce-`` 端点的这两项写在定义里，键前缀推
-    不出来，内置查表对它一律抛错。``specs`` 由 :func:`_resolve_model_endpoint_specs` 现解析，
-    解析不出的行已在那里被 422 拦下。
+    Media type and capability flags are both read from the already resolved spec in ``specs``: for a ``ce-``
+    endpoint these two are written in the definition and cannot be inferred from the key prefix, and the built-in
+    lookup always raises for it. ``specs`` is resolved fresh by :func:`_resolve_model_endpoint_specs`; rows that
+    cannot be resolved were already stopped there with a 422.
     """
     text_video_defaults: dict[str, list[str]] = {}
     image_defaults: list[tuple[str, frozenset[ImageCapability]]] = []
@@ -885,11 +998,16 @@ def _check_unique_defaults(models: list[ModelInput], specs: dict[str, EndpointSp
 
     duplicates: dict[str, list[str]] = {mt: ids for mt, ids in text_video_defaults.items() if len(ids) > 1}
 
+    # image: reverse index by capability; any slot with >1 default is a conflict (O(n) instead of pairwise caps
+    #        intersection in O(n^2))
     cap_to_ids: dict[ImageCapability, list[str]] = {}
     for mid, caps in image_defaults:
         for c in caps:
             cap_to_ids.setdefault(c, []).append(mid)
     conflict_ids = [mid for ids in cap_to_ids.values() if len(ids) > 1 for mid in ids]
+    # An empty capability set means "this endpoint doesn't say what it can do": it cannot be told apart from any image
+    # default, so it conflicts as long as there is another image default. Saving two of them looks fine at save time,
+    # but picking the default model would return two rows and blow up at generation time.
     if len(image_defaults) > 1 and any(not caps for _mid, caps in image_defaults):
         conflict_ids = [mid for mid, _caps in image_defaults]
     if conflict_ids:
@@ -904,7 +1022,7 @@ def _check_unique_defaults(models: list[ModelInput], specs: dict[str, EndpointSp
 
 
 async def invalidate_provider_caches(request: Request) -> None:
-    """清空 backend 实例缓存 + 刷新 worker 限流配置。"""
+    """Clear the backend instance cache + refresh the worker rate-limit config."""
     from server.services.tasks.generation_context import invalidate_backend_cache
 
     invalidate_backend_cache()
@@ -946,7 +1064,7 @@ def _row_to_input(row: CustomProviderModel, changes: Mapping[str, object] | None
 
 
 def _default_group_conflicts(target: ModelInput, other: ModelInput, specs: Mapping[str, EndpointSpec]) -> bool:
-    """两个默认模型是否落在同一个默认分组里（规则同 :func:`_check_unique_defaults`）。"""
+    """Whether two default models fall into the same default group (same rules as :func:`_check_unique_defaults`)."""
     target_spec, other_spec = specs[target.endpoint], specs[other.endpoint]
     if target_spec.media_type != other_spec.media_type:
         return False
@@ -966,14 +1084,19 @@ async def update_custom_model(
     *,
     pending: CatalogEntry | None = None,
 ) -> CustomProviderModel:
-    """保存一个自定义供应商模型的供应商设置，不提交事务；返回保存后的模型行。
+    """Save the provider settings of one custom provider model without committing the transaction; returns the saved
+    model row.
 
-    ``changes`` 只含要改的字段（见 :data:`CUSTOM_MODEL_SETTING_FIELDS`），校验规则与整表保存相同。停用时同时
-    取消默认；设为默认时同时启用，并取消同一默认分组里其他模型的默认。改了模型 ID 时，全局设置里指向旧 ID 的
-    引用随之改写成新 ID；项目里的引用由调用方在提交后用 :func:`rename_project_model_refs` 改写。
+    ``changes`` only contains the fields to change (see :data:`CUSTOM_MODEL_SETTING_FIELDS`); validation rules are
+    the same as for the whole-table save. Disabling also removes the default; setting as default also enables it and
+    removes the default from other models in the same default group. When the model ID changes, references to the
+    old ID in the global settings are rewritten to the new ID; project references are rewritten by the caller after
+    commit with :func:`rename_project_model_refs`.
 
-    条目绑定只校验形状；是否在目录里、是否与保存后的调用端点同媒体类型，由调用方在提交前核对（见
-    ``server/routers/provider_models.py`` 的 ``_apply_binding``），因为同一次保存新建的条目这时还不在目录里。
+    Entry binding only validates the shape; whether it is in the catalog and has the same media type as the saved
+    call endpoint is checked by the caller before commit (see ``_apply_binding`` in
+    ``server/routers/provider_models.py``), because entries created in the same save are not in the catalog yet at
+    this point.
     """
     repo = CustomProviderRepository(session)
     provider = await repo.get_provider(provider_id)
@@ -993,6 +1116,8 @@ async def update_custom_model(
     try:
         target = _row_to_input(row, patch)
     except ValidationError as exc:
+        # The request model has already validated values such as the multiplier; only the shape of the call endpoint
+        # and entry binding can be rejected here
         raise _model_input_rejected(exc, patch.get("endpoint"), patch.get("entry_binding"), _t) from exc
     if not target.model_id:
         raise HTTPException(status_code=422, detail=_t("model_id_required"))
@@ -1035,16 +1160,17 @@ async def update_custom_model(
 def _model_input_rejected(
     exc: ValidationError, endpoint: object, entry_binding: object, _t: Callable[..., str]
 ) -> HTTPException:
-    """单个模型的调用端点或条目绑定形状不对时的 422：说清是哪一个被拒。"""
+    """422 for a single model whose call endpoint or entry binding shape is wrong: says which one was rejected."""
     if any(error["loc"][:1] == ("entry_binding",) for error in exc.errors()):
         return HTTPException(status_code=422, detail=_t("provider_model_binding_not_found", binding=entry_binding))
     return HTTPException(status_code=422, detail=_t("unknown_endpoint", endpoint=endpoint))
 
 
 async def remove_custom_model(session: AsyncSession, provider_id: int, model_id: str, _t: Callable[..., str]) -> None:
-    """从自定义供应商移除一个模型，并清空全局设置里指向它的引用；不提交事务。
+    """Remove one model from a custom provider and clear references to it in the global settings; does not commit the
+    transaction.
 
-    项目里的引用由调用方在提交后用 :func:`cleanup_project_model_refs` 清理。
+    Project references are cleaned by the caller after commit with :func:`cleanup_project_model_refs`.
     """
     repo = CustomProviderRepository(session)
     row = await repo.get_model_by_ids(provider_id, model_id)
@@ -1055,7 +1181,9 @@ async def remove_custom_model(session: AsyncSession, provider_id: int, model_id:
 
 
 async def _comfyui_default_endpoint(session: AsyncSession, media_type: str | None) -> str | None:
-    """ComfyUI 供应商添加模型时的默认调用端点：媒体类型一致的 ComfyUI 端点优先，否则取第一个 ComfyUI 端点。"""
+    """Default call endpoint when adding a model to a ComfyUI provider: a ComfyUI endpoint with the same media type
+    first, otherwise the first ComfyUI endpoint.
+    """
     specs: list[EndpointSpec] = []
     for row in await CustomEndpointRepository(session).list_all():
         try:
@@ -1079,11 +1207,14 @@ async def add_custom_model(
     entry_binding: str | None,
     _t: Callable[..., str],
 ) -> CustomProviderModel:
-    """向自定义供应商添加一个模型，不提交事务；返回新的模型行。
+    """Add one model to a custom provider without committing the transaction; returns the new model row.
 
-    没给调用端点时按 docs/adr/0105 推断：有条目绑定或名字对应上条目的，在条目的媒体类型内选（两栖模型按
-    ``media_type`` 取条目）；都没有时，``media_type`` 给了就在这个媒体类型内选，否则按名字一并推断。ComfyUI 供应商取已导入的 ComfyUI 端点。
-    这个媒体类型还没有默认模型时，新模型成为默认。校验规则与整表保存相同。
+    When no call endpoint is given it is inferred per docs/adr/0105: if there is an entry binding or the name
+    matches an entry, choose within the entry's media type (for dual-media models, the entry is picked by
+    ``media_type``); otherwise, if ``media_type`` is given choose within that media type, else infer it from the
+    name as well. ComfyUI providers take an imported ComfyUI endpoint.
+    If this media type has no default model yet, the new model becomes the default. Validation rules are the same as
+    for the whole-table save.
     """
     from lib.custom_provider.discovery import match_discovered_model
 
@@ -1124,6 +1255,8 @@ async def add_custom_model(
 
     specs = await _resolve_model_endpoint_specs(session, [target], _t)
     _check_protocol_constraints([target], provider.discovery_format, specs, _t)
+    # The bound entry must be in the catalog and have the same media type as the call endpoint; a mismatched binding
+    # is ignored for both reads and billing
     if entry_binding and find_bound_entry(entry_binding, specs[target.endpoint].media_type) is None:
         raise HTTPException(status_code=422, detail=_t("provider_model_binding_not_found", binding=entry_binding))
     default_rows = [r for r in rows if r.is_default]
@@ -1147,7 +1280,9 @@ async def add_custom_model(
 
 @dataclass(frozen=True)
 class CustomModelSettings:
-    """Sheet 上自定义供应商模型独有的设置：调用端点、请求地址与默认分辨率，以及「这个供应商支持的参数」。"""
+    """Settings on the Sheet unique to custom provider models: call endpoint, request address and default resolution,
+    plus "parameters this provider supports".
+    """
 
     endpoint: str
     resolution: str | None
@@ -1157,7 +1292,9 @@ class CustomModelSettings:
 
 
 async def custom_model_settings(session: AsyncSession, row: CustomProviderModel) -> CustomModelSettings:
-    """读一个自定义供应商模型的 Sheet 设置；调用端点解析不出时请求地址与参数视图为空。"""
+    """Read the Sheet settings of one custom provider model; when the call endpoint cannot be resolved, request
+    addresses and the parameter view are empty.
+    """
     specs = await _read_endpoint_specs(session, [row])
     spec = specs.get(row.endpoint)
     if spec is None:
@@ -1202,7 +1339,8 @@ async def list_providers(
     }
 
 
-# /endpoints 必须先于 /{provider_id} 注册，否则 FastAPI 会把字符串 "endpoints" 当作 provider_id。
+# /endpoints must be registered before /{provider_id}, otherwise FastAPI treats the string "endpoints" as a
+# provider_id.
 @router.get("/endpoints", response_model=EndpointCatalogResponse)
 async def list_endpoint_catalog(
     session: AsyncSession = Depends(get_async_session),
@@ -1344,6 +1482,10 @@ async def full_update_provider(
     ``models`` 不传时只更新元数据与并发上限，模型原样不动。
     """
     repo = CustomProviderRepository(session)
+    # The protocol is fixed at creation and cannot change later, so read this row from the DB rather than the request
+    # body. The row is fetched before the write: the protocol constraint must be checked before the override
+    # validation so that comfyui rows get the dedicated message "this protocol does not support overrides" instead of
+    # being rejected first by the generic "endpoint does not support end frame".
     provider = await repo.get_provider(provider_id)
     if provider is None:
         raise HTTPException(status_code=404, detail=_t("provider_not_found"))
@@ -1362,6 +1504,8 @@ async def full_update_provider(
     kwargs: dict = {
         "display_name": body.display_name,
         "base_url": body.base_url,
+        # PUT is the authoritative source for the concurrency limit: always written (including clearing with None), no
+        # "update only if non-empty"
         "image_max_workers": body.image_max_workers,
         "video_max_workers": body.video_max_workers,
         "audio_max_workers": body.audio_max_workers,
@@ -1404,6 +1548,8 @@ async def delete_provider(
     await _clear_global_provider_refs(session, provider_id)
     await session.commit()
     await invalidate_provider_caches(request)
+    # Clean project-level config referencing this provider (synchronous file I/O, run in the thread pool to avoid
+    # blocking the event loop)
     await run_sync_transaction(_cleanup_project_refs, prefix, _PROJECT_BACKEND_KEYS)
 
 
@@ -1447,6 +1593,7 @@ async def discover_anthropic_models_endpoint(
         try:
             base_url = validate_anthropic_base_url(base_url)
         except InvalidAnthropicBaseUrlError as exc:
+            # Fixed message, input not echoed: the address may contain an api_key the user filled in by mistake
             raise HTTPException(status_code=422, detail=_t("agent_base_url_invalid")) from exc
 
     return await _run_discover("anthropic", base_url, api_key, _t)
@@ -1465,7 +1612,9 @@ async def discover_models_by_id(
 async def discover_custom_provider_models(
     session: AsyncSession, provider_id: int, _t: Callable[..., str]
 ) -> DiscoverResponse:
-    """用已存储凭证获取自定义供应商的模型，每个模型带对应条目与默认调用端点。"""
+    """Fetch a custom provider's models with the stored credential; each model carries its matching entry and default
+    call endpoint.
+    """
     provider = await CustomProviderRepository(session).get_provider(provider_id)
     if provider is None:
         raise HTTPException(status_code=404, detail=_t("provider_not_found"))
@@ -1494,11 +1643,12 @@ async def check_connectivity_by_id(
 
 
 def _credential_discovery_base(cred: Any) -> str | None:
-    """激活凭证用于模型发现的根地址。
+    """Root address used for model discovery with the active credential.
 
-    预设凭证未覆盖 base_url（存储值仍等于预设 ``messages_url``）时，模型列表按预设目录的
-    ``discovery_url`` 取（DeepSeek 的列表不在 messages 根之下）；自定义或已覆盖的凭证按存储值。
-    与前端凭证表单「预填值不算覆盖」同一规则。
+    When a preset credential has not overridden base_url (the stored value still equals the preset's
+    ``messages_url``), the model list is fetched from the preset catalog's ``discovery_url`` (DeepSeek's list is not
+    under the messages root); custom or overridden credentials use the stored value.
+    Same rule as the frontend credential form's "a pre-filled value is not an override".
     """
     from lib.agent.agent_provider_catalog import get_preset
 
@@ -1516,11 +1666,13 @@ async def _run_discover(
     *,
     discover_models_fn: Callable[..., Awaitable[list[dict]]] | None = None,
 ) -> DiscoverResponse:
-    """共用的模型发现逻辑（明文凭证 / 已存储凭证两条入口共用）。"""
+    """Shared model discovery logic (shared by the plaintext-credential and stored-credential entry points)."""
     from lib.config.url_utils import InvalidAnthropicBaseUrlError
     from lib.custom_provider.discovery import UnsupportedDiscoveryFormatError, discover_models
 
     if is_comfyui_protocol(discovery_format):
+        # A structured "not applicable" instead of a 422: this is not a failed discovery, the protocol simply has no
+        # such step.
         return DiscoverResponse(not_applicable=True, reason=_t("discovery_not_applicable_comfyui"))
     try:
         discover = discover_models_fn or discover_models
@@ -1533,6 +1685,8 @@ async def _run_discover(
     except UnsupportedDiscoveryFormatError as exc:
         raise BadRequestError("invalid_discovery_format", discovery_format=discovery_format) from exc
     except InvalidAnthropicBaseUrlError as exc:
+        # An address rejected by the entry validation is not an upstream failure: 422 like /discover-anthropic, and
+        # the message does not echo the input.
         raise HTTPException(status_code=422, detail=_t("agent_base_url_invalid")) from exc
     except Exception as exc:
         err_msg = str(exc)
@@ -1551,7 +1705,7 @@ async def _run_connectivity_check(
     openai_probe: Callable[[str, str, Callable[..., str]], ConnectivityCheckResponse] | None = None,
     google_probe: Callable[[str, str, Callable[..., str]], ConnectivityCheckResponse] | None = None,
 ) -> ConnectivityCheckResponse:
-    """共用的连通性检查逻辑：明文凭证与已存储凭证两条入口共用。"""
+    """Shared connectivity check logic: shared by the plaintext-credential and stored-credential entry points."""
     try:
         if discovery_format == "openai":
             result = await asyncio.wait_for(
@@ -1566,6 +1720,8 @@ async def _run_connectivity_check(
         elif discovery_format == "elevenlabs":
             result = await asyncio.wait_for(_check_elevenlabs(base_url, api_key, _t), timeout=_CONNECTIVITY_CHECK_TIMEOUT)
         elif is_comfyui_protocol(discovery_format):
+            # Not run via to_thread: the ComfyUI probe calls httpx directly and is already a coroutine; the other two
+            # are synchronous SDK calls.
             result = await asyncio.wait_for(
                 _check_comfyui(base_url, api_key, _t),
                 timeout=_CONNECTIVITY_CHECK_TIMEOUT,
@@ -1599,7 +1755,7 @@ def _check_openai(
     *,
     client_factory: Callable[..., Any] | None = None,
 ) -> ConnectivityCheckResponse:
-    """通过 models.list() 验证 OpenAI 兼容 API。"""
+    """Verify an OpenAI-compatible API via models.list()."""
     from openai import OpenAI
 
     from lib.config.url_utils import ensure_openai_base_url
@@ -1621,7 +1777,7 @@ def _check_google(
     *,
     client_factory: Callable[..., Any] | None = None,
 ) -> ConnectivityCheckResponse:
-    """通过 models.list() 验证 Google genai API。"""
+    """Verify the Google genai API via models.list()."""
     from google import genai
 
     from lib.config.url_utils import ensure_google_base_url
@@ -1639,11 +1795,13 @@ def _check_google(
 
 
 def _comfyui_probe_headers(api_key: str) -> dict[str, str]:
-    """ComfyUI 探针的请求头：``api_key`` 作 Bearer 裸打，留空则完全不带凭证。
+    """Request headers for the ComfyUI probe: ``api_key`` is sent as a bare Bearer token; if empty, no credential is
+    sent at all.
 
-    端点定义里的 ``auth`` 节在此不渲染（``docs/adr/0081``）：那是端点级的凭据模板，供应商级
-    探针拿不到，也不该替某一个端点猜。用自定义请求头做反向代理鉴权的部署因此可能探不通，
-    前端为此标注「以测试连接为准」。
+    The ``auth`` section of the endpoint definition is not rendered here (``docs/adr/0081``): it is an
+    endpoint-level credential template that the provider-level probe cannot access and should not guess on behalf of
+    one endpoint. Deployments that use custom request headers for reverse-proxy auth may therefore fail the probe,
+    which the frontend labels "the connection test is authoritative".
     """
     return {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
@@ -1677,13 +1835,14 @@ async def _check_comfyui(
     api_key: str,
     _t: Callable[..., str],
 ) -> ConnectivityCheckResponse:
-    """通过 ``GET {base_url}/system_stats`` 验证 ComfyUI 可达，并回显 ``comfyui_version``。
+    """Verify ComfyUI is reachable via ``GET {base_url}/system_stats`` and echo ``comfyui_version``.
 
-    ``model_count`` 不填：ComfyUI 没有可枚举的模型列表，填 0 会被读成「一个模型都没有」。
+    ``model_count`` is not filled: ComfyUI has no enumerable model list, and 0 would be read as "no models at all".
 
-    出站目的地经 ``artifact_http_client`` 校验，与该协议的提交 / 轮询 / 产物下载同一道闸：
-    链路本地与云元数据地址一律拒绝，环回与私网放行（自建 ComfyUI 合法地跑在其中）。被拒按
-    ``_run_connectivity_check`` 的失败出口回显，与上游不可达同一形态。
+    The outbound destination is validated by ``artifact_http_client``, the same gate as this protocol's submit /
+    poll / artifact download: link-local and cloud metadata addresses are always rejected, loopback and private
+    networks are allowed (self-hosted ComfyUI legitimately runs there). A rejection is echoed through the failure
+    exit of ``_run_connectivity_check``, in the same form as an unreachable upstream.
     """
     url = base_url.strip().rstrip("/") + _COMFYUI_SYSTEM_STATS_PATH
     async with artifact_http_client(timeout=_CONNECTIVITY_CHECK_TIMEOUT) as client:
@@ -1692,6 +1851,8 @@ async def _check_comfyui(
     payload = resp.json()
     system = payload.get("system") if isinstance(payload, dict) else None
     version = system.get("comfyui_version") if isinstance(system, dict) else None
+    # A missing version still counts as reachable: old versions and some proxies do not return this field, and failing
+    # on it would lock out working deployments.
     message = (
         _t("connectivity_check_comfyui_ok", version=str(version))
         if version

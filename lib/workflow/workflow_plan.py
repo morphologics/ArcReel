@@ -75,6 +75,7 @@ class WorkflowProblem(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
+#: params keys not sent as message parameters: the unit ID is lifted into ``unit_id``; the voice admission payload is the raw structure for per-field locating.
 _UNLOCALIZABLE_PARAMS = frozenset({"unit_id", "speech_admission"})
 
 
@@ -87,7 +88,7 @@ def _problem_unit_id(problem: GenerationProblem) -> str | None:
 
 
 def workflow_problem(problem: GenerationProblem) -> WorkflowProblem:
-    """把生成契约里的问题投影成计划提示：提出所属单元，去掉原始理由与定位载荷。"""
+    """Project a problem from the generation contract into a plan hint: lift out the owning unit, drop the raw reason and locating payload."""
 
     return WorkflowProblem(
         code=problem.code,
@@ -172,6 +173,9 @@ _ARTIFACT_BY_STEP: dict[str, str] = {
     "edit": "edit_timelines",
 }
 
+#: The two occupancy slots of episode planning. The Agent's single-batch planning and the first window of the web's
+#: window-by-window chain take the first one; when chaining, the running window queues the next window into the other
+#: slot before calling the model; the two slots alternate, and stopping planning cancels the queued window.
 EPISODE_PLANNING_SLOT = "episode-planning"
 EPISODE_PLANNING_NEXT_SLOT = "episode-planning-next"
 EPISODE_PLANNING_SLOTS = (EPISODE_PLANNING_SLOT, EPISODE_PLANNING_NEXT_SLOT)
@@ -196,6 +200,7 @@ def _task_step(observation: WorkflowTaskObservation) -> str | None:
     return _TASK_STEP.get(observation.task_type)
 
 
+#: Step that owns the suggested next step: step order is for presentation only; the next step hangs on the step of the content it belongs to.
 _ACTION_STEP: dict[WorkflowActionType, str] = {
     WorkflowActionType.COLLECT_PROJECT_INPUT: "project_input",
     WorkflowActionType.RETRY_PROJECT_MIGRATION: "project_input",
@@ -220,7 +225,7 @@ _ACTION_STEP: dict[WorkflowActionType, str] = {
 
 
 def _owner_step(status: WorkflowStatus) -> str:
-    """建议下一步所属的步骤 id；没有动作时按陈述了问题的那类内容归属。"""
+    """Step id the suggested next step belongs to; without an action, it belongs to the kind of content whose problem was stated."""
     action = status.next_action
     if action.type is not WorkflowActionType.NONE:
         return _ACTION_STEP.get(action.type, "project_input")
@@ -242,7 +247,7 @@ def _owner_step(status: WorkflowStatus) -> str:
 
 
 def _step_done(step_id: str, status: WorkflowStatus) -> bool:
-    """该步的内容自身是否已齐：只看这一类内容，不看前面的步骤。"""
+    """Whether this step's own content is complete: only looks at this kind of content, not at earlier steps."""
     content = status.content
     if content is None:
         return False
@@ -439,6 +444,7 @@ def build_workflow_plan(
     elif structure_problems:
         next_action = _structure_action(structure_problems, script_revision=script_revision)
     elif active_tasks:
+        # ponytail: fixed five-minute remote observation window; replace with per-task ETA only if providers expose it.
         batch_ids = list(dict.fromkeys(task.batch_id for task in active_tasks if task.batch_id is not None))
         next_action = WorkflowNextAction(
             type=WorkflowActionType.WAIT_FOR_TASK,

@@ -76,6 +76,8 @@ class PresentationBundleService:
             return bundle_path
 
         try:
+            # On cancel, first wait for the packing thread to finish, then delete the temp directory, so no
+            # half-written or unclaimed archive is left behind.
             return await run_sync_transaction(_export)
         except BaseException:
             for temp_dir in temp_dirs:

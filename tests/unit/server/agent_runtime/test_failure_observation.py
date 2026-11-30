@@ -133,14 +133,14 @@ def test_startup_failure_key_follows_the_exception_class_and_its_cause_chain() -
 
 
 class _NoSubprocessEventLoop(asyncio.SelectorEventLoop):
-    """复刻 Windows 的 SelectorEventLoop：沿用 asyncio 基类不支持子进程的实现。"""
+    """Replicates Windows' SelectorEventLoop: keeps the asyncio base class implementation that does not support subprocesses."""
 
     async def _make_subprocess_transport(self, *args, **kwargs):
         return await asyncio.BaseEventLoop._make_subprocess_transport(self, *args, **kwargs)
 
 
 def test_startup_failure_key_reports_event_loop_without_subprocess_support(monkeypatch) -> None:
-    """Windows 上 uvicorn --reload 换成 SelectorEventLoop 后，SDK 拉起 CLI 只得到空消息的连接错误。"""
+    """On Windows, after uvicorn --reload switches to SelectorEventLoop, the SDK launching the CLI only gets a connection error with an empty message."""
     monkeypatch.setenv("CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK", "1")
     transport = SubprocessCLITransport(prompt="", options=ClaudeAgentOptions(cli_path=sys.executable))
 

@@ -40,9 +40,11 @@ _FROM_VERSION = GAP_TOLERANT_BASIS_SCHEMA_VERSION - 1
 
 
 def backfill_input_gap_artifacts(project_dir: Path, project: Mapping[str, Any]) -> ArtifactBackfillOutcome:
-    """补录因生成缺口被跳过的产物。调用方持有项目元数据锁，``project`` 是盘上的 v17 内容。
+    """Back-register artifacts skipped because of input gaps. The caller holds the project metadata lock; ``project`` is
+    the on-disk v17 content.
 
-    清单与版本记录改写前各自备份；提交后依赖若有漂移，按改写前的字节回滚两者。
+    The manifest and version records are each backed up before rewriting; if dependencies drift after commit, both are
+    rolled back to their pre-rewrite bytes.
     """
 
     project_dir = Path(project_dir)

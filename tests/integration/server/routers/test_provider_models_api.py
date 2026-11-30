@@ -1,4 +1,6 @@
-"""供应商模型接口：列出、启用与停用、按 ID 添加与移除、Sheet 的供应商设置与模型信息，绑内存库。"""
+"""Provider model API: list, enable and disable, add and remove by ID, the Sheet's provider settings and model info;
+bound to an in-memory DB.
+"""
 
 from __future__ import annotations
 
@@ -42,6 +44,8 @@ def models_client(db_factory: async_sessionmaker[AsyncSession]) -> Generator[Tes
     app.include_router(catalog_router.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     with TestClient(app) as test_client:
         yield test_client
+    # Adding/removing and changing model info swap out the process-level copies of user-added models and user entries
+    # in the catalog lookup
     catalog.install_user_added_models(())
     catalog.install_user_entries(())
 
@@ -75,6 +79,7 @@ def test_builtin_list_has_state_flags_and_price_summary(models_client: TestClien
             {"meter": "output_tokens", "min_price": 0.15, "max_price": 0.15, "per": 1_000_000},
         ],
     }
+    # An officially listed model whose entry was delisted: disabled when there is no status row
     legacy = models["agnes-2.0-flash"]
     assert (legacy["enabled"], legacy["is_default"]) == (False, False)
     assert "discontinued" in legacy["flags"]
@@ -133,6 +138,7 @@ async def test_disabling_default_model_takes_effect_immediately(
 
 
 def test_add_by_id_matches_listing_exactly_and_by_media_type(models_client: TestClient) -> None:
+    # Dual-media model: the same API model name has an image and a video provider model, so a media type must be given
     assert models_client.post("/api/v1/providers/kling/models", json={"model_id": "kling-v3-omni"}).status_code == 422
 
     models_client.put(
@@ -151,7 +157,9 @@ def test_add_by_id_matches_listing_exactly_and_by_media_type(models_client: Test
 def test_add_from_catalog_enables_the_official_model_whose_api_name_differs_from_the_entry(
     models_client: TestClient,
 ) -> None:
-    """「模型目录」里选的条目对应这个供应商官方收录的模型（API 模型名与官方模型名不同）：启用它，不另建用户添加的模型。"""
+    """The entry picked in the "model catalog" maps to this provider's officially listed model (API model name differs
+    from the official model name): enable it rather than create a user-added model.
+    """
     models_client.put(
         "/api/v1/providers/ark/models/enabled", json={"model_id": "doubao-seedance-2-0-260128", "enabled": False}
     )
@@ -179,6 +187,7 @@ def test_add_unlisted_model_as_user_added_then_remove(models_client: TestClient)
     added = resp.json()
     assert added["official"] is False
     assert (added["model"]["display_name"], added["model"]["flags"]) == (None, ["unpriced"])
+    # User-added models are merged into the catalog lookup: references to them in settings can resolve
     assert catalog.get_model("ark", "my-private-ep", media_type="text") is not None
     assert models_client.post("/api/v1/providers/ark/models", json={"model_id": "my-private-ep"}).status_code == 422
 
@@ -206,6 +215,7 @@ def test_add_by_id_infers_media_type_by_name_when_no_entry_matches(models_client
 def test_official_model_cannot_be_removed_and_unsupported_media_type_is_rejected(models_client: TestClient) -> None:
     assert models_client.delete("/api/v1/providers/agnes/models/agnes-3.0-flash").status_code == 422
     assert models_client.delete("/api/v1/providers/agnes/models/nope").status_code == 404
+    # The provider does not offer this kind of model
     resp = models_client.post(
         "/api/v1/providers/openai/models", json={"model_id": "mystery-clip", "media_type": "video"}
     )
@@ -246,6 +256,7 @@ async def test_custom_provider_list_and_disable_clears_default(
     house = models["house-model"]
     assert (house["display_name"], house["flags"], house["price"]) == ("自家模型", ["unpriced"], None)
 
+    # Enabling/disabling changes the media types this provider offers, so the worker's capacity table must refresh
     worker = SimpleNamespace(reload_limits=AsyncMock())
     cast("FastAPI", models_client.app).state.generation_worker = worker
     resp = models_client.put(
@@ -320,6 +331,8 @@ def test_user_added_video_model_overrides_take_effect_at_runtime(models_client: 
     assert saved["multiplier"] == 0.5
     assert saved["capabilities"]["effective"]["durations"] == [5, 10]
     assert saved["capabilities"]["base"]["durations"] == [4, 8]
+    # Runtime: model facts via the catalog lookup, channel facts via the calling channel's capability declaration,
+    # multiplier via the pricing basis, all take effect per the overrides
     model = catalog.get_model("ark", "my-video-ep", media_type="video")
     assert model is not None
     assert (model.supported_durations, model.resolutions, model.duration_resolution_constraints) == (
@@ -332,6 +345,7 @@ def test_user_added_video_model_overrides_take_effect_at_runtime(models_client: 
     assert price is not None
     assert price.multiplier == 0.5
 
+    # Clearing the override returns to the original value
     models_client.patch("/api/v1/providers/ark/models/my-video-ep", json={"capability_overrides": None})
     cleared = catalog.get_model("ark", "my-video-ep", media_type="video")
     assert cleared is not None
@@ -345,6 +359,7 @@ def test_official_model_settings_only_enable(models_client: TestClient) -> None:
 
     for body in ({"multiplier": 2}, {"capability_overrides": {"image_input": False}}, {"model_id": "renamed"}):
         assert models_client.patch("/api/v1/providers/agnes/models/agnes-3.0-flash", json=body).status_code == 422
+    # Built-in providers have no settings like default and calling endpoint
     resp = models_client.patch("/api/v1/providers/agnes/models/agnes-3.0-flash", json={"is_default": True})
     assert resp.status_code == 422
 
@@ -374,6 +389,7 @@ def test_user_added_model_rename(models_client: TestClient) -> None:
     assert (resp.status_code, resp.json()["model"]["model_id"]) == (200, "my-text-ep-v2")
     assert models_client.get("/api/v1/providers/ark/models/my-text-ep").status_code == 404
     assert catalog.get_model("ark", "my-text-ep-v2", media_type="text") is not None
+    # Changing to an officially listed model name is refused
     official = next(m for m in _models(models_client, "ark").values() if m["official"])
     resp = models_client.patch(
         "/api/v1/providers/ark/models/my-text-ep-v2", json={"model_id": official["api_model_name"]}
@@ -413,6 +429,7 @@ async def test_custom_unmatched_video_model_detail_and_settings(
     url = f"/api/v1/providers/custom-{db_id}/models/house-video"
 
     detail = models_client.get(url).json()
+    # The media type comes from the calling endpoint; the original value is the runtime fallback result
     caps = detail["capabilities"]
     assert (caps["media_type"], caps["base"]["durations"], detail["endpoint"]) == ("video", [4, 8], "newapi-video")
     assert "durations" in caps["editable"]
@@ -427,6 +444,7 @@ async def test_custom_unmatched_video_model_detail_and_settings(
     body = resp.json()
     assert (body["model"]["is_default"], body["multiplier"]) == (True, 2.0)
     assert body["capabilities"]["effective"]["durations"] == [6, 12]
+    # When set as default, the previous default in the same default group is unset
     models = _models(models_client, f"custom-{db_id}")
     assert models["other-video"]["is_default"] is False
 
@@ -483,6 +501,7 @@ async def test_custom_model_rename_rewrites_and_remove_clears_references(
     assert refs.json() == {"settings": ["default_text_backend"], "projects": [{"name": "demo", "title": "演示"}]}
 
     resp = models_client.patch(f"/api/v1/providers/{provider_id}/models/house-model", json={"model_id": "house-v2"})
+    # Rows whose display name follows the model ID still show the new model ID after renaming
     assert (resp.status_code, resp.json()["model"]["model_id"], resp.json()["model"]["display_name"]) == (
         200,
         "house-v2",
@@ -510,7 +529,9 @@ _FLASH_URL = "/api/v1/providers/gemini-aistudio/models/gemini-3-flash-preview"
 
 
 def _flash():
-    """官方数据里的 Gemini 3 Flash 条目。期望值从它读，出厂快照随目录数据更新时测试不必改。"""
+    """The Gemini 3 Flash entry in the official data. Expected values are read from it, so tests need no change when the
+    factory snapshot updates with catalog data.
+    """
     entry = catalog.get_entry(EntryKey("google", "gemini-3-flash-preview", "text"))
     assert entry is not None
     return entry
@@ -521,7 +542,9 @@ def _flash_name() -> str:
 
 
 async def _share_flash(db_factory: async_sessionmaker[AsyncSession]) -> str:
-    """让 Vertex AI（配好密钥）与一个中转站也使用 Gemini 3 Flash 的条目，返回中转站的供应商 ID。"""
+    """Make Vertex AI (with a key configured) and a relay also use the Gemini 3 Flash entry; return the relay's provider
+    ID.
+    """
     async with db_factory() as session:
         await CredentialRepository(session).create("gemini-vertex", "k", api_key="k")
         await session.commit()
@@ -543,6 +566,7 @@ async def test_modify_official_entry_then_restore_official_data(
     models_client: TestClient, db_factory: async_sessionmaker[AsyncSession]
 ) -> None:
     relay = await _share_flash(db_factory)
+    # After modification the catalog lookup reads the modification layer, so take the official values first
     official = _flash()
 
     entry = models_client.get(_FLASH_URL).json()["entry"]
@@ -552,6 +576,7 @@ async def test_modify_official_entry_then_restore_official_data(
         {"provider_id": relay, "display_name": "中转站"},
     ]
 
+    # Provider settings and model info are saved in the same request
     resp = models_client.patch(
         _FLASH_URL,
         json={
@@ -575,6 +600,7 @@ async def test_modify_official_entry_then_restore_official_data(
         },
         "price": entry["price"],
     }
+    # Stop following official: providers sharing this entry change together, and runtime also reads the modified info
     vertex = _models(models_client, "gemini-vertex")["gemini-3-flash-preview"]
     assert (vertex["display_name"], "modified" in vertex["flags"]) == ("My Flash", True)
     relay_model = _models(models_client, relay)["anthropic/gemini-3-flash-preview"]
@@ -600,6 +626,7 @@ async def test_modify_official_entry_then_restore_official_data(
 
 
 def test_entry_change_is_saved_atomically_with_provider_settings(models_client: TestClient) -> None:
+    # Officially listed models accept no multiplier: the whole request is refused and model info is not written either
     resp = models_client.patch(_FLASH_URL, json={"multiplier": 2, "entry": {**_FLASH, "display_name": "My Flash"}})
 
     assert resp.status_code == 422
@@ -615,6 +642,7 @@ def test_entry_edit_is_validated_and_must_target_the_mapped_entry(models_client:
     resp = models_client.patch(_FLASH_URL, json={"entry": {**other, "display_name": "x"}})
     assert resp.status_code == 409
 
+    # A modification identical to the current entry writes no copy; the entry keeps following official
     resp = models_client.patch(_FLASH_URL, json={"entry": {**_FLASH, "display_name": _flash_name()}})
     assert resp.status_code == 200
     assert resp.json()["entry"]["source"] == "official"
@@ -645,14 +673,17 @@ def test_entry_price_table_is_shown_edited_cleared_and_compared_with_official(mo
     assert body["entry"]["price"] == new_price
     assert body["entry"]["official"]["price"] == official_price
     assert body["model"]["price"]["currency"] == "CNY"
+    # The price list is replaced whole, and runtime pricing also reads the new price list
     runtime_entry = catalog.get_entry(EntryKey("google", "gemini-3-flash-preview", "text"))
     assert runtime_entry is not None
     assert runtime_entry.price is not None
     assert runtime_entry.price.currency == "CNY"
 
+    # When the price section is not passed the price list is unchanged
     resp = models_client.patch(_FLASH_URL, json={"entry": {**_FLASH, "display_name": "My Flash"}})
     assert resp.json()["entry"]["price"] == new_price
 
+    # null clears the price list: call costs are recorded as unpriced
     resp = models_client.patch(_FLASH_URL, json={"entry": {**_FLASH, "price": None}})
     assert resp.status_code == 200
     assert resp.json()["entry"]["price"] is None
@@ -683,6 +714,7 @@ def test_restore_rejects_entries_without_official_data(models_client: TestClient
     )
 
     assert resp.status_code == 404
+    # Restore does nothing when there is no copy
     assert models_client.post("/api/v1/catalog/entries/restore-official", json=_FLASH).status_code == 204
 
 
@@ -708,6 +740,8 @@ async def _create_relay(db_factory: async_sessionmaker[AsyncSession]) -> str:
 async def test_custom_discovery_matches_entries_and_infers_default_endpoints(
     models_client: TestClient, db_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # An image entry carries a model alias without image semantics: by name it would be inferred as text; once matched
+    # to the entry the endpoint should be picked by the entry's media type
     data = catalog.factory_snapshot()
     entries = tuple(
         replace(e, aliases=(*e.aliases, "house-painter")) if e.name == "gpt-image-2" else e for e in data.entries
@@ -733,6 +767,7 @@ async def test_custom_discovery_matches_entries_and_infers_default_endpoints(
         "acme-video-pro": (False, "video", "openai-video", None),
         "house-chat": (False, "text", "openai-chat", None),
     }
+    # The endpoint switched to when a "matching model" of another media type is picked
     assert rows["house-chat"]["endpoint_by_media_type"]["video"] == "openai-video"
 
 
@@ -765,6 +800,7 @@ async def test_builtin_discovery_matches_listing_exactly(
     assert route.call_count == 1
     assert route.calls.last.request.headers["authorization"] == "Bearer sk-test"
     rows = {m["model_id"]: m for m in resp.json()["models"]}
+    # Exact match only on API model names in the list: different case means unrecognized
     assert {mid: (m["recognized"], m["model_key"], m["media_type"]) for mid, m in rows.items()} == {
         "qwen3-max": (True, "qwen3-max", "text"),
         "Qwen3-Max": (False, None, "text"),
@@ -775,6 +811,8 @@ async def test_builtin_discovery_matches_listing_exactly(
 async def test_builtin_discovery_unlisted_model_returns_the_entry_its_name_maps_to(
     models_client: TestClient, db_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Models outside the list whose name matches an entry carry the matching entry and whether it is priced; entries
+    # without a price are marked unpriced; unmatched ones have no entry
     data = catalog.factory_snapshot()
     entries = tuple(replace(e, price=None) if e.name == "qwen3-max" else e for e in data.entries)
     install_catalog(monkeypatch, replace(data, entries=entries))
@@ -824,16 +862,23 @@ async def test_custom_add_by_id_infers_endpoint_and_takes_default(
 
     assert first.status_code == second.status_code == bound.status_code == 201
     assert (first.json()["model"]["endpoint"], first.json()["model"]["is_default"]) == ("openai-chat", True)
+    # The same media type already has a default model
     assert (second.json()["model"]["endpoint"], second.json()["model"]["is_default"]) == ("openai-chat", False)
+    # With an entry bound, the endpoint is picked within the entry's media type, and the display name comes from the
+    # entry
     assert (bound.json()["model"]["endpoint"], bound.json()["model"]["media_type"]) == ("openai-images", "image")
     assert bound.json()["model"]["flags"] == []
     duplicate = models_client.post(f"/api/v1/providers/{provider_id}/models", json={"model_id": "house-chat"})
     assert duplicate.status_code == 422
+    # When a dual-media model without a media type limit matches no entry, take the entry by the media type the caller
+    # gave, not inferred as video by name
     omni = models_client.post(
         f"/api/v1/providers/{provider_id}/models", json={"model_id": "kling-v3-omni", "media_type": "image"}
     )
     assert omni.status_code == 201
     assert omni.json()["model"]["media_type"] == "image"
+    # The explicitly given calling endpoint does not match the linked entry's media type: refuse, leaving no mismatched
+    # link
     mismatched = models_client.post(
         f"/api/v1/providers/{provider_id}/models",
         json={"model_id": "relay-chat", "endpoint": "openai-chat", "entry_binding": "kuaishou/kling-v3-omni"},
@@ -951,7 +996,9 @@ async def test_manual_entry_is_created_with_the_sheet_save_and_bound(
     entry = body["entry"]
     assert (entry["source"], entry["official"], entry["display_name"]) == ("user_created", None, "House Flux")
     assert entry["facts"]["resolutions"] == ["1K", "2K"]
+    # No price filled in: call costs are recorded as unpriced
     assert body["model"]["flags"] == ["unpriced"]
+    # Takes effect on write, and catalog search can find it too
     assert [
         h["name"] for h in models_client.get("/api/v1/catalog/entries", params={"q": "house-flux"}).json()["entries"]
     ] == ["house-flux"]
@@ -972,6 +1019,7 @@ async def test_manual_entry_can_carry_a_price_table(
     assert resp.status_code == 200
     body = resp.json()
     assert body["entry"]["price"] == price
+    # With a price filled in, call costs are no longer unpriced
     assert body["model"]["flags"] == []
     assert (
         models_client.patch(
@@ -986,7 +1034,9 @@ async def test_manual_entry_is_not_left_behind_when_the_save_is_rejected(
 ) -> None:
     _, url = await _house_model(db_factory)
 
+    # Another setting in the same request is refused: the entry is not written either
     assert models_client.patch(url, json={"multiplier": -1, "new_entry": _NEW_IMAGE}).status_code == 422
+    # The media type does not match the model's calling endpoint
     wrong = {**_NEW_IMAGE, "media_type": "video", "facts": {"durations": [5]}}
     resp = models_client.patch(url, json={"new_entry": wrong})
     assert resp.status_code == 422
@@ -1028,6 +1078,7 @@ async def test_link_to_another_entry_then_unlink(
     assert (body["model"]["display_name"], body["model"]["flags"]) == (target.display_name, [])
     assert body["model"]["price"] is not None
 
+    # Unbind: back to matching by name; if the name does not match there is no entry
     body = models_client.patch(url, json={"entry_binding": None}).json()
     assert (body["entry_binding"], body["entry"]) == (None, None)
 
@@ -1040,7 +1091,9 @@ async def test_link_is_validated_against_the_catalog_and_the_media_type(
     assert text_entry is not None
 
     assert models_client.patch(url, json={"entry_binding": "acme/nope"}).status_code == 422
+    # The entry exists, but its media type does not match the model's calling endpoint
     assert models_client.patch(url, json={"entry_binding": text_entry.key.ref}).status_code == 422
+    # Wrong shape: the error is about this binding, not the calling endpoint
     malformed = models_client.patch(url, json={"entry_binding": "no-slash"})
     assert malformed.status_code == 422
     assert "no-slash" in malformed.json()["detail"]
@@ -1068,6 +1121,7 @@ def test_builtin_user_added_model_can_link_or_fill_in_but_official_cannot(models
         "google/gemini-3-flash-preview",
         "gemini-3-flash-preview",
     )
+    # The built-in provider's runtime index reads the same binding
     runtime = catalog.get_model("ark", "my-private-ep", media_type="text")
     assert runtime is not None
     assert "vision" in runtime.capabilities
@@ -1076,6 +1130,7 @@ def test_builtin_user_added_model_can_link_or_fill_in_but_official_cannot(models
     body = models_client.patch(url, json={"new_entry": manual}).json()
     assert (body["entry_binding"], body["entry"]["source"]) == ("acme/private-chat", "user_created")
 
+    # Officially listed models are maintained officially; their binding cannot be changed
     official = "/api/v1/providers/gemini-aistudio/models/gemini-3-flash-preview"
     assert models_client.patch(official, json={"entry_binding": "acme/private-chat"}).status_code == 422
     assert models_client.patch(official, json={"new_entry": manual}).status_code == 422
@@ -1087,10 +1142,12 @@ async def test_user_created_entry_switches_to_official_data_once_it_appears(
     _, url = await _house_model(db_factory)
     models_client.patch(url, json={"new_entry": _NEW_IMAGE})
     key = {"maker": "acme", "name": "house-flux", "media_type": "image"}
+    # The official data does not have it yet: cannot switch to official data
     resp = models_client.post("/api/v1/catalog/entries/restore-official", json=key)
     assert resp.status_code == 422
     assert models_client.get(url).json()["entry"]["source"] == "user_created"
 
+    # Later the official data lists an entry of the same identity
     snapshot = catalog.factory_snapshot()
     official = replace(
         next(e for e in snapshot.entries if e.media_type == "image"),
@@ -1102,6 +1159,7 @@ async def test_user_created_entry_switches_to_official_data_once_it_appears(
     install_catalog(monkeypatch, replace(snapshot, entries=(*snapshot.entries, official)))
 
     entry = models_client.get(url).json()["entry"]
+    # Still user-created and not following official, while the official values are also given
     assert (entry["source"], entry["display_name"], entry["official"]["display_name"]) == (
         "user_created",
         "House Flux",
@@ -1194,8 +1252,11 @@ async def test_discovery_drops_model_ids_with_dot_segment(
 
 
 def test_model_reference_setting_keys_have_i18n_labels() -> None:
-    """删除确认列出的全局引用按 `global_bucket_label_<key>` 动态取词，每个键都须有三语文案：缺文案会把
-    原始 key 渲染给用户，而 zh/en/vi 三语一致性检查只比对彼此、看不见后端新增的键。"""
+    """Global references listed in the delete confirmation take their wording dynamically via
+    `global_bucket_label_<key>`, so every key must have text in all three languages: missing text would render the raw
+    key to the user, and the zh/en/vi consistency check only compares them with each other and cannot see keys newly
+    added by the backend.
+    """
     i18n_dir = Path(__file__).resolve().parents[4] / "frontend" / "src" / "i18n"
     for locale in ("zh", "en", "vi"):
         content = (i18n_dir / locale / "dashboard.ts").read_text(encoding="utf-8")

@@ -1,4 +1,4 @@
-"""测试 GeminiImageBackend 对 image_size=None 的处理。"""
+"""Tests GeminiImageBackend's handling of image_size=None."""
 
 from unittest.mock import AsyncMock, MagicMock
 

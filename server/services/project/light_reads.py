@@ -57,7 +57,6 @@ ArtifactCurrency = Literal["registered", "verified"]
 ArtifactState = Literal["current", "stale", "missing", "blocked"]
 
 #: Asset type -> version resource type (``GET /projects/{p}/versions/{resource_type}/{id}``).
-#: 资产类型 → 版本资源类型（``GET /projects/{p}/versions/{resource_type}/{id}``）。
 _ASSET_VERSION_TYPES: dict[str, str] = {
     "character": "characters",
     "scene": "scenes",

@@ -46,6 +46,9 @@ def _create_dedup_index(active_statuses: str) -> None:
 
 
 def upgrade() -> None:
+    # Queued downstream of a cancelling parent row (including grandchildren) is cascade-cancelled to a terminal state:
+    # downstream is claimed only after upstream succeeded, and without a cascade it would stay queued forever and hold the dedup slot.
+    # Must run before the parent row leaves cancelling.
     op.execute(
         sa.text(
             """
@@ -65,6 +68,7 @@ def upgrade() -> None:
             """
         )
     )
+    # Existing cancelling rows have no one taking over; converge them to cancelled; cancelled_by was already written when entering cancelling.
     op.execute(
         sa.text(
             """

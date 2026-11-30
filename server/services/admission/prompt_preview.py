@@ -41,13 +41,16 @@ from server.services.admission.video_batch_admission import resolve_voice_contex
 
 logger = logging.getLogger(__name__)
 
+#: Unavailable reason when this prompt of the entry is pending generation (``None`` or field absent): not yet filled in
+#: after the mechanical conversion.
 UNAVAILABLE_PENDING = "prompt_preview_pending"
 UNAVAILABLE_MISSING = "prompt_preview_missing"
+#: Unavailable reason when the prompt field exists but has an invalid shape and the render function rejects it.
 UNAVAILABLE_INVALID = "prompt_preview_invalid"
 
 
 class ScriptItemNotFound(LookupError):
-    """剧本里没有该条目 id。"""
+    """The script has no entry with this id."""
 
 
 @dataclass(frozen=True)
@@ -60,6 +63,8 @@ class RenderedPrompt:
 
     text: str | None = None
     unavailable: str | None = None
+    #: Text parameters of the unavailable reason: when the generation input is refused, carries all input gaps (same
+    #: shape as the execution-time error details).
     unavailable_params: dict[str, object] = field(default_factory=dict)
     is_text_form: bool = False
     warnings: tuple[dict[str, Any], ...] = ()
@@ -77,7 +82,9 @@ class ItemPromptPreview:
 
 
 def _unavailable_before_rendering(prompt: object) -> str | None:
-    """渲染之前就能判定的不可用原因：待生成或为空；``None`` 表示该提示词值得渲染。"""
+    """Unavailable reasons decidable before rendering: pending generation or empty; ``None`` means the prompt is worth
+    rendering.
+    """
     if prompt is None:
         return UNAVAILABLE_PENDING
     if (isinstance(prompt, str) and not prompt.strip()) or prompt == {}:
@@ -163,9 +170,15 @@ async def preview_item_prompts(
             storyboard_image=RenderedPrompt(unavailable="storyboard_script_required"),
             video=await _render_reference_unit_video(project, script, item, project_path),
         )
+    # The voice binding is resolved by the project's current video capability tier (None for non-drama or silent),
+    # same criterion as execution.
     voice_characters = await resolve_voice_context(project, content_mode)
 
     def _assemble() -> StoryboardImageInput:
+        # Read the same generation input as execution (including the availability check of the previous storyboard
+        # image), so the "image N" numbering matches word for word; when the script is not registered or its content
+        # has changed, refuse with ValueError and treat it as the prompt being unrenderable; failures of the artifact
+        # manifest itself (ArtifactManifestError) still fail loud.
         script_input = resolve_usable_episode_script_input(
             project_path=project_path,
             project=project,
@@ -184,6 +197,8 @@ async def preview_item_prompts(
     generation_input: StoryboardImageInput | None = None
     image_prompt = item.get("image_prompt")
     is_text_form = isinstance(image_prompt, str)
+    # Empty prompts cannot be rendered; prompts pending generation are handed to the generation input, reported all at
+    # once together with reference gaps.
     if image_prompt is not None and (reason := _unavailable_before_rendering(image_prompt)) is not None:
         image = RenderedPrompt(unavailable=reason, is_text_form=is_text_form)
     else:

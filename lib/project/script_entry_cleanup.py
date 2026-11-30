@@ -20,6 +20,8 @@ from lib.script.item_excerpt import position_snapshot
 from lib.speech.narration_config import POST_PRODUCTION, USE_TTS
 from lib.speech.speech_presentation import presentation_artifact_paths
 
+#: Media resource types named by entry number: storyboard image, end-frame snapshot, shot video, reference-to-video
+#: unit video, narration voiceover.
 ENTRY_MEDIA_RESOURCE_TYPES: tuple[str, ...] = (
     "storyboards",
     END_FRAME_RESOURCE_TYPE,
@@ -30,7 +32,7 @@ ENTRY_MEDIA_RESOURCE_TYPES: tuple[str, ...] = (
 
 
 def entry_media_paths(entry_id: str) -> list[str]:
-    """按条目编号命名的媒体与视频缩略图（项目内相对 POSIX 路径），不论是否存在。"""
+    """Media and video thumbnails named by entry number (project-relative POSIX paths), whether or not they exist."""
     return [
         *(resource_relative_path(resource_type, entry_id) for resource_type in ENTRY_MEDIA_RESOURCE_TYPES),
         f"thumbnails/scene_{entry_id}.jpg",
@@ -39,7 +41,9 @@ def entry_media_paths(entry_id: str) -> list[str]:
 
 
 def entry_derived_paths(episode: int, entry_id: str) -> list[str]:
-    """条目的字幕草稿与呈现（两种配音方式各一份），不论是否存在；集号或编号不成立时没有。"""
+    """The entry's subtitle draft and presentations (one per voiceover method), whether or not they exist; none when the
+    episode number or entry number is invalid.
+    """
     try:
         return [
             rel
@@ -59,9 +63,11 @@ def _existing_project_files(project_dir: Path, candidates: Iterable[str]) -> lis
 
 
 def entry_files(project_dir: Path, episode: int, entry_id: str) -> tuple[list[str], dict[str, dict[str, Any]]]:
-    """``project_dir`` 里属于这个条目的普通文件与版本记录；删除时取当前项目，恢复时取迁移后的临时项目。
+    """Regular files and version records in ``project_dir`` belonging to this entry; on deletion use the current
+    project, on restore the migrated temporary project.
 
-    编号来自盘上的剧本，不可信任：解析不出项目内路径的编号没有文件。
+    Numbers come from the on-disk script and are untrusted: a number that doesn't resolve to a path within the
+    project has no files.
     """
     versions = VersionManager(project_dir)
     history = versions.resource_records((resource_type, entry_id) for resource_type in ENTRY_MEDIA_RESOURCE_TYPES)
@@ -125,11 +131,16 @@ def trash_entries(
     removed: Collection[str] = (),
     then: Callable[[], None] | None = None,
 ) -> list[project_trash.TrashRecord]:
-    """把这些条目（编号 → 条目数组键）名下的文件移进项目回收站，每个条目一条删除记录，最后执行 ``then``。
+    """Move the files under these entries (number -> entry array key) into the project trash, one deletion record per
+    entry, then run ``then``.
 
-    调用方持该剧本的锁与项目锁，在剧本写入的同一临界区里、产物清单撤登记之前调用（``then`` 传入撤登记），
-    快照里的清单与版本历史才带着条目的登记；``before`` 是同一临界区里已改写的结构文件（剧本、``project.json``）
-    的改前内容。``removed`` 是其中被结构移除的条目，没有文件也建记录。任一步失败时撤回已建的记录、版本历史回到调用前，异常照常抛出，由调用方的写事务回滚剧本。
+    The caller holds the script's lock and the project lock, and calls this in the same critical section as the
+    script write, before the artifact manifest is unregistered (pass the unregistration as ``then``), so the manifest
+    and version history in the snapshot still carry the entries' registrations; ``before`` is the pre-change content
+    of the structure files already rewritten in the same critical section (script, ``project.json``). ``removed`` are
+    the entries among them that were structurally removed; they get records even without files. If any step fails,
+    the records created so far are withdrawn and version history returns to its pre-call state; the exception is
+    raised as usual and the caller's write transaction rolls back the script.
     """
     versions = VersionManager(project_dir)
     records: list[project_trash.TrashRecord] = []
@@ -177,7 +188,7 @@ def trash_entries(
 
 
 def _script_before(before: Mapping[str, bytes], script_file: str) -> Mapping[str, Any]:
-    """改写前的剧本；读不出时为空，记录不带称呼快照。"""
+    """The pre-rewrite script; empty when unreadable, and the record carries no naming snapshot."""
     try:
         script = json.loads(before.get(f"scripts/{script_file}", b"{}"))
     except ValueError:

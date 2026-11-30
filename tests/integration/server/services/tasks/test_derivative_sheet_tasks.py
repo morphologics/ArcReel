@@ -1,7 +1,9 @@
-"""角色衍生资产图的生成任务：出站请求形态、准入拒绝、产物坐标与过期判定。
+"""Generation tasks for character derivative sheets: outgoing request shape, admission refusal, artifact
+coordinates and staleness.
 
-判据落在真实发出去的那次请求上（respx 在 transport 层拦截），断言它是**以本体资产图为
-输入**的图像编辑请求，且守卫与反向约束经过资产图模版渲染。
+The criterion is the request actually sent (respx intercepts at the transport layer), asserting it is an
+image edit request **with the base-look sheet as input**, and that guards and reverse constraints go through
+the sheet template rendering.
 """
 
 from __future__ import annotations
@@ -44,7 +46,7 @@ _ARTIFACT_KEY = derivative_artifact_key("阿岚", "战斗装")
 
 
 def _wire(monkeypatch, pm, generator) -> None:
-    """把任务的项目管理器与生成上下文接到本用例自己的真实项目/生成器上。"""
+    """Wire the task's project manager and generation context to this case's own real project/generator."""
     wire_derivative_generation(monkeypatch, pm, generator)
 
 
@@ -85,12 +87,16 @@ class TestDerivativeSheetGeneration:
         images = _sent_images(submit)
         assert len(images) == 1
         sent = decode_data_url_image(images[0])
+        # What is sent is the base-look sheet itself: size and the left/right two color blocks match (compared with
+        # tolerance after lossy compression).
         assert sent.size == OWNER_SHEET_SIZE
         assert close_to(sent.convert("RGB").getpixel((8, 8)), OWNER_LEFT_RGB)
         assert close_to(sent.convert("RGB").getpixel((88, 40)), OWNER_RIGHT_RGB)
 
     async def test_provider_changed_since_claim_is_raised_before_any_paid_call(self, tmp_path, monkeypatch):
-        """执行入口解析出的 i2i 供应商与认领槽不一致：不发请求，交给 worker 改记录并回队。"""
+        """The i2i provider resolved at the execution entry differs from the claimed slot: send no request, hand it to
+        the worker to update the record and requeue.
+        """
         pm, project_path = seed_derivative_project(tmp_path)
         generator = build_generator(project_path, _backend())
         _wire(monkeypatch, pm, generator)
@@ -150,7 +156,9 @@ class TestDerivativeSheetGeneration:
 
 
 class TestDerivativeSheetCurrency:
-    """衍生图的过期判定：本体图换了就过期，衍生重生成后回到当前。"""
+    """Staleness of derivative images: stale when the base-look image changes, current again after the derivative
+    is regenerated.
+    """
 
     def _status(self, pm, project_path) -> ArtifactStatus:
         project = pm.load_project("demo")
@@ -169,6 +177,7 @@ class TestDerivativeSheetCurrency:
         await self._generate(pm, project_path, monkeypatch)
         assert self._status(pm, project_path) is ArtifactStatus.CURRENT
 
+        # The base-look sheet's content changed: the derivative is an edit of it, so its basis no longer holds.
         write_two_tone_png(project_path / "characters/阿岚.png", left=(10, 10, 10), right=(240, 240, 240))
         assert self._status(pm, project_path) is ArtifactStatus.STALE
 
@@ -187,7 +196,9 @@ class TestDerivativeSheetCurrency:
 
 
 class TestDerivativeImageEdit:
-    """衍生图的指令式编辑：输入是衍生自己的当前图，产出仍落在衍生的坐标上。"""
+    """Instruction-based editing of derivative images: the input is the derivative's own current image, and the
+    output still lands on the derivative's coordinates.
+    """
 
     async def test_edit_consumes_the_derivative_current_image_and_bumps_its_version(self, tmp_path, monkeypatch):
         pm, project_path = seed_derivative_project(tmp_path)
@@ -212,6 +223,8 @@ class TestDerivativeImageEdit:
 
         images = _sent_images(submit)
         assert len(images) == 1
+        # The edit consumes the derivative's own current image (solid color), not the base look's left/right two-color
+        # sheet.
         sent = decode_data_url_image(images[0]).convert("RGB")
         assert close_to(sent.getpixel((4, 4)), RESULT_IMAGE_RGB)
         assert close_to(sent.getpixel((28, 28)), RESULT_IMAGE_RGB)

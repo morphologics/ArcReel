@@ -83,6 +83,9 @@ async def stream_project_events(
             project_name, idle_timeout=PROJECT_EVENTS_SSE_POLL_SECONDS, episode=episode
         ) as stream:
             async for item in stream:
+                # Check for disconnect at the top of every iteration; _idle is only a wake-up fallback so it "also
+                # wakes once while the queue is idle", and no longer owns the timing of disconnect detection --
+                # disconnects are detected immediately even under a sustained high-frequency event stream.
                 if await request.is_disconnected():
                     break
                 if isinstance(item, dict) and item.get("type") == "_idle":

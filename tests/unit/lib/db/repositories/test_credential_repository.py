@@ -1,4 +1,4 @@
-"""ProviderCredential Repository 测试。"""
+"""ProviderCredential repository tests."""
 
 from __future__ import annotations
 
@@ -148,7 +148,7 @@ class TestCredentialRepository:
         assert "api_key" not in config
 
     async def test_update_can_explicitly_clear_secret_fields(self, db_session: AsyncSession):
-        """显式传 None 清空 api_key/access_key/secret_key/base_url；省略参数（默认）不动它们。"""
+        """Explicitly passing None clears api_key/access_key/secret_key/base_url; omitted parameters (the default) leave them alone."""
         repo = CredentialRepository(db_session)
         c = await repo.create(
             provider="kling",

@@ -1,7 +1,9 @@
-"""角色衍生资产图的 HTTP 面：生成入队、过期暴露、版本列表与回退、删除级联。
+"""HTTP surface of character derivative sheets: generation enqueue, staleness exposure, version list and rollback,
+delete cascade.
 
-用真 ``ProjectManager`` 与真产物清单：这些端点的判据全都落在盘上的文件、版本快照与清单
-条目上，替身替掉任何一层，断言就不再是「这条路真的成立」。
+Uses a real ``ProjectManager`` and real artifact manifest: these endpoints' criteria all lie in on-disk files,
+version snapshots and manifest entries; with any layer swapped for a stand-in, the assertions no longer mean "this
+path really holds".
 """
 
 from __future__ import annotations
@@ -160,7 +162,9 @@ class TestDerivativeVersionEndpoints:
 
 
 class TestDerivativeDeleteCascade:
-    """登记消失后那张图再无入口：图、版本快照与清单条目同一次删除里一起清掉。"""
+    """Once the registration is gone the image has no entry point: the image, version snapshots and manifest entries are
+    cleared in the same deletion.
+    """
 
     def _assert_purged(self, project_path: Path) -> None:
         assert not (project_path / _SHEET_PATH).exists()
@@ -189,6 +193,7 @@ class TestDerivativeDeleteCascade:
         assert response.status_code == 200, response.text
         self._assert_purged(project_path)
         assert read_project_json(project_path)["characters"] == {}
+        # The base look's sheet went into the same deletion record as the derivative.
         assert not (project_path / "characters/阿岚.png").exists()
 
     def test_purging_one_derivative_leaves_its_sibling_untouched(self, tmp_path, monkeypatch):
@@ -211,10 +216,12 @@ class TestDerivativeDeleteCascade:
 
 
 class TestDerivativeRenameCascade:
-    """衍生图的三样坐标都含名字：改名后图、版本历史与清单键必须一起落到新坐标。
+    """All three coordinates of a derivative image contain the name: after a rename the image, version history and
+    manifest key must all land on the new coordinates.
 
-    判据不止「文件在新路径」——还要状态端点仍报 ``stale: False``：只有图、清单条目与
-    规范状态三者在新 id 下重新对齐，过期判定才可能给出这个答案。
+    The criterion is not just "the file is at the new path" -- the status endpoint must also still report ``stale:
+    False``: only when the image, manifest entry and canonical state are realigned under the new id can the staleness
+    check give that answer.
     """
 
     def _assert_relocated(self, project_path: Path, digest: str, *, owner: str, derivative: str, sheet: bytes) -> None:
@@ -224,6 +231,7 @@ class TestDerivativeRenameCascade:
         entry = ProjectArtifactManifestAdapter(project_path).get_entry(derivative_artifact_key(owner, derivative))
         assert entry is not None
         assert entry.artifact_path == derivative_sheet_relative_path(owner, derivative)
+        # The basis digest is immutable evidence: a rename only changes key and path, it does not rebuild the basis.
         assert entry.basis_digest == digest
         assert ProjectArtifactManifestAdapter(project_path).get_entry(_ARTIFACT_KEY) is None
 
@@ -249,6 +257,10 @@ class TestDerivativeRenameCascade:
         self._assert_relocated(project_path, digest, owner="阿岚", derivative="夜行装", sheet=sheet)
         assert [version["version"] for version in listed.json()["versions"]] == [1]
         assert (project_path / listed.json()["versions"][0]["file"]).is_file()
+        # The name goes into the basis digest, so after a rename it is judged stale -- consistent with the existing rule for
+        # renamed base look sheets (rekeying only moves key and path, it does not rebuild the immutable evidence). Getting
+        # stale rather than "no such registration" shows the manifest entry really sits under the new key and points to the
+        # new path.
         assert status.json()["derivatives"]["夜行装"] == {
             "description": "换上黑色重甲",
             "character_sheet": derivative_sheet_relative_path("阿岚", "夜行装"),
@@ -268,6 +280,7 @@ class TestDerivativeRenameCascade:
 
         assert renamed.status_code == 200, renamed.text
         self._assert_relocated(project_path, digest, owner="阿柳", derivative="战斗装", sheet=sheet)
+        # The two storage directories under the old base look name are retired accordingly.
         assert not (project_path / derivative_sheet_dir("阿岚")).exists()
         assert not (project_path / _VERSION_DIR).exists()
         assert [version["version"] for version in listed.json()["versions"]] == [1]
@@ -277,10 +290,10 @@ class TestDerivativeRenameCascade:
         )
 
     def test_regenerating_after_a_rename_continues_the_moved_history(self, tmp_path, monkeypatch):
-        """改名后再生成一次：版本涨到 2 而不是从 1 重来，过期标记随之消解。
+        """Generate once more after the rename: the version goes up to 2 instead of restarting at 1, and the stale flag clears.
 
-        这是「三样确实都搬到了新坐标」最直接的证据——历史续得上、新图落在新路径、
-        新 key 下的登记与规范状态重新对齐。
+        This is the most direct evidence that "all three really moved to the new coordinates" -- the history continues,
+        the new image lands on the new path, and the registration and canonical state under the new key realign.
         """
         pm, project_path = seed_derivative_project(tmp_path)
         run_derivative_generation(pm, project_path, monkeypatch)
@@ -344,6 +357,8 @@ class TestDerivativeRenameCascade:
             entry["derivatives"]["便装"] = {"description": "布衣", "character_sheet": ""}
 
         pm.update_asset_entry("character", "demo", "阿岚", _add_sibling)
+        # An intermediate artifact persisted before the field is written: after the base look is renamed it should not
+        # linger under the old name.
         (project_path / derivative_sheet_relative_path("阿岚", "便装")).write_bytes(solid_png_bytes((9, 9, 9)))
 
         with _client(monkeypatch, pm) as client:

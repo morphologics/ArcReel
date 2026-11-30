@@ -16,6 +16,10 @@ async def test_lifespan_invokes_session_store_migration(tmp_path, monkeypatch):
     from tests.fakes import use_project_manager
     from tests.unit.server.app_lifespan_support import stub_lifespan_dependencies
 
+    # We don't want a real lifespan to fire all its long-running side effects
+    # (worker starts, http client, project event service). Patch them all out
+    # and only verify our new hook is wired in.
+    # The data root points to an empty tmp directory: the source encoding migration still runs and returns an empty summary when it finds no projects.
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path))
     use_project_manager(monkeypatch, ProjectManager(tmp_path))
     stub_lifespan_dependencies(monkeypatch)
@@ -36,6 +40,7 @@ async def test_lifespan_invokes_session_store_migration(tmp_path, monkeypatch):
         patch("server.app.ProjectEventService") as pes_factory,
         patch("server.app.close_db", new=AsyncMock(return_value=None)),
     ):
+        # assistant_service.startup is awaited
         svc_mock.startup = AsyncMock()
         svc_mock.shutdown = AsyncMock()
         svc_mock.session_manager = type(
@@ -49,6 +54,7 @@ async def test_lifespan_invokes_session_store_migration(tmp_path, monkeypatch):
                 "set_autonomous_turn_listener": lambda self, listener: None,
             },
         )()
+        # project_event_service.start() / shutdown()
         pes_factory.return_value = type(
             "P",
             (),
@@ -68,4 +74,5 @@ async def test_lifespan_invokes_session_store_migration(tmp_path, monkeypatch):
 
     migrate_mock.assert_called_once()
     _args, kwargs = migrate_mock.call_args
+    # Sanity: store should be passed as positional arg, data_root as kwarg
     assert "data_root" in kwargs

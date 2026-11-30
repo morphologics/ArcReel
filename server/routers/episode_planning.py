@@ -1,12 +1,15 @@
-"""AI 分集规划的 Web 入口：AI 规划分集与重新规划。
+"""Web entry point for AI episode planning: AI episode planning and replanning.
 
-「AI 规划分集」调用 :func:`server.tool_runtime.start_episode_planning`：准入（有整本源文、没有悬而未决的
-重新规划候选）与 Agent 的 ``plan_episodes`` 同一个谓词，从账本推导的规划起点逐窗规划到整本源文结尾，每一窗是
-一个排队的文本任务。提交后立即返回首窗的生成批次，进度经任务事件与项目快照呈现。附加指令随任务传递，不写进项目。
+"AI episode planning" calls :func:`server.tool_runtime.start_episode_planning`: admission (there is a whole source,
+and no pending replan candidate) uses the same predicate as the Agent's ``plan_episodes``; it plans window by window
+from the planning start derived from the ledger to the end of the whole source, each window being one queued text
+task. After submitting, the first window's generation batch is returned immediately, and progress is shown through
+task events and the project snapshot. Instructions are passed with the task and not written to the project.
 
-「从这一集开始重新规划」调用 :func:`server.tool_runtime.start_episode_replan`：逐窗生成一份候选，分集账本不动；
-生成中途停止后可以接着生成（:func:`server.tool_runtime.continue_episode_replan`）。候选的采纳与放弃见
-:mod:`lib.episode.episode_replan`。
+"Replan from this episode" calls :func:`server.tool_runtime.start_episode_replan`: it generates a candidate window
+by window, leaving the episode ledger untouched; after stopping midway it can continue generating
+(:func:`server.tool_runtime.continue_episode_replan`). Adopting and discarding the candidate are in
+:mod:`lib.episode.episode_replan`.
 """
 
 import asyncio
@@ -216,7 +219,11 @@ class ReplanAdoptRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     candidate_id: str
+    #: ``revision`` of the change list the creator reviewed; when omitted or not matching the current list, only the
+    #: list is returned and nothing is adopted.
     revision: str | None = None
+    #: Also delete the retired episodes (episodes that have started production and are converted to having no source
+    #: text).
     delete_retired: bool = False
 
 
@@ -227,7 +234,9 @@ class ReplanDiscardRequest(BaseModel):
 
 
 async def _run_replan[T](name: str, user_id: str, _t: Translator, action: Callable[[ProjectManager], T]) -> T:
-    """候选生成进行中时拒绝；其余在线程里执行，``ReplanError`` 映射为对应状态码与文案。"""
+    """Rejected while candidate generation is in progress; otherwise runs in a thread, and ``ReplanError`` is mapped to
+    the matching status code and message.
+    """
     scope, caller, services = _context(name, user_id)
     if not await asyncio.to_thread(services.projects.project_exists, name):
         raise NotFoundError("project_not_found", name=name)
@@ -258,6 +267,8 @@ async def adopt_replan(project_name: str, req: ReplanAdoptRequest, user: Current
     之间变了时再次返回确认，不采纳。
     """
     if req.revision is not None:
+        # Same check as manual splitting: reject when episodes to be retired or removed have in-flight tasks, so tasks
+        # do not write artifacts into replaced episodes
         preview = await _run_replan(
             project_name,
             user.id,

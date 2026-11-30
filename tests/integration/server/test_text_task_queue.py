@@ -73,7 +73,9 @@ from tests.fakes import FakeTextGenerator, refuse_resume_execution, use_text_bac
 
 
 def _admit_text_operations(projects: ProjectManager, project_name: str) -> None:
-    """放上文本长调用的准入输入：整本源文与第 1 集集原文；广告/短片填创作灵感。"""
+    """Put in admission inputs for long text calls: the whole source and episode 1's episode source; ad/short fills
+    in the brief.
+    """
     if projects.load_project(project_name).get("content_mode") == "ad":
         projects.update_project(project_name, lambda project: project.update(brief="夏季新品"))
         return
@@ -166,7 +168,9 @@ async def test_all_text_long_calls_submit_single_member_batches(
 
 
 async def test_web_prompt_authoring_returns_the_batch_without_waiting(tmp_path: Path, file_db_factory) -> None:
-    """Web 入口与 Agent 同一个服务命令：提交即返批次句柄，任务按 Web 来源登记，载荷带范围与模式。"""
+    """The Web entry uses the same service command as the Agent: submitting returns a batch handle right away, the
+    task is registered with Web as source, and the payload carries scope and mode.
+    """
     projects = ProjectManager(tmp_path / "projects")
     projects.create_project("demo", content_mode="ad")
     projects.create_project_metadata("demo", "demo", "", "ad")
@@ -204,7 +208,9 @@ async def test_web_prompt_authoring_returns_the_batch_without_waiting(tmp_path: 
 async def test_prompt_authoring_off_tier_fails_as_fix_input_through_the_worker(
     file_db_factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """提交、执行、落库保留时长越档的修改输入指引，并在付费调用前停止。"""
+    """Submission, execution and storage keep the fix-input guidance for an off-tier duration, and stop before the
+    paid call.
+    """
     projects = ProjectManager(DataRootLayout.current().root)
     project_path = projects.create_project("demo")
     projects.create_project_metadata("demo", "Demo", "Anime", "narration")
@@ -443,6 +449,9 @@ async def test_text_submission_cancellation_only_cleans_a_fresh_batch(
         task_type="text_drama_script_plan",
         media_type="text",
         resource_id="episode-1" if cancel_state == "membership" else "old",
+        # The payload takes the request object's own projection: this case's membership variant must judge the new
+        # submission and this running task as the same thing, so both sides' facts must be identical field by field;
+        # hard-coded literals would break as request fields are added or removed.
         payload=TextGenerationRequest(episode=1).to_payload() | {"projects_root": str(projects.data_root)},
         batch_id=historical_batch_id,
         batch_unit_id="episode-1" if cancel_state == "membership" else "old",
@@ -500,6 +509,8 @@ async def test_queued_plan_resolves_data_root_from_current_config_and_preserves_
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
     payload: dict[str, Any] = {"instructions": "按章节"}
     if legacy_data_root:
+        # Tasks enqueued by an old version carry the data root from enqueue time in the payload; the data root has
+        # since moved.
         payload["projects_root"] = str(tmp_path / "moved-away")
     task = {
         "task_id": "task-plan",
@@ -608,7 +619,9 @@ async def test_queued_plan_failure_carries_the_way_out(
 async def test_queued_text_task_with_a_retired_text_model_fails_with_a_reselectable_problem(
     monkeypatch: pytest.MonkeyPatch, content_mode: str, task_type: str
 ) -> None:
-    """项目引用的文本模型已不在供应商清单：剧本、规划与分集规划任务都以稳定码失败并带「去配置供应商」，不归为通用失败。"""
+    """The text model referenced by the project is no longer in the provider list: script, plan and episode
+    planning tasks all fail with a stable code and "configure provider", not classed as a generic failure.
+    """
     projects = ProjectManager(DataRootLayout.current().root)
     projects.create_project("retired", content_mode=content_mode)
     projects.create_project_metadata("retired", "Retired", "", content_mode)
@@ -632,13 +645,15 @@ async def test_queued_text_task_with_a_retired_text_model_fails_with_a_reselecta
 
 
 def _content_filter_rejection() -> Exception:
-    """OpenAI 兼容端点的内容策略拒绝：错误体 ``code`` 挂在 SDK 异常上。"""
+    """Content policy refusal from an OpenAI-compatible endpoint: the error body ``code`` hangs on the SDK exception."""
     response = httpx.Response(400, request=httpx.Request("POST", "https://llm.example/v1/chat/completions"))
     return openai.BadRequestError("blocked", response=response, body={"code": "content_filter"})
 
 
 def _provider_rejected() -> Exception:
-    """httpx 通道的确定性 4xx 拒绝，与图片任务落 ``provider_rejected`` 的是同一个异常类型。"""
+    """A deterministic 4xx refusal from the httpx channel, the same exception type that image tasks map to
+    ``provider_rejected``.
+    """
     request = httpx.Request("POST", "https://llm.example/v1/generate")
     return ProviderRejectedError(
         "422 response", request=request, response=httpx.Response(422, request=request), provider_reason="bad input"
@@ -683,7 +698,9 @@ async def test_queued_text_task_failure_is_refused_only_when_the_provider_refuse
     code: str,
     action: GenerationAction,
 ) -> None:
-    """意外异常按任务失败给出重试，与图片任务一致；只有供应商真正拒绝了内容或输入才归为修改输入。"""
+    """Unexpected exceptions give retry as a task failure, as with image tasks; only when the provider really
+    refused the content or input is it classed as fix input.
+    """
     projects = ProjectManager(DataRootLayout.current().root)
     projects.create_project("failing", content_mode=content_mode)
     projects.create_project_metadata("failing", "Failing", "", content_mode)
@@ -716,7 +733,9 @@ async def test_queued_text_task_failure_is_refused_only_when_the_provider_refuse
 
 
 async def test_queued_reference_plan_fails_with_the_real_video_model_problem(set_video_request_facts) -> None:
-    """所选视频模型不支持参考生视频：任务失败带真实问题码与「去配置供应商」，而不是笼统的拒绝。"""
+    """The selected video model does not support reference-to-video: the task failure carries the real problem
+    code and "configure provider", not a vague refusal.
+    """
     projects = ProjectManager(DataRootLayout.current().root)
     projects.create_project("reference", content_mode="narration")
     projects.create_project_metadata("reference", "Reference", "", "narration")
@@ -747,6 +766,7 @@ async def test_cancel_during_started_episode_script_commit_leaves_member_running
     tmp_path: Path, file_db_factory, monkeypatch
 ) -> None:
     projects = ProjectManager(tmp_path / "projects")
+    # The worker resolves the data root from the current config.
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
     project_path = projects.create_project("script", content_mode="ad")
     projects.create_project_metadata("script", "Script", "", "ad")
@@ -769,6 +789,7 @@ async def test_cancel_during_started_episode_script_commit_leaves_member_running
 
         @classmethod
         async def create(cls, *_args, **_kwargs):
+            # Construct in a worker thread like the production factory: construction reads project files.
             return await asyncio.to_thread(cls)
 
         async def generate(self, *_args, **_kwargs):
@@ -833,6 +854,7 @@ async def test_cancel_during_started_episode_plan_commit_leaves_member_running_t
     monkeypatch,
 ) -> None:
     projects = ProjectManager(tmp_path / "projects")
+    # The worker resolves the data root from the current config.
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
     project_path = projects.create_project("planning", content_mode="narration")
     projects.create_project_metadata("planning", "Planning", "", "narration")
@@ -860,6 +882,7 @@ async def test_cancel_during_started_episode_plan_commit_leaves_member_running_t
             return result
 
     async def create_planner(_cls, path):
+        # Construct in a worker thread like EpisodePlanner.create: constructing ProjectManager creates directories.
         def _build() -> EpisodePlanner:
             planner = EpisodePlanner(path, generator=Generator())
             planner.pm = BlockingProjectManager(projects.data_root)
@@ -941,6 +964,7 @@ async def test_cancel_during_first_blocked_plan_write_finishes_registration(
     generated_text: str,
 ) -> None:
     projects = ProjectManager(tmp_path / "projects")
+    # The worker resolves the data root from the current config.
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
     project_path = projects.create_project(project_name, content_mode="narration")
     projects.create_project_metadata(project_name, project_name, "", "narration")

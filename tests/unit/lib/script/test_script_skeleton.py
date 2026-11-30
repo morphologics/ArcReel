@@ -1,11 +1,12 @@
-"""剧本骨架注册表与规范/取证双解析器的集中矩阵测试。
+"""Centralized matrix tests for the script skeleton registry and the declared/evidence-based resolvers.
 
-五象限：
-- 表自洽：四行齐全、字段合法、import 期校验触发
-- 规范解析全组合：3 content_mode × storyboard/grid/reference_video
-- 取证阶梯逐台阶
-- fail-loud：未知/缺失 content_mode 抛 ValueError（原「未知落 drama」语义已反转）
-- 生成模式闸门：跨族失配拒绝、族内差异放行
+Five quadrants:
+- table self-consistency: all four rows present, fields valid, import-time validation triggers
+- all combinations of declared resolution: 3 content_mode × storyboard/grid/reference_video
+- the evidence ladder step by step
+- fail-loud: unknown/missing content_mode raises ValueError (the old "unknown falls to drama" semantics
+  are reversed)
+- generation mode gate: cross-family mismatches are refused, differences within a family are allowed
 """
 
 from __future__ import annotations
@@ -38,10 +39,14 @@ class TestRegistrySelfConsistency:
         assert SKELETONS["segments"].chars_field == "characters_in_segment"
         assert SKELETONS["scenes"].chars_field == "characters_in_scene"
         assert SKELETONS["shots"].chars_field == "characters_in_shot"
+        # video_units has no per-entry character list (characters exist as character entries in references):
+        # the table honestly declares the absence (None) rather than giving a fake field name.
         assert SKELETONS["video_units"].chars_field is None
 
     def test_real_registry_passes_validation(self):
-        """真实注册表自洽：校验器放行的契约就是「不抛且无返回」。"""
+        """The real registry is self-consistent: the contract for the validator letting it through is "does
+        not raise and returns nothing".
+        """
         assert script_skeleton._validate_registry() is None
 
     def test_missing_kind_fails_fast(self, monkeypatch):
@@ -66,10 +71,11 @@ class TestRegistrySelfConsistency:
 
 
 class TestDeclaredResolver:
-    """规范解析全组合：(content_mode, generation_mode) → kind。"""
+    """All combinations of declared resolution: (content_mode, generation_mode) -> kind."""
 
     @pytest.mark.parametrize("generation_mode", [None, "storyboard", "grid_4", "grid_6", "grid_9"])
     def test_storyboard_and_grid_paths(self, generation_mode):
+        # Non-reference generation paths: content_mode -> content skeleton, not varying with storyboard/grid.
         assert resolve_declared_kind("narration", generation_mode) == "segments"
         assert resolve_declared_kind("drama", generation_mode) == "scenes"
         assert resolve_declared_kind("ad", generation_mode) == "shots"
@@ -87,15 +93,22 @@ class TestDeclaredResolver:
 
 
 class TestScriptResolver:
-    """取证解析阶梯逐台阶（判别顺序 1→4 + 终兜底）。"""
+    """The evidence-based resolution ladder step by step (decision order 1->4 + final fallback)."""
 
     def test_script_plan_video_units_alone(self):
+        # video_units present and none of segments/scenes/shots present -> reference.
         assert resolve_script_kind({"video_units": []}) == "video_units"
 
     def test_script_plan_floating_video_units_does_not_hijack_storyboard(self):
         assert resolve_script_kind({"video_units": [], "segments": [], "content_mode": "narration"}) == "segments"
 
     def test_script_plan_floating_video_units_hijack_guard_without_content_mode(self):
+        # Stray video_units + segments together but no content_mode: the script_plan guard still stops
+        # video_units from taking over,
+        # and with content_mode missing it falls to the key-existence ladder (step4/final fallback) and
+        # returns segments. Covers the evidence path for
+        # historical dirty storyboard scripts (stray video_units stuffed in by mistake, no content_mode
+        # stamp) not being misjudged as reference.
         assert resolve_script_kind({"video_units": [], "segments": []}) == "segments"
 
     def test_prompt_authoring_content_mode_authority(self):
@@ -104,9 +117,12 @@ class TestScriptResolver:
         assert resolve_script_kind({"content_mode": "narration", "segments": []}) == "segments"
 
     def test_step3_narration_falls_back_to_scenes_key(self):
+        # content_mode=narration but the data is under the scenes key (no segments) -> fall back to scenes.
         assert resolve_script_kind({"content_mode": "narration", "scenes": []}) == "scenes"
 
     def test_residual_generation_mode_field_is_ignored(self):
+        # A generation mode marker left on existing scripts is an unknown field: evidence-based resolution
+        # only looks at data shape and returns segments, so editing is not lost.
         script = {"content_mode": "narration", "generation_mode": "reference_video", "segments": []}
         assert resolve_script_kind(script) == "segments"
 
@@ -119,7 +135,9 @@ class TestScriptResolver:
 
 
 class TestRouteSkeletonGate:
-    """生成模式闸门：剧本骨架与项目生成模式跨族即拒，族内差异放行。"""
+    """Generation mode gate: a script skeleton and the project's generation mode from different families are
+    refused; differences within a family are allowed.
+    """
 
     def test_matched_reference_route_passes(self):
         script = {"content_mode": "narration", "video_units": []}
@@ -140,10 +158,16 @@ class TestRouteSkeletonGate:
         assert (exc.value.expected, exc.value.actual) == ("video_units", "shots")
 
     def test_narration_data_in_scenes_key_is_not_a_mismatch(self):
+        # Historical shapes within a family (narration data under the scenes key) are returned as they are and
+        # not refused as mismatches.
         script = {"content_mode": "narration", "scenes": []}
         assert ensure_route_skeleton(script, "narration", "storyboard") == "scenes"
 
     def test_reference_route_passes_with_residual_storyboard_array(self):
+        # A reference-to-video script with a leftover storyboard-family array: evidence resolution answers
+        # segments by shape first, but the generation side reads video_units,
+        # so the leftover array takes no part in the vote and the gate must allow it (same rule as cost
+        # estimation pricing by units).
         script = {
             "content_mode": "narration",
             "video_units": [{"unit_id": "E1U1"}],
@@ -152,6 +176,8 @@ class TestRouteSkeletonGate:
         assert ensure_route_skeleton(script, "narration", "reference_video") == "video_units"
 
     def test_storyboard_route_passes_with_residual_unit_array(self):
+        # Reverse: a storyboard-to-video script with leftover video_units is allowed as long as the shot array
+        # is present.
         script = {"content_mode": "narration", "segments": [{"segment_id": "E1S1"}], "video_units": []}
         assert ensure_route_skeleton(script, "narration", "storyboard") == "segments"
 
@@ -174,11 +200,17 @@ class TestRouteSkeletonGate:
         assert "generate_script_plan" in str(exc.value)
 
     def test_storyboard_route_rejects_script_without_any_skeleton_array(self):
+        # All three shot keys missing: resolve_script_kind would synthesize segments from content_mode, and
+        # allowing it on that basis
+        # would make storyboard image enqueueing land in the false success "all shots' storyboard images are
+        # already generated". The criterion is key presence, so it is refused.
         script = {"content_mode": "narration", "title": "第一集"}
         with pytest.raises(SkeletonRouteMismatchError) as exc:
             ensure_route_skeleton(script, "narration", "storyboard")
         assert exc.value.expected == "segments"
         assert exc.value.actual is None
+        # "No skeleton array" and "an array that belongs to another family" are worded separately, so it never
+        # reports "requires segments, currently segments".
         assert "没有任何骨架数组" in str(exc.value)
         assert "当前剧本是" not in str(exc.value)
 
@@ -198,6 +230,8 @@ class TestRouteSkeletonGate:
         assert exc.value.actual is None
 
     def test_empty_skeleton_array_is_present_and_passes(self):
+        # Key present means allowed: an empty array is "split but no entries", which differs from "not split
+        # at all" and is not refused by this gate.
         assert ensure_route_skeleton({"content_mode": "narration", "segments": []}, "narration", "storyboard") == (
             "segments"
         )
@@ -208,7 +242,7 @@ class TestRouteSkeletonGate:
 
 
 class TestKindItemsAccessor:
-    """条目访问唯一入口：种类判别的两条来路 × 条目值原样返回。"""
+    """The single entry point for entry access: two sources of kind decision × entry values returned as-is."""
 
     def test_forensic_kind_when_not_given(self):
         script = {"content_mode": "drama", "scenes": [{"scene_id": "E1S01"}]}
@@ -218,6 +252,8 @@ class TestKindItemsAccessor:
         assert items == [{"scene_id": "E1S01"}]
 
     def test_explicit_kind_skips_forensics(self):
+        # An explicit kind overrides the data shape: evidence resolution would say segments, but specifying
+        # video_units takes values from the latter.
         script = {"content_mode": "narration", "segments": [], "video_units": [{"unit_id": "E1U01"}]}
         items, id_field, kind = resolve_kind_items(script, kind="video_units")
         assert (kind, id_field) == ("video_units", SKELETONS["video_units"].id_field)
@@ -233,12 +269,16 @@ class TestKindItemsAccessor:
             assert resolve_kind_items({}, kind=kind)[1] == expected
 
     def test_items_returned_by_reference(self):
+        # What is returned is the actual reference inside script, so in-place edits take effect for the
+        # caller.
         items_in_script: list[dict[str, object]] = []
         script = {"content_mode": "narration", "segments": items_in_script}
         items, _id_field, _kind = resolve_kind_items(script)
         assert items is items_in_script
 
     def test_missing_key_yields_none_not_empty_list(self):
+        # A missing key is not backfilled with an empty array: "key missing" and "key present but empty" get
+        # their own policies from the caller.
         items, id_field, kind = resolve_kind_items({"content_mode": "narration"})
         assert (items, kind) == (None, "segments")
         assert id_field == "segment_id"

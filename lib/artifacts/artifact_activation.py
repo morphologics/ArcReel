@@ -212,6 +212,8 @@ def ensure_imported_artifact_target_state(
             for key, entry in preserved_entries.items():
                 evidence = _archived_content_evidence(adapter, entry.artifact_path, preserved_content_digests[key])
                 if evidence == "exact":
+                    # Video and audio carry content facts only when activation proves "formal file = selected snapshot" and the proof is
+                    # about these very bytes; entries without that proof carry no facts and are judged stale after import as usual, same as in the source project.
                     projected = plan.entries.get(key)
                     content = projected.content if projected is not None else None
                     restored[key] = (
@@ -220,6 +222,8 @@ def ensure_imported_artifact_target_state(
                         else entry
                     )
                 elif evidence == "text_mode":
+                    # A text-mode digest lost bytes and cannot bind the whole artifact: this claim is backfilled by self-proof from the
+                    # current projection, as for archives without an envelope; targets the projection yields no entry for are not registered.
                     projected = plan.entries.get(key)
                     if projected is not None:
                         restored[key] = projected
@@ -241,10 +245,12 @@ def ensure_imported_artifact_target_state(
 
 
 def stage_preserved_artifact_claims(project_dir: Path, preserved: ArtifactManifestArchiveSnapshot) -> bool:
-    """把归档信封里的 claim 落成暂存项目的清单，迁移链随后像原地升级一样平移它们。
+    """Write the claims from the archive envelope as the staged project's manifest; the migration chain then carries them
+    forward as in an in-place upgrade.
 
-    归档 schema 早于清单引入（v8）时不落，返回 ``False``：那一步迁移自己从项目状态建清单。``project.json``
-    读不出时同样不落，由迁移链报告它。
+    When the archive schema predates the manifest (v8), nothing is written and ``False`` is returned: that migration
+    step builds the manifest from project state itself. Likewise nothing is written when ``project.json`` cannot be
+    read; the migration chain reports it.
     """
 
     try:
@@ -320,6 +326,7 @@ def take_migrated_artifact_claims(
             digest = read_artifact_content_digest(adapter, entry.artifact_path)
             if digest in candidates:
                 digests[key] = digest
+    # manifest used by the migration chain in the archive-import staging directory
     (project_dir / MANIFEST_FILENAME).unlink(missing_ok=True)  # hard-delete: temp -- 归档导入暂存目录里给迁移链用的清单
     return ArtifactManifestArchiveSnapshot(
         entries={key: entry for key, entry in entries.items() if key in digests},
@@ -384,10 +391,11 @@ def _rebase_preserved_artifact_entries(
     *,
     keep_unselected_media_claims: bool = True,
 ) -> dict[ArtifactKey, ArtifactManifestEntry]:
-    """把保全的 claim 落到规划器证明的正式路径上，依据摘要不变；证明不了的 claim 一律拒绝。
+    """Place preserved claims on the formal paths the planner proves, with basis digests unchanged; any claim that cannot be proven is rejected.
 
-    依据的视频或音频已不是选中版本、对那个版本仍自证的字幕与呈现 claim 暂不适用：保留时照常落路径，
-    ``keep_unselected_media_claims`` 为假时略去。
+    Subtitle and presentation claims whose basis video or audio is no longer the selected version, but which still
+    self-prove against that version, are temporarily not applicable: when preserved they get their path as usual; when
+    ``keep_unselected_media_claims`` is false they are omitted.
     """
 
     rebased: dict[ArtifactKey, ArtifactManifestEntry] = {}

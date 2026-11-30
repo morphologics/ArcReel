@@ -62,6 +62,7 @@ def build_storyboard_video_visual_basis(
 ) -> ArtifactBasis:
     """Describe the request facts that determine one storyboard video prompt and frames."""
 
+    # Shares the same render outlet as the execution path: the digest takes the actually sent text itself, not two separately written copies.
     provider_prompt = render_storyboard_video_prompt(
         prompt,
         {"utterances": utterances} if has_utterances else None,

@@ -1,7 +1,8 @@
-"""ScriptGenerator reference_video 分支测试。
+"""Tests for the ScriptGenerator reference_video branch.
 
-提示词编写只读正式剧本的 video_units：默认改写带待编写标记的单元正文，``entry_ids`` 划定范围、``rewrite`` 显式重写；
-脚本规划只在内容确认转换（``materialize_script_plan``）里被读取。
+Prompt authoring reads only the final script's video_units: by default it rewrites the bodies of units with
+pending-authoring marks; ``entry_ids`` limits the scope and ``rewrite`` rewrites explicitly; the script plan is only
+read in the content review conversion (``materialize_script_plan``).
 """
 
 import json as _json
@@ -56,21 +57,25 @@ def _fake_prompt_authoring_generator(*texts: str, first_id: str = "E1U01") -> Ma
 
 
 def _idle_generator() -> MagicMock:
-    """被调用即可断言出来的文本生成替身：用例据此判断拦截发生在付费调用之前。"""
+    """A text generation double whose call can be asserted: cases use it to tell that interception happened before the
+    paid call.
+    """
     generator = MagicMock()
     generator.model = "mock"
     generator.generate = AsyncMock()
     return generator
 
 
+#: Valid prompt authoring corresponding to ``SCRIPT_PLAN_UNIT``: no dialogue to change.
 PROMPT_AUTHORING_UNIT_TEXT = "镜头1：中景，平视。@[主角] 推开 @[酒馆] 的门，侧身跨过门槛。"
 
 
 def _activate_project_artifacts(project_dir: Path, episode: int = 1) -> None:
-    """补齐该集的溯源输入后，对项目做一次全量产物激活。
+    """After filling in the episode's provenance inputs, do a full artifact activation on the project.
 
-    产物清单是读取已生成产物的唯一口径：落盘本身不代表已登记，未登记的 script_plan 进不了转换。
-    ``episode`` 只决定补写哪一集的 ``source/episode_{episode}.txt``；登记范围是整个项目。
+    The artifact manifest is the only rule for reading generated artifacts: being on disk does not mean registered, and
+    an unregistered script_plan cannot enter conversion. ``episode`` only decides which episode's
+    ``source/episode_{episode}.txt`` is filled in; the registration scope is the whole project.
     """
     source = project_dir / "source" / f"episode_{episode}.txt"
     source.parent.mkdir(parents=True, exist_ok=True)
@@ -79,7 +84,9 @@ def _activate_project_artifacts(project_dir: Path, episode: int = 1) -> None:
 
 
 def _claim_character_sheet(project_dir: Path, name: str) -> None:
-    """给已登记角色落一张资产图并经产物激活认领：正文提及它的单元据此才按 r2v 定桶。"""
+    """Write an asset sheet for a registered character and claim it via artifact activation: only then are units whose
+    body mentions it bucketed as r2v.
+    """
     sheet = project_dir / "characters" / f"{name}.png"
     sheet.parent.mkdir(parents=True, exist_ok=True)
     sheet.write_bytes(b"png")
@@ -91,7 +98,7 @@ def _claim_character_sheet(project_dir: Path, name: str) -> None:
 
 
 def _write_script_plan(project_dir: Path, payload: str, episode: int = 1) -> None:
-    """写正式 script_plan 并登记进产物清单。"""
+    """Write a formal script_plan and register it in the artifact manifest."""
     path = project_dir / "drafts" / f"episode_{episode}" / "script_plan_reference_units.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(payload, encoding="utf-8")
@@ -103,7 +110,9 @@ def _script_path(project: Path) -> Path:
 
 
 def _write_formal_units(project_dir: Path, units: list[dict[str, Any]], *, title: str = "第1集") -> Path:
-    """经写盘统一入口落一份正式剧本；单元默认带待编写标记，显式给出 ``pending_authoring`` 的除外。"""
+    """Write a final script via the unified write entry; units carry the pending-authoring mark by default, except those
+    given ``pending_authoring`` explicitly.
+    """
     project = _json.loads((project_dir / "project.json").read_text(encoding="utf-8"))
     script = {
         "title": title,
@@ -122,12 +131,16 @@ def _formal_units(project_dir: Path) -> dict[str, dict[str, Any]]:
 
 @pytest.fixture(autouse=True)
 def reference_request_facts(set_video_request_facts):
-    """本模块的档位一律来自视频请求事实：缺省两桶同一份 (4, 6, 8)，需要两桶不同或失败的用例就地覆盖。"""
+    """Duration options in this module always come from video request facts: by default both buckets share (4, 6, 8);
+    cases needing different or failing buckets override in place.
+    """
     set_video_request_facts(make_video_request_facts(route="reference_video", generation_type="i2v"))
 
 
 async def _materialize(generator: ScriptGenerator, episode: int = 1):
-    """以当前规划与当前正式剧本为认可对象做内容确认转换；规划缺席时由加载器先行报错。"""
+    """Do the content review conversion with the current plan and current final script as acknowledged objects; when the
+    plan is absent the loader errors first.
+    """
     plan_path = generator.project_path / "drafts" / f"episode_{episode}" / "script_plan_reference_units.json"
     script_path = generator.project_path / "scripts" / f"episode_{episode}.json"
     return await generator.materialize_script_plan(
@@ -141,9 +154,10 @@ async def _materialize(generator: ScriptGenerator, episode: int = 1):
 def _write_reference_project(
     tmp_path: Path, *, video_backend: str, content_mode: str = "narration", resolution: str | None = None
 ) -> Path:
-    """造一个带脚本规划的参考生视频最小项目。
+    """Build a minimal reference-to-video project with a script plan.
 
-    ``video_backend`` / ``resolution`` 只是项目自报身份；规划读到的档位来自各用例提供的视频请求事实。
+    ``video_backend`` / ``resolution`` are only the project's self-declared identity; the duration options planning
+    reads come from the video request facts each case provides.
     """
     project_dir = tmp_path / "projects" / "proj"
     project_dir.mkdir(parents=True)
@@ -180,22 +194,24 @@ def _write_reference_project(
 
 @pytest.fixture
 def plan_only_reference_project(tmp_path: Path) -> Path:
-    """只有脚本规划、尚无正式剧本的项目：内容确认转换的输入。"""
+    """A project with only a script plan and no final script yet: the input of the content review conversion."""
     return _write_reference_project(tmp_path, video_backend="vidu/vidu2.0", resolution="1080p")
 
 
 @pytest.fixture
 def reference_project(plan_only_reference_project: Path) -> Path:
-    """正式剧本里有一个待编写单元（``SCRIPT_PLAN_UNIT``）的项目。"""
+    """A project whose final script has one unit pending authoring (``SCRIPT_PLAN_UNIT``)."""
     _write_formal_units(plan_only_reference_project, [SCRIPT_PLAN_UNIT])
     return plan_only_reference_project
 
 
 @pytest.fixture
 def wide_tier_reference_project(tmp_path: Path) -> Path:
-    """两桶档位不同的用例用的项目：r2v 3–16 秒、i2v 1–16 秒由各用例按桶提供事实。
+    """Project for cases where the two buckets have different options: r2v 3-16 seconds, i2v 1-16 seconds, with facts
+    provided per bucket by each case.
 
-    参考图约束只做收窄，故「带图档位严于不带图」是唯一有意义的方向。正式剧本由各用例自行写入。
+    Reference image constraints only narrow, so "with-image options stricter than without" is the only meaningful
+    direction. Each case writes its own final script.
     """
     return _write_reference_project(tmp_path, video_backend="vidu/viduq3-turbo")
 
@@ -204,6 +220,7 @@ def wide_tier_reference_project(tmp_path: Path) -> Path:
 async def test_build_prompt_renders_pending_formal_units(reference_project: Path):
     gen = ScriptGenerator(reference_project)
     prompt = await gen.build_prompt(episode=1)
+    # The body of the pending unit in the final script enters the prompt verbatim, together with the unit duration
     assert "@[主角] 推开 @[酒馆] 的门" in prompt
     assert "（时长 4s）" in prompt
     assert "E1U01" in prompt
@@ -211,7 +228,9 @@ async def test_build_prompt_renders_pending_formal_units(reference_project: Path
 
 @pytest.mark.asyncio
 async def test_prompt_authoring_ignores_the_script_plan(reference_project: Path):
-    """编写只读正式剧本：脚本规划缺失、或与正式剧本不一致，编写照常进行。"""
+    """Authoring reads only the final script: with the script plan missing, or disagreeing with the final script,
+    authoring proceeds as usual.
+    """
     plan = reference_project / "drafts" / "episode_1" / "script_plan_reference_units.json"
     plan.write_text(
         _json.dumps({"units": [{"unit_id": "E1U09", "text": "规划里另一段正文", "duration_seconds": 8}]}),
@@ -251,8 +270,11 @@ async def test_script_generator_uses_reference_schema_on_generate(reference_proj
     out = await ScriptGenerator(reference_project, generator=fake_generator).generate(episode=1)
 
     data = _json.loads(out.read_text(encoding="utf-8"))
+    # A reference-to-video script's content_mode inherits the project-level narration/drama; generation mode is a
+    # project-level fact, and the script stores no generation mode marker.
     assert data["content_mode"] == "narration"
     assert "generation_mode" not in data
+    # Episode total duration is not stored: it is a derived per-unit sum computed by the project summary on read
     assert "duration_seconds" not in data
     assert len(data["video_units"]) == 1
     unit = data["video_units"][0]
@@ -262,6 +284,7 @@ async def test_script_generator_uses_reference_schema_on_generate(reference_proj
     assert "pending_authoring" not in unit
     assert extract_mentions(unit["text"]) == ["主角", "酒馆"]
 
+    # response_schema is flat and does not contain duration_seconds -- the LLM is not asked to write durations
     schema = fake_generator.generate.await_args.args[0].response_schema
     assert "unit_id" in str(schema.model_json_schema())
     assert "duration_seconds" not in _json.dumps(schema.model_json_schema())
@@ -269,7 +292,9 @@ async def test_script_generator_uses_reference_schema_on_generate(reference_proj
 
 @pytest.mark.asyncio
 async def test_prompt_authoring_rewrites_only_pending_units(reference_project: Path):
-    """已编写、无标记的单元逐字节不变；只有待编写单元的正文被改写，其余字段原样保留。"""
+    """Authored units without the mark stay byte-identical; only bodies of pending units are rewritten, other fields kept
+    as is.
+    """
     authored = {
         "unit_id": "E1U01",
         "text": "镜头1：远景。@[主角] 站在 @[酒馆] 门口。",
@@ -347,11 +372,12 @@ async def test_entry_ids_rewrite_an_authored_unit_keeping_other_fields(reference
 async def test_prompt_authoring_rejects_formal_duration_outside_effective_tiers(
     reference_project: Path, set_video_request_facts
 ):
-    """档位全集 [4, 6, 8] 被分辨率约束收窄到 [4]：正式剧本里 8 秒的单元不再是合法值。
-    不能静默取档改写落盘，须 fail-loud 并指向时间线。
+    """The full option set [4, 6, 8] is narrowed to [4] by the resolution constraint: an 8-second unit in the final script
+    is no longer valid. It must not be silently snapped and written; it must fail loud and point to the timeline.
 
-    拦截须发生在 TextBackend 调用之前：带引用与不带引用两种生效档位都不接受该时长时，本次编写
-    必然失败；放到输出解析阶段才拦，用户已经为它付了费。
+    Interception must happen before the TextBackend call: when neither the with-reference nor the without-reference
+    effective options accept the duration, this authoring is bound to fail; catching it only at output parsing means
+    the user has already paid for it.
     """
     set_video_request_facts(
         make_video_request_facts(
@@ -371,6 +397,8 @@ async def test_prompt_authoring_rejects_formal_duration_outside_effective_tiers(
     with pytest.raises(PromptAuthoringUnitRejected, match=r"not in the active duration tiers.*timeline") as exc_info:
         await gen.generate(episode=1)
     generator.generate.assert_not_awaited()
+    # Classified as an input to fix; the unit is named by its UI position (the 2nd), with the current duration and the
+    # available options.
     assert (exc_info.value.code, exc_info.value.params) == (
         "prompt_authoring_duration_off_tier",
         {"unit_id": "E1U04", "position": 2, "duration_seconds": 8, "tiers": "4"},
@@ -447,9 +475,10 @@ async def test_no_image_conversion_rejects_unavailable_i2v_even_when_r2v_accepts
 async def test_script_generator_narrows_duration_tiers_per_unit_not_episode_wide(
     wide_tier_reference_project: Path, set_video_request_facts
 ):
-    """同集内一个 unit 带参考图（收窄到 3–16 秒）、另一个不带（仍是 1–16 秒）：后者本已合法的
-    2 秒不应因前者的收窄被连带改成 3——取档须按每个 unit 自己的参考图状态重算生效档位，
-    不套用 episode 级 any(...) 收窄出的粗粒度集合。
+    """In the same episode one unit has reference images (narrowed to 3-16 seconds) and the other has none (still
+    1-16 seconds): the latter's already valid 2 seconds must not be changed to 3 because of the former's narrowing --
+    snapping must recompute the effective options from each unit's own reference image state, not apply the coarse
+    set narrowed by an episode-level any(...).
     """
     set_video_request_facts(
         make_video_request_facts(
@@ -474,6 +503,7 @@ async def test_script_generator_narrows_duration_tiers_per_unit_not_episode_wide
 
     units_by_id = _formal_units(project)
     assert units_by_id["E1U01"]["duration_seconds"] == 3
+    # Not changed along by the narrowing of the other unit with images
     assert units_by_id["E1U02"]["duration_seconds"] == 2
 
 
@@ -481,8 +511,9 @@ async def test_script_generator_narrows_duration_tiers_per_unit_not_episode_wide
 async def test_script_generator_takes_duration_tier_from_final_output_references(
     wide_tier_reference_project: Path, set_video_request_facts
 ):
-    """单元现有正文带引用（带图档位最短 3 秒，2 秒不在其中），编写输出去掉了引用（回落到纯文本档位
-    1–16 秒，2 秒合法）：取档须按最终落地的 references 状态重算，不能沿用改写前的正文状态。
+    """The unit's current body has references (with-image options start at 3 seconds, 2 seconds not included), and the
+    authoring output drops the references (falling back to the text-only options 1-16 seconds, where 2 seconds is
+    valid): snapping must recompute from the final references state, not the pre-rewrite body state.
     """
     set_video_request_facts(
         make_video_request_facts(
@@ -508,8 +539,10 @@ async def test_script_generator_takes_duration_tier_from_final_output_references
 async def test_prompt_authoring_takes_the_i2v_tier_for_a_registered_reference_without_image(
     wide_tier_reference_project: Path, set_video_request_facts, db_factory
 ):
-    """提示词编写的取档按可用参考图定桶：已登记但缺图的引用让单元与内容确认面板、执行一样落 i2v，
-    2 秒在 i2v 档位（1–16 秒）内合法，不因正文带 `@` 就按 r2v 档位（3–16 秒）判越档落草稿。
+    """Prompt authoring snaps by the bucket of available reference images: a registered reference without an image puts
+    the unit in i2v, the same as the content review panel and execution; 2 seconds is valid within the i2v options
+    (1-16 seconds) and is not judged off-option by the r2v options (3-16 seconds) and stored as a draft just because
+    the body has `@`.
     """
     set_video_request_facts(
         make_video_request_facts(
@@ -541,7 +574,9 @@ async def test_prompt_authoring_takes_the_i2v_tier_for_a_registered_reference_wi
 async def test_conversion_requires_i2v_facts_for_a_registered_reference_without_image(
     plan_only_reference_project: Path, set_video_request_facts
 ):
-    """内容确认转换对已登记但缺图的单元按 i2v 定桶：i2v 事实不可解析时拒绝，不借 r2v 档位放行一份执行不了的方案。"""
+    """Content review conversion buckets a unit with a registered reference without image as i2v: refuse when i2v facts
+    cannot be resolved, instead of borrowing the r2v options to pass a plan that cannot be executed.
+    """
     set_video_request_facts(VideoRequestFactsFailure("reference_capability_unavailable", (("capability", "i2v"),)))
 
     with pytest.raises(VideoRequestFactsError) as exc:
@@ -595,7 +630,9 @@ async def test_script_generator_ignores_unknown_authoring_units(reference_projec
 
 @pytest.mark.asyncio
 async def test_script_generator_rejects_prompt_authoring_dialogue_rewrite(reference_project: Path):
-    """台词规范行逐字不变：prompt_authoring 改词即失败，不静默接受被改成「好配画面」的台词。"""
+    """Canonical dialogue lines stay verbatim: prompt_authoring changing words fails, rather than silently accepting
+    dialogue rewritten to "suit the visuals".
+    """
     _write_formal_units(reference_project, [{**SCRIPT_PLAN_UNIT, "text": "@[主角] 推门\n@[主角]：{我来了。}"}])
     gen = ScriptGenerator(
         reference_project,
@@ -607,7 +644,9 @@ async def test_script_generator_rejects_prompt_authoring_dialogue_rewrite(refere
 
 @pytest.mark.asyncio
 async def test_script_generator_accepts_prompt_authoring_expansion_keeping_dialogue(reference_project: Path):
-    """画面描述自由展开、台词逐字保留 → 放行，并把台词说话人排除在参考图之外。"""
+    """Visual descriptions expanded freely with dialogue kept verbatim -> passes, and dialogue speakers are excluded from
+    the reference images.
+    """
     _write_formal_units(reference_project, [{**SCRIPT_PLAN_UNIT, "text": "@[主角] 推门\n@[主角]：{我来了。}"}])
     gen = ScriptGenerator(
         reference_project,
@@ -621,7 +660,9 @@ async def test_script_generator_accepts_prompt_authoring_expansion_keeping_dialo
 
 @pytest.mark.asyncio
 async def test_script_generator_rejects_prompt_authoring_unregistered_mention(reference_project: Path):
-    """prompt_authoring 新增的 mention 同样过登记校验：未登记资产名不得混进正文。"""
+    """Mentions added by prompt_authoring also go through registration checks: unregistered asset names must not slip
+    into the body.
+    """
     gen = ScriptGenerator(
         reference_project, generator=_fake_prompt_authoring_generator("镜头1：@[主角] 与 @[路人乙] 对视")
     )
@@ -631,7 +672,9 @@ async def test_script_generator_rejects_prompt_authoring_unregistered_mention(re
 
 @pytest.mark.asyncio
 async def test_prompt_authoring_keeps_an_unregistered_speaker_from_the_formal_unit(reference_project: Path):
-    """确认时选为「不登记」的说话人留在正式正文里：提示词编写逐字保留它，不因未登记而拒绝。"""
+    """A speaker chosen as "do not register" at confirmation stays in the final body: prompt authoring keeps it verbatim
+    and does not refuse it for being unregistered.
+    """
     _write_formal_units(reference_project, [{**SCRIPT_PLAN_UNIT, "text": "路人 拦住 @[主角]\n@[路人]{借过。}"}])
     gen = ScriptGenerator(
         reference_project,
@@ -683,11 +726,11 @@ async def test_prompt_authoring_only_retries_a_speaker_limit_when_another_bucket
 
 @pytest.mark.asyncio
 async def test_script_plan_conversion_inherits_drama_content_mode(tmp_path: Path):
-    """drama 项目下转换出的参考生视频剧本 content_mode 必须为 drama。
+    """A reference-to-video script converted under a drama project must have content_mode drama.
 
-    Pydantic 的 ReferenceVideoScript.content_mode 默认 "narration"，model_dump 会
-    把该默认值写入 dict；_add_metadata 必须显式覆盖而非 setdefault，否则 drama 项目
-    的参考生视频剧本会被错误标记成 narration。
+    Pydantic's ReferenceVideoScript.content_mode defaults to "narration", and model_dump writes that default into the
+    dict; _add_metadata must override explicitly instead of setdefault, or reference-to-video scripts of drama projects
+    would be wrongly marked narration.
     """
     project_dir = _write_reference_project(tmp_path, video_backend="vidu/vidu2.0", content_mode="drama")
 
@@ -703,13 +746,19 @@ async def test_script_plan_conversion_inherits_drama_content_mode(tmp_path: Path
     [
         (make_video_request_facts(route="reference_video", generation_type="r2v", max_reference_images=3), 3),
         (make_video_request_facts(route="reference_video", generation_type="r2v", max_reference_images=1), 1),
+        # 0 is an explicit limit (an endpoint that accepts no reference images), passed down as is to trim to 0 images
         (make_video_request_facts(route="reference_video", generation_type="r2v", max_reference_images=0), 0),
+        # Facts declare no limit -> None
         (make_video_request_facts(route="reference_video", generation_type="r2v", max_reference_images=None), None),
+        # r2v bucket cannot be resolved -> treated as undeclared; units with images are blocked separately at each
+        # checkpoint for the missing facts
         (VideoRequestFactsFailure("reference_capability_unavailable", (("capability", "r2v"),)), None),
     ],
 )
 def test_resolve_max_refs_reads_the_r2v_request_facts(with_references, expected):
-    """参考图数量上限只来自 r2v 桶的视频请求事实，不再回退到 project.json 自报身份查 registry。"""
+    """The reference image count limit comes only from the r2v bucket's video request facts, no longer falling back to
+    looking up the registry by project.json's self-declared identity.
+    """
     facts = PlanningVideoFacts(
         by_bucket={
             "r2v": with_references,
@@ -747,9 +796,11 @@ def _write_minimal_reference_project(tmp_path: Path, **overrides: Any) -> Path:
 async def test_generate_without_r2v_facts_fails_with_the_facts_code_before_the_paid_call(
     tmp_path: Path, set_video_request_facts
 ):
-    """带可用参考图的单元落 r2v：该桶事实解析不出时编写在调用模型前以同族问题码失败。
+    """A unit with usable reference images lands in r2v: when that bucket's facts cannot be resolved, authoring fails
+    with a same-family problem code before calling the model.
 
-    档位只来自视频请求事实，不回退到 project.json 自报身份查 registry；i2v 桶可解析也不借用。
+    Duration options come only from video request facts, not falling back to the registry via project.json's
+    self-declared identity; a resolvable i2v bucket is not borrowed either.
     """
     set_video_request_facts(
         {
@@ -771,9 +822,10 @@ async def test_generate_without_r2v_facts_fails_with_the_facts_code_before_the_p
 
 @pytest.mark.asyncio
 async def test_build_prompt_follows_project_reference_route(tmp_path: Path):
-    """项目生成模式为 reference_video 时 build_prompt 必须走 reference 分支。
+    """When the project generation mode is reference_video, build_prompt must take the reference branch.
 
-    生成模式取自 ``project.json`` 顶层 ``generation_mode``，全项目相同、不随集号变化。
+    The generation mode comes from the top-level ``generation_mode`` of ``project.json``, the same for the whole
+    project and not varying by episode.
     """
     project_dir = _write_minimal_reference_project(
         tmp_path, video_backend="vidu/vidu2.0", characters={"主角": {"description": "d"}}
@@ -786,10 +838,12 @@ async def test_build_prompt_follows_project_reference_route(tmp_path: Path):
 
 @pytest.mark.asyncio
 async def test_conversion_reads_legacy_script_plan_draft_without_source_text(plan_only_reference_project: Path):
-    """存量 script_plan 草稿（无 source_text，per-shot 时长已由迁移收编）仍能被校验器读取并转换。
+    """An existing script_plan draft (no source_text, per-shot durations already consolidated by migration) can still be
+    read by the validator and converted.
 
-    ``source_text`` 是拆分工具产出时校验后落盘的原文锚，不带该字段的草稿一律视为存量：
-    默认空串使读取照常通过，不要求用户重跑拆分。
+    ``source_text`` is the source anchor validated and written when the split tool produces output; drafts without
+    that field are all treated as existing: the empty-string default lets reading pass as usual, without asking the
+    user to rerun the split.
     """
     project = plan_only_reference_project
     saved = _json.loads((project / "drafts" / "episode_1" / "script_plan_reference_units.json").read_text("utf-8"))
@@ -803,7 +857,9 @@ async def test_conversion_reads_legacy_script_plan_draft_without_source_text(pla
 
 @pytest.mark.asyncio
 async def test_reference_script_plan_legacy_md_prompts_resplit(plan_only_reference_project: Path):
-    """仅存在结构化前的旧 .md 拆分表时，给出明确的「重跑拆分」提示而非笼统缺文件错误。"""
+    """When only the pre-structured old .md split table exists, give an explicit "rerun the split" hint rather than a
+    generic missing-file error.
+    """
     drafts = plan_only_reference_project / "drafts" / "episode_1"
     (drafts / "script_plan_reference_units.json").unlink()
     (drafts / "script_plan_reference_units.md").write_text("| E1U1 | Shot1(4s) |", encoding="utf-8")
@@ -827,7 +883,9 @@ async def test_reference_script_plan_missing_raises(plan_only_reference_project:
 async def test_reference_script_plan_rejects_out_of_enum_duration(
     plan_only_reference_project: Path, set_video_request_facts
 ):
-    """转换时复验 unit 时长落在两桶生效档位内：仍是全集成员、但已被收窄出局的时长也拒绝，防手工编辑漂移。"""
+    """On conversion, re-verify that unit durations fall within both buckets' effective options: durations that are full
+    set members but narrowed out are also refused, guarding against hand-edit drift.
+    """
     set_video_request_facts(
         make_video_request_facts(
             route="reference_video", generation_type="r2v", supported_durations=(4, 6, 8), allowed_durations=(4, 8)
@@ -861,10 +919,13 @@ async def test_reference_script_plan_rejects_duplicate_unit_ids(plan_only_refere
 
 
 def test_reference_script_plan_migration_carries_confirmation_forward(plan_only_reference_project: Path):
-    """迁移回写让 script_plan 内容指纹漂移；若该集已确认（指纹恰是迁移前内容），须把确认指纹
-    平移到迁移后的值，否则仅加载一次规划就会让已确认分集重新等待确认。
+    """Migration write-back makes the script_plan content fingerprint drift; if the episode is confirmed (the fingerprint
+    is exactly the pre-migration content), the confirmation fingerprint must be moved to the post-migration value, or
+    merely loading the plan once would make a confirmed episode wait for confirmation again.
     """
     drafts = plan_only_reference_project / "drafts" / "episode_1"
+    # duration_override is a marker retired together with per-shot durations, stripped by the consolidating migration on
+    # load.
     legacy = {"units": [{"unit_id": "E1U01", "text": "@[主角] 转身", "duration_seconds": 4, "duration_override": True}]}
     script_plan_path = drafts / "script_plan_reference_units.json"
     script_plan_path.write_text(_json.dumps(legacy, ensure_ascii=False), encoding="utf-8")
@@ -888,22 +949,29 @@ def test_reference_script_plan_migration_carries_confirmation_forward(plan_only_
 def test_reference_script_plan_migration_carries_confirmation_confirmed_after_construction(
     plan_only_reference_project: Path,
 ):
-    """确认发生在 ScriptGenerator 构造之后（如 generate() 内 await _fetch_video_request_facts()
-    期间用户经 ScriptReviewService.confirm() 并发确认）：self.project_json 是构造时的旧快照，
-    看不到这次确认，但迁移写回仍须正确搬移它——不能用这份旧快照做前置短路。
+    """Confirmation happens after ScriptGenerator construction (e.g. the user confirms concurrently via
+    ScriptReviewService.confirm() during the await _fetch_video_request_facts() in generate()): self.project_json is the
+    old snapshot from construction and does not see this confirmation, but the migration write-back must still move it
+    correctly -- this old snapshot must not be used for an early short-circuit.
     """
     drafts = plan_only_reference_project / "drafts" / "episode_1"
+    # duration_override is a marker retired together with per-shot durations, stripped by the consolidating migration on
+    # load.
     legacy = {"units": [{"unit_id": "E1U01", "text": "@[主角] 转身", "duration_seconds": 4, "duration_override": True}]}
     script_plan_path = drafts / "script_plan_reference_units.json"
     script_plan_path.write_text(_json.dumps(legacy, ensure_ascii=False), encoding="utf-8")
     before = script_review.content_fingerprint(script_plan_path)
 
+    # At construction project.json has no confirmation record yet.
     gen = ScriptGenerator(plan_only_reference_project)
 
+    # Confirmation happens only after construction (simulating a concurrent ScriptReviewService.confirm()), and
+    # self.project_json is not refreshed.
     project_path = plan_only_reference_project / "project.json"
     project = _json.loads(project_path.read_text(encoding="utf-8"))
     project["episodes"][0]["script_plan_review"] = {"fingerprint": before, "confirmed_at": "2026-01-01T00:00:00Z"}
     project_path.write_text(_json.dumps(project, ensure_ascii=False), encoding="utf-8")
+    # The snapshot at construction really does not have it yet
     assert "script_plan_review" not in gen.project_json["episodes"][0]
 
     gen._load_reference_script_plan(episode=1, supported_durations=[4, 8])
@@ -919,10 +987,13 @@ def test_reference_script_plan_migration_carries_confirmation_confirmed_after_co
 def test_reference_script_plan_migration_does_not_carry_confirmation_when_duration_is_clamped(
     plan_only_reference_project: Path,
 ):
-    """迁移带 warnings（求和时长不在模型档位内，被取档改写）不是纯格式收编：已确认分集
-    须重新等待确认，不能平移确认——取档后的秒数不是用户确认时看到的值。
+    """A migration with warnings (the summed duration is not among the model's options and was snapped) is not pure
+    format consolidation: a confirmed episode must wait for confirmation again, and the confirmation must not be moved
+    -- the snapped seconds are not what the user saw when confirming.
     """
     drafts = plan_only_reference_project / "drafts" / "episode_1"
+    # duration_override is a marker retired together with per-shot durations, stripped by the consolidating migration on
+    # load.
     legacy = {"units": [{"unit_id": "E1U01", "text": "@[主角] 转身", "duration_seconds": 4, "duration_override": True}]}
     script_plan_path = drafts / "script_plan_reference_units.json"
     script_plan_path.write_text(_json.dumps(legacy, ensure_ascii=False), encoding="utf-8")
@@ -934,21 +1005,25 @@ def test_reference_script_plan_migration_does_not_carry_confirmation_when_durati
     project_path.write_text(_json.dumps(project, ensure_ascii=False), encoding="utf-8")
 
     gen = ScriptGenerator(plan_only_reference_project)
+    # The 4s sum is not a model option member and is snapped to 8s -- this step produces a warning.
     gen._load_reference_script_plan(episode=1, supported_durations=[8])
 
     assert _json.loads(script_plan_path.read_text(encoding="utf-8"))["units"][0]["duration_seconds"] == 8
 
     after_project = _json.loads(project_path.read_text(encoding="utf-8"))
     review = after_project["episodes"][0]["script_plan_review"]
+    # Not moved; still the pre-migration fingerprint -- judged as awaiting confirmation as usual
     assert review["fingerprint"] == before
 
 
 @pytest.mark.asyncio
 async def test_formal_text_violation_is_caught_before_the_paid_prompt_authoring_call(reference_project: Path):
-    """待编写单元正文的语法违约在调用文本模型之前就被拦下，且错误指回正式剧本与时间线。
+    """Syntax violations in a pending unit's body are caught before calling the text model, and the error points back to
+    the final script and timeline.
 
-    prompt_authoring 会逐字保留这段正文，违约必然原样复现——不在调用前判，就要付完 prompt_authoring
-    的钱才失败，且错误指向 prompt_authoring「改坏了」。
+    prompt_authoring keeps this body verbatim, so the violation is bound to recur unchanged -- without checking before
+    the call, it would fail only after paying for prompt_authoring, with an error blaming prompt_authoring for
+    "breaking it".
     """
     _write_formal_units(reference_project, [{**SCRIPT_PLAN_UNIT, "text": "@[查无此人} 推门"}])
     generator = _idle_generator()
@@ -988,9 +1063,11 @@ def test_speech_violation_preserves_canonical_unit_and_locations(reference_proje
 
 
 async def test_dialogue_overload_is_caught_before_the_paid_prompt_authoring_call(reference_project: Path):
-    """在时间线上改短时长 / 补写台词会绕开拆分时的口播量校验，编写前复判把它拦下。
+    """Shortening durations / adding dialogue on the timeline bypasses the speech-amount check of the split; the re-check
+    before authoring catches it.
 
-    prompt_authoring 逐字保留台词、之后再无口播量校验：不在这里复判，念不完的 unit 会一路落盘成片。
+    prompt_authoring keeps dialogue verbatim and there is no later speech-amount check: without re-checking here, a
+    unit that cannot be spoken in time would go all the way to the final cut.
     """
     long_line = "他站在门口足足看了半晌才缓缓开口说出这句迟到了整整十年的道歉与告别" * 2
     _write_formal_units(
@@ -1005,6 +1082,8 @@ async def test_dialogue_overload_is_caught_before_the_paid_prompt_authoring_call
     with pytest.raises(PromptAuthoringUnitRejected, match="dialogue takes about") as exc_info:
         await ScriptGenerator(reference_project, generator=generator).generate(episode=1)
     generator.generate.assert_not_awaited()
+    # Problem codes are classified by input problem, and params name the unit by UI position (the 2nd) rather than by
+    # the allocate-only unit ID.
     rejection = exc_info.value
     assert rejection.code == "prompt_authoring_dialogue_overload"
     assert rejection.params["position"] == 2
@@ -1014,7 +1093,9 @@ async def test_dialogue_overload_is_caught_before_the_paid_prompt_authoring_call
 
 
 async def test_prompt_authoring_missing_title_does_not_fail_the_paid_call(reference_project: Path):
-    """非约束解码通道漏写 title 不让已付费的展开失败：title 不参与写回，正式剧本标题原样保留。"""
+    """A title omitted by an unconstrained decoding channel does not fail the already paid expansion: title is not
+    written back, and the final script's title is kept as is.
+    """
     generator = MagicMock()
     generator.model = "mock"
     generator.generate = AsyncMock(

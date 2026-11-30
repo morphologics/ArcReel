@@ -47,8 +47,12 @@ from server.media_tools.context import (
 from server.services.tasks.image_edit_tasks import EDITABLE_RESOURCE_TYPES, resolve_usable_image_edit_source
 from server.tool_runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolRequest, submit_media_generation
 
+# Editing is always an explicit choice: each edit must carry its own instruction, and there is no "missing edit"
+# derivable from the Manifest, so this tool offers no missing-only selection.
 _OPERATION = "edit_images"
 
+# Display label for tool output only; storyboard isn't an ASSET_SPECS member so this
+# can't reuse that dict directly (mirrors assets._EMOJI's separate table).
 _LABEL_ZH: dict[str, str] = {
     "character": "character",
     "scene": "scene",
@@ -66,10 +70,12 @@ if get_args(EditableResourceType) != EDITABLE_RESOURCE_TYPES:
 async def _i2i_unavailable_problem(
     project: dict[str, Any], *, config_resolver: ConfigResolver
 ) -> GenerationProblem | None:
-    """项目 i2i 槽解析不出可用供应商时返回阻塞问题，可用时返回 None——与 HTTP 端点入队前 fail-fast
-    同一判断点（见 ``server/routers/generate.py::_require_i2i_image_provider_configured``），
-    批量编辑只需要一次项目级判断，不像端点那样需要拿到 provider_id 传给入队。
-    引用的模型已不在供应商清单中时，问题带「重新选择模型」指引，而非「换支持 i2i 的供应商」。
+    """Return a blocking problem when the project's i2i slot cannot resolve a usable provider, and None when it can --
+    the same decision point as the HTTP endpoint's fail-fast before enqueue (see
+    ``server/routers/generate.py::_require_i2i_image_provider_configured``); batch editing needs only one
+    project-level decision and, unlike the endpoint, does not need a provider_id to pass to enqueue. When the
+    referenced model is no longer in the provider's list, the problem points to "choose the model again" rather than
+    "switch to a provider that supports i2i".
     """
     from lib.video_runtime.image_resolution import ImageRuntime
 
@@ -80,6 +86,8 @@ async def _i2i_unavailable_problem(
             code=exc.code, detail=str(exc), action=GenerationAction.CONFIGURE_PROVIDER, params=dict(exc.params)
         )
     except ValueError:
+        # Reuse the i2i missing-capability code already registered in lib.generation.task_failure (the same failure
+        # produces this code on the HTTP endpoint's execution path); do not invent an unregistered code.
         return GenerationProblem(
             code="image_capability_missing_i2i",
             detail="the project's image provider does not support image-to-image (i2i), so the edit cannot run; ask the user to switch to an i2i-capable provider in Settings",
@@ -157,6 +165,8 @@ def _build_specs(
             )
             continue
         except ArtifactManifestError as exc:
+            # Fail loud when the Manifest judges this edit's artifact state: it is this single edit's own problem and
+            # should not swallow the other IDs' already-computed results into a handler-level text error.
             builder.block(
                 resource_id,
                 problem=GenerationProblem(
@@ -251,6 +261,8 @@ async def edit_images(
             resolver = active_artifact_currency_resolver(project_path, project)
             return script, project, project_path, artifact_episode, resolver
 
+        # Reading the script and project and building the artifact freshness checker are all synchronous file
+        # reads/writes
         script, project, project_path, artifact_episode, resolver = await run_sync_transaction(load_inputs)
 
         warnings: list[str] = []
@@ -259,6 +271,9 @@ async def edit_images(
 
         i2i_problem = await _i2i_unavailable_problem(project, config_resolver=services.capabilities)
         if i2i_problem is not None:
+            # Intercepted before enqueue: this is not an artifact problem of one ID but an unmet precondition shared
+            # by the whole batch; the caller still reads results under the per-ID contract, so each requested ID gets
+            # its own blocked record rather than a single block of text that cannot be consumed programmatically.
             seen: set[str] = set()
             for edit in edits:
                 resource_id = edit.id.strip()
@@ -299,6 +314,10 @@ async def edit_images(
         if submitted.successes is None or submitted.failures is None:
             return generation_batch_submission_outcome(submitted.batch)
         if specs:
+            # Edit artifacts are not written back to the Manifest (edit intent cannot be derived, see the module
+            # header), so no resolver is passed here: the artifact freshness axis is honestly left empty instead of
+            # pretending to be known. states is only used to bring untouched edit source image paths back into the
+            # result on failure and plays no part in freshness.
             record_batch_outcomes(
                 builder,
                 successes=submitted.successes,

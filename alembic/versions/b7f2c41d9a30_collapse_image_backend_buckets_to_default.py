@@ -15,6 +15,7 @@ import sqlalchemy as sa
 
 from alembic import op
 
+# revision identifiers, used by Alembic.
 revision: str = "b7f2c41d9a30"
 down_revision: str | Sequence[str] | None = "d10f1df40f96"
 branch_labels: str | Sequence[str] | None = None
@@ -48,21 +49,21 @@ def _delete(bind: sa.Connection, key: str) -> None:
 
 
 def _configured(value: str | None) -> TypeGuard[str]:
-    """有效配置值 = 形如 ``provider/model``；空串与无斜杠的残值都不构成配置。"""
+    """A valid configured value looks like `provider/model`; an empty string or a leftover value without a slash is not a configuration."""
     return value is not None and "/" in value
 
 
 def upgrade() -> None:
-    """把图片 t2i / i2i 从强制槽位收敛为可选覆盖桶，默认层升为 default_image_backend。
+    """Collapse image t2i / i2i from forced slots into optional override buckets, and promote the default layer to default_image_backend.
 
-    存量键组合逐一处置（``docs/adr/0054``）：
+        Existing key combinations are handled one by one (`docs/adr/0054`):
 
-    - 桶值无效（空串 / 无斜杠）：删除。旧语义下它表示「显式清空 → 跟随自动推断」，新语义
-      下桶无值即回退默认层——删除后两者同形，配置面不再留下会被误读为「已配置」的空桶。
-    - 两桶同值且默认层未配置：桶值升为默认层、删除两桶。拆分前只配过一个图片模型的用户
-      由此回到「只配默认」的规范形态。
-    - 两桶同值且与默认层相同：删除两桶。这是拆分迁移复制出的冗余副本。
-    - 其余（两桶取值不同，或同值但默认层另有配置）：原样保留，桶继续作为覆盖生效。
+        - Invalid bucket value (empty string / no slash): delete it. Under the old semantics it meant "explicitly cleared → follow auto inference"; under the new semantics
+          a bucket with no value falls back to the default layer, so after deletion the two have the same shape, and the config surface no longer leaves an empty bucket that could be misread as "configured".
+        - Both buckets have the same value and the default layer is not configured: promote the bucket value to the default layer and delete both buckets. A user who had configured only one image model
+          before the split thereby returns to the canonical "default only" shape.
+        - Both buckets have the same value, equal to the default layer: delete both buckets. This is a redundant copy made by the split migration.
+        - Everything else (the two buckets differ, or have the same value but the default layer is configured differently): keep as is, and the buckets continue to take effect as overrides.
     """
     bind = op.get_bind()
     default = _read(bind, _DEFAULT_KEY)
@@ -85,14 +86,14 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """还原「桶即权威」形态：默认层有配置而两桶皆无有效值时，把默认值复制回两桶。
+    """Restore the "bucket is authoritative" shape: when the default layer is configured and both buckets have no valid value, copy the default value back to both buckets.
 
-    先按 upgrade 的同一口径规范化无效桶行再判断：配置面清空某个桶写入的是空串行而非删行
-    （见 ``server/routers/system_config.py`` 的 backend 键写入），若按「行存在即有效覆盖」判定，
-    降级后旧语义会把这个空桶当权威、跳过默认层，使该能力从用户配置的默认层静默落到自动推断。
+        First normalize invalid bucket rows by the same rule as upgrade, then judge: clearing a bucket in the config surface writes an empty-string row rather than deleting the row
+        (see the backend key write in `server/routers/system_config.py`). If judged by "row exists means valid override", after downgrade the old semantics
+        would treat this empty bucket as authoritative and skip the default layer, so the capability would silently drop from the user's configured default layer to auto inference.
 
-    无法逐条还原被删除的无效桶值（旧语义的「显式清空」与「从未配置」在降级后同形），
-    降级后这类配置按未配置处理。
+        Invalid bucket values that were deleted cannot be restored one by one (under the old semantics "explicitly cleared" and "never configured" have the same shape after downgrade),
+        so after downgrade such configurations are treated as unconfigured.
     """
     bind = op.get_bind()
     default = _read(bind, _DEFAULT_KEY)

@@ -63,6 +63,8 @@ async def test_reference_projection_contract_stays_aligned_across_public_consume
         "generation_mode": "reference_video",
         "video_units": [unit],
     }
+    # Production projects are always at the current schema; the asset sheets of A and B are claimed into the artifact
+    # manifest by the backfill; C's image has a registered path but the file is absent.
     (tmp_path / "characters").mkdir()
     (tmp_path / "characters/a.png").write_bytes(b"a")
     (tmp_path / "characters/b.png").write_bytes(b"b")

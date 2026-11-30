@@ -48,7 +48,7 @@ class TestResolveAudioProviderModel:
 
 
 class TestDefaultNarrationTts:
-    """全局音频默认、音色与语速只作为新建 TTS 项目的预填值。"""
+    """The global audio default, voice and speech rate only serve as prefilled values for new TTS projects."""
 
     async def test_reads_global_settings(self, db_factory):
         async with db_factory() as session:

@@ -1,17 +1,17 @@
-"""统一「比例优先、清晰度其次」的尺寸计算。
+"""Unified size calculation: "aspect ratio first, clarity second".
 
-媒体生成的输出比例只有一个来源——项目的 ``aspect_ratio``，永远优先；分辨率
-（预设档位或自定义值）只决定清晰度规模，**不决定比例**。本模块把这条原则收口成
-两个纯函数 + 一组档位短边表，供各「用像素尺寸」的后端复用：
+The output aspect ratio of media generation has a single source, the project's `aspect_ratio`, which always takes priority. Resolution
+(a preset tier or a custom value) only decides the clarity scale and **does not decide the ratio**. This module consolidates that principle into
+two pure functions plus a table of tier short edges, for reuse by every backend that works in pixel sizes:
 
-- :func:`aspect_size` —— 给定比例 + 短边目标，算出精确遵循比例、且被 ``round_to``
-  整除的 ``(宽, 高)``。合法尺寸取 ``(aw·round_to, ah·round_to)`` 的整数倍，故比例
-  零偏差、长宽天然整除（gpt-image-2 要求宽高均被 16 整除即由此满足）。
-- :func:`resolution_to_short_edge` —— 把分辨率（``None`` / 档位词 / ``宽*高``
-  自定义值 / 纯数字）规范化成「短边像素」，自定义值剥离其自带比例（取 ``min``）。
+- :func:`aspect_size`: given a ratio and a short-edge target, compute an exact `(width, height)` that follows the ratio and is
+  divisible by `round_to`. Valid sizes are integer multiples of `(aw·round_to, ah·round_to)`, so the ratio
+  has zero deviation and width and height are naturally divisible (gpt-image-2 requires both to be divisible by 16, which this satisfies).
+- :func:`resolution_to_short_edge`: normalize a resolution (`None` / tier word / custom `width*height`
+  value / plain number) to a "short-edge pixel count"; a custom value has its own ratio stripped (take `min`).
 
-档位短边表跨后端统一（见 ``IMAGE_TIER_SHORT_EDGE`` / ``VIDEO_TIER_SHORT_EDGE``），
-各后端再按自身像素约束用 ``max_long_edge`` / ``max_total_pixels`` 夹取。
+The tier short-edge table is shared across backends (see `IMAGE_TIER_SHORT_EDGE` / `VIDEO_TIER_SHORT_EDGE`),
+and each backend then clamps with `max_long_edge` / `max_total_pixels` per its own pixel constraints.
 """
 
 from __future__ import annotations
@@ -25,9 +25,13 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_SHORT_EDGE = 720
 
+# Tier → short-edge pixels, shared across backends. Each backend clamps by its own constraints
+# (max_long_edge / max_total_pixels). Image: 512px / 1K / 2K / 4K; DashScope wan's 1K/2K/4K reuse
+# this table.
 IMAGE_TIER_SHORT_EDGE: dict[str, int] = {"512px": 512, "1K": 1024, "2K": 1440, "4K": 2160}
 VIDEO_TIER_SHORT_EDGE: dict[str, int] = {"480p": 480, "720p": 720, "1080p": 1080, "4K": 2160}
 
+# Default ratio: sources are controlled (projects are mostly fixed portrait short dramas); fall back to portrait 9:16 when unparseable, least surprise.
 _DEFAULT_ASPECT: tuple[int, int] = (9, 16)
 
 _WH_RE = re.compile(r"^\s*(\d+)\s*[xX×*]\s*(\d+)\s*$")
@@ -35,7 +39,7 @@ _RATIO_SEP_RE = re.compile(r"[:：]")
 
 
 def parse_aspect_ratio(aspect_ratio: str) -> tuple[int, int]:
-    """把 ``"9:16"`` 解析成约简互质的 ``(9, 16)``；非法值回退 ``(9, 16)`` 并 warn。"""
+    """Parse `"9:16"` into the reduced coprime `(9, 16)`; an invalid value falls back to `(9, 16)` with a warning."""
     try:
         parts = _RATIO_SEP_RE.split(aspect_ratio.strip())
         if len(parts) != 2:
@@ -59,17 +63,17 @@ def aspect_size(
     max_total_pixels: int | None = None,
     max_ratio: float | None = None,
 ) -> tuple[int, int]:
-    """按比例 + 短边目标算出精确遵循比例、且被 ``round_to`` 整除的 ``(宽, 高)``。
+    """Compute the exact `(width, height)` that follows the ratio and is divisible by `round_to`, from a ratio and a short-edge target.
 
-    合法尺寸 = ``(aw·round_to·t, ah·round_to·t)``（``aw:ah`` 为约简比例，``t`` 正整数）
-    → 比例零偏差、长宽均被 ``round_to`` 整除。``t`` 取使短边最接近 ``short_edge`` 的值，
-    再受 ``max_long_edge`` / ``max_total_pixels`` 夹取（取更严者），下限 ``t≥1``——即便
-    最小合法尺寸超出约束也不取 0，留最小合法尺寸由上游/API 判定。
+        Valid size = `(aw·round_to·t, ah·round_to·t)` (`aw:ah` is the reduced ratio, `t` a positive integer)
+        → zero ratio deviation, and both sides divisible by `round_to`. `t` is chosen so the short edge is closest to `short_edge`,
+        then clamped by `max_long_edge` / `max_total_pixels` (the stricter wins), with a floor of `t≥1`. Even if the
+        smallest valid size exceeds the constraints, it is not reduced to 0; the smallest valid size is left for upstream/the API to judge.
 
-    - ``max_long_edge``：长边像素上限（如 gpt-image-2 的 4K=3840；qwen-edit 单边 2048）。
-    - ``max_total_pixels``：总像素预算上限（如 DashScope 标准 2048²、4K 4096²）。
-    - ``max_ratio``：后端支持的最极端比例（gpt-image-2=3 即 1:3~3:1，DashScope=8 即
-      1:8~8:1）；超出仅 warn 不抛错，留 API 判定。
+        - `max_long_edge`: upper bound on long-edge pixels (e.g. 4K=3840 for gpt-image-2; 2048 per side for qwen-edit).
+        - `max_total_pixels`: upper bound on the total pixel budget (e.g. DashScope standard 2048², 4K 4096²).
+        - `max_ratio`: the most extreme ratio the backend supports (gpt-image-2=3 means 1:3~3:1, DashScope=8 means
+          1:8~8:1); exceeding it only warns and does not raise, leaving the judgment to the API.
     """
     aw, ah = parse_aspect_ratio(aspect_ratio)
 
@@ -89,10 +93,14 @@ def aspect_size(
 
     t = max(1, round(short_edge / short_unit))
 
+    # Clamp by the long-edge pixel limit. If the limit cannot even fit the smallest valid size (t=1),
+    # still take t=1 (the smallest valid size), not 0: better to slightly exceed the limit and let the
+    # API judge than to produce an invalid size of 0.
     if max_long_edge is not None:
         max_t_long = max_long_edge // (round_to * long_comp)
         t = min(t, max(1, max_t_long))
 
+    # Clamp by the total pixel budget: total pixels = aw·ah·round_to²·t² ≤ max_total_pixels (again with a t≥1 floor)
     if max_total_pixels is not None:
         denom = aw * ah * round_to * round_to
         max_t_pixels = math.isqrt(max_total_pixels // denom) if denom > 0 else 0
@@ -108,13 +116,13 @@ def resolution_to_short_edge(
     tier_map: dict[str, int],
     default_short: int = DEFAULT_SHORT_EDGE,
 ) -> int:
-    """把分辨率规范化成「短边像素」。
+    """Normalize a resolution to "short-edge pixels".
 
-    - ``None`` / 空串 → ``default_short``
-    - 档位词（大小写不敏感，如 ``"2K"`` / ``"720p"``）→ 查 ``tier_map``
-    - 自定义 ``"宽*高"`` → 取 ``min(宽, 高)``，**剥离其自带比例**（比例只由 aspect_ratio 决定）
-    - 纯数字 → 直接当短边
-    - 无法解析 → ``default_short`` + warn
+        - `None` / empty string → `default_short`
+        - tier word (case-insensitive, e.g. `"2K"` / `"720p"`) → look up `tier_map`
+        - custom `"width*height"` → take `min(width, height)`, **stripping its own ratio** (the ratio is decided only by aspect_ratio)
+        - plain number → use directly as the short edge
+        - cannot be parsed → `default_short` + warning
     """
     if resolution is None:
         return default_short
@@ -138,12 +146,12 @@ def resolution_to_short_edge(
 
 
 def short_edge_to_resolution(short_edge: int, *, tier_map: dict[str, int]) -> str:
-    """把短边像素说成一句展示文字：恰好命中某一档就报档位词，否则报像素本身。
+    """Express a short-edge pixel count as display text: if it exactly matches a tier, report the tier word, otherwise report the pixels themselves.
 
-    :func:`resolution_to_short_edge` 的展示侧逆向。档位是离散的，任意短边未必落在某一档上
-    （workflow 作者调的 848 不是 720p 也不是 1080p），而这句话出现的地方是「不选档位会得到
-    什么」——把 848 说成最近的 720p 会让用户以为选中那一档能得到同一份画面，实际短边会从 848
-    变成 720。故只在字面相等时才借档位词，其余报实际短边，用户至少看见的是真实数字。
+        The display-side inverse of :func:`resolution_to_short_edge`. Tiers are discrete, so an arbitrary short edge need not land on a tier
+        (the 848 a workflow author tuned is neither 720p nor 1080p), and this text appears where the question is "what do I get if I pick no tier".
+        Describing 848 as the nearest 720p would make users think picking that tier gives the same picture, when the short edge would actually
+        change from 848 to 720. So the tier word is used only on exact equality; otherwise the actual short edge is reported, so the user at least sees the real number.
     """
     for tier, edge in tier_map.items():
         if edge == short_edge:

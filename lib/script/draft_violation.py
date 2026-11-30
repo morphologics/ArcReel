@@ -119,7 +119,7 @@ def speech_problem_violation(problem: _SpeechProblemLike, *, label: str) -> Draf
 def schema_violations(
     exc: ValidationError, content: dict[str, Any], root: str, id_field: str | None = None
 ) -> list[DraftViolation]:
-    """将 schema 字段错误按原始条目定位；顶层或数组整体错误保留为整集违约。"""
+    """Locate schema field errors by their original entry; top-level or whole-array errors stay as episode-level violations."""
     items = content.get(root)
     violations: list[DraftViolation] = []
     for error in exc.errors():
@@ -153,10 +153,10 @@ def schema_violations(
 
 
 class DraftViolations(DraftViolation):
-    """一次校验收集到的多条违约。消息即逐条报告，``items`` 保留结构化条目。
+    """Multiple violations collected in one validation pass. The message is the per-item report; ``items`` keeps the structured entries.
 
-    继承 :class:`DraftViolation` 而非另立类型：既有调用方按 ``DraftViolation`` 捕获与断言，
-    聚合体走同一分支才不会在「一条」与「多条」之间分叉出两套处置路径。
+    Inherits :class:`DraftViolation` instead of a separate type: existing callers catch and assert on ``DraftViolation``, and only
+    if the aggregate takes the same branch do "one" and "many" not fork into two handling paths.
     """
 
     def __init__(self, items: Sequence[DraftViolation]):
@@ -172,16 +172,17 @@ def violation_items(exc: DraftViolation) -> list[DraftViolation]:
 def collect_violations(
     checks: Iterable[Callable[[], Any]], *, item_index: int | None = None, item_id: str | None = None
 ) -> list[DraftViolation]:
-    """依次执行各校验，收集 :class:`DraftViolation` 而不在首个违约处中断。
+    """Run each check in turn, collecting :class:`DraftViolation` instead of stopping at the first violation.
 
-    单个校验函数内部仍是首个违约即抛（各判定共用一次遍历、后续判定以前面的结论为前提），
-    故一次调用最多贡献一条；把每个单元的各个判定入口分别传进来，报告就能覆盖到所有单元而
-    不是停在第一个坏单元上——Agent 一轮就能看全要改什么。
+    A single check function still raises at its first violation (the checks share one traversal and later checks depend on earlier
+    conclusions), so one call contributes at most one; passing each unit's check entry points separately lets the report cover all
+    units instead of stopping at the first bad one -- the Agent sees everything to fix in one round.
 
-    只吞 ``DraftViolation``：其余异常（解析器内部错误、脏数据引发的类型错误）照常上抛，
-    不被伪装成一条内容违约。
+    Only ``DraftViolation`` is swallowed: other exceptions (parser internal errors, type errors from dirty data) propagate as usual
+    and are not disguised as a content violation.
 
-    ``item_index`` / ``item_id`` 给出时，把这批校验收到的违约定位到该条目（已自带定位的不改）。
+    When ``item_index`` / ``item_id`` are given, the violations collected by this batch of checks are located to that entry (ones
+    that already carry a location are left alone).
     """
     found: list[DraftViolation] = []
     for check in checks:
@@ -197,7 +198,7 @@ def collect_violations(
 def locate_violations(
     violations: Iterable[DraftViolation], *, item_index: int | None = None, item_id: str | None = None
 ) -> None:
-    """给尚未定位的违约补上条目定位；已带定位的保持原值。"""
+    """Add entry locations to violations not yet located; those already located keep their values."""
     for violation in violations:
         if violation.item_index is None and item_index is not None:
             violation.item_index = item_index
@@ -206,7 +207,7 @@ def locate_violations(
 
 
 def locate_violations_by_id(violations: Iterable[DraftViolation], item_ids: Sequence[str]) -> None:
-    """按 ``item_id`` 在条目 ID 序列里的位置补上 ``item_index``。"""
+    """Fill in ``item_index`` from the position of ``item_id`` in the entry ID sequence."""
     positions = {item_id: index for index, item_id in enumerate(item_ids)}
     for violation in violations:
         if violation.item_index is None and violation.item_id in positions:
@@ -240,7 +241,7 @@ def violation_entries(violations: Sequence[DraftViolation]) -> list[dict[str, An
 
 
 def render_violation_report(violations: Sequence[DraftViolation]) -> str:
-    """把违约条目渲染成逐条编号的报告文本（一行一条，带违约类标注）。"""
+    """Render violation entries as a numbered report text (one per line, with the violation class tagged)."""
     lines: list[str] = []
     for index, violation in enumerate(violations, start=1):
         suffix = f"[{violation.code}] " if violation.code else ""

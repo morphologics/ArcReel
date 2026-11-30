@@ -1,4 +1,4 @@
-"""集管理的 Web 入口：新建一集、调序与删除一集。"""
+"""Web entry point for episode management: create, reorder and delete an episode."""
 
 from __future__ import annotations
 
@@ -43,6 +43,8 @@ class CreateEpisodeRequest(BaseModel):
 class DeleteEpisodeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    #: ``revision`` of the loss list the creator reviewed; when omitted or not matching the current list, only the list
+    #: is returned and nothing is deleted.
     revision: str | None = None
 
 
@@ -100,7 +102,9 @@ async def move_episode_endpoint(name: str, episode: int, req: MoveEpisodeRequest
 
 
 async def episode_has_active_tasks(project_name: str, episode: int) -> bool:
-    """这一集是否有排队或执行中的任务：任务的资源、剧本文件或载荷带这一集的集 ID。"""
+    """Whether this episode has queued or running tasks: a task's resource, script file or payload carries this
+    episode's episode ID.
+    """
     return await episode_tasks_active(get_generation_queue(), project_name, episode)
 
 

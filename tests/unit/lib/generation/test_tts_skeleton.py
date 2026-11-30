@@ -1,5 +1,6 @@
-"""TTS 骨架跨层单测：路径/版本化/白名单/导出 + GeneratedAssets 字段 + generate_audio_async +
-用量聚合 audio_count + worker audio lane 路由。"""
+"""Cross-layer unit tests for the TTS skeleton: paths/versioning/allowlist/export + GeneratedAssets fields + generate_audio_async +
+usage aggregation audio_count + worker audio lane routing.
+"""
 
 from __future__ import annotations
 
@@ -27,7 +28,7 @@ from tests.fakes import refuse_resume_execution, write_backend_output
 
 
 async def _refuse_generation_execution(task: dict[str, Any], *, claimed_provider_id: str) -> dict[str, Any]:
-    """常规执行器的防误调替身。"""
+    """Guard stand-in for the regular executor against accidental calls."""
     raise AssertionError(f"unexpected generation execution: {task.get('task_id')}")
 
 
@@ -144,7 +145,7 @@ class _FakeLedgerCall:
 
 
 class _FakeLedger:
-    """记账账本假实现：捕获记账括号入参与递交的 backend 结果对象（新主缝）。"""
+    """Fake accounting ledger: captures the accounting bracket arguments and the backend result object handed over (the new main seam)."""
 
     def __init__(self):
         self.started = []
@@ -195,6 +196,7 @@ class TestGenerateAudioAsync:
         assert gen._audio_backend.calls[0].output_path != output_path
         assert not gen._audio_backend.calls[0].output_path.exists()
         assert version == 1
+        # The accounting bracket uses call_type=audio; the backend reports the raw text, and the real Ledger's union dispatch turns it into metered usage
         assert gen.ledger.started[0]["call_type"] == "audio"
         assert gen.ledger.started[0]["model"] == "tts-model"
         assert gen.ledger.outcomes[0]["status"] == "success"
@@ -274,6 +276,7 @@ class TestGenerateAudioAsync:
             await gen.generate_audio_async(text="x", resource_id="E1S03", voice="Cherry")
 
     async def test_regenerate_tracks_existing_file(self, tmp_path: Path):
+        # On regeneration the old file must first be recorded into the version history via ensure_current_tracked
         gen = _build_generator(tmp_path)
         tracked = []
         gen.versions.ensure_current_tracked = lambda **kw: tracked.append(kw)
@@ -459,6 +462,7 @@ class TestExtractProviderAudio:
     async def test_audio_payload_provider_routes_to_audio_resolver(self):
         from lib.generation.generation_worker import _extract_provider
 
+        # payload carries a historical audio_provider → the audio lane projection short-circuits to it
         task = {
             "payload": {"audio_provider": "dashscope", "audio_model": "qwen3-tts-flash"},
             "task_type": "tts",
@@ -468,6 +472,7 @@ class TestExtractProviderAudio:
 
 class TestOrphanAudioRestartLost:
     async def test_orphan_audio_running_marked_restart_lost(self):
+        # audio is synchronous with no resume entry: running orphans degrade to [restart_lost] and are not resubmitted, to avoid double billing
         class _Q:
             def __init__(self):
                 self.failed = []

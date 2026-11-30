@@ -1,4 +1,4 @@
-"""角色 TTS 参考音频试听样本端点测试：音色列表 / 生成入队 / confirm 落资产。"""
+"""Character TTS reference audio preview sample endpoint tests: voice list / generation enqueue / confirm persists the asset."""
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -109,6 +109,8 @@ class TestAudioBackendVoices:
                 provider_model=ProviderModel("dashscope", "qwen3-tts-flash"),
                 backend_name="dashscope",
                 backend_model="qwen3-tts-flash",
+                # Production convention: label is a lib/i18n translation key, not literal text (see
+                # the _VOICE_CATALOG comment in lib/backends/audio_backends/dashscope.py).
                 voices=(VoiceOption(id="Cherry", label="voice_label_dashscope_cherry"),),
             ),
         )
@@ -134,6 +136,8 @@ class TestAudioBackendVoices:
         assert body["voices"] == [{"id": "Cherry", "label": "芊悦 · 阳光正向的自然年轻女声"}]
 
     def test_configured_localizes_label_by_accept_language(self, tmp_path, monkeypatch):
+        # DashScope's label is a translation key; not rendering it per the request locale is exactly the regression this guards against:
+        # en/vi users would see hard-coded Chinese descriptions in the dropdown instead of localized text.
         fake_pm = _FakePM(tmp_path / "projects" / "demo")
         client = _client(monkeypatch, fake_pm, _FakeQueue())
         ctx = self._voices_ctx()
@@ -195,6 +199,8 @@ class TestGenerateCharacterVoiceSample:
         client = _client(monkeypatch, fake_pm, _FakeQueue())
 
         with client:
+            # A colon is a Windows reserved character and validate_asset_name rejects it, but it is legal as a single path segment value,
+            # so the ASGI routing layer does not turn it into a 404 before it reaches the route handler.
             res = client.post(
                 "/api/v1/projects/demo/characters/a%3Ab/voice-sample",
                 json={"text": "你好", "voice": "Cherry"},
@@ -232,7 +238,7 @@ class TestGenerateCharacterVoiceSample:
         assert fake_queue.calls == []
 
     def test_provider_without_audio_model_asks_to_reselect(self, tmp_path, monkeypatch):
-        """项目裸写的内置供应商没有语音模型：报该供应商不支持语音生成，不说成「未配置 audio 供应商」。"""
+        """A built-in provider written bare in the project has no speech model: report that this provider does not support speech generation, not "no audio provider configured"."""
         fake_pm = _FakePM(tmp_path / "projects" / "demo")
         fake_queue = _FakeQueue()
         error = ModelNotInCatalogError(provider_id="kling", model_id="", media_type="audio")
@@ -262,7 +268,7 @@ class TestGenerateCharacterVoiceSample:
         assert res.status_code == 400
 
     def test_overlong_text_rejected(self, tmp_path, monkeypatch):
-        """整段粘贴的长文案在入队前就被挡住，不产生「先计费合成、再因超时长落 failed」。"""
+        """Long text pasted in one piece is stopped before enqueueing, avoiding "billed for synthesis first, then failed for exceeding the duration"."""
         fake_pm = _FakePM(tmp_path / "projects" / "demo")
         fake_queue = _FakeQueue()
         client = _client(monkeypatch, fake_pm, fake_queue)
@@ -492,7 +498,7 @@ class TestConfirmCharacterVoiceSample:
         assert res.status_code == 400
 
     def test_confirm_missing_sample_file_404(self, tmp_path, monkeypatch):
-        """任务已 succeeded 且 result.file_path 非空，但样本文件在磁盘上不存在。"""
+        """The task succeeded and result.file_path is non-empty, but the sample file does not exist on disk."""
         fake_pm = _FakePM(tmp_path / "projects" / "demo")
         fake_queue = _FakeQueue(
             {
@@ -516,7 +522,7 @@ class TestConfirmCharacterVoiceSample:
         assert res.status_code == 404
 
     def test_confirm_replaces_stale_reference_audio_with_different_extension(self, tmp_path, monkeypatch):
-        """角色已有 reference_audio 指向不同扩展名的旧文件：确认后新文件写入且旧文件被清理。"""
+        """The character already has reference_audio pointing to an old file with a different extension: after confirm the new file is written and the old one cleaned up."""
         project_path = tmp_path / "projects" / "demo"
         fake_pm = _FakePM(project_path)
         fake_pm.project["characters"]["艾莉"]["reference_audio"] = "characters/refs_audio/艾莉.mp3"

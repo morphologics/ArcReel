@@ -1,4 +1,4 @@
-"""Alembic 迁移：新建用户条目表，降级时删除。"""
+"""Alembic migration: create the user entry table, dropped on downgrade."""
 
 from __future__ import annotations
 

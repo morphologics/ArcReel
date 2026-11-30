@@ -141,6 +141,8 @@ def test_format_placeholders_consistent():
     import string
 
     def placeholders(msg: str) -> set[tuple[str, str]]:
+        # are recognized as literal text rather than placeholders, and `{delta:.0%}` with a format spec also yields the field name correctly.
+        # format_spec is compared too: a language missing `.0%` / `.1f` would render the raw number in that language.
         return {(name, spec or "") for _, name, spec, _ in string.Formatter().parse(msg) if name}
 
     base_locale = SUPPORTED_LOCALES[0]
@@ -218,7 +220,7 @@ def test_events_module_keys_match():
 
 
 def test_every_event_label_key_is_translated():
-    """事件载荷可能携带的 label_key 全部有翻译，且没有无人使用的残留 key。"""
+    """Every label_key an event payload may carry is translated, and no unused leftover keys remain."""
     from lib.project.asset_types import ASSET_SPECS
     from lib.script.script_skeleton import SKELETON_ITEM_LABEL_KEYS
     from server.services.tasks.generation_tasks import _SKELETON_TASK_LABEL_KEYS, _TASK_CHANGE_SPECS
@@ -228,6 +230,7 @@ def test_every_event_label_key_is_translated():
     emitted |= set(SKELETON_ITEM_LABEL_KEYS.values())
     emitted |= {f"named_entity_{asset_type}" for asset_type in ASSET_SPECS}
     emitted |= {f"named_entity_{t}_derivative" for t, spec in ASSET_SPECS.items() if spec.supports_derivatives}
+    # Fixed keys published directly by the snapshot diff and routes (no table to enumerate, registered here).
     emitted |= {
         "character_reference_audio",
         "project_settings",
@@ -239,7 +242,7 @@ def test_every_event_label_key_is_translated():
 
 
 def test_frontend_event_label_keys_match_backend():
-    """界面按同一组 label_key 渲染文案，两侧 key 集合不得漂移。"""
+    """The UI renders text by the same set of label_keys; the key sets of the two sides must not drift."""
     source = (Path(__file__).resolve().parents[4] / "frontend" / "src" / "i18n" / "en" / "events.ts").read_text(
         encoding="utf-8"
     )
@@ -248,7 +251,7 @@ def test_frontend_event_label_keys_match_backend():
 
 
 def test_frontend_dashboard_covers_prompt_template_axes_and_categories():
-    """设置页按模版轴名与类别 id 取显示文案，缺 key 时会直接显示英文键名，三种语言都必须齐全。"""
+    """The settings page takes display text by template axis name and category id; a missing key shows the raw English key name, so all three languages must be complete."""
     axes = set(get_args(TemplateAxis))
     categories = {meta.category for meta in builtin_templates.list_templates()}
     required = {f"prompt_templates_axis_{axis}" for axis in axes} | {
@@ -262,6 +265,7 @@ def test_frontend_dashboard_covers_prompt_template_axes_and_categories():
         assert not missing, f"{locale} dashboard missing prompt template keys: {sorted(missing)}"
 
 
+#: Script ranges whose presence in a catalog name requires a translated name: writing systems other than Latin cannot be read directly in the en/vi UI.
 _NON_LATIN_RANGES = (
     ("\u0400", "\u04ff"),
     ("\u3040", "\u30ff"),
@@ -273,9 +277,9 @@ _NON_LATIN_RANGES = (
 
 
 def test_non_latin_provider_display_names_are_translated():
-    """registry 里用非拉丁文字写的供应商名必须三语都有译名，否则 en/vi 目录会漏出原文。
+    """Provider names written in non-Latin script in the registry must have translated names in all three languages, otherwise the en/vi catalogs leak the original text.
 
-    纯品牌名（"OpenAI"）不入译名表：``translate_or`` 回退到 registry 的 display_name，三份相同的条目只是重复。
+    Pure brand names ("OpenAI") are not added to the translation table: ``translate_or`` falls back to the registry's display_name, and three identical entries would just be duplication.
     """
 
     def is_non_latin(text: str) -> bool:
@@ -292,7 +296,7 @@ def test_non_latin_provider_display_names_are_translated():
 
 
 def test_model_display_names_have_no_translation_keys():
-    """模型显示名只来自模型目录的条目，不分语言，译名表里不收模型名。"""
+    """Model display names come only from model catalog entries, are language-independent, and the translation table holds no model names."""
     for locale in SUPPORTED_LOCALES:
         model_keys = sorted(key for key in MESSAGES[locale] if key.startswith("model_name_"))
         assert not model_keys, f"{locale} 仍有模型译名: {model_keys}"

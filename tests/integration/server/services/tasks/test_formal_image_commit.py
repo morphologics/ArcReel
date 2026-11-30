@@ -86,7 +86,9 @@ class TestGenerationTasks:
         assert isinstance(kwargs["basis"], ArtifactBasis)
 
     async def test_schema8_storyboard_refuses_unclaimed_asset_sheets_before_provider(self, tmp_path, monkeypatch):
-        """资产图文件在但清单未登记即不可用：生成在解析供应商之前被拒，一次报全；未登记的上一分镜图只是略去。"""
+        """A sheet file present but not registered in the manifest is unusable: generation is refused before resolving
+        the provider, reporting everything at once; an unregistered previous storyboard image is just omitted.
+        """
 
         project_path = prepare_files(tmp_path)
         fake_pm = _FakePM(project_path)
@@ -241,6 +243,10 @@ class TestGenerationTasks:
             finally:
                 writer_done.set()
 
+        # The mutual exclusion criterion is given both ways by "the other side cannot enter while the main thread holds
+        # the lock": manifest activation and formal artifact commit each queue on the project metadata lock, so they
+        # cannot interleave either. Both wait windows are one-way refutations - if mutual exclusion were broken, a slow
+        # machine might miss it because the window has not finished, but a well-behaved implementation is never failed.
         activation_thread = threading.Thread(target=_activate)
         with project_metadata_lock(project_path):
             activation_thread.start()
@@ -248,6 +254,8 @@ class TestGenerationTasks:
             assert not activation_done.wait(timeout=0.2), "清单激活没有在项目元数据锁上排队"
         activation_thread.join(timeout=5)
 
+        # Manifest activation only brings the project to v8; formal artifact registration requires the current schema,
+        # and the remaining migrations are run by the startup scan.
         migrate_project_dir(project_path)
 
         writer_thread = threading.Thread(target=_complete_grid)
@@ -280,6 +288,8 @@ class TestGenerationTasks:
 
         use_project_manager(monkeypatch, fake_pm)
         use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
+        # Registration deleted after the reference images are frozen and before they are sent to the provider: the
+        # pre-submit recheck must stop it here.
         hook_claim_recheck(monkeypatch, before=lambda: ProjectArtifactManifestAdapter(project_path).delete_entry(key))
 
         with pytest.raises(ValueError, match="no longer registered"):
@@ -304,6 +314,8 @@ class TestGenerationTasks:
 
         use_project_manager(monkeypatch, fake_pm)
         use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
+        # Bytes swapped after the reference images are frozen and before they are sent to the provider: the pre-submit
+        # recheck must stop it here.
         hook_claim_recheck(monkeypatch, before=lambda: (project_path / artifact_path).write_bytes(b"replacement"))
 
         with pytest.raises(ValueError, match="changed since it was selected"):
@@ -332,6 +344,8 @@ class TestGenerationTasks:
 
         use_project_manager(monkeypatch, fake_pm)
         use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
+        # Bytes swapped only after the first recheck (pre-submit) passed: the second recheck (the checkpoint before the
+        # provider call) must stop it.
         hook_claim_recheck(monkeypatch, after_first_pass=lambda: character_path.write_bytes(b"replacement"))
 
         with pytest.raises(ValueError, match="changed since it was selected"):
@@ -404,6 +418,8 @@ class TestGenerationTasks:
                 refs = kwargs["reference_images"]
 
                 def _race_then_read() -> list[bytes]:
+                    # Another party rewrote the original reference image during generation; the provider should read the bytes
+                    # from freeze time
                     character_path.write_bytes(b"changed-character")
                     previous_path.write_bytes(b"changed-previous")
                     return [(ref["image"] if isinstance(ref, dict) else ref).read_bytes() for ref in refs]
@@ -610,6 +626,8 @@ class TestGenerationTasks:
             versions = version_manager
 
             async def generate_image_async(self, **kwargs):
+                # Direct calls (not queued tasks) have no task_id: the staging identity is made inside the generator, and the
+                # double makes one itself.
                 staged = task_image_staging_path(current, kwargs["task_id"] or "inline-test")
                 version = await stage_and_commit(
                     kwargs["commit_formal_output"], staged, current, b"generated-sheet", {"aspect_ratio": "16:9"}
@@ -692,7 +710,9 @@ class TestGenerationTasks:
 
 
 async def test_frozen_generation_input_cleans_snapshots_when_cancelled_during_freeze():
-    """取消落在线程里冻结的那一程：冻结完成后照样回收参考图快照，不进入正文。"""
+    """Cancellation landing on the freeze run in a thread: after the freeze completes the reference image snapshots
+    are still reclaimed, without entering the main body.
+    """
     freezing = threading.Event()
     release = threading.Event()
     cleaned: list[bool] = []

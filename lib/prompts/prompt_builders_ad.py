@@ -28,6 +28,8 @@ from lib.prompts.prompt_templates.builtin import builtin_templates
 from lib.script.script_models import REFERENCE_UNIT_DURATION_RANGE
 from lib.speech.speech_rate import speech_rate_units_per_second
 
+#: The four approved duration tiers (seconds). A non-tier integer is adapted proportionally to the nearest tier;
+#: on a tie, the side closer to the default recommended tier (30 s) wins.
 AD_DURATION_TIERS: tuple[int, ...] = (15, 30, 60, 90)
 
 AD_DEFAULT_TIER = 30
@@ -50,6 +52,7 @@ def _format_products(products: dict) -> str:
         desc = data.get("description")
         if desc:
             lines.append(f"描述：{desc}")
+        # Only accept a list of strings: dirty values written around the whitelist (e.g. a whole string) would be iterated char by char into fragment selling points
         raw_points = data.get("selling_points")
         points = [p for p in raw_points if isinstance(p, str) and p.strip()] if isinstance(raw_points, list) else []
         if points:
@@ -120,6 +123,9 @@ def build_ad_prompt(
     """
     pacing = _pacing_slots(target_duration)
     duration_constraint = _shot_duration_constraint(generation_mode, supported_durations)
+    # The voice-over character count -> duration conversion comes from the single source of truth lib.speech.speech_rate (same basis
+    # as the drama script_plan lower bound and subtitle derivation): project-level override first, otherwise the language default.
+    # reading_unit_noun.
     speech_rate = speech_rate_units_per_second(target_language, speech_rate_override)
     return builtin_templates.render(
         "text/ad_storyboard_script",

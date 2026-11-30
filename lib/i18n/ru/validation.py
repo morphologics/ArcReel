@@ -1,6 +1,7 @@
 """Validation and archive diagnostic messages (Russian)."""
 
 MESSAGES = {
+    # ---- passthrough ----
     "val_literal": "{text}",
     "val_missing_field": "Не указано обязательное поле: {field}",
     "val_missing_field_at": "{prefix}: не указано обязательное поле {field}",
@@ -65,6 +66,7 @@ MESSAGES = {
         "Общая длительность сценария {total} с отличается от target_duration {target} с на {delta:.0%}, "
         "что превышает порог наблюдения {threshold:.0%} (только информационно, сохранение не блокируется)"
     ),
+    # ---- asset catalogs ----
     "val_asset_format_object": "{asset_type} «{name}»: неверный формат данных, ожидается объект",
     "val_asset_field_must_be_object": "{asset_type} «{name}».{field} должно быть объектом",
     "val_asset_field_must_be_string": "{asset_type} «{name}».{field} должно быть строкой, получено {actual}",
@@ -80,6 +82,7 @@ MESSAGES = {
     "val_id_format": "{prefix}: недопустимый формат {field} «{value}», ожидается E{{n}}S{{nn}}",
     "val_missing_duration_default": "{prefix}: duration_seconds отсутствует, используется значение по умолчанию {default}",
     "val_duration_invalid": "{prefix}: недопустимое значение duration_seconds «{value}», должно быть целым положительным числом",
+    # ---- drama utterances ----
     "val_utterance_must_be_object": "{prefix} должно быть объектом",
     "val_utterance_kind_invalid": "{prefix}: kind должен быть dialogue или voiceover",
     "val_utterance_text_invalid": "{prefix}: text должен быть непустой строкой",
@@ -104,6 +107,7 @@ MESSAGES = {
     "val_unit_id_duplicate": "{prefix}: повторяющийся unit_id «{value}»",
     "val_video_units_missing": "В сценарии reference_video нет массива video_units",
     "val_unit_duration_range": "{prefix}: duration_seconds должно быть целым числом от {low} до {high}",
+    # ---- skeleton / route mismatch ----
     "val_skeleton_noun_segments": "сегменты",
     "val_skeleton_noun_scenes": "сцены",
     "val_skeleton_noun_shots": "кадры",
@@ -134,6 +138,7 @@ MESSAGES = {
         "Запустите разбиение на серии (script_plan) заново, затем сгенерируйте сценарий заново. "
         "Сценарий по-прежнему можно просматривать, редактировать и экспортировать."
     ),
+    # ---- reference-video duration consolidation migration ----
     "val_unit_duration_clamped": (
         "Видеофрагмент {unit_id}: длительность {target} с выходит за разумный диапазон {low}–{high} с; приведена к {clamped} с"
     ),
@@ -141,6 +146,7 @@ MESSAGES = {
         "Видеофрагмент {unit_id}: длительность {duration} с не входит в варианты длительности модели ({durations}); "
         "округлена до {slot} с"
     ),
+    # ---- archive repair and import/export diagnostics ----
     "arch_source_encoding_unconverted": (
         "Не удалось определить кодировку исходного файла, файл не преобразован в UTF-8: source/{name} "
         "(планирование серий не может прочитать этот файл)"
@@ -173,6 +179,7 @@ MESSAGES = {
     "arch_canonical_path_normalized": "{location}: нормализовано к {path}",
     "arch_current_asset_materialized": "{location}: текущий файл {target} восстановлен из {source}",
     "arch_current_asset_restored_from_version": "{location}: текущий файл {target} восстановлен из {source}",
+    # ---- archive import errors ----
     "arch_invalid_conflict_policy": "Недопустимая политика конфликтов",
     "arch_conflict_policy_unsupported": "conflict_policy поддерживает только prompt, rename или overwrite; получено: {value}",
     "arch_import_validation_failed": "Проверка пакета для импорта не пройдена",
@@ -321,6 +328,7 @@ MESSAGES = {
     "val_ce_template_text_variable_null": "Переменная {name} равна null, её нельзя вставить в текст",
     "val_ce_each_value_not_list": "$each.in указывает на {name}, значение которого во время выполнения не является списком",
     "val_ce_each_key_duplicate": "Объектная форма $each повторно создала ключ {field} в том же объекте, поэтому запрос не может передать все материалы",
+    # ---- ComfyUI endpoint: node bindings and import routing ----
     "val_ce_comfyui_binding_required": (
         "{binding_key} должен быть привязан к узлу, иначе эндпоинт не сохранить: "
         "промпт определяет, что рисуется, а вывод — какой файл берётся"
@@ -395,6 +403,7 @@ MESSAGES = {
         "{path_expression} содержит подстановочный знак: для объекта берётся только первый элемент, "
         "а порядок ключей в предпросмотре и на сервере может различаться"
     ),
+    # ---- market source checks ----
     "val_market_index_unreadable": "Не удалось прочитать файл индекса: {detail}",
     "val_market_unsupported_schema_version": "Версия схемы индекса schema_version {version} новее поддерживаемой {supported}",
     "val_market_missing_field": "Отсутствует обязательное поле: {field}",

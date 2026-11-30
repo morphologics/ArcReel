@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-数据迁移脚本：将现有项目的 characters 从剧本迁移到 project.json
+Data migration script: migrate characters of existing projects from scripts to project.json.
 
-使用方法：
-    python scripts/migrate_to_project_json.py <项目名>
-    python scripts/migrate_to_project_json.py --all  # 迁移所有项目
+Usage:
+    python scripts/migrate_to_project_json.py <project name>
+    python scripts/migrate_to_project_json.py --all  # migrate all projects
 """
 
 import argparse
@@ -21,15 +21,20 @@ from lib.project.project_manager import ProjectManager
 
 def migrate_project(pm: ProjectManager, project_name: str, dry_run: bool = False) -> bool:
     """
-    迁移单个项目
+    Migrate a single project.
 
     Args:
-        pm: ProjectManager 实例
-        project_name: 项目名称
-        dry_run: 是否只预览不执行
+        pm: ProjectManager instance
+        project_name: project name
+        dry_run: preview only, do not execute
 
     Returns:
-        是否成功
+        Whether it succeeded
+
+
+    Args:
+
+    Returns:
     """
     print(f"\n{'=' * 50}")
     print(f"Migrating project: {project_name}")
@@ -108,6 +113,7 @@ def migrate_project(pm: ProjectManager, project_name: str, dry_run: bool = False
             first_script = json.load(f)
             project_title = first_script.get("novel", {}).get("title", project_name)
 
+    # Build project.json (without the status field, which is computed at read time by the project summary).
     project_data = {
         "title": project_title,
         "style": "",
@@ -149,6 +155,8 @@ def migrate_project(pm: ProjectManager, project_name: str, dry_run: bool = False
             json.dump(project_data, f, ensure_ascii=False, indent=2)
         print("\n  ✅ Created project.json")
 
+        # Optional: remove the characters field from scripts (keeping a backup of the original file).
+        # Here we keep characters in the scripts for backward compatibility.
         print("  ℹ️  Keeping the characters field in scripts for backward compatibility")
 
     return True
@@ -182,7 +190,7 @@ def main():
     fail_count = 0
 
     if args.all:
-        # 待迁移的旧项目还没有 project.json，不在 list_projects() 里；按项目名规则与剧本文件识别旧项目
+        # Old projects to be migrated do not have project.json yet and are not in list_projects(); identify old projects by the project-name rule and script files.
         projects = (
             sorted(
                 entry.name

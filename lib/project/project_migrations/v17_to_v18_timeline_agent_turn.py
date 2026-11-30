@@ -55,7 +55,9 @@ def _is_real_dir(path: Path) -> bool:
 
 
 def _episode_dirs(project_dir: Path) -> Iterator[Path]:
-    """``edit_timelines/episode_*`` 目录。符号链接与 junction 不跟随，以免改写项目外的文件。"""
+    """``edit_timelines/episode_*`` directories. Symlinks and junctions aren't followed, so files outside the project
+    aren't rewritten.
+    """
 
     root = Path(project_dir) / "edit_timelines"
     if not _is_real_dir(root):
@@ -68,14 +70,16 @@ def _timeline_names(directory: Path) -> set[str]:
 
 
 def timeline_files(project_dir: Path) -> Iterator[Path]:
-    """项目里所有剪辑时间线文件：``edit_timelines/episode_*/*.json``，不含符号链接。"""
+    """All edit timeline files in the project: ``edit_timelines/episode_*/*.json``, excluding symlinks."""
 
     for directory in _episode_dirs(project_dir):
         yield from (directory / name for name in sorted(_timeline_names(directory)))
 
 
 def timeline_backup_sources(project_dir: Path) -> Iterator[Path]:
-    """剪辑时间线备份对应的源路径：现存的时间线文件，加上源文件已删、只剩备份的时间线。"""
+    """Source paths of edit timeline backups: existing timeline files, plus timelines whose source file was deleted and
+    only the backup remains.
+    """
 
     for directory in _episode_dirs(project_dir):
         names = _timeline_names(directory)
@@ -86,7 +90,9 @@ def timeline_backup_sources(project_dir: Path) -> Iterator[Path]:
 
 
 def migrate_timeline_dict(document: Mapping[str, Any]) -> dict[str, Any]:
-    """纯函数：删去每个修订上的 ``agent_turn``。幂等；结构不认得的值原样保留。"""
+    """Pure function: remove ``agent_turn`` from each revision. Idempotent; values with unrecognized structure are kept
+    as-is.
+    """
 
     migrated = dict(document)
     revisions = migrated.get("revisions")
@@ -101,10 +107,13 @@ def migrate_timeline_dict(document: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def migrate_project_model_references(project: Mapping[str, Any]) -> dict[str, Any]:
-    """纯函数：把 ``project.json`` 模型字段里精确的退役模型引用改写为后继模型。幂等；非字符串脏值原样保留。
+    """Pure function: rewrite exact retired-model references in ``project.json`` model fields to their successor models.
+    Idempotent; non-string dirty values are kept as-is.
 
-    ``model_settings`` 以 ``provider/model`` 为键（如图片模型的分辨率），退役模型的那一项随之换到后继模型的键下，
-    否则改名后按后继模型查不到、静默回到缺省分辨率。后继模型的键已有设置时以它为准，旧键原样留下。
+    ``model_settings`` is keyed by ``provider/model`` (e.g. resolution of image models); the retired model's item moves
+    to the successor model's key accordingly, otherwise after the rename lookups by the successor model would miss and
+    silently fall back to the default resolution. If the successor model's key already has settings, those win and the
+    old key is left as-is.
     """
 
     migrated = dict(project)
@@ -126,7 +135,7 @@ def migrate_project_model_references(project: Mapping[str, Any]) -> dict[str, An
 
 
 def migrate_v17_to_v18(project_dir: Path) -> ArtifactBackfillOutcome | None:
-    """v17→v18 文件级迁移。逐个文件原子写，最后提升 schema；中途崩溃可重试。"""
+    """v17->v18 file-level migration. Atomic write file by file, schema bumped last; crash-retryable mid-way."""
 
     project_dir = Path(project_dir)
     project_file = project_dir / "project.json"
@@ -138,6 +147,8 @@ def migrate_v17_to_v18(project_dir: Path) -> ArtifactBackfillOutcome | None:
             raise ValueError("project.json 必须是对象")
         if parse_project_schema_version(project) >= TARGET_SCHEMA_VERSION:
             return None
+        # Keep a backup of the manifest before rewriting (version records are backed up earlier by the gap back-registration);
+        # the internal backups of the two back-fills are de-duplicated accordingly.
         ensure_versioned_backup(project_dir / MANIFEST_FILENAME, _FROM_VERSION)
         outcome = backfill_input_gap_artifacts(project_dir, project)
         backfill_content_digests(project_dir)
@@ -145,6 +156,7 @@ def migrate_v17_to_v18(project_dir: Path) -> ArtifactBackfillOutcome | None:
             try:
                 document = json.loads(path.read_bytes())
             except ValueError:
+                # Files that were already unreadable are left as-is and handled as unparseable when read, as usual.
                 continue
             if not isinstance(document, dict):
                 continue

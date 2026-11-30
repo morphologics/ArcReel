@@ -1,16 +1,13 @@
 """
-MediaGenerator 中间层
+MediaGenerator middle layer
 
-封装 GeminiClient + VersionManager，提供"调用方无感"的版本管理。
-调用方只需传入 project_path 和 resource_id，版本管理自动完成。
+Wraps GeminiClient + VersionManager, providing version management that is "transparent to callers".
+Callers only pass project_path and resource_id, and version management happens automatically.
 
-覆盖的资源类型：
-- storyboards: 分镜图 (scene_E1S01.png)
-- videos: 视频 (scene_E1S01.mp4)
-- characters: 角色资产图 (姜月茴.png)
-- scenes: 场景资产图 (庙宇.png)
-- props: 道具资产图 (玉佩.png)
-- grids: 宫格图 (grid_xxx.png)
+Covered resource types:
+- storyboards: storyboard images (scene_E1S01.png)
+- videos: videos (scene_E1S01.mp4)
+- grids: grid images (grid_xxx.png)
 """
 
 import asyncio
@@ -115,9 +112,10 @@ def cleanup_staged_video_output(
 
 
 async def _discard_staged_output(path: Path | None) -> None:
-    """在工作线程里删除 staging 文件，删除结算完再返回。
+    """Delete the staging file in a worker thread, returning only after the deletion settles.
 
-    只用在收尾与失败路径上：不引入新的取消点，成功路径照常返回结果，失败路径照常传播原异常。
+    Only used on wrap-up and failure paths: it introduces no new cancellation point; the success path returns its result as
+    usual and the failure path propagates the original exception as usual.
     """
 
     if path is not None:
@@ -136,13 +134,13 @@ async def _remove_staged_output_on_error(path: Path | None):
 
 
 def _is_413(exc: BaseException) -> bool:
-    """识别请求体超限（HTTP 413）。
+    """Recognise request body too large (HTTP 413).
 
-    先从异常通用属性提取状态码：``status_code``（OpenAI/xai SDK + 规整后的 vidu/dashscope）/
-    ``response.status_code``（httpx.HTTPStatusError）/ ``code``（google-genai APIError）——
-    覆盖默认 provider gemini 及各 SDK 类后端，而非只认 httpx（与 lib/backends/video_backends/ark.py 的
-    状态码提取口径一致）。状态码缺失时退回短语匹配，但不用裸 "413" 子串——避免被字节数 /
-    请求 ID（如 "41300 bytes"）误命中。
+    First extract the status code from common exception attributes: ``status_code`` (OpenAI/xai SDK + normalised
+    vidu/dashscope) / ``response.status_code`` (httpx.HTTPStatusError) / ``code`` (google-genai APIError) -- covering the
+    default provider gemini and the various SDK backends, not just httpx (consistent with the status code extraction in
+    lib/backends/video_backends/ark.py). When the status code is missing fall back to phrase matching, but not the bare
+    "413" substring -- to avoid false hits on byte counts / request IDs (like "41300 bytes").
     """
     if getattr(getattr(exc, "request", None), "method", None) in {"GET", "HEAD"}:
         return False
@@ -151,6 +149,8 @@ def _is_413(exc: BaseException) -> bool:
         or getattr(getattr(exc, "response", None), "status_code", None)
         or getattr(exc, "code", None)
     )
+    # Defensive int conversion: some SDKs / mocks may give the status code as the string "413",
+    # and a direct ``== 413`` would always be False; non-numeric status codes fall back to the phrase matching below.
     try:
         if status is not None and int(status) == 413:
             return True
@@ -160,6 +160,11 @@ def _is_413(exc: BaseException) -> bool:
     return "request entity too large" in msg or "payload too large" in msg
 
 
+# Accounting segment_id decision: whether resource_id may serve as segment_id is decided at this single point by an
+# allowlist of resource_types per call_type; all three accounting paths image/video/audio go through it.
+# `SEGMENT_RESOURCE_TYPES` in the frontend's `frontend/src/components/usage/usage-record-view.ts` holds the same allowlist,
+# used to decide shot labels on in-progress task rows; when adding or removing resource types here, change that one too,
+# otherwise the target labels while the task is running and after it is persisted won't match.
 _SEGMENT_ID_ALLOWED_RESOURCE_TYPES: dict[CallType, frozenset[str]] = {
     "image": frozenset({"storyboards", "videos", "grids"}),
     "video": frozenset({"storyboards", "videos", "reference_videos"}),
@@ -167,7 +172,7 @@ _SEGMENT_ID_ALLOWED_RESOURCE_TYPES: dict[CallType, frozenset[str]] = {
 
 
 def segment_id_for(call_type: CallType, resource_type: str, resource_id: str) -> str | None:
-    """按记账调用类型与资源类型判定 segment_id；audio 无白名单，无条件透传。"""
+    """Decide segment_id from the accounting call type and resource type; audio has no allowlist and is passed through unconditionally."""
     if call_type == "audio":
         return resource_id
     allowed = _SEGMENT_ID_ALLOWED_RESOURCE_TYPES.get(call_type)
@@ -193,13 +198,14 @@ def _project_relative_path(
         return None
     path = (reference_sources or {}).get(str(value), Path(value))
     try:
+        # Take absolute paths on both sides before computing the relative path: normalisation works even when the project root or material path is relative (local debugging, CLI).
         return path.absolute().relative_to(project_path.absolute()).as_posix()
     except ValueError:
         return path.name if external_name_only else path.as_posix()
 
 
 def _ledger_inputs(**sections: object) -> dict[str, Any] | None:
-    """丢掉空分组后的 ``inputs`` 值；全空时给 None，让记账列留空而不是写一个空对象。"""
+    """The ``inputs`` value with empty groups dropped; None when all are empty, so the accounting column stays empty instead of holding an empty object."""
     kept = {key: value for key, value in sections.items() if value not in (None, [], {})}
     return kept or None
 
@@ -227,14 +233,15 @@ def _aligned_reference_asset_uris(
 
 
 def _merge_result_provenance(version_metadata: dict[str, Any], result: "VideoGenerationResult") -> None:
-    """把只有生成过一次才知道的事实并进版本元数据，在落盘之前。
+    """Merge facts only known after generating once into the version metadata, before saving.
 
-    元数据的其余部分在提交之前就已定稿（它们是请求的一部分），而实发种子与实发 workflow 的指纹
-    要到 backend 跑完才存在——ComfyUI 的 ``policy: "random"`` 是提交那一刻现随机的，不写下来这
-    一版就再也复现不了。
+    The rest of the metadata is finalised before submission (it is part of the request), while the seed actually sent and
+    the fingerprint of the workflow actually sent only exist after the backend finishes -- ComfyUI's ``policy: "random"`` is
+    randomised at the moment of submission, and if not written down this version can never be reproduced.
 
-    ``seed`` 只在 backend 报了实发值时覆盖：多数通道原样回显请求里的那一个，覆盖是恒等；回报了
-    与请求不同的那些（供应商自行决定种子），写下来的才是真正生成用的。
+    ``seed`` is only overwritten when the backend reports the value actually sent: most channels echo the one from the
+    request, so overwriting is an identity; for those reporting a value different from the request (the provider decides the
+    seed itself), what is written down is the one really used for generation.
     """
     if result.seed is not None:
         version_metadata["seed"] = result.seed
@@ -242,10 +249,11 @@ def _merge_result_provenance(version_metadata: dict[str, Any], result: "VideoGen
 
 
 def _collect_result_warnings(warnings: list[dict[str, Any]] | None, result: "VideoGenerationResult") -> None:
-    """把 backend 执行期产生的提示并进调用方的收集器，交由它落到任务 ``result.warnings``。
+    """Merge notes produced by the backend during execution into the caller's collector, which puts them into the task's ``result.warnings``.
 
-    收集器由调用方传入而不是从这里返回：视频两条路的返回值都是定死的四元组，再加一位会波及每一个
-    调用点与一批用例，而调用方本就各自持有一张要落进结果的 warning 列表。
+    The collector is passed in by the caller rather than returned from here: both video paths return a fixed four-tuple,
+    and adding a slot would ripple to every call site and a batch of test cases, while the callers already each hold a
+    warning list to be put into the result.
     """
     if warnings is None or not result.warnings:
         return
@@ -271,7 +279,7 @@ def _commit_formal_image_output(
     output_path: Path,
     metadata: Mapping[str, Any],
 ) -> int:
-    """在工作线程里校验 staging 产物、提交正式图片，提交成功后删除 staging。"""
+    """Validate the staging artifact and commit the final image in a worker thread; delete staging after a successful commit."""
 
     if not staged_output_path.is_file():
         raise RuntimeError("image backend completed without a regular staged output file")
@@ -284,9 +292,9 @@ def _commit_formal_image_output(
 
 class MediaGenerator:
     """
-    媒体生成器中间层
+    Media generator middle layer
 
-    封装 GeminiClient + VersionManager，提供自动版本管理。
+    Wraps GeminiClient + VersionManager, providing automatic version management.
     """
 
     def __init__(
@@ -307,21 +315,25 @@ class MediaGenerator:
         video_limits: tuple[int, int] | None = None,
     ):
         """
-        初始化 MediaGenerator
+        Initialise MediaGenerator
 
         Args:
-            project_path: 项目根目录路径
-            rate_limiter: 可选的限流器实例
-            image_backend: 可选的 ImageBackend 实例（用于图片生成）
-            video_backend: 可选的 VideoBackend 实例（用于视频生成）
-            audio_backend: 可选的 AudioBackend 实例（用于语音合成）
-            config_resolver: ConfigResolver 实例，用于运行时读取配置
-            user_id: 用户 ID
-            image_provider_id: 图像 registry provider_id。既是解析参考图压缩 per-provider 上限的
-                依据，也是该 lane 记账 provider 的单一真相源。须为 registry id（如 "gemini-aistudio"），
-                非 backend.name；与 image_backend 成对提供，缺一即抛
-            video_provider_id: 视频 registry provider_id（同上，I2V/R2V 与视频记账用）
-            audio_provider_id: 音频 registry provider_id（旁白配音记账用），与 audio_backend 成对
+            project_path: project root directory path
+            rate_limiter: optional rate limiter instance
+            image_backend: optional ImageBackend instance (for image generation)
+            video_backend: optional VideoBackend instance (for video generation)
+            audio_backend: optional AudioBackend instance (for speech synthesis)
+            config_resolver: ConfigResolver instance, for reading config at runtime
+            user_id: user ID
+            image_provider_id: image registry provider_id. Both the basis for resolving the per-provider limit of
+                reference image compression and the single source of truth for the accounting provider of this lane.
+                Must be a registry id (e.g. "gemini-aistudio"), not backend.name; provided as a pair with
+                image_backend, raises if either is missing
+            video_provider_id: video registry provider_id (same as above, for I2V/R2V and video accounting)
+            audio_provider_id: audio registry provider_id (for narration voiceover accounting), paired with audio_backend
+
+
+        Args:
         """
         require_provider_pair("image", image_backend, image_provider_id)
         require_provider_pair("video", video_backend, video_provider_id)
@@ -359,6 +371,8 @@ class MediaGenerator:
         if task_id is None:
             raise ValueError("formal video output requires a task_id")
         staged_output_path = task_video_staging_path(output_path, task_id)
+        # A process can die after the backend starts writing. Reusing one task-addressable path bounds crash residue
+        # and removes the prior attempt before normal generation or resume writes the same provider result again.
         _remove_task_video_staging_path(staged_output_path)
         return staged_output_path, staged_output_path
 
@@ -373,6 +387,8 @@ class MediaGenerator:
 
         if not formal_output:
             return None, output_path
+        # Direct calls (not queue tasks) have no queue identity: give a one-off staging identity, without faking a task_id
+        # -- the task_id written by accounting must be findable in tasks, and if one can't be produced leave it empty.
         staging_token = task_id or f"inline-{uuid.uuid4().hex}"
         staged_output_path = task_image_staging_path(output_path, staging_token)
         _remove_task_staging_path(staged_output_path)
@@ -388,7 +404,7 @@ class MediaGenerator:
         prompt: str,
         tracked_metadata: Mapping[str, Any],
     ) -> tuple[Path, Path | None, Path]:
-        """在工作线程里定位图片输出：建目录、清理本任务 staging、登记未入账的旧文件。"""
+        """Locate the image output in a worker thread: create directories, clean up this task's staging, register untracked old files."""
 
         output_path = self._get_output_path(resource_type, resource_id)
         self._ensure_parent_dir(output_path)
@@ -408,11 +424,12 @@ class MediaGenerator:
         return output_path, staged_output_path, backend_output_path
 
     def _prepare_video_target_sync(self, resource_type: str, resource_id: str, *, track_existing: bool) -> Path:
-        """在工作线程里定位视频输出并建目录；``track_existing`` 时登记未入账的旧文件。
+        """Locate the video output and create directories in a worker thread; with ``track_existing``, register untracked old files.
 
-        这里的 prompt / duration / provider 选项都属于即将发起的新请求，不能写到来源不明的
-        legacy current 上；否则新产物被拒绝回滚后，旧视频会冒充新请求档位，后续被错误地当作
-        可复用成片。未知事实保持未知，新产物在 add_version 时再登记完整请求元数据。
+        The prompt / duration / provider options here all belong to the new request about to be made, and must not be written
+        onto a legacy current of unknown origin; otherwise after the new artifact is rejected and rolled back, the old video
+        would pose as the new request's tier and later be wrongly treated as a reusable final video. Unknown facts stay
+        unknown; the new artifact registers the full request metadata at add_version.
         """
 
         output_path = self._get_output_path(resource_type, resource_id)
@@ -427,7 +444,7 @@ class MediaGenerator:
         return output_path
 
     def _prepare_audio_staging_sync(self, resource_id: str) -> tuple[Path, Path]:
-        """在工作线程里定位音频输出，并保留同目录唯一的 staging 文件名（不留占位文件）。"""
+        """Locate the audio output in a worker thread, and reserve a unique staging filename in the same directory (leaving no placeholder file)."""
 
         output_path = self._get_output_path("audio", resource_id)
         self._ensure_parent_dir(output_path)
@@ -580,9 +597,10 @@ class MediaGenerator:
         task_id: str | None,
         target: tuple[str, str] | None = None,
     ) -> None:
-        """队列任务的产物在费用结算后、正式提交前复核目标仍在项目中，已删除时进回收站并抛出。
+        """After cost settlement and before the final commit, recheck that a queue task's target is still in the project; if
+        deleted, move the artifact to the trash and raise.
 
-        见 :mod:`lib.generation.deleted_target`。没有任务身份或暂存文件的直接调用不复核。
+        See :mod:`lib.generation.deleted_target`. Direct calls without a task identity or staged file are not rechecked.
         """
         if task_id is None or staged_file is None:
             return
@@ -597,14 +615,18 @@ class MediaGenerator:
 
     def _get_output_path(self, resource_type: str, resource_id: str) -> Path:
         """
-        根据资源类型和 ID 推断输出路径
+        Infer the output path from the resource type and ID
 
         Args:
-            resource_type: 资源类型 (storyboards, videos, characters, clues)
-            resource_id: 资源 ID (E1S01, 姜月茴, 玉佩)
+            resource_type: resource type (storyboards, videos, characters, clues)
 
         Returns:
-            输出文件的绝对路径
+            absolute path of the output file
+
+
+        Args:
+
+        Returns:
         """
         relative_path = resource_relative_path(resource_type, resource_id)
         try:
@@ -613,15 +635,15 @@ class MediaGenerator:
             raise ValueError(f"Invalid resource ID: '{resource_id}'") from exc
 
     def _ensure_parent_dir(self, output_path: Path) -> None:
-        """确保输出目录存在"""
+        """Ensure the output directory exists"""
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
     async def _reference_limits(self, provider_id: str | None) -> "PayloadLimits":
-        """解析参考上传副本的 PayloadLimits。
+        """Resolve the PayloadLimits for reference upload copies.
 
-        无 config_resolver（零配置场景）→ 保守通用默认，不触 DB。其余情形统一交给
-        ConfigResolver.reference_payload_limits：provider_id 为 None 时它内部短路返回 service
-        层默认（同样不触 DB），避免在本层再引入第二份默认来源、与配置层漂移。
+        Without config_resolver (zero-config scenario) -> conservative generic defaults, no DB access. All other cases go to
+        ConfigResolver.reference_payload_limits: when provider_id is None it short-circuits internally to the service-layer
+        defaults (also without touching the DB), avoiding a second default source in this layer that could drift from the config layer.
         """
         from lib.references.reference_compression import PayloadLimits
 
@@ -642,11 +664,11 @@ class MediaGenerator:
         provider_resubmit_is_unsafe: Callable[[], bool] | None = None,
         reference_sources: Mapping[str, Path] | None = None,
     ) -> Any:
-        """对参考上传副本做主动压缩 + 预检降档 + 被动 413 兜底，再调用 backend。
+        """Apply proactive compression + precheck downgrade + passive 413 fallback to reference upload copies, then call the backend.
 
-        build_and_call 接收按原序合并好的 CompressedRef 列表（1:1 保数、含透传项），构造 provider
-        请求并返回 backend.generate 协程。无参考图时直接单次调用、不做降档（T2I/T2V 的 413 与
-        参考图无关，不应被误转成 floor 错误）。
+        build_and_call receives the CompressedRef list merged in original order (1:1, count preserved, including pass-through
+        items), builds the provider request and returns the backend.generate coroutine. Without reference images it calls once
+        directly with no downgrade (a 413 on T2I/T2V has nothing to do with reference images and should not be turned into a floor error).
         """
         from lib.backends.input_limits import reference_image_sources
         from lib.references.reference_compression import (
@@ -660,6 +682,8 @@ class MediaGenerator:
         async def _call_once(compressed: "list[CompressedRef]") -> Any:
             nonlocal submit_boundary_crossed
             if not submit_boundary_crossed:
+                # Mark before awaiting so cancellation/failure cannot cause a later retry to rewrite an immutable
+                # checkpoint. The caller must abort the whole request when this hook fails.
                 submit_boundary_crossed = True
                 if before_submit is not None:
                     await before_submit()
@@ -676,6 +700,12 @@ class MediaGenerator:
         limits = await self._reference_limits(provider_id)
         step = 0
         while True:
+            # Compression is CPU-heavy PIL decode/encode + disk writes, and cleaning the temporary directory walks and deletes, so both
+            # run in threads, avoiding blocking the worker event loop (heartbeat / SSE / other concurrent channels). The context manager
+            # is driven manually: register as soon as __enter__ finishes in the thread, since if a cancel lands during compression the
+            # return value is lost, and finally cleans up by the registration. Cleanup is non-interruptible: once the provider has
+            # returned, a cancel arriving during cleanup must not lose the paid result. The precheck floor is raised inside __enter__,
+            # when the temporary directory has not been created yet (select_ladder_step precedes disk writes), so nothing is registered and it bubbles up directly.
             cm = compressed_reference_payload(specs, limits=limits, start_step=step)
             entered: list[tuple[int, list[CompressedRef]]] = []
 
@@ -690,9 +720,12 @@ class MediaGenerator:
                 except Exception as e:
                     if not _is_413(e) or (provider_resubmit_is_unsafe is not None and provider_resubmit_is_unsafe()):
                         raise
+                    # Continue the ladder from the "actually landed step landed", not the requested step -- the proactive precheck may already
+                    # have downgraded to landed>step because of the byte limit, and landed+1 is needed to be strictly smaller, keeping downgrades monotonic.
                     if landed < LADDER_STEPS:
                         step = landed + 1
                         continue
+                    # Still 413 at the floor -> exhausted -> user-visible hard error (keeping the 413 cause)
                     raise ReferencePayloadFloorError() from e
             finally:
                 if entered:
@@ -735,6 +768,7 @@ class MediaGenerator:
 
         if formal_output and commit_formal_output is None:
             raise ValueError("formal image output requires an artifact commit callback")
+        # 1. Locate the output and clean up this task's leftover staging; for non-final output, if it already exists, make sure the old file is recorded.
         output_path, staged_output_path, backend_output_path = await run_sync_transaction(
             self._prepare_image_target_sync,
             resource_type=resource_type,
@@ -764,6 +798,8 @@ class MediaGenerator:
             snapshot=self._image_snapshot,
         )
 
+        # 2. Accounting bracket: entering writes pending, success hands the backend result object via call.success(result),
+        #    Exception is flipped to failed automatically and re-raised, CancelledError is settled as cancelled and re-raised.
         async with _remove_staged_output_on_error(staged_output_path):
             async with self.ledger.record(
                 project_name=self.project_name,
@@ -772,6 +808,7 @@ class MediaGenerator:
                 prompt=prompt,
                 resolution=image_size,
                 aspect_ratio=aspect_ratio,
+                # The accounting provider is the resolution layer's provider_id; the pairing invariant guarantees provider_id is not None when backend is not None.
                 provider=cast(str, self._image_provider_id),
                 user_id=self._user_id,
                 segment_id=segment_id_for("image", resource_type, resource_id),
@@ -789,6 +826,7 @@ class MediaGenerator:
                 from lib.references.reference_compression import ReferenceSpec, RefRole
 
                 image_backend = self._image_backend
+                # All image reference images take the array role (full baseline + downgrade ladder + byte budget).
                 specs = [ReferenceSpec(source=Path(r.path), role=RefRole.ARRAY) for r in ref_images]
 
                 def _call_image(compressed: "list[CompressedRef]"):
@@ -863,23 +901,29 @@ class MediaGenerator:
         **version_metadata,
     ) -> tuple[Path, int]:
         """
-        异步合成语音（带自动版本管理）
+        Synthesise speech asynchronously (with automatic version management)
 
-        与图片/视频不同，TTS 后端是同步调用（无 submit-poll-resume），逻辑最简。
+        Unlike images/video, the TTS backend is a synchronous call (no submit-poll-resume), so the logic is simplest.
 
         Args:
-            text: 待合成文本（旁白原文）
-            resource_id: 资源 ID（segment，如 E1S01）
-            voice: 音色（如 Cherry）
-            language_type: 语种，默认 Chinese
-            speed: 语速预留（同步模型忽略）
-            task_id: 本次合成所属的生成任务；记账据此回指任务，直接调用（无队列任务）留空
-            before_submit: 首次 provider 提交紧前执行一次的异步准入钩子
-            target_resource: 产物所属的资源（资源类型, 资源 ID），缺省为产物自身；它已被删除时产物进回收站
-            **version_metadata: 额外元数据
+            text: text to synthesise (narration source text)
+            resource_id: resource ID (segment, e.g. E1S01)
+            voice: voice (e.g. Cherry)
+            language_type: language, default Chinese
+            speed: reserved speech rate (ignored by synchronous models)
+            task_id: the generation task this synthesis belongs to; accounting points back to the task with it, empty for direct calls (no queue task)
+            before_submit: async admission hook run once right before the first provider submission
+            target_resource: the resource the artifact belongs to (resource type, resource ID), defaulting to the artifact itself; if it has been deleted the artifact goes to the trash
+            **version_metadata: extra metadata
 
         Returns:
-            (output_path, version_number) 元组
+            (output_path, version_number) tuple
+
+
+
+        Args:
+
+        Returns:
         """
         from lib.backends.audio_backends.base import AudioSynthesisRequest
 
@@ -887,14 +931,19 @@ class MediaGenerator:
         if self._audio_backend is None:
             raise RuntimeError("audio_backend not configured")
 
+        # The backend only writes a unique staging file in the same directory. Only after synchronous synthesis fully succeeds and
+        # really produces a regular file is it promoted to canonical with an atomic replace; failure or cancellation never touches the old paid audio.
         output_path, staged_path = await run_sync_transaction(self._prepare_audio_staging_sync, resource_id)
 
+        # The semantic conversion of audio synthesis character count -> billed tokens has moved into the ledger union dispatch (_settlement_from_result);
+        # here the backend result object is only handed to call.success.
         try:
             async with self.ledger.record(
                 project_name=self.project_name,
                 call_type="audio",
                 model=self._audio_backend.model,
                 prompt=text,
+                # The accounting provider is the resolution layer's provider_id; the pairing invariant guarantees provider_id is not None when backend is not None.
                 provider=cast(str, self._audio_provider_id),
                 user_id=self._user_id,
                 segment_id=segment_id_for("audio", resource_type, resource_id),
@@ -916,6 +965,7 @@ class MediaGenerator:
                 if before_submit is not None:
                     await before_submit()
                 result = await self._audio_backend.synthesize(request)
+                # The provider has returned: checking the artifact introduces no new cancellation point, so the paid result isn't left unrecorded as success.
                 if not await run_noninterruptible_sync(staged_path.is_file):
                     raise RuntimeError("audio backend completed without a regular output file")
                 call.success(result)
@@ -1031,11 +1081,17 @@ class MediaGenerator:
         Returns:
             (output_path, version_number, video_ref, video_uri) 四元组
         """
+        # Normalise duration to int first: upstream may pass a float string like "8.0", and a direct int("8.0") raises ValueError,
+        # taking the fallback branch and silently dropping the real value ("10.0" would be swallowed into 8). float() then int() keeps the meaning.
+        # Moved before all ensure_current_tracked / add_version / VideoGenerationRequest,
+        # so duration_seconds has the same type (int) in version metadata and the provider request,
+        # avoiding type drift where versions.json stores a string and ApiCall stores an int.
         try:
             duration_int = int(float(duration_seconds)) if duration_seconds else DEFAULT_PLANNED_DURATION_SECONDS
         except (ValueError, TypeError):
             duration_int = DEFAULT_PLANNED_DURATION_SECONDS
 
+        # 1. If it already exists, make sure the old file is recorded (only old files of unknown origin are registered, see _prepare_video_target_sync).
         output_path = await run_sync_transaction(
             self._prepare_video_target_sync,
             resource_type,
@@ -1046,6 +1102,10 @@ class MediaGenerator:
         if self._video_backend is None:
             raise RuntimeError("video_backend not configured")
 
+        # Normalise an empty-string end_image to None: legacy/direct Python callers may use "" to mean no end frame
+        # (kling _build_payload's truthiness check locks this compatibility semantic, see
+        # tests/integration/lib/backends/video_backends/test_kling_video_backend.py::test_image2video_empty_end_frame_is_omitted).
+        # The gating below checks emptiness with is not None, so "" left unnormalised would be misjudged as a real end frame.
         if not end_image:
             end_image = None
 
@@ -1086,6 +1146,8 @@ class MediaGenerator:
                         self._video_backend, self._video_provider_id, model_name, conditions
                     )
                 else:
+                    # The prompt length check applies to every request (unlike end frame/reference images/reference audio, which are optional),
+                    # so the capability query is not triggered lazily on optional paths. The query is a synchronous pure read of the backend's declaration, with no I/O cost.
                     video_caps = resolve_video_capabilities(
                         self._video_backend,
                         service_tier=service_tier,
@@ -1097,6 +1159,10 @@ class MediaGenerator:
                 from arcreel_market_core.video_backend_contract import VideoCapabilityError
 
                 raise VideoCapabilityError("video_reference_images_with_frames_unsupported", model=model_name) from exc
+        # The total duration check needs to read audio metadata, which can only be probed at this layer (which has the file paths)
+        # and then passed to the pure function gate_video_request; if probing fails (bundled ffmpeg unavailable etc.) None is
+        # passed, and it skips the check by its existing degradation rule without blocking the request. Only probe when caps
+        # declares a total duration constraint -- backends that don't declare it (e.g. wan2.7) need not pay an extra probe subprocess per request.
         reference_audio_total_seconds = (
             await probe_reference_audio_total_seconds(reference_audio_files)
             if reference_audio_files and video_caps.max_reference_audio_total_seconds is not None
@@ -1121,6 +1187,8 @@ class MediaGenerator:
             reference_audio_files=reference_audio_files,
             reference_audio_total_seconds=reference_audio_total_seconds,
         )
+        # Only backends declaring first_frame_ratio_adaptive_only are affected; the sent value is separate from the caller's
+        # original aspect_ratio (still used by accounting and storyboard image generation), and the upstream variable is not overwritten.
         request_aspect_ratio = resolve_first_frame_aspect_ratio(
             caps=video_caps,
             aspect_ratio=aspect_ratio,
@@ -1157,6 +1225,8 @@ class MediaGenerator:
             billed_audio = billed_audio_for_request(
                 self._video_provider_id, video_caps, conditions.bucket, effective_generate_audio
             )
+        # The semantic conversion of overriding the requested duration with the actual billed video duration (result.duration_seconds)
+        # has moved into the ledger union dispatch (_settlement_from_result); here only the backend result object is handed over.
         video_ref = None
         video_uri: str | None = None
         async with (
@@ -1170,6 +1240,7 @@ class MediaGenerator:
                 duration_seconds=duration_int,
                 aspect_ratio=aspect_ratio,
                 generate_audio=effective_generate_audio if billed_audio is None else billed_audio,
+                # The accounting provider is the resolution layer's provider_id; the pairing invariant guarantees provider_id is not None when backend is not None.
                 provider=cast(str, self._video_provider_id),
                 user_id=self._user_id,
                 segment_id=segment_id_for("video", resource_type, resource_id),
@@ -1205,11 +1276,14 @@ class MediaGenerator:
             from lib.backends.video_backends.registry import backend_metered_usage
 
             video_backend = self._video_backend
+            # FRAME (start/end frames, never downsized) + ARRAY (reference array, full ladder) are organised into specs by known
+            # position (see lib/backends/video_frame_slots.py), and after compression restored by index into the three request fields.
             specs = slot_plan.specs
             start_spec_idx = slot_plan.start_index
             end_spec_idx = slot_plan.end_index
             ref_start_idx = slot_plan.reference_start_index
             provider_resubmit_unsafe = False
+            # The last request actually sent: compression downgrade retries rebuild the request, and metering takes the one finally sent.
             sent_request: list[VideoGenerationRequest] = []
 
             def _mark_provider_resubmit_unsafe() -> None:
@@ -1219,6 +1293,8 @@ class MediaGenerator:
             def _call_video(compressed: "list[CompressedRef]"):
                 start_arg = compressed[start_spec_idx].path if start_spec_idx is not None else None
                 end_arg = compressed[end_spec_idx].path if end_spec_idx is not None else None
+                # Array reference images are always at the tail of specs (appended after start/end), so [ref_start_idx:] takes them exactly;
+                # with no compressible array items fall back to the original reference_images (keeping None / [] semantics).
                 ref_arg = (
                     [c.path for c in compressed[ref_start_idx:]] if ref_start_idx is not None else reference_images
                 )
@@ -1232,7 +1308,11 @@ class MediaGenerator:
                     end_image=end_arg,
                     reference_images=ref_arg,
                     reference_image_asset_uris=asset_uris,
+                    # Audio doesn't go into the compressor (specs only take images), so the original list is passed through directly: order
+                    # is the order "audio N" is referred to in the prompt, and any reordering would put character A's voice onto character B.
                     reference_audio_files=reference_audio_files,
+                    # Array reference image compression preserves order (count unchanged, no reordering), so targets computed by the caller
+                    # from indexes of the uncompressed reference_images are equally valid for the compressed ref_arg.
                     reference_audio_targets=reference_audio_targets,
                     generate_audio=effective_generate_audio,
                     poll_timeout_seconds=poll_timeout_seconds,
@@ -1355,6 +1435,10 @@ class MediaGenerator:
             track_existing=False,
         )
 
+        # Normalise duration to int first: upstream may pass a float string like "8.0", and a direct int("8.0") raises ValueError,
+        # taking the fallback branch and silently dropping the real value ("10.0" would be swallowed into 8). float() then int() keeps the meaning.
+        # Moved before VideoGenerationRequest / add_version, so duration_seconds has the same type in version metadata
+        # and the provider request (both int, avoiding versions.json storing a string).
         try:
             duration_int = int(float(duration_seconds)) if duration_seconds else DEFAULT_PLANNED_DURATION_SECONDS
         except (ValueError, TypeError):
@@ -1363,6 +1447,7 @@ class MediaGenerator:
         if self._video_backend is None:
             raise RuntimeError("video_backend not configured")
 
+        # The call row awaiting settlement is looked up by task identity -- the only source of truth linking tasks and calls is ``api_calls.task_id``.
         api_call_id = await self.ledger.pending_call_id_for_task(task_id) if task_id is not None else None
 
         effective_generate_audio = version_metadata.get("generate_audio", True)
@@ -1411,6 +1496,11 @@ class MediaGenerator:
         try:
             result = await self._video_backend.resume_video(job_id, request)
         except ResumeExpiredError as exc:
+            # Flip the pending ApiCall to failed rather than leaving it pending: keeps /api/v1/usage reports from piling up rows with
+            # no terminal state; cost_amount=0 adds no charge (resume doesn't charge again, per the "never actively charge" red line).
+            # The expiry exception is passed to back-accounting too: the failure text for this row is only available here, and without it only a bare "failed" would remain.
+            # When finalize fails the exception is not swallowed, letting the worker's finally take the mark_failed fallback, so the
+            # ApiCall isn't stuck in pending forever, leaving gaps in usage reports/back-accounting.
             async with _remove_staged_output_on_error(staged_output_path):
                 if api_call_id is not None:
                     await self.ledger.resume_failed(call_id=api_call_id, failure=exc)
@@ -1425,9 +1515,16 @@ class MediaGenerator:
 
         video_ref = None
         video_uri = result.video_uri
+        # Same handling as the first run: the version metadata written by the same task before and after a restart must be the
+        # same, otherwise "which seed did this version use" would differ depending on when the process happened to restart.
         _merge_result_provenance(version_metadata, result)
         _collect_result_warnings(warnings, result)
 
+        # Resume succeeded: flip precisely pending -> success. ledger.resume_success takes the backend result object, doing the
+        # union dispatch from the same source as the video channel's success branch (usage_tokens / generate_audio / actual billed
+        # duration); cost is priced by the repo from the metering the call channel reports for the resume request -- equivalent to
+        # generate-path accounting, so a generated video is never permanently missing from the ledger. Exceptions from finalize
+        # itself are not swallowed, left to the worker's finally fallback; WHERE status='pending' guards idempotency.
         if api_call_id is not None:
             async with _remove_staged_output_on_error(staged_output_path):
                 await self.ledger.resume_success(
@@ -1445,6 +1542,8 @@ class MediaGenerator:
         # Same link as a first run: the resumed version belongs to the same task and the same ledger call.
         version_metadata.update(_generation_link(task_id, api_call_id))
 
+        # backend.resume_video has already downloaded the paid result to the requested path. Final media requests write to staging,
+        # and the commit callback then saves history and decides whether to select it within one controlled transaction; non-final requests append a version directly.
         await self._trash_if_target_deleted(
             resource_type=resource_type,
             resource_id=resource_id,

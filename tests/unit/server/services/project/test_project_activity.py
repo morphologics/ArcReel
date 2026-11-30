@@ -1,4 +1,4 @@
-"""项目最近活动时间：取账本里的业务时间戳与内容文件修改时间中最晚的一个。"""
+"""A project's latest activity time: the latest of the business timestamps in the ledger and the modification times of content files."""
 
 from __future__ import annotations
 
@@ -35,6 +35,7 @@ def test_takes_the_latest_of_ledger_timestamps_and_content_files(tmp_path):
 
 
 def test_files_rewritten_outside_creative_work_do_not_count(tmp_path):
+    # Migration and config sync rewrite these files uniformly; counting them, every project would show as just updated.
     _write(tmp_path / "source" / "chapter.txt", OLD)
     for rewritten in (
         "project.json",

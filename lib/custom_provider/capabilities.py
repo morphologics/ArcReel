@@ -160,7 +160,7 @@ def two_sided_video_capabilities(
 
 
 def video_capabilities_from_definition(definition: Mapping[str, object]) -> VideoCapabilities:
-    """从声明式定义机械合成协议能力；必需图输入决定是否支持纯文生请求。"""
+    """Mechanically synthesize protocol capabilities from a declarative definition; required image inputs decide whether pure text-to-video requests are supported."""
     raw_capabilities = definition.get("capabilities")
     capabilities = raw_capabilities if isinstance(raw_capabilities, Mapping) else {}
     applied: dict[str, object] = {}

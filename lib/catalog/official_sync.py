@@ -53,6 +53,7 @@ CATALOG_URL = f"{_REPO_RAW}/{CATALOG_FILENAME}"
 
 SYNC_INTERVAL_SECONDS = 24 * 60 * 60
 _MANIFEST_MAX_BYTES = 64 * 1024
+#: Far above the data file's actual size, leaving plenty of room for data growth; the release workflow uses the same limit when fetching the factory snapshot.
 _CATALOG_MAX_BYTES = 8 * 1024 * 1024
 _FETCH_DEADLINE_SECONDS = 60.0
 _ERROR_MAX_CHARS = 1000
@@ -61,12 +62,13 @@ _ROW_ID = 1
 
 @dataclass(frozen=True)
 class SyncStatus:
-    """供系统诊断信息读取的同步状态。"""
+    """Sync status read by system diagnostics."""
 
     last_success_at: datetime | None = None
     last_error: str | None = None
 
 
+# In-process sync status, consistent with the official sync table; diagnostics read it synchronously in a thread without querying the DB. A single-element list serves as a mailbox.
 _status: list[SyncStatus] = [SyncStatus()]
 
 
@@ -89,7 +91,7 @@ def _parse_stored(content: bytes) -> CatalogData:
 
 
 async def load_synced_data(session: AsyncSession) -> None:
-    """应用启动时装入已存的同步数据与同步状态。存的数据读不进来时按没有同步数据处理，等下一轮同步。"""
+    """Load stored sync data and sync status at app startup. If the stored data can't be read, treat it as having no sync data and wait for the next sync."""
     row = await session.get(CatalogOfficialSync, _ROW_ID)
     if row is None:
         return
@@ -105,7 +107,7 @@ async def load_synced_data(session: AsyncSession) -> None:
 
 
 def _with_retained(manifest: bytes, content: bytes, current: CatalogData) -> tuple[CatalogData, bytes]:
-    """读入新数据集（核对哈希与版本），补上本地官方数据里有、新数据集没有的条目，返回装入用的数据与存库的内容。"""
+    """Read the new dataset (verifying hash and version), add entries present in the local official data but missing in the new dataset, and return the data to load and the content to store."""
     data = load_catalog(manifest, content)
     merged = retain_entries(data, current)
     if merged is data:
@@ -160,6 +162,7 @@ async def sync_once(
         content = await _fetch(http_client(), CATALOG_URL, _CATALOG_MAX_BYTES, proxy_prefix)
         data, stored = await asyncio.to_thread(_with_retained, manifest, content, current)
     except (MarketTransportError, MarketPayloadTooLargeError, ValueError) as exc:
+        # CatalogFormatError is a subclass of ValueError: when the whole data can't be parsed, this round is rejected
         logger.info("Official sync check failed; waiting for the next round: %s", exc)
         await _record(session_factory, error=str(exc)[:_ERROR_MAX_CHARS] or type(exc).__name__)
         return
@@ -180,8 +183,9 @@ async def _sync_loop(
             await sync_once(session_factory, http_client, on_applied)
         except Exception as exc:
             logger.warning("Official sync raised an exception; waiting for the next round", exc_info=True)
+            # Only update in-process status: the exception may come from the database itself. Diagnostics can still see this failure
             _status[0] = replace(_status[0], last_error=(str(exc) or type(exc).__name__)[:_ERROR_MAX_CHARS])
-        # 抓取建立连接时，关停的取消可能被 anyio 吞掉、这一轮照常跑完；在这里生效，免得带着取消请求睡满一整天
+        # While the fetch is establishing a connection, a shutdown cancel may be swallowed by anyio and this round runs to completion; apply it here so we don't sleep a whole day carrying the cancel request
         raise_if_cancel_absorbed()
         await asyncio.sleep(SYNC_INTERVAL_SECONDS)
 
@@ -201,7 +205,7 @@ def start_official_sync(
 
 
 async def stop_official_sync(task: asyncio.Task[None] | None) -> None:
-    """取消同步循环，等它连同被打断的数据库会话一起收尾完再返回。"""
+    """Cancel the sync loop and return only after it, together with the interrupted database session, has finished cleaning up."""
     if task is None:
         return
     task.cancel()

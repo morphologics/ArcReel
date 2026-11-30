@@ -1,9 +1,9 @@
-"""归档导入针对 参考生视频（video_units）的修复测试。
+"""Archive import repair tests for reference-to-video (video_units).
 
-覆盖 _repair_script_payload 对 generation_mode=reference_video 项目剧本里
-video_units 的处理：确保导出-导入往返时 video_units[*].generated_assets
-的路径规范化与版本回溯正常触发（该函数按 content_mode 走 segments/scenes
-的分支不覆盖 video_units，须单独校验）。
+Covers how _repair_script_payload handles video_units in scripts of generation_mode=reference_video
+projects: ensures that on an export-import round trip, path normalization and version backtracking of
+video_units[*].generated_assets are triggered properly (the function's segments/scenes branches by
+content_mode do not cover video_units, so it must be checked separately).
 """
 
 import json
@@ -22,6 +22,7 @@ from tests.legacy_project_shapes import use_legacy_history
 
 REMOTE_VIDEO_URI = "https://cdn.example.com/v/E1U1.mp4"
 
+# Distinguish "generated_assets not passed (use default)" from "explicitly passed None (do not write the field)"
 _DEFAULT_ASSETS = object()
 
 
@@ -131,6 +132,8 @@ def _create_reference_video_project(
 
 class TestProjectArchiveReferenceVideo:
     def test_canonical_resource_path_reference_videos(self):
+        # Acceptance item: reference_videos takes the unit_id no-prefix branch (path shape is owned exclusively by
+        # lib.project.resource_paths)
         assert resource_relative_path("reference_videos", "E1U1") == "reference_videos/E1U1.mp4"
 
     def test_round_trip_preserves_video_units(self, tmp_path):
@@ -149,6 +152,7 @@ class TestProjectArchiveReferenceVideo:
         assets = imported["video_units"][0]["generated_assets"]
         assert assets["video_clip"] == "reference_videos/E1U1.mp4"
         assert assets["video_thumbnail"] == "reference_videos/thumbnails/E1U1.jpg"
+        # video_uri is a remote URL and must never be overwritten as a local path
         assert assets["video_uri"] == REMOTE_VIDEO_URI
         assert (project_dir / "reference_videos" / "E1U1.mp4").exists()
         assert (project_dir / "reference_videos" / "thumbnails" / "E1U1.jpg").exists()
@@ -181,10 +185,11 @@ class TestProjectArchiveReferenceVideo:
         assert (imported_dir / assets["video_thumbnail"]).read_bytes() == b"borrowed-thumbnail"
 
     def test_import_migrates_legacy_per_shot_duration_before_validation(self, tmp_path):
-        """存量归档的 unit 仍是收编前形状（时长挂在 shots 上、无 unit 级 duration_seconds）：
-        结构校验要求 duration_seconds 落在合理区间内，早于迁移执行的话会把这类归档直接拒绝，
-        永远走不到能修复它的迁移器。修复须先于校验跑一次迁移，镜头正文随后由 schema 迁移
-        链拼回单元正文。
+        """Units in existing archives still have the pre-consolidation shape (duration on shots, no unit-level
+        duration_seconds): structural validation requires duration_seconds within a sane range, so if it ran before
+        the migration such archives would be rejected outright and never reach the migrator that can fix them.
+        The repair must run the migration once before validation; shot text is then joined back into the unit
+        text by the schema migration chain.
         """
         pm = ProjectManager(tmp_path / "projects")
         legacy_unit = {
@@ -203,6 +208,8 @@ class TestProjectArchiveReferenceVideo:
             },
         }
         project_dir = _create_reference_video_project(pm, unit=legacy_unit)
+        # An archive without schema_version is treated as the earliest version: import runs the full migration chain,
+        # and duration consolidation completes along the chain.
         project_file = project_dir / "project.json"
         payload = json.loads(project_file.read_text(encoding="utf-8"))
         payload.pop("schema_version", None)
@@ -225,10 +232,12 @@ class TestProjectArchiveReferenceVideo:
 
     @pytest.mark.parametrize(("legacy_seconds", "expected"), [(4, 4), (9, 10)])
     def test_import_migration_takes_the_union_of_both_bucket_tiers(self, tmp_path, legacy_seconds, expected):
-        """参考项目的单元按可用参考图落 r2v 或 i2v：导入收编取两桶声明全集的并集，与在线内容确认同口径。
+        """Units of a reference project land in r2v or i2v depending on available reference images: import
+        consolidation takes the union of both buckets' declared sets, the same rule as online content review.
 
-        r2v 为 [6, 10]、i2v 为 [4, 6, 8]，并集 [4, 6, 8, 10]：4 秒只在 i2v 合法，只按 r2v 取档会改成
-        6；9 秒两桶都不合法，只按 i2v 取档会降到 8，原样保留则不是任一桶的成员。
+        r2v is [6, 10], i2v is [4, 6, 8], union [4, 6, 8, 10]: 4 s is only valid in i2v, so taking tiers from r2v
+        alone would change it to 6; 9 s is invalid in both buckets, taking tiers from i2v alone would drop it to 8,
+        and keeping it as is would not be a member of either bucket.
         """
         pm = ProjectManager(tmp_path / "projects")
         legacy_unit = {
@@ -269,10 +278,12 @@ class TestProjectArchiveReferenceVideo:
         assert imported["video_units"][0]["duration_seconds"] == expected
 
     def test_import_resolves_tiers_for_legacy_provider_alias(self, tmp_path):
-        """归档修复跑在 provider 归一化之前：video_backend 仍是 legacy 别名时也要解析出档位。
+        """Archive repair runs before provider normalization: tiers must also be resolved while video_backend is still
+        a legacy alias.
 
-        解析落空会退回结构 clamp 把非档位秒数固化，而迁移幂等——等 migrate_project_dir 把
-        provider 归一化之后，已经没有第二次取档的机会。
+        If resolution fails it falls back to the structural clamp, freezing a non-tier seconds value, and the
+        migration is idempotent - once migrate_project_dir has normalized the provider there is no second chance
+        to pick a tier.
         """
         pm = ProjectManager(tmp_path / "projects")
         legacy_unit = {
@@ -291,6 +302,7 @@ class TestProjectArchiveReferenceVideo:
             },
         }
         project_dir = _create_reference_video_project(pm, unit=legacy_unit)
+        # Legacy alias: tiers can only be obtained by looking up the registry after normalization.
         project_file = project_dir / "project.json"
         payload = json.loads(project_file.read_text(encoding="utf-8"))
         payload["video_backend"] = "gemini/veo-3.1-generate-preview"
@@ -307,11 +319,13 @@ class TestProjectArchiveReferenceVideo:
         imported = json.loads(
             (pm.get_project_path(result.project_name) / "scripts" / "episode_1.json").read_text(encoding="utf-8")
         )
+        # The 10 s sum is not a tier member for this model; after tier selection the written seconds must be a member.
         veo_tiers = _durations("gemini-aistudio", "veo-3.1-generate-preview")
         assert imported["video_units"][0]["duration_seconds"] in veo_tiers
 
     def test_import_restores_video_clip_from_version(self, tmp_path):
         pm = ProjectManager(tmp_path / "projects")
+        # video_clip points to a stale version path; the current file is materialized by backtracking via versions.json
         unit = _build_unit(
             video_clip="versions/reference_videos/E1U1_v9.mp4",
             generated_assets={
@@ -399,6 +413,8 @@ class TestProjectArchiveReferenceVideo:
         assert any(item["code"] == "invalid_generated_assets" for item in result.diagnostics["auto_fixed"])
 
     def test_export_resets_invalid_generated_assets(self, tmp_path):
+        # Export and import share _repair_project_tree, but export repairs a snapshot copy: the package has a clean
+        # structure, while dirty values on the source project's disk stay as they are (export does not change user data).
         pm = ProjectManager(tmp_path / "projects")
         unit = _build_unit(video_clip=None, generated_assets="corrupted-value")
         project_dir = _create_reference_video_project(pm, unit=unit, write_clip=False, write_thumbnail=False)
@@ -422,6 +438,9 @@ class TestProjectArchiveReferenceVideo:
         assert on_disk["video_units"][0]["generated_assets"] == "corrupted-value"
 
     def test_import_adds_placeholder_for_missing_character_speaker(self, tmp_path):
+        # A speaker slot syntactically implies a character: when the definition is missing, as with narration/drama,
+        # a placeholder definition is added automatically.
+        # The placeholder's description is left empty so repair text is not used as the prompt for generating the sheet.
         pm = ProjectManager(tmp_path / "projects")
         unit = _build_unit(
             video_clip="reference_videos/E1U1.mp4",
@@ -438,6 +457,8 @@ class TestProjectArchiveReferenceVideo:
 
         imported_project = pm.load_project(result.project_name)
         assert imported_project["characters"]["幽灵"]["description"] == ""
+        # The placeholder went into the report confirmed before import; diagnostics after a successful import do not
+        # list it again.
         report = load_migration_report(pm.get_project_path(result.project_name))
         assert report is not None
         assert [(item.code, item.params) for item in report.adjusted] == [
@@ -446,6 +467,8 @@ class TestProjectArchiveReferenceVideo:
         assert not any(item["code"] == "placeholder_character_added" for item in result.diagnostics["auto_fixed"])
 
     def test_import_warns_without_blocking_on_unresolved_mention(self, tmp_path):
+        # @[name] in body text is a derived source resolved only at execution time: being unregistered only means no
+        # reference image here; import completes as usual, leaving only a non-blocking warning.
         pm = ProjectManager(tmp_path / "projects")
         unit = _build_unit(
             video_clip="reference_videos/E1U1.mp4",
@@ -468,10 +491,14 @@ class TestProjectArchiveReferenceVideo:
             (pm.get_project_path(result.project_name) / "scripts" / "episode_1.json").read_text(encoding="utf-8")
         )
         assert imported["video_units"][0]["text"] == unit["text"]
+        # Unresolved mentions get no placeholder definition - only speaker slots imply the asset type.
         imported_project = pm.load_project(result.project_name)
         assert "缺失场景" not in imported_project["characters"]
 
     def test_import_resolves_nfc_speaker_against_nfd_registered_character(self, tmp_path):
+        # Speaker names are normalized to NFC (see lib.project.asset_types.normalize_asset_name), while the registered
+        # character key may still be the stored NFD form; the self-heal logic must treat them as equal instead of
+        # misjudging a registered character as missing and adding a duplicate placeholder definition.
         import unicodedata
 
         name_nfd = unicodedata.normalize("NFD", "Hiếu")

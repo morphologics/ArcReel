@@ -1,4 +1,4 @@
-"""渲染层声音输入档值对象：能力 dict 取值与无声判据。"""
+"""Render-layer voice input settings value object: reading the capability dict and the silence criterion."""
 
 from __future__ import annotations
 
@@ -8,8 +8,10 @@ from lib.script.reference_video.voice_settings import VoiceRenderSettings
 
 
 def test_from_caps_reads_every_field_from_capability_dict():
-    """能力 dict 的 key 名与字段名的对应只在 from_caps 一处：漏取一位会让某个调用点
-    （解析预览路由 / SDK 拆分工具）给出与执行层不同的声音结论。"""
+    """The mapping from capability dict key names to field names lives only in from_caps: missing one would
+    make some call site (the parse preview route / the SDK split tool) reach a different voice conclusion
+    than the execution layer.
+    """
     settings = VoiceRenderSettings.from_caps(
         {
             "voice_consistency": "native",
@@ -33,7 +35,9 @@ def test_from_caps_reads_every_field_from_capability_dict():
 
 
 def test_from_caps_degrades_to_soft_on_unresolvable_capabilities():
-    """能力解析失败时调用方传空 dict：落到 soft / 无参考音频，只少发几条提示，不阻断渲染。"""
+    """When capability resolution fails the caller passes an empty dict: it falls to soft / no reference
+    audio, only a few hints fewer, without blocking rendering.
+    """
     settings = VoiceRenderSettings.from_caps({})
     assert settings == VoiceRenderSettings()
     assert settings.voice_consistency == "soft"

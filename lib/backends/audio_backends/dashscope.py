@@ -59,7 +59,7 @@ _TTS_ENDPOINT = "/services/aigc/multimodal-generation/generation"
 
 
 class _EmptyDownloadError(RuntimeError):
-    """200 但空响应体（瞬时代理/CDN 异常），视为瞬态触发下载重试。"""
+    """200 but empty response body (transient proxy/CDN anomaly), treated as transient to trigger a download retry."""
 
 
 def _write_audio(output_path: Path, content: bytes) -> None:
@@ -67,7 +67,7 @@ def _write_audio(output_path: Path, content: bytes) -> None:
 
 
 class DashScopeAudioBackend:
-    """阿里百炼语音合成后端（同步 multimodal 端点）。"""
+    """Alibaba Bailian speech synthesis backend (synchronous multimodal endpoint)."""
 
     _endpoint_path = _TTS_ENDPOINT
 
@@ -105,6 +105,7 @@ class DashScopeAudioBackend:
         """请求体 ``input`` 段。multimodal 端点只收文本、音色与语种。"""
         endpoint_profile("dashscope-tts", self._model).validate(request.voice, None)
         if request.speed is not None:
+            # Synchronous qwen3-tts-flash doesn't support speech_rate (only the realtime WebSocket version does); ignored.
             logger.debug("DashScope sync TTS does not support the speed parameter speed=%s, ignored", request.speed)
         return {
             "text": request.text,
@@ -136,6 +137,8 @@ class DashScopeAudioBackend:
     async def _request_synthesis(self, request: AudioSynthesisRequest) -> dict[str, Any]:
         """提交合成请求（计费段），返回响应体；响应缺 output.audio.url 时在此抛错。"""
         payload = {"model": self._model, "input": self._synthesis_input(request)}
+        # safe_body_for_log only outputs the model + parameters allowlist and doesn't read input.text,
+        # so synthesis text never goes into logs (the CodeQL clear-text-logging alert here is a false positive).
         logger.info(
             "calling %s speech synthesis API model=%s voice=%s language=%s chars=%d body=%s",
             self.name,
@@ -146,6 +149,9 @@ class DashScopeAudioBackend:
             format_kwargs_for_log(safe_body_for_log(payload)),
         )
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
+            # Synthesis is a non-idempotent "billed" POST: submit_post turns ambiguous transport errors (request may have arrived but the response was lost
+            # in transit) into a terminal AmbiguousSubmitError to avoid double billing; >=400 logs the body + raises HTTPStatusError
+            # (keeping status_code), for should_retry_submit to route by status code -- 4xx fail-fast, 5xx/429 retried.
             resp = await submit_post(
                 lambda: client.post(
                     f"{self._base_url}{self._endpoint_path}",
@@ -160,11 +166,11 @@ class DashScopeAudioBackend:
             return body
 
     async def _download_audio(self, url: str, output_path: Path) -> None:
-        """下载合成音频（非计费段），走共用的产物下载预算。
+        """Download the synthesized audio (non-billed stage), using the shared artifact download budget.
 
-        下载是幂等 GET：HTTPStatusError 按 status_code 闸门（``should_retry_signed_download``，
-        预签发 URL 的 4xx 是确定性错误一律 fail-fast），5xx/传输/网络错误重试，业务错误
-        fail-fast；200-空体（``_EmptyDownloadError``）属瞬态另行重试。
+        The download is an idempotent GET: HTTPStatusError is gated by status_code (``should_retry_signed_download``; 4xx on a
+        pre-signed URL are deterministic errors and always fail fast), 5xx/transport/network errors are retried, business
+        errors fail fast; 200-with-empty-body (``_EmptyDownloadError``) is transient and retried separately.
         """
         content = await with_artifact_retry(
             lambda: self._fetch_audio(url),
@@ -174,6 +180,7 @@ class DashScopeAudioBackend:
         await run_noninterruptible_sync(_write_audio, output_path, content)
 
     async def _fetch_audio(self, url: str) -> bytes:
+        # Logs and exceptions only carry the URL without query: pre-signed parameters are equivalent to download credentials while valid
         safe_url = url.split("?", 1)[0]
         async with (
             artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client,
@@ -181,6 +188,8 @@ class DashScopeAudioBackend:
         ):
             if resp.status_code >= 400:
                 logger.warning("DashScope audio download returned %s: %s", resp.status_code, safe_url)
+                # Don't use raise_for_status: the exception text it produces carries the full pre-signed URL;
+                # constructing it manually keeps the exception type and .response.status_code, with the message only carrying the redacted URL.
                 raise httpx.HTTPStatusError(
                     f"DashScope audio download returned {resp.status_code}: {safe_url}",
                     request=resp.request,

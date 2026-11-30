@@ -31,7 +31,7 @@ from tests.catalog_support import install_catalog, with_entry_changes
 
 
 class _FakeConfigService:
-    """最小化的 ConfigService fake，只实现 resolver 需要的方法。"""
+    """Minimal ConfigService fake that only implements the methods the resolver needs."""
 
     def __init__(
         self,
@@ -69,31 +69,31 @@ async def _video_caps(db_factory, project: dict, *, generation_type: VideoGenera
 
 
 class TestVideoGenerateAudio:
-    """验证 video_generate_audio 的默认值、全局配置、项目级覆盖优先级。"""
+    """Verify video_generate_audio's default, global config, and project-level override priority."""
 
     async def test_default_is_true_when_db_empty(self):
-        """DB 无值时应返回 True（与 Seedance/Grok 默认开启一致）。"""
+        """Should return True when the DB has no value (consistent with Seedance/Grok defaulting to on)."""
         resolver = ConfigResolver.__new__(ConfigResolver)
         fake_svc = _FakeConfigService(settings={})
         result = await resolver._resolve_video_generate_audio_from_project(fake_svc, project=None)
         assert result is True
 
     async def test_global_true(self):
-        """DB 中值为 "true" 时返回 True。"""
+        """Returns True when the DB value is "true"."""
         resolver = ConfigResolver.__new__(ConfigResolver)
         fake_svc = _FakeConfigService(settings={"video_generate_audio": "true"})
         result = await resolver._resolve_video_generate_audio_from_project(fake_svc, project=None)
         assert result is True
 
     async def test_global_false(self):
-        """DB 中值为 "false" 时返回 False。"""
+        """Returns False when the DB value is "false"."""
         resolver = ConfigResolver.__new__(ConfigResolver)
         fake_svc = _FakeConfigService(settings={"video_generate_audio": "false"})
         result = await resolver._resolve_video_generate_audio_from_project(fake_svc, project=None)
         assert result is False
 
     async def test_bool_parsing_variants(self):
-        """验证各种布尔字符串的解析。"""
+        """Verify parsing of various boolean strings."""
         resolver = ConfigResolver.__new__(ConfigResolver)
         for val, expected in [("TRUE", True), ("1", True), ("yes", True), ("0", False), ("no", False), ("", True)]:
             fake_svc = _FakeConfigService(settings={"video_generate_audio": val} if val else {})
@@ -101,7 +101,7 @@ class TestVideoGenerateAudio:
             assert result is expected, f"Failed for {val!r}: got {result}"
 
     async def test_project_override_true_over_global_false(self):
-        """项目级覆盖 True 优先于全局 False。"""
+        """A project-level override of True takes priority over a global False."""
         resolver = ConfigResolver.__new__(ConfigResolver)
         fake_svc = _FakeConfigService(settings={"video_generate_audio": "false"})
         result = await resolver._resolve_video_generate_audio_from_project(
@@ -110,7 +110,7 @@ class TestVideoGenerateAudio:
         assert result is True
 
     async def test_project_override_false_over_global_true(self):
-        """项目级覆盖 False 优先于全局 True。"""
+        """A project-level override of False takes priority over a global True."""
         resolver = ConfigResolver.__new__(ConfigResolver)
         fake_svc = _FakeConfigService(settings={"video_generate_audio": "true"})
         result = await resolver._resolve_video_generate_audio_from_project(
@@ -119,7 +119,7 @@ class TestVideoGenerateAudio:
         assert result is False
 
     async def test_project_override_string_value(self):
-        """项目级覆盖值为字符串时也能正确解析。"""
+        """A project-level override given as a string is also parsed correctly."""
         resolver = ConfigResolver.__new__(ConfigResolver)
         fake_svc = _FakeConfigService(settings={"video_generate_audio": "true"})
         result = await resolver._resolve_video_generate_audio_from_project(
@@ -129,7 +129,7 @@ class TestVideoGenerateAudio:
 
 
 class TestProviderConfig:
-    """验证供应商配置方法委托给 ConfigService。"""
+    """Verify that the provider config methods delegate to ConfigService."""
 
     async def test_provider_config(self, db_factory):
         resolver = ConfigResolver.__new__(ConfigResolver)
@@ -147,10 +147,10 @@ class TestProviderConfig:
 
 
 class TestSessionReuse:
-    """验证 session() 上下文管理器的 session 复用行为。"""
+    """Verify session reuse of the session() context manager."""
 
     async def test_session_context_manager_reuses_single_session(self, db_factory):
-        """resolver.session() 下多次调用只创建 1 个 session。"""
+        """Several calls under resolver.session() create only 1 session."""
         call_count = 0
         real_call = db_factory.__call__
 
@@ -161,22 +161,25 @@ class TestSessionReuse:
 
         resolver = ConfigResolver(db_factory)
 
+        # Without session(): each call creates a new session
         call_count = 0
         with patch.object(resolver, "_session_factory", side_effect=counting_factory):
             await resolver.video_generate_audio()
             await resolver.narration_defaults()
         assert call_count == 2, f"不使用 session() 应创建 2 个 session，实际 {call_count}"
 
+        # With session(): only 1 session is created
         call_count = 0
         with patch.object(resolver, "_session_factory", side_effect=counting_factory):
             async with resolver.session() as r:
                 await r.video_generate_audio()
                 await r.narration_defaults()
                 await r.provider_config("gemini-aistudio")
+        # session() itself creates 1; inner calls reuse the bound session and create no more
         assert call_count == 1, f"使用 session() 应只创建 1 个 session，实际 {call_count}"
 
     async def test_bound_resolver_shares_session_object(self, db_factory):
-        """bound resolver 的 _open_session 返回同一个 session 对象。"""
+        """A bound resolver's _open_session returns the same session object."""
         resolver = ConfigResolver(db_factory)
         sessions_seen = []
 
@@ -189,7 +192,7 @@ class TestSessionReuse:
         assert sessions_seen[0] is sessions_seen[1]
 
     async def test_unbound_resolver_creates_separate_sessions(self, db_factory):
-        """未绑定的 resolver 每次 _open_session 创建不同 session。"""
+        """An unbound resolver creates a different session on each _open_session."""
         resolver = ConfigResolver(db_factory)
         sessions_seen = []
 
@@ -204,6 +207,8 @@ class TestSessionReuse:
 def test_generation_mode_helpers():
     assert video_bucket_for_generation_mode("storyboard") == "i2v"
     assert video_bucket_for_generation_mode("reference_video") == "r2v"
+    # Missing and unknown values (including the retired three-value grid) and non-string dirty data all land in the
+    # default bucket
     assert video_bucket_for_generation_mode(None) == "i2v"
     assert video_bucket_for_generation_mode("bogus") == "i2v"
     assert video_bucket_for_generation_mode("grid") == "i2v"
@@ -233,11 +238,13 @@ def active_aistudio_veo(monkeypatch):
 
 
 class TestVoiceConsistency:
-    """voice_consistency 三维派生（模型能力 × generation_mode × 角色声音绑定方式）。全员经
-    `db_factory` 落真实 in-memory DB，按 docs/standards/testing.md 的分档规则归 integration。"""
+    """Three-way derivation of voice_consistency (model capability x generation_mode x how character voices are bound).
+    All of them use a real in-memory DB via `db_factory`, so per the tier rules in docs/standards/testing.md they belong
+    in integration.
+    """
 
     async def test_seedance_2_reference_video_is_native(self, db_factory):
-        """reference_audio_mode=direct、generation_mode=reference_video 且项目选了参考音频绑定 → native。"""
+        """reference_audio_mode=direct, generation_mode=reference_video and the project chose reference audio binding -> native."""
         caps = await _video_caps(
             db_factory,
             {
@@ -249,7 +256,9 @@ class TestVoiceConsistency:
         assert caps["voice_consistency"] == "native"
 
     async def test_prompt_binding_downgrades_native_to_soft(self, db_factory):
-        """项目选提示词软约束时，原生音频参考通道的模型同样降格 soft：声音只靠 voice_style 约束。"""
+        """When the project chooses the prompt soft constraint, a model with a native audio reference channel is also
+        downgraded to soft: the voice is constrained only by voice_style.
+        """
         caps = await _video_caps(
             db_factory,
             {
@@ -261,7 +270,9 @@ class TestVoiceConsistency:
         assert caps["voice_consistency"] == "soft"
 
     async def test_missing_binding_defaults_to_prompt_and_downgrades(self, db_factory):
-        """字段缺省即默认档（提示词软约束）：新项目不写该字段时不得解出 native。"""
+        """A missing field means the default tier (prompt soft constraint): a new project that does not write the field must
+        not resolve to native.
+        """
         caps = await _video_caps(
             db_factory,
             {
@@ -272,7 +283,9 @@ class TestVoiceConsistency:
         assert caps["voice_consistency"] == "soft"
 
     async def test_unreadable_binding_falls_back_to_prompt(self, db_factory):
-        """project.json 被手编成非法值时按默认档解读，不得升格成参考音频直传。"""
+        """When project.json is hand-edited to an illegal value, it is read as the default tier and must not be upgraded to
+        passing reference audio directly.
+        """
         caps = await _video_caps(
             db_factory,
             {
@@ -286,8 +299,10 @@ class TestVoiceConsistency:
     async def test_requested_generate_audio_is_exposed_separately_from_pricing_value(
         self, db_factory, active_aistudio_veo
     ):
-        """caps 并列透出用户无声意图与计价口径：AI Studio Veo 恒按含音出账，但项目关掉音频时
-        编排层必须读到 False（否则无声视频照旧上传参考音频）。"""
+        """caps exposes the user's silent intent and the pricing basis side by side: AI Studio Veo is always billed with audio,
+        but when the project turns audio off the orchestration layer must read False (otherwise a silent video would still
+        upload reference audio).
+        """
         caps = await _video_caps(
             db_factory,
             {
@@ -304,7 +319,9 @@ class TestVoiceConsistency:
         assert caps["requested_generate_audio"] is True
 
     async def test_seedance_2_non_reference_mode_downgrades_to_soft(self, db_factory):
-        """同一模型非参考生视频路径：native 蕴含有音轨，降格恒落 soft，不落 none。"""
+        """Same model on a non-reference-to-video path: native implies an audio track, so the downgrade always lands on soft,
+        not none.
+        """
         caps = await _video_caps(
             db_factory,
             {
@@ -315,12 +332,14 @@ class TestVoiceConsistency:
         assert caps["voice_consistency"] == "soft"
 
     async def test_seedance_2_missing_generation_mode_downgrades_to_soft(self, db_factory):
-        """generation_mode 缺省（非 reference_video）同样降格 soft。"""
+        """A missing generation_mode (not reference_video) also downgrades to soft."""
         caps = await _video_caps(db_factory, {"video_backend": "ark/doubao-seedance-2-0-260128"})
         assert caps["voice_consistency"] == "soft"
 
     async def test_aistudio_veo_always_soft_regardless_of_generation_mode(self, db_factory, active_aistudio_veo):
-        """AI Studio Veo 无参考音频通道，即便走参考生视频路径也只能 soft（恒有声不推 none）。"""
+        """AI Studio Veo has no reference audio channel; even on the reference-to-video path it can only be soft (always has
+        audio, so never none).
+        """
         caps = await _video_caps(
             db_factory,
             {
@@ -331,23 +350,23 @@ class TestVoiceConsistency:
         assert caps["voice_consistency"] == "soft"
 
     async def test_grok_imagine_soft(self, db_factory):
-        """Grok Imagine：音轨可开关、无参考音频通道 → soft。"""
+        """Grok Imagine: audio track can be toggled, no reference audio channel -> soft."""
         caps = await _video_caps(db_factory, {"video_backend": "grok/grok-imagine-video"})
         assert caps["voice_consistency"] == "soft"
 
     async def test_kling_v3_audio_models_are_soft(self, db_factory):
-        """可灵 v3 系声明音频能力 → soft（注入 Voice_Profiles）。"""
+        """Kling v3 series declares audio capability -> soft (inject Voice_Profiles)."""
         for model_id in ("kling-v3", "kling-v3-omni"):
             caps = await _video_caps(db_factory, {"video_backend": f"kling/{model_id}"})
             assert caps["voice_consistency"] == "soft"
 
     async def test_kling_turbo_true_silent_is_none(self, db_factory):
-        """可灵 v2-5-turbo 无音频开关 → none。"""
+        """Kling v2-5-turbo has no audio switch -> none."""
         caps = await _video_caps(db_factory, {"video_backend": "kling/kling-v2-5-turbo"})
         assert caps["voice_consistency"] == "none"
 
     async def test_minimax_true_silent_is_none(self, db_factory):
-        """MiniMax 真无声模型 → none。"""
+        """MiniMax truly silent model -> none."""
         caps = await _video_caps(db_factory, {"video_backend": "minimax/MiniMax-Hailuo-2.3"})
         assert caps["voice_consistency"] == "none"
 
@@ -358,8 +377,9 @@ class TestVoiceConsistency:
         assert excinfo.value.code == "model_discontinued"
 
     async def test_custom_provider_without_overrides_defaults_to_soft(self, db_factory):
-        """自定义供应商无 generate_audio 目录声明：与 default_tier_generates_audio 同口径，
-        无信号时假定有声，不凭空判定为真无声模型。"""
+        """Custom provider without a generate_audio catalog declaration: same basis as default_tier_generates_audio; without a
+        signal assume audio, and do not judge it a truly silent model out of nothing.
+        """
         from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 
         async with db_factory() as session:
@@ -382,10 +402,14 @@ class TestVoiceConsistency:
             project_backend = f"custom-{provider.id}/sora-like"
 
         caps = await _video_caps(db_factory, {"video_backend": project_backend, "generation_mode": "reference_video"})
+        # The openai-video endpoint does not carry reference_audio_capable, so an override cannot claim direct, hence not
+        # native; without an audio-track catalog declaration assume audio -> soft, not none.
         assert caps["voice_consistency"] == "soft"
 
     async def test_custom_provider_with_direct_override_and_reference_video_is_native(self, db_factory):
-        """自定义供应商覆盖 reference_audio_mode=direct + 上限 > 0，参考生视频路径 + 参考音频绑定 → native。"""
+        """Custom provider overriding reference_audio_mode=direct + limit > 0, reference-to-video path + reference audio
+        binding -> native.
+        """
         from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 
         async with db_factory() as session:
@@ -402,6 +426,9 @@ class TestVoiceConsistency:
                 model_id="seedance-like",
                 display_name="Seedance-like",
                 endpoint="ark-seedance-2",
+                # The max_reference_images override is what puts this model into the r2v bucket: a reference-to-video project resolves
+                # with the r2v bucket, and ark-seedance conservatively judges 0 for unlisted models, so without the override the
+                # resolution gate would stop it before the capability query
                 capability_overrides={
                     "reference_audio_mode": "direct",
                     "max_reference_audio_count": 2,
@@ -470,7 +497,9 @@ class TestLayeredBackendSkeleton:
             assert result is None
 
     async def test_none_keys_skip_that_level(self):
-        """键位为 None 的层直接跳过——项目默认层未声明时项目里的同名字段不生效。"""
+        """Layers whose key is None are skipped: when the project default layer is not declared, a same-named field in the
+        project has no effect.
+        """
         resolver = ConfigResolver.__new__(ConfigResolver)
         fake_svc = _FakeConfigService(settings={"global_default": "g-def/m"})
         project = {"img_default": "p-def/m"}
@@ -479,7 +508,7 @@ class TestLayeredBackendSkeleton:
         assert result == ("g-def", "m")
 
     async def test_empty_global_bucket_follows_default(self):
-        """全局桶键存在但无有效值 → 回退全局默认层（docs/adr/0054）。"""
+        """Global bucket key exists but has no valid value -> fall back to the global default layer (docs/adr/0054)."""
         resolver = ConfigResolver.__new__(ConfigResolver)
         fake_svc = _FakeConfigService(settings={"global_bucket": "", "global_default": "g-def/m"})
         result = await resolver._configured_backend_pair(fake_svc, None, self._keys())
@@ -498,16 +527,17 @@ def test_parse_int_variants():
     assert _parse_int("", 7) == 7
     assert _parse_int("abc", 7) == 7
     assert _parse_int("0", 7) == 7
-    assert _parse_int("-5", 7) == 7
+    assert _parse_int("-5", 7) == 7  # "-5".isdigit() == False
     assert _parse_int(None, 7) == 7
     assert _parse_int(50, 7) == 50
     assert _parse_int(True, 7) == 7
 
 
 class TestReferencePayloadLimits:
-    """验证 reference_payload_limits 的默认、per-provider 覆盖、容错与 None 短路。"""
+    """Verify reference_payload_limits defaults, per-provider overrides, error tolerance and the None short-circuit."""
 
     async def test_none_provider_returns_default_without_db(self):
+        # No DB needed: provider_id=None returns the conservative generic default directly
         resolver = ConfigResolver.__new__(ConfigResolver)
         total, single = await resolver.reference_payload_limits(None)
         assert total == DEFAULT_REFERENCE_TOTAL_MAX_BYTES
@@ -531,6 +561,7 @@ class TestReferencePayloadLimits:
 
     async def test_unknown_provider_falls_back_to_default(self, db_factory):
         resolver = ConfigResolver(db_factory)
+        # Unknown provider -> get_provider_config raises ValueError -> caught, fall back to the default
         total, _single = await resolver.reference_payload_limits("totally-unknown-provider")
         assert total == DEFAULT_REFERENCE_TOTAL_MAX_BYTES
 
@@ -546,7 +577,9 @@ class TestReferencePayloadLimits:
 
 
 class TestPayloadPinnedVideoModel:
-    """入队锁进 payload 任务类型桶键的执行身份：优先级最高，且不承诺桶的调用方（resume）也读得到。"""
+    """Execution identity pinned into the payload's task-type bucket key at enqueue: highest priority, and readable even by
+    callers that do not commit to a bucket (resume).
+    """
 
     async def test_pinned_bucket_key_wins_over_project(self, db_factory):
         project = {"video_provider_i2v": "vidu/viduq3-pro", "video_backend": "grok/grok-imagine-video"}
@@ -555,27 +588,39 @@ class TestPayloadPinnedVideoModel:
         assert (read.snapshot.provider_id, read.snapshot.model_id) == ("ark", "doubao-seedance-2-0-260128")
 
     async def test_pinned_bucket_key_skips_capability_gate(self, db_factory):
-        """锁定身份只过身份可用性、不过能力闸：已入队任务按 payload 照常执行，不回头补校验。"""
+        """A pinned identity only passes identity availability, not the capability gate: an already-queued task runs per its
+        payload as usual, without retroactive checks.
+
+        What is pinned is the i2v-only viduq3-pro resolved as r2v; going through the capability gate would error.
+        """
         payload = {"video_provider_r2v": "vidu/viduq3-pro"}
         read = await VideoRuntime(ConfigResolver(db_factory)).read_bucket(None, "r2v", payload=payload)
         assert (read.snapshot.provider_id, read.snapshot.model_id) == ("vidu", "viduq3-pro")
 
     async def test_pinned_bucket_key_hit_without_capability(self, db_factory):
-        """resume 口径（generation_type=None）：入队只写一个桶键，按固定桶序取到即命中。"""
+        """Resume basis (generation_type=None): enqueue writes only one bucket key, which is hit when found in the fixed bucket
+        order.
+        """
         project = {"video_backend": "grok/grok-imagine-video"}
         payload = {"video_provider_r2v": "ark/doubao-seedance-2-0-260128"}
         read = await VideoRuntime(ConfigResolver(db_factory)).read_bucket(project, None, payload=payload)
         assert (read.snapshot.provider_id, read.snapshot.model_id) == ("ark", "doubao-seedance-2-0-260128")
 
     async def test_pin_of_other_bucket_ignored_when_capability_given(self, db_factory):
-        """generation_type 明确时只认该桶的键，另一个桶的锁不越桶生效。"""
+        """When generation_type is explicit, only that bucket's key counts; another bucket's pin does not take effect across
+        buckets.
+        """
         project = {"video_backend": "grok/grok-imagine-video"}
         payload = {"video_provider_r2v": "ark/doubao-seedance-2-0-260128"}
         read = await VideoRuntime(ConfigResolver(db_factory)).read_bucket(project, "i2v", payload=payload)
         assert (read.snapshot.provider_id, read.snapshot.model_id) == ("grok", "grok-imagine-video")
 
     async def test_pin_of_unavailable_provider_raises_instead_of_falling_back(self, db_factory):
-        """锁定的供应商已下线：报错，不回退配置层。"""
+        """The pinned provider has gone offline: error, do not fall back to the config layer.
+
+        Falling back means running on a different provider, and resume would even poll the original provider's
+        provider_job_id with another backend.
+        """
         project = {"video_backend": "grok/grok-imagine-video"}
         payload = {"video_provider_i2v": "seedance/legacy"}
         with pytest.raises(ModelNotInCatalogError) as excinfo:
@@ -583,7 +628,7 @@ class TestPayloadPinnedVideoModel:
         assert excinfo.value.provider_id == "seedance"
 
     async def test_pin_of_deleted_builtin_model_raises(self, db_factory):
-        """锁定的内置 model 被注册表升级删除：报错，不带着悬空身份继续执行。"""
+        """The pinned built-in model was deleted by a registry upgrade: error, do not continue with a dangling identity."""
         project = {"video_backend": "grok/grok-imagine-video"}
         payload = {"video_provider_i2v": "ark/retired-model"}
         with pytest.raises(ModelNotInCatalogError) as excinfo:
@@ -591,14 +636,14 @@ class TestPayloadPinnedVideoModel:
         assert excinfo.value.model_id == "retired-model"
 
     async def test_pin_of_non_video_builtin_model_raises(self, db_factory):
-        """锁定的内置 model 不是视频模型：同样报错，不静默改用配置层的视频模型。"""
+        """The pinned built-in model is not a video model: error too, do not silently use the config layer's video model."""
         project = {"video_backend": "grok/grok-imagine-video"}
         payload = {"video_provider_i2v": "ark/doubao-seedream-4-0-250828"}
         with pytest.raises(ModelNotInCatalogError):
             await VideoRuntime(ConfigResolver(db_factory)).read_bucket(project, "i2v", payload=payload)
 
     async def test_malformed_pin_falls_through_to_config(self, db_factory):
-        """非复合形态（缺 model）的桶键按未锁定处理，回退配置层。"""
+        """A bucket key in non-composite form (missing model) is treated as unpinned and falls back to the config layer."""
         project = {"video_backend": "grok/grok-imagine-video"}
         read = await VideoRuntime(ConfigResolver(db_factory)).read_bucket(
             project, None, payload={"video_provider_i2v": "ark"}
@@ -606,7 +651,9 @@ class TestPayloadPinnedVideoModel:
         assert (read.snapshot.provider_id, read.snapshot.model_id) == ("grok", "grok-imagine-video")
 
     async def test_custom_provider_pin_survives_resume_resolution(self, db_factory):
-        """自定义供应商的视频任务中断续跑：沿用 checkpoint 回放的 model，不回落项目配置换模型。"""
+        """Interrupted video task of a custom provider resumes: keep the model replayed from the checkpoint, without falling
+        back to the project config and switching models.
+        """
         from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 
         async with db_factory() as session:
@@ -639,7 +686,11 @@ class TestPayloadPinnedVideoModel:
         assert (read.snapshot.provider_id, read.snapshot.model_id) == (provider_id, "pinned-model")
 
     async def test_disabled_pinned_custom_model_raises_instead_of_switching(self, db_factory):
-        """checkpoint 锁定的自定义 model 在 resume 前被禁用：报错，不收敛到默认 model。"""
+        """The custom model pinned by the checkpoint was disabled before resume: error, do not converge to the default model.
+
+        Running with another model means silently switching models, and resume would even poll the original model's
+        provider_job_id with another backend.
+        """
         from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 
         async with db_factory() as session:
@@ -689,7 +740,7 @@ class TestAutoResolvedBackendsPreview:
 
     @staticmethod
     async def _execution_pairs(resolver: ConfigResolver) -> dict[str, tuple[str, str] | None]:
-        """各用途在全部层留空时执行路径解析出的模型；选不出即 None。"""
+        """The model the execution path resolves for each purpose when all layers are empty; None when none can be chosen."""
 
         async def _or_none(coro):
             try:
@@ -738,7 +789,9 @@ class TestAutoResolvedBackendsPreview:
         assert preview == {"t2i": None, "i2i": None, "i2v": None, "r2v": None, "text": None, "audio": None}
 
     async def test_custom_fallback_filters_by_bucket_and_reports_missing_media(self, db_factory):
-        """无就绪内置供应商时按桶取自定义默认；该媒体一个候选都没有时为 None，不报错。"""
+        """With no ready built-in provider, take the custom default per bucket; when that media has no candidate at all it is
+        None, without error.
+        """
         from lib.custom_provider import make_provider_id
         from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 

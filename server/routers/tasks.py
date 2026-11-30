@@ -1,5 +1,5 @@
 """
-任务队列与 SSE 路由。
+Task queue and SSE routes.
 """
 
 from __future__ import annotations
@@ -46,10 +46,11 @@ def get_task_queue():
 
 
 def _render_warnings(warnings: Any, translate: Callable[..., str], names: DisplayNames) -> list[str]:
-    """把 ``result.warnings`` 的 ``{key, params}`` 条目渲染成当前语言文本。
+    """Render the ``{key, params}`` entries of ``result.warnings`` as text in the current language.
 
-    形态不符的条目跳过而非报错：warnings 是纯提示信息，畸形条目不该让整个任务列表 500。
-    未知 key 由 ``lib.i18n`` 兜底回落成 key 本身，同样不抛出。
+    Malformed entries are skipped rather than raising: warnings are purely informational, and a malformed entry
+    should not make the whole task list 500. Unknown keys fall back to the key itself via ``lib.i18n``, also without
+    raising.
     """
     if not isinstance(warnings, list):
         return []
@@ -69,6 +70,9 @@ def _render_warnings(warnings: Any, translate: Callable[..., str], names: Displa
                 else translate(key)
             )
         except TypeError:
+            # params containing reserved words (such as "locale") is malformed but valid JSON, and the translation
+            # call itself fails; skip that entry rather than making the whole task list 500, consistent with the
+            # tolerance of this function's other branches.
             continue
         texts.append(text)
     return texts
@@ -138,7 +142,9 @@ def _localize_task(task: dict[str, Any], translate: Callable[..., str], names: D
 
 
 async def _with_resource_refs(tasks: list[dict[str, Any]], translate: Callable[..., str]) -> list[dict[str, Any]]:
-    """附上 ``resource_ref``：条目所属集的标题与播出位置，界面据此显示「标题 · S01」。"""
+    """Attach ``resource_ref``: the title and air position of the episode the entry belongs to, so the UI shows "Title
+    · S01".
+    """
     return await asyncio.to_thread(
         with_episode_item_refs,
         tasks,
@@ -164,7 +170,6 @@ async def _list_tasks(
     page_size: int,
 ) -> dict[str, Any]:
     # Taken before the read, so a change committed while it runs is in the next ``updated_since`` window.
-    # 在读取之前取，读取期间提交的变化落在下一个 ``updated_since`` 窗口里。
     server_time = datetime.now(UTC).isoformat()
     result = await get_task_queue().list_tasks(
         project_name=project_name,
@@ -312,6 +317,8 @@ async def cancel_task(task_id: str, _t: Translator, names: DisplayNamesCatalog):
         raise ConflictError("task_running_not_cancellable", id=task_id) from e
     except ValueError as e:
         raise BadRequestError("task_not_found", id=task_id) from e
+    # Final-state tasks (including failed ones) are returned to the caller as is; their error_message has the same
+    # source as list/detail/SSE, and without localization this one exit would leak raw [code] {params}.
     for key in ("cancelled", "skipped_terminal"):
         result[key] = await _with_resource_refs([_localize_task(task, _t, names) for task in result.get(key, [])], _t)
     return result

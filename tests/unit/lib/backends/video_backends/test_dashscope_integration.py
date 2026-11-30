@@ -1,4 +1,4 @@
-"""DashScope 跨层集成测试：文本记账 provider、目录计价、自定义 endpoint 派发、能力 fallthrough。"""
+"""DashScope cross-layer integration tests: text accounting provider, catalog pricing, custom endpoint dispatch, capability fallthrough."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from tests.catalog_support import builtin_price
 
 class TestCatalogPricing:
     def test_text_cny(self):
+        # qwen-plus is tiered by the input volume of a single request; 100k input falls in the first tier: input 0.8, output 2 CNY per million tokens.
         amount, cur = builtin_price(
             PROVIDER_DASHSCOPE,
             "qwen-plus",
@@ -38,7 +39,7 @@ class TestCatalogPricing:
 
     @pytest.mark.parametrize("model", ["happyhorse-1.1-t2v", "happyhorse-1.1-i2v", "happyhorse-1.1-r2v"])
     def test_happyhorse_11_pricing_covers_three_resolutions(self, model: str):
-        """三档分辨率都要有价：任一档缺价会让该档的调用记为未定价。"""
+        """All three resolution tiers must have a price: a tier missing a price makes calls in that tier unpriced."""
         for resolution, expected in (("480p", 4.5), ("720p", 9.0), ("1080p", 12.0)):
             amount, cur = builtin_price(
                 PROVIDER_DASHSCOPE, model, "video", {"output_seconds": 10}, {"resolution": resolution}
@@ -76,7 +77,7 @@ class TestCustomEndpointDispatch:
 
 
 class TestEndpointFallthrough:
-    """endpoint 不声明 video_max_reference_images → resolver fallthrough 到 backend caps（#677）。"""
+    """The endpoint does not declare video_max_reference_images -> the resolver falls through to backend caps (#677)."""
 
     def test_async_video_endpoint_declares_none(self):
         from lib.custom_provider.endpoints import get_endpoint_spec

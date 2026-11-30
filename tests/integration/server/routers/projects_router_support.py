@@ -1,4 +1,4 @@
-"""server.routers.projects 测试共享的替身与 helper。"""
+"""Shared stand-ins and helpers for server.routers.projects tests."""
 
 import json
 import re
@@ -95,6 +95,8 @@ class _FakePM:
         (self.base / "ready" / "storyboards" / "scene_E1S01.png").write_bytes(b"png")
         (self.base / "empty").mkdir(parents=True, exist_ok=True)
         (self.base / "remove-me").mkdir(parents=True, exist_ok=True)
+        # Nominal branch target of generate_overview: a project that exists but has content problems (empty source dir /
+        # provider not configured / corrupted json)
         (self.base / "bad").mkdir(parents=True, exist_ok=True)
         (self.base / "no-provider").mkdir(parents=True, exist_ok=True)
         (self.base / "no-default-model").mkdir(parents=True, exist_ok=True)
@@ -102,6 +104,8 @@ class _FakePM:
         (self.base / "bad-schema").mkdir(parents=True, exist_ok=True)
         (self.base / "truncated").mkdir(parents=True, exist_ok=True)
         (self.base / "retired-model").mkdir(parents=True, exist_ok=True)
+        # Soft degradation path when overview generation fails after upload: the project exists but generate_overview raises
+        # an exception carrying a path
         (self.base / "leaky").mkdir(parents=True, exist_ok=True)
         (self.base / "retired-upload").mkdir(parents=True, exist_ok=True)
 
@@ -187,6 +191,8 @@ class _FakePM:
             "episodes": [],
         }
         if content_mode == "ad":
+            # Mirrors the ad shape of the real ProjectManager: constants are taken straight from production code, avoiding a
+            # second source of truth
             from lib.project.project_manager import ProjectManager
 
             payload["target_duration"] = (
@@ -227,6 +233,10 @@ class _FakePM:
         self.scripts[(name, script_file)] = payload
 
     def update_project(self, name, mutate_fn):
+        # Replicates the real ProjectManager.update_project: load -> mutate -> save in one transaction,
+        # and returns the migrated project dict (the caller sends it back to the frontend, no second load_project).
+        # Mutate after deepcopy so that on exception (save not run) the backing store is not polluted by in-place mutation,
+        # faithful to the real PM's "read raw JSON, do not write back on error" semantics.
         project = deepcopy(self.load_project(name))
         mutate_fn(project)
         self.save_project(name, project)
@@ -237,12 +247,17 @@ class _FakePM:
 
     @contextmanager
     def locked_script(self, name, script_file):
+        # Replicates the real ProjectManager.locked_script: load -> yield -> save, skipping the write-back on exception.
+        # deepcopy as above, so the original stored object stays unchanged when the with body raises.
         script = deepcopy(self.load_script(name, script_file))
         yield script
         self.save_script(name, script, script_file)
 
     @contextmanager
     def locked_episode_script(self, name, resolve_script_file, *, validate=True, on_commit=None):
+        # Replicates the real ProjectManager.locked_episode_script: resolve episode->script_file ->
+        # read-modify-write the script under the lock -> inline-mirror title/script_file back into project.json episodes[]
+        # (only when the script contains an episode int, same trigger condition as the real _apply_episode_sync).
         script_file = resolve_script_file(self.load_project(name))
         norm = script_file[len("scripts/") :] if script_file.startswith("scripts/") else script_file
         script = deepcopy(self.load_script(name, norm))
@@ -265,6 +280,8 @@ class _FakePM:
         if name == "ready":
             return {"synopsis": "generated"}
         if name == "leaky":
+            # Simulate an underlying exception text carrying an absolute server path (e.g. a file read/write failure);
+            # the upload endpoint's soft degradation branch must not pass the raw str(e) through to the client.
             raise RuntimeError("open failed: /Users/secret/projects/leaky/source/novel.txt")
         if name == "no-provider":
             raise ValueError("未找到可用的 text 供应商")
@@ -273,14 +290,22 @@ class _FakePM:
         if name == "retired-upload":
             raise ModelNotInCatalogError(provider_id="ark", model_id="old-text", media_type="text")
         if name == "corrupted":
+            # Simulate hitting a corrupted project.json when load_project is re-run inside the provider resolution chain:
+            # JSONDecodeError is a ValueError subclass and must not be misjudged as "provider not configured"
             json.loads("{not valid json")
         if name == "truncated":
+            # Simulate the text model's output truncated by the max output length (raised after TextGenerator fills in
+            # provider_id / custom_model)
             raise TextOutputTruncatedError(
                 provider="openai", model="my-llm", output_tokens=64, provider_id="custom-3", custom_model=True
             )
         if name == "retired-model":
+            # Simulate the project's text model no longer in the provider list: also a ValueError subclass, must not be
+            # misjudged as "provider not configured"
             raise ModelNotInCatalogError(provider_id="ark", model_id="doubao-seed-1-8-251228", media_type="text")
         if name == "bad-schema":
+            # Simulate model output failing schema validation: pydantic ValidationError is also a ValueError subclass,
+            # must not be misjudged as "provider not configured"
             _OverviewProbe.model_validate({})
         raise EmptySourceError("source missing")
 
@@ -416,7 +441,9 @@ class _FakeBatchEditor:
 
 
 class _FakeSummaries:
-    """项目摘要投影替身：记录列表端点是否把一次性加载的剧本 map 交给它，以及各端点选的产物口径。"""
+    """Project summary projection stand-in: records whether the list endpoint hands it the script map loaded in one go,
+    and the artifact rule each endpoint picks.
+    """
 
     def __init__(self):
         self.last_preloaded_scripts: dict | None = None
@@ -448,7 +475,9 @@ class _FakeSummaries:
 
 
 def build_projects_client(monkeypatch, fake_pm, fake_summaries=None, *, session_factory=None):
-    """``session_factory`` 给出时，路由经它开数据库会话（默认是生产的 ``async_session_factory``）。"""
+    """When ``session_factory`` is given, routes open DB sessions through it (default is production's
+    ``async_session_factory``).
+    """
     use_project_manager(monkeypatch, fake_pm)
     if session_factory is not None:
         use_projects_session_factory(monkeypatch, session_factory)
@@ -466,12 +495,16 @@ def build_projects_client(monkeypatch, fake_pm, fake_summaries=None, *, session_
 
 
 def override(client: TestClient, dependency: Callable[..., Any], provider: Callable[..., Any]) -> None:
-    """给 ``build_projects_client`` 建好的 app 补挂依赖覆盖（``TestClient.app`` 的静态类型只是裸 ASGI 可调用）。"""
+    """Attach dependency overrides to the app built by ``build_projects_client`` (``TestClient.app`` is statically typed
+    only as a bare ASGI callable).
+    """
     cast(FastAPI, client.app).dependency_overrides[dependency] = provider
 
 
 async def seed_project_records(db_factory) -> dict[str, str]:
-    """给项目 demo 留下排队中与执行中的任务各一个、一条有费用的调用记录和一个助手会话，返回两个任务的 id。"""
+    """Leave project demo one queued and one running task, one billed call record and one assistant session; return the
+    two task ids.
+    """
     async with db_factory() as session:
         repo = TaskRepository(session)
         queued = await repo.enqueue(

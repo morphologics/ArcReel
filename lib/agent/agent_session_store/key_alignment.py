@@ -1,17 +1,21 @@
-"""启动时把助手会话的 Agent 上下文记录对齐到当前数据根派生的存储键。
+"""At startup, align the Agent context records of assistant sessions to the storage keys derived from the current data root.
 
-存储键由项目目录的绝对路径派生（:func:`make_project_key`），CLI 续聊只按当前目录的键查找。数据根换了绝对路径
-（桌面端换机器、白标改名、改 ``ARCREEL_DATA_DIR``）后，已有会话仍挂在旧路径派生的键下，续聊会找不到会话。
-这里按每个助手会话的项目名与当前项目目录重算键，把挂在别处的会话用 :class:`SessionRekey` 改过来。
+The storage key is derived from the project directory's absolute path (:func:`make_project_key`), and CLI resume only
+looks up the current directory's key. After the data root's absolute path changes (desktop moved to another machine,
+white-label rename, changed ``ARCREEL_DATA_DIR``), existing sessions still hang under the key derived from the old path,
+and resume can't find them. Here the key is recomputed from each assistant session's project name and the current project
+directory, and sessions hanging elsewhere are moved over with :class:`SessionRekey`.
 
-挂墓碑名的会话（项目已删除）对齐到原名目录的键：已删除项目恢复时按「当前数据根下的原目录」找它们。
+Sessions with a tombstone name (project deleted) are aligned to the key of the original-name directory: when a deleted
+project is restored they are found by "the original directory under the current data root".
 
-键已一致时只读不写，开销是几次查询：
+When keys already match it only reads and doesn't write; the cost is a few queries:
 
-- 数据库镜像开启时，判断全在数据库里完成（会话元数据联摘要表一次查询），只对键不一致的会话按查到的旧键
-  改写记录、移动 SDK 本地 jsonl，不遍历 SDK 本地目录。
-- ``ARCREEL_SDK_SESSION_STORE=off`` 时数据库里没有镜像，逐个检查会话在当前键目录下有没有本地 jsonl，
-  只有找不到的会话才遍历 SDK 本地目录去找。
+- With the database mirror on, the check happens entirely in the database (one query joining session metadata with the
+  summary table); only sessions with mismatched keys have their records rewritten from the old key found and their SDK
+  local jsonl moved, without walking the SDK local directory.
+- With ``ARCREEL_SDK_SESSION_STORE=off`` there is no mirror in the database; each session is checked for a local jsonl
+  under the current key directory, and only sessions not found trigger a walk of the SDK local directory.
 """
 
 from __future__ import annotations
@@ -38,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class KeyAlignment:
-    """一次对齐的结果：数据库记录改到当前键下的会话，与本地 jsonl 移到当前键目录下的会话。"""
+    """Result of one alignment: sessions whose database records moved to the current key, and sessions whose local jsonl moved to the current key directory."""
 
     rewritten: frozenset[str] = frozenset()
     moved: frozenset[str] = frozenset()
@@ -51,7 +55,7 @@ async def align_session_keys(
     sdk_config_dir: Path,
     store_enabled: bool,
 ) -> KeyAlignment:
-    """把助手会话的 Agent 上下文记录改到 ``projects_dir`` 下项目目录派生的键，返回改动的会话。重复执行是空操作。"""
+    """Move the Agent context records of assistant sessions to the key derived from the project directory under ``projects_dir``, returning the changed sessions. Re-running is a no-op."""
     async with session_factory() as session:
         sessions = (await session.execute(select(AgentSession.sdk_session_id, AgentSession.project_name))).all()
     if not sessions:
@@ -76,7 +80,7 @@ async def align_session_keys(
 
 
 def _home_keys(projects_dir: Path, project_names: Iterable[str]) -> dict[str, str]:
-    """会话项目名 → 它的 Agent 上下文应在的存储键；墓碑名取原名，名字不合法的不处理。"""
+    """Session project name → the storage key its Agent context should be under; tombstone names use the original name, invalid names are skipped."""
     keys: dict[str, str] = {}
     for name in project_names:
         parsed = parse_deleted_project_name(name)
@@ -104,6 +108,7 @@ async def _align_store_records(
         sessions_by_move: dict[tuple[str, str], list[str]] = defaultdict(list)
         for session_id, keys in keys_by_session.items():
             target = target_by_session.get(session_id)
+            # Records already under the current key are enough to resume; SessionRekey would not merge copies elsewhere either, so leave them alone
             if target is None or target in keys:
                 continue
             if len(keys) > 1:
@@ -135,7 +140,7 @@ async def _align_store_records(
 
 
 def _align_local_only(target_by_session: dict[str, str], sdk_config_dir: Path) -> set[str]:
-    """数据库没有镜像时，当前键目录下找不到本地记录的会话才去别的键目录找来移过去。"""
+    """Without a database mirror, only sessions with no local record under the current key directory are searched for in other key directories and moved over."""
     sdk_projects_dir = sdk_config_dir / "projects"
     if not sdk_projects_dir.is_dir():
         return set()

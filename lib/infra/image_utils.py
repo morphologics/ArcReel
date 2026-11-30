@@ -10,12 +10,18 @@ from io import BytesIO
 
 from PIL import Image, ImageOps
 
-_COMPRESS_THRESHOLD = 2 * 1024 * 1024
+_COMPRESS_THRESHOLD = 2 * 1024 * 1024  # 2 MB
 _MAX_LONG_EDGE = 2048
+# Limit on the decoded pixel count (8192×8192). The byte limit can't stop this layer: a low-entropy PNG can pack
+# hundreds of millions of pixels into under 30MB; PIL's own MAX_IMAGE_PIXELS only raises DecompressionBombError above
+# twice its value, and between one and two times (about 89 to 178 million pixels) it only warns and lets it through,
+# while a single RGBA buffer is hundreds of MB. The top grid composite option is 4K square (about 17 million pixels);
+# with several times headroom above that, larger images are explicitly rejected here.
 MAX_UPLOAD_PIXELS = 8192 * 8192
 _JPEG_QUALITY = 85
-# sentinel：意为「不向 PIL 传 subsampling」。PIL 的 subsampling=-1 仅在 JPEG→JPEG 时表示
-# “保持源色度”，对 PNG/其它源解码后再编码不合法，故默认用本 sentinel 拦掉，保证缺省行为不变。
+# sentinel: means "don't pass subsampling to PIL". PIL's subsampling=-1 means "keep source chroma" only for
+# JPEG->JPEG, and is invalid when re-encoding decoded PNG/other sources, so this sentinel blocks it by default, keeping
+# the default behavior unchanged.
 _SUBSAMPLING_KEEP = -1
 
 _EXIF_ORIENTATION = 0x0112
@@ -30,20 +36,20 @@ IMAGE_FILE_EXTENSIONS: tuple[str, ...] = tuple(suffix for group in IMAGE_FORMAT_
 
 
 class ImagePixelLimitError(ValueError):
-    """图片解码后的像素总数超过 ``MAX_UPLOAD_PIXELS``。
+    """The decoded pixel count of the image exceeds ``MAX_UPLOAD_PIXELS``.
 
-    继承 ValueError：调用方不单独处理时，与其它无效图片一样收口为 400。
+    Subclasses ValueError: when callers don't handle it separately, it ends as a 400 like other invalid images.
     """
 
 
 def _ensure_pixel_budget(size: tuple[int, int]) -> None:
-    """在解码分配像素缓冲之前拦掉超大图。"""
+    """Stop oversized images before decoding allocates the pixel buffer."""
     if size[0] * size[1] > MAX_UPLOAD_PIXELS:
         raise ImagePixelLimitError(f"image has {size[0]}x{size[1]} pixels, over the {MAX_UPLOAD_PIXELS} limit")
 
 
 def _open_oriented(content: bytes, *, target_modes: tuple[str, ...], fallback_mode: str) -> Image.Image:
-    """解码 + EXIF 方向矫正 + 收敛到目标颜色模式。返回与源解码器解耦的图像对象。"""
+    """Decode + EXIF orientation correction + convert to the target color mode. Returns an image object decoupled from the source decoder."""
     with Image.open(BytesIO(content)) as src:
         img = ImageOps.exif_transpose(src)
         if img.mode not in target_modes:
@@ -52,7 +58,7 @@ def _open_oriented(content: bytes, *, target_modes: tuple[str, ...], fallback_mo
 
 
 def _fit_long_edge(img: Image.Image, max_long_edge: int) -> Image.Image:
-    """长边超限时等比缩放；极端宽高比下短边钳到至少 1 像素，避免 resize(…, 0) 报错。"""
+    """Scale proportionally when the long edge exceeds the limit; at extreme aspect ratios the short edge is clamped to at least 1 pixel to avoid a resize(…, 0) error."""
     w, h = img.size
     long_edge = max(w, h)
     if long_edge <= max_long_edge:
@@ -79,14 +85,23 @@ def convert_image_bytes_to_png(content: bytes) -> bytes:
 
 def normalize_storyboard_upload(content: bytes, *, max_long_edge: int | None = _MAX_LONG_EDGE) -> bytes:
     """
-    将上传的分镜图归一化为 PNG 字节：exif 矫正方向、长边超限时等比缩放。
+    Normalize an uploaded storyboard image to PNG bytes: fix orientation via exif, scale proportionally when the long edge
+    exceeds the limit.
 
-    分镜图 canonical 路径固定为 .png（resource_paths / VersionManager / restore
-    均按此扩展名工作），因此无论输入格式一律转 PNG。
-    已合规的 PNG（模式/方向/尺寸均达标）原样返回，不做无谓的解码重编码。
+    The canonical storyboard image path is always .png (resource_paths / VersionManager / restore all work with this
+    extension), so any input format is converted to PNG. A PNG that already complies (mode/orientation/size all OK) is
+    returned as is, with no pointless decode and re-encode.
 
-    ``max_long_edge=None`` 表示不缩放，只做格式/方向归一化——宫格联合图等
-    分辨率即信息量的上传走此档，避免 4K 联合图被静默降采样后切格失真。
+    ``max_long_edge=None`` means no scaling, only format/orientation normalization -- uploads where resolution is
+    information, such as grid composites, use this, so a 4K grid composite isn't silently downsampled and distorted at
+    grid split.
+
+    Raises:
+        ImagePixelLimitError: if the decoded pixel count exceeds MAX_UPLOAD_PIXELS.
+        ValueError: if the input bytes are not a valid image.
+
+
+
 
     Raises:
         ImagePixelLimitError: if the decoded pixel count exceeds MAX_UPLOAD_PIXELS.
@@ -110,6 +125,7 @@ def normalize_storyboard_upload(content: bytes, *, max_long_edge: int | None = _
             img.save(out, format="PNG")
             return out.getvalue()
     except ImagePixelLimitError:
+        # the image itself parses, it is just too large -- keep this type so the caller can give an actionable hint
         raise
     except Exception as e:
         raise ValueError("Invalid image") from e
@@ -136,11 +152,17 @@ def compress_image_bytes(
     subsampling: int = _SUBSAMPLING_KEEP,
 ) -> bytes:
     """
-    将任意图片字节压缩为 JPEG：等比缩放到长边不超过 max_long_edge，
-    quality 控制 JPEG 压缩质量。
+    Compress any image bytes to JPEG: scale proportionally so the long edge is at most max_long_edge; quality controls
+    JPEG compression quality.
 
-    subsampling 控制 JPEG 色度抽样（0=4:4:4 视觉无损，2=4:2:0 默认）；缺省为
-    _SUBSAMPLING_KEEP，此时完全不向 PIL 传该参数，保持 PIL 默认（与历史行为一致）。
+    subsampling controls JPEG chroma subsampling (0=4:4:4 visually lossless, 2=4:2:0 default); it defaults to
+    _SUBSAMPLING_KEEP, in which case the parameter is not passed to PIL at all, keeping PIL's default (same as historical
+    behavior).
+
+    Raises:
+        ValueError: if the input bytes are not a valid image.
+
+
 
     Raises:
         ValueError: if the input bytes are not a valid image.

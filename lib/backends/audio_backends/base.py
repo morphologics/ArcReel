@@ -1,4 +1,4 @@
-"""语音合成（TTS）服务层核心接口定义。"""
+"""Core interface definitions of the speech synthesis (TTS) service layer."""
 
 from __future__ import annotations
 
@@ -14,17 +14,20 @@ class AudioCapability(StrEnum):
     """音频后端支持的能力枚举。"""
 
     TEXT_TO_SPEECH = "text_to_speech"
+    #: The synthesis request's ``speed`` is passed to the provider. Backends that don't declare it ignore speed, and the narration speed in project settings has no effect on them.
     SPEECH_SPEED = "speech_speed"
 
 
 @dataclass
 class AudioSynthesisRequest:
-    """通用语音合成请求。各 Backend 忽略不支持的字段。"""
+    """Generic speech synthesis request. Each Backend ignores fields it doesn't support."""
 
     text: str
     output_path: Path
     voice: str
     language_type: str = "Chinese"
+    # Speed only takes effect for backends declaring ``AudioCapability.SPEECH_SPEED``; synchronous qwen3-tts-flash doesn't support it
+    # (speech_rate is only available in the realtime WebSocket version), so the backend logs at debug and ignores it.
     speed: float | None = None
 
 
@@ -48,7 +51,7 @@ class AudioSynthesisResult:
 
 
 class AudioBackend(Protocol):
-    """语音合成后端协议。"""
+    """Speech synthesis backend protocol."""
 
     @property
     def name(self) -> str: ...

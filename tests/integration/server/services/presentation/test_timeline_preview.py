@@ -1,4 +1,6 @@
-"""剪辑视图预览的素材层：旁白版本取项目默认值，字幕与剪映草稿取自同一份呈现模型。"""
+"""Material layer of the edit-view preview: the narration version takes the project default; subtitles and the
+JianYing draft come from the same presentation model.
+"""
 
 from __future__ import annotations
 
@@ -42,6 +44,8 @@ async def test_tts_project_previews_narration_audio_and_subtitles_that_follow_it
 
     assert (media.timeline_id, media.revision, media.narration) == (timeline_id, 2, "with_narration")
     versions = VersionManager(project_path)
+    # Subtitles start at the narration start and spread over the narration duration; S02's narration is longer
+    # than the video, and subtitles still cover the whole narration
     assert _rows(media) == [
         (
             "E1S01",
@@ -80,6 +84,8 @@ async def test_provider_audio_switch_follows_the_current_video_version_record(tm
         ("E1S02", True),
     ]
 
+    # Provider original audio was turned off at generation: even if the file has an audio track, neither the
+    # final cut nor the preview uses it
     VersionManager(project_path).update_version_metadata("videos", "E1S02", 1, execution_generate_audio=False)
 
     assert [(unit.unit_id, unit.provider_audio) for unit in (await service.media("demo", timeline_id)).units] == [

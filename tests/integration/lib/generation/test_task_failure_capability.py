@@ -37,14 +37,14 @@ from tests.factories import make_display_names
 
 @pytest.mark.parametrize("code", sorted(CAPABILITY_FAILURE_CODES))
 def test_capability_code_has_all_three_locales(code):
-    """每个 code 就是 errors 目录的 key（identity 映射），三语都必须有模板。"""
+    """Each code is the key in the errors catalog (identity mapping); all three languages must have a template."""
     assert FAILURE_CODE_KEYS[code] == code
     for locale in ("zh", "en", "vi"):
         assert code in MESSAGES[locale], f"{locale} 缺少 {code}"
 
 
 def _translator(locale: str):
-    """与 ``lib.i18n.get_translator`` 同构：把 locale 绑进去，读侧就是这么调的。"""
+    """Same shape as ``lib.i18n.get_translator``: binds the locale, which is how the read side calls it."""
 
     def translate(key: str, **params) -> str:
         return i18n_translate(key, locale=locale, **params)
@@ -53,13 +53,16 @@ def _translator(locale: str):
 
 
 def test_stored_reason_renders_per_locale():
-    """同一条落库 error_message 在三语下渲染成三种文案。"""
+    """The same stored error_message renders as three different texts in the three languages."""
     stored = encode_task_failure_message(
         VideoCapabilityError("video_duration_not_supported", duration=7, supported="5, 10")
     )
     assert stored == '[video_duration_not_supported] {"duration": 7, "supported": "5, 10"}'
 
     for locale in ("zh", "en", "vi"):
+        # Expected values come independently from each locale's template catalog rather than comparing render results
+        # with each other -- asserting only "all three differ" would still pass if the zh/en/vi templates or the locale
+        # mapping were swapped.
         expected = MESSAGES[locale]["video_duration_not_supported"].format(duration=7, supported="5, 10")
         assert render_failure(stored, _translator(locale), make_display_names(locale)) == expected
 
@@ -75,9 +78,11 @@ def test_artifact_download_failure_is_eligible_for_retry_download():
 
 
 def test_an_endpoint_whose_media_runtime_is_missing_fails_in_the_reader_s_language():
-    """媒体类型不是 ComfyUI 端点认得的那两个（schema 之外，手工改库才会出现）时构造 backend 即失败。
+    """Building the backend fails when the media type is not one of the two a ComfyUI endpoint knows (outside the
+    schema; only appears after a manual DB edit).
 
-    那一笔必须落成结构化失败：落一段裸文本的话，非中文用户在任务列表里看到的是一句中文。
+    That failure must be stored as a structured failure: if stored as bare text, non-Chinese users would see a
+    Chinese sentence in the task list.
     """
     stored = encode_task_failure_message(
         ComfyuiError("provider_unsupported_media", provider_id="custom-1", media_type="audio")
@@ -91,7 +96,7 @@ def test_an_endpoint_whose_media_runtime_is_missing_fails_in_the_reader_s_langua
 
 
 def test_encode_covers_every_capability_exception_type():
-    """三类能力异常都走结构化编码，不再落成烘焙文案。"""
+    """All three kinds of capability exception use structured encoding instead of being stored as baked-in text."""
     cases = [
         ImageCapabilityError("image_endpoint_mismatch_no_t2i", model="gpt-image-1"),
         VideoCapabilityError("video_start_image_unreadable", model="kling-v1", name="a.png"),
@@ -169,6 +174,8 @@ def test_video_request_facts_rejection_keeps_code_and_params_for_localized_tasks
         assert render_failure(stored, _translator(locale), make_display_names(locale)) == expected
 
 
+#: Video generation no longer reads the failure codes and retry markers removed after the narration delivery;
+#: the original text on historical task rows passes through unchanged.
 _RETIRED_NARRATED_VIDEO_CODES = (
     "tts_duration_endpoint_fixed",
     "video_shorter_than_tts",
@@ -202,10 +209,12 @@ def test_retired_narrated_video_codes_are_gone_and_historic_rows_pass_through(co
     ],
 )
 def test_encode_video_bucket_capability_error_renders_per_locale(code: str, generation_type: VideoGenerationType):
-    """视频解析闸异常（VideoBucketCapabilityError）同走结构化编码，读侧三语渲染。
+    """Video parsing-gate exceptions (VideoBucketCapabilityError) also use structured encoding and render in three
+    languages on the read side.
 
-    三个 code 逐个断言渲染结果：只覆盖其中一个的话，另两条模板的占位符拼错或参数缺失
-    仍会通过 —— key 齐备性由 ``test_video_bucket_codes_registered_with_all_three_locales`` 单独保证。
+    The render result is asserted for each of the three codes: covering only one of them would still pass if the
+    other two templates had misspelled placeholders or missing params -- key completeness is guaranteed separately
+    by ``test_video_bucket_codes_registered_with_all_three_locales``.
     """
     exc = VideoBucketCapabilityError(
         code=code,
@@ -225,7 +234,9 @@ def test_encode_video_bucket_capability_error_renders_per_locale(code: str, gene
 
 @pytest.mark.parametrize("generation_type", ["t2i", "i2i"])
 def test_encode_image_bucket_capability_error_renders_per_locale(generation_type: str):
-    """图片解析闸异常（ImageBucketCapabilityError）与执行层 ImageCapabilityError 共用 code，同走结构化编码。"""
+    """Image parsing-gate exceptions (ImageBucketCapabilityError) share codes with the execution-layer
+    ImageCapabilityError and use the same structured encoding.
+    """
     exc = ImageBucketCapabilityError(generation_type=generation_type, provider_id="custom-3", model_id="relay-img")
     stored = encode_task_failure_message(exc)
     code = f"image_capability_missing_{generation_type}"
@@ -246,29 +257,30 @@ def test_encode_image_bucket_capability_error_renders_per_locale(generation_type
     ],
 )
 def test_video_bucket_codes_registered_with_all_three_locales(code):
-    """解析闸的 code 是 errors 目录 key 的 identity 映射，三语模板齐备。"""
+    """Parsing-gate codes are an identity mapping of errors catalog keys; templates exist in all three languages."""
     assert FAILURE_CODE_KEYS[code] == code
     for locale in ("zh", "en", "vi"):
         assert code in MESSAGES[locale], f"{locale} 缺少 {code}"
 
 
 def test_encode_stringifies_non_json_params():
-    """params 值不是 JSON 原生类型时降级为字符串，编码不得在失败路径里抛错。
+    """Params values that are not native JSON types degrade to strings; encoding must not raise on the failure path.
 
-    ``video_duration_invalid`` 回显的是调用方拒绝的原始值，类型不可控。
+    ``video_duration_invalid`` echoes the raw value the caller rejected, whose type is not controlled.
     """
     stored = encode_task_failure_message(VideoCapabilityError("video_duration_invalid", duration=Path("weird")))
     assert json.loads(stored.split("] ", 1)[1]) == {"duration": "weird"}
 
 
 def test_bound_reason_preserves_scalar_param_types():
-    """裁剪不得改掉同条失败里其它参数的类型。
+    """Trimming must not change the types of other params in the same failure.
 
-    裁剪是整个 params 一起过一遍的：只要有任一参数超长触发裁剪，同条失败携带的全部标量都会
-    跟着走一遍归一。把 JSON 原生标量转成文本会在重新编码时被加上引号存回去（``42`` 变
-    ``"42"``、``True`` 变 ``"true"``、``None`` 变 ``"null"``），落库信封的参数类型就变了；
-    模板若用带类型说明符的占位符（如 ``{n:d}``），``str.format`` 抛出的异常会被
-    ``lib/i18n/__init__.py::_`` 吞掉，最终把裸占位符显示给用户。
+    Trimming passes over the whole params at once: as soon as any param is too long and triggers trimming, every
+    scalar carried by the same failure gets normalized too. Turning native JSON scalars into text makes them stored
+    back with quotes on re-encoding (``42`` becomes ``"42"``, ``True`` becomes ``"true"``, ``None`` becomes
+    ``"null"``), changing the param types of the stored envelope; if a template uses a placeholder with a type
+    specifier (e.g. ``{n:d}``), the exception raised by ``str.format`` is swallowed by
+    ``lib/i18n/__init__.py::_`` and the bare placeholder is finally shown to the user.
     """
     stored = encode_failure("resume_expired_detail", detail="x" * 3000, retries=3, ratio=1.5, expired=True, note=None)
 
@@ -282,11 +294,14 @@ def test_bound_reason_preserves_scalar_param_types():
     assert isinstance(params["ratio"], float)
     assert params["expired"] is True
     assert params["note"] is None
+    # The overlong one is still narrowed.
     assert len(params["detail"]) < 3000
 
 
 def test_unregistered_capability_code_degrades_to_passthrough_text():
-    """code 未登记时退回非结构化文本，读侧原样透传——失败原因不丢，任务不卡 running。"""
+    """An unregistered code falls back to unstructured text and the read side passes it through unchanged -- the
+    failure reason is not lost and the task does not get stuck in running.
+    """
     exc = VideoCapabilityError("video_totally_new_code", model="x")
     stored = encode_task_failure_message(exc)
     assert stored == "video_totally_new_code"
@@ -300,7 +315,9 @@ def test_non_capability_exception_still_passes_through():
 
 
 def test_provider_rejection_stores_status_and_reason_as_separate_params():
-    """上游确定性 4xx：状态码进译文，拒因摘要以独立参数原样留在信封里。"""
+    """Deterministic upstream 4xx: the status code goes into the translated text, and the rejection-reason summary
+    stays unchanged in the envelope as a separate param.
+    """
     request = httpx.Request("POST", "https://x/v2?api_key=SECRETKEY")
     exc = ProviderRejectedError(
         "400 response for https://x/v2",
@@ -319,11 +336,15 @@ def test_provider_rejection_stores_status_and_reason_as_separate_params():
     for locale in ("zh", "en", "vi"):
         rendered = render_failure(stored, _translator(locale), make_display_names(locale))
         assert rendered == MESSAGES[locale]["task_fail_provider_rejected"].format(status=400)
+        # The summary is upstream's original text and does not go into the translation -- the read side shows it as a
+        # separate field.
         assert "InvalidParameter" not in rendered
 
 
 def test_provider_rejection_without_a_reason_still_stores_the_status():
-    """摘要缺席（认证类不透传、空响应体）时仍走结构化信封，读侧照常拿到本地化文案。"""
+    """Without a summary (auth errors are not passed through, empty response body) the structured envelope is still
+    used and the read side still gets localized text.
+    """
     request = httpx.Request("POST", "https://x/v2?api_key=SECRETKEY")
     exc = ProviderRejectedError(
         "401 response for https://x/v2",
@@ -353,7 +374,9 @@ def test_provider_rejection_without_a_reason_still_stores_the_status():
     ],
 )
 def test_legacy_rows_render_without_error(legacy):
-    """存量行（空值 / 纯文本 / 无法解析的伪结构化）读取不炸，一律原样返回。"""
+    """Existing rows (empty / plain text / unparseable pseudo-structured) are read without crashing and always
+    returned unchanged.
+    """
     assert render_failure(legacy, _translator("en"), make_display_names("en")) == legacy
 
 
@@ -362,7 +385,9 @@ def _encode_cascade(dependency_task_id: str, reason: str) -> str:
 
 
 def test_cascade_reason_renders_upstream_reason_per_locale():
-    """被上游连坐的任务不能退化成裸 [code]：级联包裹与其内层原因都按读侧语言渲染。"""
+    """A task failed by an upstream cascade must not degrade to a bare [code]: both the cascade wrapper and its inner
+    reason render in the reader's language.
+    """
     upstream = encode_task_failure_message(
         VideoCapabilityError("video_duration_not_supported", duration=7, supported="5, 10")
     )
@@ -380,11 +405,13 @@ def test_cascade_reason_renders_upstream_reason_per_locale():
 
 
 def test_deep_cascade_chain_keeps_root_cause_renderable():
-    """长依赖链上每层都要渲染成本地化文案，而不是嵌一段被切坏的内层信封。
+    """Every layer of a long dependency chain must render as localized text, not embed a chopped inner envelope.
 
-    逐层包裹近指数增长：每层把上一层整个信封重新编码进 JSON，转义使长度翻倍，七层左右撑破
-    落库预算，裁剪只能从尾部切字符，把内层切在 JSON 中途——外层仍可解析，读侧却把残缺内层
-    当普通文本原样嵌进本地化文案。编码前折叠掉中间层后，串长与链深无关。
+    Layer-by-layer wrapping grows almost exponentially: each layer re-encodes the whole previous envelope into
+    JSON, escaping doubles the length, and around seven layers break the storage budget; trimming can only cut
+    characters from the tail, cutting the inner layer mid-JSON -- the outer layer still parses, but the read side
+    embeds the broken inner layer as plain text in the localized text. With middle layers collapsed before encoding,
+    the string length is independent of chain depth.
     """
     upstream = encode_task_failure_message(
         VideoCapabilityError("video_duration_not_supported", duration=7, supported="5, 10")
@@ -398,6 +425,7 @@ def test_deep_cascade_chain_keeps_root_cause_renderable():
         lengths.add(len(stored))
         rendered = render_failure(stored, _translator("zh"), make_display_names("zh"))
         assert rendered is not None
+        # Both the direct dependency and the root cause are present, and no machine-code fragment leaks out.
         assert f"{depth:032d}" in rendered
         assert inner in rendered
         assert "[cascade_blocked_dependency]" not in rendered
@@ -407,14 +435,16 @@ def test_deep_cascade_chain_keeps_root_cause_renderable():
 
 
 def test_collapse_cascade_reason_leaves_non_cascade_reason_untouched():
-    """非级联原因（含 provider 原始文本）不该被折叠动到。"""
+    """Non-cascade reasons (including raw provider text) must not be touched by collapsing."""
     upstream = encode_task_failure_message(VideoCapabilityError("video_duration_invalid", duration="x"))
     assert collapse_cascade_reason(upstream) == upstream
     assert collapse_cascade_reason("provider rejected") == "provider rejected"
 
 
 def test_cascade_reason_with_unstructured_upstream_still_renders():
-    """上游原因是 provider 原始异常文本时，包裹层仍本地化，内层原样透传。"""
+    """When the upstream reason is raw provider exception text, the wrapper layer is still localized and the inner
+    layer passes through unchanged.
+    """
     stored = _encode_cascade("5a38f38e", "provider rejected")
     rendered = render_failure(stored, _translator("zh"), make_display_names("zh"))
     assert rendered != stored
@@ -422,9 +452,10 @@ def test_cascade_reason_with_unstructured_upstream_still_renders():
 
 
 def test_render_degrades_when_json_hits_recursion_limit(monkeypatch):
-    """params 短而深时 ``json.loads`` 自身会撞递归上限。
+    """When params are short but deep, ``json.loads`` itself hits the recursion limit.
 
-    渲染发生在 HTTP 请求内，异常逸出就是 500，因此与畸形 JSON 同样处置：原样透传，原因不丢。
+    Rendering happens inside the HTTP request, so an escaping exception means a 500; it is therefore handled like
+    malformed JSON: passed through unchanged, the reason is not lost.
     """
     stored = '[video_reference_images_unreadable] {"names": [[[1]]]}'
 
@@ -437,11 +468,12 @@ def test_render_degrades_when_json_hits_recursion_limit(monkeypatch):
 
 
 def test_bound_reason_shrinks_oversized_non_string_params():
-    """非字符串参数撑爆预算时也要留下可解析的信封。
+    """When non-string params blow the budget, a parseable envelope must still remain.
 
-    ``video_duration_invalid`` 回显调用方拒绝的原始配置值，导入或手工编辑的 project.json
-    能把它写成一个大数组；JSON 原生类型不经 ``default=str``，没有字符串参数可收窄时旧路径
-    会退到裸切片，把信封切在 JSON 中途，读侧解析失败后原样吐出整串机器码。
+    ``video_duration_invalid`` echoes the raw config value the caller rejected; an imported or hand-edited
+    project.json can make it a large array. Native JSON types do not go through ``default=str``, so with no string
+    param to narrow, the old path fell back to a raw slice, cutting the envelope mid-JSON; the read side then failed
+    to parse it and spat out the whole machine-code string unchanged.
     """
     stored = encode_task_failure_message(VideoCapabilityError("video_duration_invalid", duration=list(range(2000))))
     assert len(stored) > 2000
@@ -449,6 +481,7 @@ def test_bound_reason_shrinks_oversized_non_string_params():
     bounded = bound_reason(stored, 2000)
 
     assert len(bounded) <= 2000
+    # Still a valid envelope: the read side can parse it and renders localized text instead of a bare machine code.
     rendered = render_failure(bounded, _translator("en"), make_display_names("en"))
     assert rendered is not None
     assert rendered != bounded
@@ -456,13 +489,16 @@ def test_bound_reason_shrinks_oversized_non_string_params():
 
 
 def test_bound_reason_shrinks_escape_heavy_params():
-    """转义后翻倍的参数也要收窄成合法信封，而不是被判定「砍不动」退回裸切片。
+    """Params that double in size after escaping must also be narrowed into a valid envelope, not judged "cannot be
+    cut" and sent back to a raw slice.
 
-    超额长度以编码后的字符计，而 ``"`` / ``\\`` 经 JSON 转义占两列：拿它直接当要砍的原始
-    字符数比较，会把原始长度小于超额长度、但实际收窄后装得下的参数误判成无从收窄。
+    The excess length is counted in encoded characters, while ``"`` / ``\\`` take two columns after JSON escaping:
+    comparing it directly as the raw character count to cut would misjudge a param whose raw length is smaller than
+    the excess, but that actually fits once narrowed, as impossible to narrow.
     """
     names = "\\" * 900
     stored = encode_failure("image_reference_images_unreadable", names=names)
+    # Escaping makes the encoded length about twice the raw length -- exactly the precondition for the misjudgement.
     assert len(stored) > 2 * len(names)
 
     bounded = bound_reason(stored, 900)
@@ -471,14 +507,16 @@ def test_bound_reason_shrinks_escape_heavy_params():
     rendered = render_failure(bounded, _translator("en"), make_display_names("en"))
     assert rendered is not None
     assert "image_reference_images_unreadable" not in rendered
+    # When the budget can hold a good part of the param, it must not be emptied -- the diagnostic content is the whole
+    # value of this reason.
     assert len(json.loads(bounded.split(" ", 1)[1])["names"]) > 100
 
 
 def _oversized_envelope() -> str:
-    """一个超出 2000 字符预算、且整体仍是合法 ``[code] {params}`` 的信封。
+    """An envelope beyond the 2000-character budget that is still a valid ``[code] {params}`` as a whole.
 
-    超长部分必须落在 JSON 内部：拼在 ``}`` 之后的尾巴会让 ``_STRUCTURED_RE`` 失配，裁剪在
-    进入 ``json`` 之前就返回，测不到本节要测的降级路径。
+    The overlong part must sit inside the JSON: a tail appended after ``}`` would make ``_STRUCTURED_RE`` not
+    match, and trimming would return before reaching ``json``, missing the degradation path this section tests.
     """
     stored = encode_failure("video_duration_invalid", duration="x" * 3000)
     assert len(stored) > 2000
@@ -501,7 +539,9 @@ def test_as_shrinkable_degrades_when_param_json_hits_recursion_limit(monkeypatch
 
 
 def test_bound_reason_degrades_when_params_json_load_hits_recursion_limit(monkeypatch):
-    """params 深到 ``json.loads`` 自身撞递归上限时退回字符裁剪，而不是把异常抛进落库路径。"""
+    """When params are so deep that ``json.loads`` itself hits the recursion limit, fall back to character trimming
+    instead of throwing into the storage path.
+    """
     stored = _oversized_envelope()
 
     def _boom(*_args, **_kwargs):

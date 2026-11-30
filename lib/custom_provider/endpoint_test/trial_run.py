@@ -1,16 +1,21 @@
-"""测试连接：真实提交一次生成并轮询到终态，会产生费用。
+"""Test connection: really submit one generation and poll to a terminal state; this incurs cost.
 
-视频与图像两类端点共用这一条路径：差别只在构造哪种生成请求、记哪种 ``call_type``、产物落成哪个
-文件名，而「提交、轮询、取件、记账、写盘、取消」这六件事与产的是图还是片无关。
+Video and image endpoints share this one path: they differ only in which generation request is built, which
+``call_type`` is recorded and which filename the artifact is saved under, while the six things "submit, poll, fetch,
+account, write to disk, cancel" do not depend on whether it produces an image or a video.
 
-跑的是生产那一条路——同一个 backend 类、同一个 ``poll_with_retry``（视频侧全局
-``video_poll_timeout_seconds``、连续失败预算、退避与 ``Retry-After``）、同一个下载路径。只有承载
-不同：进程内 asyncio 任务，不走 tasks/worker 队列，产物不进项目也不进资产库。这样「测试连接通过」
-才等价于「这个模型行真的能用」，而不是等价于「另一条只在测试里存在的路径能用」。
+It runs the production path -- the same backend class, the same ``poll_with_retry`` (on the video side the global
+``video_poll_timeout_seconds``, consecutive failure budget, backoff and ``Retry-After``), the same download path.
+Only the carrier differs: an in-process asyncio task, not the tasks/worker queue, and the artifact goes into neither
+a project nor the asset library. Only this way does "test connection passed" mean "this model row really works"
+rather than "another path that only exists in tests works".
 
-状态只在内存里活到终态，终态一到写盘（``DataRootLayout.trial_runs_dir/{id}/``）并从内存移除，读接口
-一律读盘；24 小时后整目录清掉。取消停的是本地轮询，记账按失败结算——远端叫不叫得停由 backend 自己在
-它的取消路径上决定，与结算无关：钱可能已经花了，账本不能因为用户点了取消就假装没发生。
+State lives in memory only until the terminal state; at the terminal state it is written to disk
+(``DataRootLayout.trial_runs_dir/{id}/``) and removed from memory, and the read endpoints always read from disk; the
+whole directory is removed after 24 hours. Cancelling stops the local polling and the accounting settles as failed --
+whether the remote side can be stopped is decided by the backend on its own cancel path and is unrelated to
+settlement: the money may already be spent, and the ledger cannot pretend nothing happened because the user clicked
+cancel.
 """
 
 from __future__ import annotations
@@ -72,14 +77,18 @@ from .modes import EndpointTestMode, supports_test_mode
 
 logger = logging.getLogger(__name__)
 
+#: Lifetime of result directories. Cleanup happens at process start and on every new run; no timer is scheduled.
 TRIAL_RUN_TTL_SECONDS = 24 * 3600
 
 MAX_POLL_RESPONSES = 20
 
+#: The four stage points the result body gives: the first three are the three stages the runtime traces, the fourth is saving the artifact.
 TRIAL_RUN_STAGES = ("submit", "poll", "result", "artifact")
 
 _RESULT_FILE = "result.json"
 
+#: ``media_type`` -> filename the artifact is saved as. The extension is not decoration: besides read endpoints
+#: declaring MIME from the saved bytes, the two artifact kinds must also be distinguishable in the same result directory.
 _ARTIFACT_FILE_BY_MEDIA_TYPE: Mapping[str, str] = {"video": "artifact.mp4", "image": "artifact.png"}
 
 _RUN_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
@@ -93,30 +102,38 @@ class TrialRunStatus(StrEnum):
 
 
 class TrialRunBusyError(Exception):
-    """该用户已有一个测试连接在跑。"""
+    """This user already has a test connection running."""
 
 
 @dataclass(frozen=True)
 class TrialRunTarget:
-    """一次测试连接的目标：记账身份 + backend 构造方式。
+    """Target of one test connection: accounting identity + how to build the backend.
 
-    内联定义与模型行两条入口在这里汇合成同一个值对象，之后的记账、轮询、写盘与取消对两者完全
-    一致——「内置与自定义同一资源、同一结果体、同一记账」就是这个汇合点的直接结果。
-    ``definition`` 在目标是声明式端点（内联定义，或模型行挂着自定义 / 内置声明式端点）时才有，
-    它决定结果体里能不能给出渲染后的请求与逐阶段提取；Python 实现的端点两段为空。
+    The inline definition and model row entry points converge here into the same value object, after which accounting,
+    polling, disk writes and cancellation are identical for both -- "built-in and custom share the same resource, the
+    same result body, the same accounting" is a direct consequence of this convergence point. ``definition`` is only
+    present when the target is a declarative endpoint (an inline definition, or a model row carrying a custom / built-in
+    declarative endpoint); it decides whether the result body can give the rendered request and per-stage extraction;
+    for Python-implemented endpoints both sections are empty.
     """
 
     provider: str
     model: str
     build_backend: Callable[[], Awaitable[Any]]
     definition: Mapping[str, Any] | None = None
+    #: Whether this endpoint produces video or images: decides which generation request is built, which call_type is
+    #: recorded and which filename the artifact gets. Both declarative and ComfyUI endpoints declare it in their definition, read via ``definition_media_type``.
     media_type: str = "video"
+    #: Whether to run the production capability gate before submitting. Paid channels always run it (declared violations
+    #: are rejected before paying); ComfyUI endpoints have a fixed cost of 0, and capabilities are derived from node bindings
+    #: which the inline definition entry point cannot get, so running the gate would only turn "the binding missed the first
+    #: frame" into a capability rejection -- while the user clicks test connection precisely to see what ComfyUI itself says.
     gate_capabilities: bool = True
     snapshot: CapabilitySnapshot | None = None
 
 
 def _as_float(value: object) -> float | None:
-    """读盘字段按声明类型收口：坏值抛出后由 ``get`` 归入受控失败路径（读接口 404，不是 500）。"""
+    """Narrow fields read from disk to their declared types: bad values raise and ``get`` routes them into the controlled failure path (read endpoint 404, not 500)."""
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
@@ -140,21 +157,25 @@ def _as_str(value: object) -> str | None:
 
 @dataclass
 class TrialRun:
-    """一次测试连接的完整结果体。运行中只有前几个字段有值。"""
+    """Full result body of one test connection. While running only the first few fields have values."""
 
     id: str
     status: TrialRunStatus
     provider: str
     model: str
     created_at: float
+    #: Whether this job produces video or an image. The read side uses it to decide whether to show the artifact in a player or as an image.
     media_type: str = "video"
     finished_at: float | None = None
     api_call_id: int | None = None
+    #: The id the provider gave this call (ComfyUI's ``prompt_id``, a declarative endpoint's ``task_id``).
     provider_job_id: str | None = None
+    #: Rendered and redacted submit request; None when there is no definition to render (Python-implemented endpoints, ComfyUI endpoints).
     request: dict[str, Any] | None = None
     submit_response: object | None = None
     poll_responses: list[object] = field(default_factory=list)
     result_response: object | None = None
+    #: Per-stage extraction, keys from :data:`check.STAGES`; empty when there is no definition to read (Python-implemented endpoints).
     extractions: dict[str, Any] = field(default_factory=dict)
     video_url: str | None = None
     duration_seconds: int | None = None
@@ -185,13 +206,15 @@ class TrialRun:
         }
 
     def stage_states(self) -> dict[str, str]:
-        """四段状态点：到达过的段 ``done``，没到达的段终态上是 ``skipped``、运行中是 ``pending``。
+        """The four stage points: stages reached are ``done``; stages not reached are ``skipped`` in a terminal state and ``pending`` while running.
 
-        不猜「失败落在哪一段」。提交被拒时留痕里已经有一条提交响应，按「第一个没到达的段」标红
-        会把错指到轮询上；哪一段失败由 ``error`` 的失败码自己说。
+        Don't guess "which stage the failure was in". When submission is rejected the trace already has a submit response,
+        and marking "the first stage not reached" red would point the error at polling; which stage failed is told by the
+        failure code in ``error`` itself.
 
-        由 ``to_payload`` 现算而不是存字段：四段的依据全在同一个结果体上，存一份只会多出一处
-        可能与它不一致的副本，读盘回来的老结果也能照当前口径重算。
+        Computed on the fly by ``to_payload`` rather than stored as a field: everything the four stages rely on is in the same
+        result body, a stored copy would only add one more place that could disagree with it, and old results read back from
+        disk can be recomputed by the current rules.
         """
         reached = {
             "submit": self.submit_response is not None,
@@ -229,7 +252,7 @@ class TrialRun:
 
 
 class _ResponseCapture:
-    """按运行时标记的阶段收供应商响应，每条按账本诊断列的 64 KiB 上限收口。"""
+    """Collect provider responses by the stage the runtime marks, each capped at the 64 KiB limit of the ledger's diagnostic column."""
 
     def __init__(self) -> None:
         self.submit: object | None = None
@@ -247,7 +270,7 @@ class _ResponseCapture:
 
 
 class TrialRunManager:
-    """进程内测试连接的登记处：并发闸、后台任务、终态写盘与 TTL 清理。"""
+    """In-process registry of test connections: concurrency gate, background tasks, terminal disk writes and TTL cleanup."""
 
     def __init__(
         self,
@@ -261,9 +284,10 @@ class TrialRunManager:
         self._read_poll_timeout = read_poll_timeout
         self._runs: dict[str, TrialRun] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
-        self._owners: dict[str, str] = {}
+        self._owners: dict[str, str] = {}  # run_id -> user_id
         self._staging: dict[str, Path] = {}
         self._response_writes: dict[str, set[asyncio.Task[None]]] = {}
+        # runs that already have an outcome and are wrapping up; cancellation no longer interrupts them
         self._settling: set[str] = set()
 
     @property
@@ -273,11 +297,11 @@ class TrialRunManager:
         return root
 
     def purge_expired(self, *, now: float | None = None) -> int:
-        """清掉过了 TTL 的结果目录，返回清理条数。进程启动与每次新建各扫一遍。"""
+        """Remove result directories past their TTL and return the number removed. Scanned once at process start and on every new run."""
         return self._purge_expired(frozenset(self._runs), now if now is not None else time.time())
 
     def _purge_expired(self, active: Collection[str], moment: float) -> int:
-        """``purge_expired`` 的扫描本体。在跑的 run 由调用方在事件循环上取快照传入，供线程里调用。"""
+        """The scanning body of ``purge_expired``. The caller snapshots running runs on the event loop and passes them in, for calling in a thread."""
         removed = 0
         for entry in self.root.iterdir():
             if not entry.is_dir() or entry.name in active:
@@ -293,10 +317,11 @@ class TrialRunManager:
         return removed
 
     def _expired(self, run_id: str) -> bool:
-        """结果是否过了 TTL。清理与读取共用这一条判定。
+        """Whether a result is past its TTL. Cleanup and reading share this one check.
 
-        清理只在进程启动与每次新建时扫，读接口自己判：一台长时间没有新 run 的服务器上，
-        「24 小时后结果不可读」不能取决于恰好有没有人再发一次测试连接。
+        Cleanup only scans at process start and on each new run, and the read endpoint judges on its own: on a server with no
+        new runs for a long time, "results unreadable after 24 hours" cannot depend on whether someone happens to run another
+        test connection.
         """
         try:
             return _expired(self.root / run_id, time.time())
@@ -314,10 +339,13 @@ class TrialRunManager:
         staging: Path | None = None,
         request_preview: dict[str, Any] | None = None,
     ) -> TrialRun:
-        """派发一次测试连接。同一用户已有在跑的 run 时拒绝。
+        """Dispatch one test connection. Rejected when the same user already has a run in progress.
 
         Raises:
-            TrialRunBusyError: 该用户已有一个测试连接在跑。
+            TrialRunBusyError: this user already has a test connection running.
+
+
+        Raises:
         """
         if user_id in self._owners.values():
             raise TrialRunBusyError(user_id)
@@ -335,6 +363,10 @@ class TrialRunManager:
         self._owners[run_id] = user_id
         if staging is not None:
             self._staging[run_id] = staging
+        # Claim the slot and materials directory first, then create directories: if directory creation fails (disk full,
+        # read-only mount) the claim is not returned, later tests are rejected as busy forever, and cancel 404s because the task
+        # is not registered yet -- the same deadlock as on the settlement failure path. The claim must also happen before the
+        # first await: the concurrency gate relies on there being no yield point between "check busy" and "claim".
         try:
             run_dir = await run_sync_transaction(self._prepare_run_dir, run_id, frozenset(self._runs))
             with reference_image_sources(asset_sources or {}):
@@ -347,24 +379,26 @@ class TrialRunManager:
         return run
 
     def get(self, run_id: str) -> TrialRun | None:
-        """读一次 run：运行中读内存，终态读盘。取消或重启中断的 run 没有结果文件。"""
+        """Read a run: from memory while running, from disk in a terminal state. Runs interrupted by cancel or restart have no result file."""
         if run_id in self._runs:
             return self._runs[run_id]
+        # run_id is a path segment passed in by the caller; validate it against the generated format before reading disk, to keep ".." (and backslashes on Windows) from escaping root.
         if _RUN_ID_PATTERN.fullmatch(run_id) is None:
             return None
         if self._expired(run_id):
             return None
         path = self.root / run_id / _RESULT_FILE
         try:
+            # Deserialisation and disk reads belong to the same controlled failure path: anything that cannot yield a usable run is None.
             return TrialRun.from_payload(json.loads(path.read_text(encoding="utf-8")))
         except (OSError, KeyError, TypeError, ValueError):
             return None
 
     async def wait(self, run_id: str) -> TrialRun | None:
-        """等一次 run 停下并返回它的终态。已经终态或不存在的 run 立即返回。
+        """Wait for a run to stop and return its terminal state. Runs already terminal or nonexistent return immediately.
 
-        产品路径靠 ``GET`` 轮询，不靠这里；它服务的是「必须等这一笔跑完」的场合——进程关停前
-        排空、以及测试。
+        The product path relies on ``GET`` polling, not this; it serves cases that "must wait for this job to finish" --
+        draining before process shutdown, and tests.
         """
         task = self._tasks.get(run_id)
         if task is not None:
@@ -373,7 +407,7 @@ class TrialRunManager:
         return await asyncio.to_thread(self.get, run_id)
 
     def artifact_path(self, run_id: str) -> Path | None:
-        """这次 run 落盘的产物；两类各有自己的文件名，读接口不必先读一遍结果体才知道找哪个。"""
+        """The artifact saved by this run; each kind has its own filename, so the read endpoint need not read the result body first to know which to look for."""
         if _RUN_ID_PATTERN.fullmatch(run_id) is None:
             return None
         if self._expired(run_id):
@@ -385,13 +419,15 @@ class TrialRunManager:
         return None
 
     async def cancel(self, run_id: str) -> bool:
-        """停本地轮询并按取消结算。
+        """Stop local polling and settle as cancelled.
 
-        远端叫不叫得停不在这一层：backend 的生成路径自己接住这次取消（ComfyUI 据 ``prompt_id``
-        叫停一次），而停不下来的通道远端任务照跑、钱照花，故结算一律按取消走。
+        Whether the remote side can be stopped is not this layer's concern: the backend's generation path handles the cancel
+        itself (ComfyUI stops once by ``prompt_id``), while for channels that cannot be stopped the remote task keeps running
+        and money keeps being spent, so settlement always goes the cancel way.
 
-        已拿到结局（供应商成功返回，或已判定失败）的 run 拒绝晚到的取消、返回 False：账本已按
-        结局结算，此时再删目录只会丢掉一笔已经计费的结果。
+        A run that already has an outcome (provider returned success, or failure already decided) rejects a late cancel and
+        returns False: the ledger is already settled by the outcome, and deleting the directory now would only lose an
+        already billed result.
         """
         task = self._tasks.get(run_id)
         run = self._runs.get(run_id)
@@ -400,11 +436,20 @@ class TrialRunManager:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+        # The backend's artifact save may swallow the cancel and return successfully; recheck after the task ends, and never delete an already settled result.
         if run.status in (TrialRunStatus.SUCCEEDED, TrialRunStatus.FAILED):
             return False
+        # A shield-protected diagnostic write may still be running after the task stops: wait for it before settling, otherwise
+        # resume_cancelled would write the same row concurrently, and the shutdown path might close the DB before the write finishes.
         for write in list(self._response_writes.get(run_id, ())):
             with contextlib.suppress(Exception):
                 await write
+        # The accounting bracket itself settles a cancel as cancelled; this is the fallback when it didn't (write failure, loop
+        # already shut down): ``resume_cancelled`` has a ``status='pending'`` guard, so settled rows are not rewritten. A
+        # pending row must never be left for a call the user already abandoned.
+        # Even if settlement raises, the slot and on-disk directories must be returned -- the task has already stopped, a
+        # leftover claim would reject later tests as busy forever, and retrying the cancel would 404 because the task was
+        # already removed; the deadlock could only be broken by a restart.
         try:
             if run.api_call_id is not None:
                 await self._ledger.resume_cancelled(call_id=run.api_call_id)
@@ -424,6 +469,8 @@ class TrialRunManager:
         run.status = TrialRunStatus.RUNNING
         try:
             poll_timeout = await self._poll_timeout()
+            # Assemble the backend first, then open the accounting: if assembly fails (model row missing, provider misconfigured)
+            # not a single byte was sent, and recording a pending entry and flipping it to failed would add a call to the ledger that was never made.
             backend = await target.build_backend()
             is_video = target.media_type == "video"
             if is_video and target.snapshot is not None:
@@ -436,7 +483,14 @@ class TrialRunManager:
                 )
                 video_caps = snapshot_request_capabilities(target.snapshot, conditions, model=target.model)
             else:
+                # The capability gate and aspect ratio override share one set of capabilities resolved by this request's tier, from the
+                # same source as production: endpoints declaring ``video_capabilities_for_tier`` narrow by resolution, and reading the
+                # un-narrowed properties would be more permissive than production. Test requests carry no ``service_tier``, so the
+                # request default tier is what is sent, and resolution also takes the default tier.
                 video_caps = resolve_video_capabilities(backend, resolution=parameters.resolution) if is_video else None
+            # The production path runs the same capability gate before the accounting bracket (declared violations are rejected
+            # before paying, not sent to the provider); test connection runs the production path, so the gate is the same.
+            # Targets exempt from the gate: see ``TrialRunTarget.gate_capabilities``.
             if target.gate_capabilities:
                 if video_caps is None:
                     refs = assets.get("reference_images")
@@ -450,6 +504,8 @@ class TrialRunManager:
                     )
                 else:
                     await _gate_trial_video_request(video_caps, target, parameters, assets)
+            # Endpoints declaring first_frame_ratio_adaptive_only only accept adaptive on requests with a first frame; the sent value
+            # and the accounted value are separate, and the ledger still records the aspect ratio the user entered as intent (same division as production).
             request_aspect_ratio = resolve_first_frame_aspect_ratio(
                 caps=video_caps,
                 aspect_ratio=parameters.aspect_ratio,
@@ -472,6 +528,9 @@ class TrialRunManager:
                 provider=target.provider,
                 prompt=parameters.prompt,
                 resolution=parameters.resolution,
+                # Duration and final-video audio track belong to the video dimension; an image job records them as "none": recording 5
+                # seconds would show a nonexistent duration on the usage page, and the image request shape has no audio track dimension
+                # at all (``ImageGenerationRequest`` doesn't carry it), so copying the video switch from the form would only make this row claim it produced sound.
                 duration_seconds=parameters.duration_seconds if is_video else None,
                 aspect_ratio=parameters.aspect_ratio,
                 generate_audio=billed_audio if is_video else False,
@@ -496,6 +555,7 @@ class TrialRunManager:
                     )
                 )
                 result = await backend.generate(request)
+                # The provider has returned success: from here on cancel no longer interrupts this run, and it wraps up as a success (see ``cancel``).
                 self._settling.add(run.id)
                 usage = (
                     backend_metered_usage(backend, request, result)
@@ -504,6 +564,7 @@ class TrialRunManager:
                 )
                 call.success(result, usage=usage)
                 run.provider_job_id = getattr(result, "task_id", None)
+                # The artifact's address at the provider: the two result kinds call it by different names, landing in the same cell.
                 run.video_url = getattr(result, "video_uri", None) or getattr(result, "image_uri", None)
                 run.duration_seconds = getattr(result, "duration_seconds", None)
                 run.has_artifact = await run_noninterruptible_sync(_artifact_file(run_dir, target.media_type).is_file)
@@ -511,6 +572,8 @@ class TrialRunManager:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            # The failure carriers of the two runtimes and the two capability gates have the same shape (stable code + serialisable
+            # params); encoded into a failure code, the read side localises them by the same path; other exceptions have no stable code to encode and are kept as strings.
             structured = isinstance(
                 exc, DeclarativeRuntimeError | ComfyuiError | VideoCapabilityError | ImageCapabilityError
             )
@@ -521,11 +584,18 @@ class TrialRunManager:
     def _response_writer(
         self, run: TrialRun, capture: _ResponseCapture, call_id: int
     ) -> Callable[[ProviderResponseStage, object], Awaitable[None]]:
-        """供应商响应的诊断回调：并进结果体并写进账本的诊断列。两种请求形状共用这一个。"""
+        """Diagnostic callback for provider responses: merged into the result body and written into the ledger's diagnostic column. Shared by both request shapes."""
 
         async def on_provider_response(stage: ProviderResponseStage, body: object) -> None:
             capture.add(stage, body)
+            # Merge into the result body as responses arrive: the four stage points read these three fields; merging only once at
+            # the terminal state would make a GET while running always see four empty points.
             _merge_capture(run, capture)
+            # The user may cancel at any time, and the cancel may land right in the middle of this write. A diagnostic trace write
+            # cut off midway would leave a half-open transaction, and the subsequent failure settlement would have to run on a broken
+            # connection -- shield lets this write finish on its own, while the cancel still propagates to the layer that called it.
+            # The write task is registered under the run: shield only protects the coroutine from cancellation; it keeps running
+            # after the outer task stops, and the cancelling side must wait for it before settling (see ``cancel``).
             write = asyncio.ensure_future(self._ledger.record_provider_response(call_id=call_id, body=body))
             writes = self._response_writes.setdefault(run.id, set())
             writes.add(write)
@@ -574,11 +644,12 @@ class TrialRunManager:
         aspect_ratio: str,
         on_provider_response: Callable[[ProviderResponseStage, object], Awaitable[None]],
     ) -> ImageGenerationRequest:
-        """图像端点这一笔的请求。
+        """The request for an image endpoint job.
 
-        首尾帧与参考音频落不进这个形状：图像端点没有这几个语义键（见 ``comfyui.bindings``），
-        界面也不为它渲这几个格子。轮询上限同样不在请求里——图像通道用自己的定值
-        （``comfyui_image_backend.IMAGE_POLL_TIMEOUT_SECONDS``），不读视频那个设置项。
+        First/end frames and reference audio don't fit this shape: image endpoints have no such semantic keys (see
+        ``comfyui.bindings``), and the UI doesn't render these cells for them. The polling limit is not in the request either
+        -- the image lane uses its own fixed value (``comfyui_image_backend.IMAGE_POLL_TIMEOUT_SECONDS``) and does not read the
+        video setting.
         """
         reference_images = assets.get("reference_images")
         return ImageGenerationRequest(
@@ -608,8 +679,9 @@ class TrialRunManager:
         capture: _ResponseCapture,
         status: TrialRunStatus,
     ) -> None:
-        """终态标记、写盘、让出名额。调用方用 ``run_noninterruptible_async`` 把它整段收进不可中断区间：
-        取消落在中间会留下「内存里已终态、盘上没有结果」的 run。"""
+        """Mark terminal, write to disk, release the slot. The caller wraps the whole thing in a non-interruptible section with
+        ``run_noninterruptible_async``: a cancel landing in the middle would leave a run "terminal in memory, no result on disk".
+        """
         run.status = status
         run.finished_at = time.time()
         _merge_capture(run, capture)
@@ -617,30 +689,35 @@ class TrialRunManager:
             run.provider_job_id = _submitted_prompt_id(capture.submit)
         run.extractions = _stage_reports(target.definition, capture)
         payload = json.dumps(run.to_payload(), ensure_ascii=False, default=str)
+        # Write to disk before releasing the in-memory run: the read endpoint reads disk only when the run is not in memory; the reverse order would leave a window reading as 404.
         await run_sync_transaction(_settle_files, run_dir / _RESULT_FILE, payload, self._staging.get(run.id))
         self._release(run.id)
 
     async def shutdown(self) -> None:
-        """进程关停：停掉所有在跑的 run 并按取消结算。
+        """Process shutdown: stop all running runs and settle them as cancelled.
 
-        任务随事件循环消亡时没有进程会回来翻账，故由关停方走取消那条路径：先停任务（记账括号
-        据此结算 cancelled），再兜底翻掉没结算成的 pending 行。
+        When tasks die with the event loop no process comes back to fix the ledger, so the shutdown side goes the cancel path:
+        first stop tasks (the accounting bracket settles cancelled accordingly), then as a fallback flip pending rows that did
+        not get settled.
 
-        单条 run 结算失败（如库已不可用）不中断这趟排空：异常穿透出去会让后面的 run 一条都
-        不停，关停流程里排在本步之后的关 HTTP 客户端与关库也一起跳过。
+        A single run's settlement failure (e.g. the DB is already unavailable) does not interrupt this drain: an exception
+        propagating out would leave all later runs unstopped, and closing HTTP clients and the DB, which come after this step
+        in shutdown, would be skipped too.
 
-        已在收尾的 run 拒绝取消，关停等它写完结果：之后关库，收尾段里的记账写入就没处落。
+        Runs already wrapping up reject the cancel, and shutdown waits for them to write results: once the DB is closed, the
+        accounting writes in the wrap-up phase would have nowhere to land.
         """
         for run_id in list(self._tasks):
             task = self._tasks.get(run_id)
             try:
                 if not await self.cancel(run_id) and task is not None:
+                    # ``asyncio.wait`` does not raise the tasks' own exceptions to the shutdown side; if the shutdown side itself is cancelled, that propagates as usual.
                     await asyncio.wait([task])
             except Exception:
                 logger.warning("Failed to settle the connection test on shutdown: %s", run_id, exc_info=True)
 
     def _release(self, run_id: str) -> Path | None:
-        """让出用户的并发名额，交回素材临时目录由调用方删——素材用完即丢，不留在盘上。"""
+        """Release the user's concurrency slot and hand back the temporary materials directory for the caller to delete -- materials are discarded after use, not left on disk."""
         self._runs.pop(run_id, None)
         self._owners.pop(run_id, None)
         self._response_writes.pop(run_id, None)
@@ -648,14 +725,14 @@ class TrialRunManager:
         return self._staging.pop(run_id, None)
 
     def _prepare_run_dir(self, run_id: str, active: Collection[str]) -> Path:
-        """新建前扫一遍过期目录，再建这次 run 的结果目录。线程里跑。"""
+        """Scan expired directories before creating, then create this run's result directory. Runs in a thread."""
         self._purge_expired(active, time.time())
         run_dir = self.root / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
         return run_dir
 
     def _discard(self, run_id: str, staging: Path | None) -> None:
-        """删掉一次没跑到终态的 run 在盘上的素材临时目录与结果目录。线程里跑。"""
+        """Delete the temporary materials directory and result directory on disk of a run that did not reach a terminal state. Runs in a thread."""
         if staging is not None:
             _remove_tree(staging)
         _remove_tree(self.root / run_id)
@@ -666,7 +743,7 @@ def _artifact_file(run_dir: Path, media_type: str) -> Path:
 
 
 def _settle_files(result_file: Path, payload: str, staging: Path | None) -> None:
-    """终态落盘：写结果体并删掉素材临时目录。线程里跑。"""
+    """Terminal disk write: write the result body and delete the temporary materials directory. Runs in a thread."""
     try:
         result_file.write_text(payload, encoding="utf-8")
     except OSError:
@@ -681,13 +758,15 @@ async def _gate_trial_video_request(
     parameters: EndpointTestParameters,
     assets: Mapping[str, Path | list[Path] | None],
 ) -> None:
-    """提交前跑生产那道视频能力闸，``caps`` 是按本次请求档位解析好的能力。"""
+    """Run the production video capability gate before submitting; ``caps`` are the capabilities resolved by this request's tier."""
     from lib.backends.video_frame_slots import gate_video_request, plan_frame_slots
     from lib.speech.audio_utils import probe_reference_audio_total_seconds
 
     reference_images = assets.get("reference_images")
     reference_audio = assets.get("reference_audio_files")
     audio_files = list(reference_audio) if isinstance(reference_audio, list) else None
+    # Same probe as the production path: only probe when the capabilities declare a total duration constraint; if it cannot
+    # be probed (bundled ffmpeg unavailable) pass None, and the gate skips that item as unknown rather than rejecting.
     total_seconds = (
         await probe_reference_audio_total_seconds(audio_files)
         if audio_files and caps.max_reference_audio_total_seconds is not None
@@ -695,6 +774,9 @@ async def _gate_trial_video_request(
     )
     images = list(reference_images) if isinstance(reference_images, list) else None
     end_image = _single(assets.get("end_image"))
+    # has_image takes the whole slot plan, same source as production: endpoints driven by reference images (e.g. S2V) have
+    # no first frame but carry reference images, and looking only at the first frame would judge every valid request as pure
+    # text-to-video and reject it by text_to_video=false.
     slot_plan = plan_frame_slots(
         start_image=_single(assets.get("start_image")),
         end_image=end_image,
@@ -721,11 +803,12 @@ def declarative_target(
     *,
     provider: str | None = None,
 ) -> TrialRunTarget:
-    """内联定义的目标：按定义声明的媒体类型直接构造声明式视频或图片 backend。
+    """Target for an inline definition: build a declarative video or image backend directly by the media type the definition declares.
 
-    ``provider`` 缺省取 ``base_url`` 的 host——内联凭证没有供应商身份，而账本必须落一个能让用户
-    日后认出这笔钱花在哪里的值。三节 URL 都写死绝对地址的定义没有 base_url 可取，退而取提交
-    地址的 host：那正是这笔钱实际打给谁。
+    ``provider`` defaults to the host of ``base_url`` -- inline credentials have no provider identity, and the ledger must
+    record a value that lets the user later recognise where this money was spent. A definition with absolute addresses
+    hard-coded in all three sections has no base_url, so fall back to the host of the submit address: that is exactly who
+    this money is actually paid to.
     """
     label = provider or provider_from_base_url(credentials.base_url) or _definition_host(definition)
     media_type = definition_media_type(definition)
@@ -750,11 +833,12 @@ def declarative_target(
 
 
 def artifact_media_type(path: Path) -> str:
-    """一份落盘产物的 MIME，按文件头判。
+    """MIME of a saved artifact, determined from the file header.
 
-    不按扩展名：产物名是本层按 ``media_type`` 起的，而真实容器由供应商那一侧的导出设置决定，
-    同族里换一个（mp4 / mov）名字不会跟着变。认不出的字节给通用二进制类型，让读侧自己去认——
-    声明一个错的 MIME 会让浏览器按那个类型去解，比不声明更难排查。
+    Not by extension: the artifact name is given by this layer according to ``media_type``, while the real container is
+    decided by the provider's export settings, and switching within a family (mp4 / mov) doesn't change the name. Bytes
+    that cannot be recognised get the generic binary type, leaving recognition to the read side -- declaring a wrong MIME
+    would make the browser decode it as that type, which is harder to debug than declaring none.
     """
     try:
         with open(path, "rb") as handle:
@@ -777,17 +861,18 @@ def _single(value: Path | list[Path] | None) -> Path | None:
 
 
 def _merge_capture(run: TrialRun, capture: _ResponseCapture) -> None:
-    """把这一刻收到的供应商响应并进结果体。"""
+    """Merge the provider responses received at this moment into the result body."""
     run.submit_response = capture.submit
     run.poll_responses = list(capture.polls)
     run.result_response = capture.result
 
 
 def _submitted_prompt_id(submit: object) -> str | None:
-    """失败在提交之后时，从提交响应里捡回供应商的 id。
+    """When the failure happened after submission, recover the provider's id from the submit response.
 
-    只认 ``prompt_id`` 这一个键（ComfyUI 的提交响应只有它）：声明式端点的 id 键随定义而变，
-    那一侧由 ``result.task_id`` 给出，在这里猜键名只会把某个同名的无关字段当成 job id。
+    Only the ``prompt_id`` key is recognised (ComfyUI's submit response only has that): the id key of declarative
+    endpoints varies by definition and is given by ``result.task_id`` on that side; guessing key names here would only
+    take some unrelated field of the same name as the job id.
     """
     if isinstance(submit, Mapping):
         prompt_id = str(submit.get("prompt_id") or "").strip()
@@ -796,10 +881,11 @@ def _submitted_prompt_id(submit: object) -> str | None:
 
 
 def _stage_reports(definition: Mapping[str, Any] | None, capture: _ResponseCapture) -> dict[str, Any]:
-    """按运行时阶段生成逐节提取报告。没有可读的取值路径时返回空。
+    """Generate per-section extraction reports by runtime stage. Return empty when there is no readable value path.
 
-    闸门与「验证响应」同一条：逐阶段提取就是那个模式的机器，这种 kind 答不上「响应这样回我时
-    我读成了什么」，这里也就没有可报的——ComfyUI 端点的产物提取是固定代码，不是可配路径。
+    The gate is the same as "check response": per-stage extraction is that mode's machinery; if this kind cannot answer
+    "what do I read when the response comes back like this", there is nothing to report here either -- ComfyUI endpoint
+    artifact extraction is fixed code, not a configurable path.
     """
     if definition is None or not supports_test_mode(str(definition.get("kind", "")), EndpointTestMode.CHECK_RESPONSE):
         return {}
@@ -828,6 +914,7 @@ def _expired(entry: Path, now: float) -> bool:
 
 
 def _remove_tree(path: Path) -> None:
+    # endpoint test trial run directory, under the data root rather than inside a project
     shutil.rmtree(path, ignore_errors=True)  # hard-delete: out-of-scope -- 端点测试的试跑目录，在数据根下而非项目内
 
 
@@ -835,7 +922,7 @@ _manager: TrialRunManager | None = None
 
 
 def trial_run_manager() -> TrialRunManager:
-    """进程内唯一的登记处。首次取用时扫一遍过期目录（重启中断的 run 没有结果文件，一并清掉）。"""
+    """The single in-process registry. On first use it scans expired directories (runs interrupted by restart have no result file and are removed too)."""
     global _manager
     if _manager is None:
         _manager = TrialRunManager()
@@ -844,6 +931,6 @@ def trial_run_manager() -> TrialRunManager:
 
 
 async def shutdown_trial_runs() -> None:
-    """进程关停入口：登记处从未被取用时不为关停凭空建一台。"""
+    """Process shutdown entry point: if the registry was never used, don't create one just for shutdown."""
     if _manager is not None:
         await _manager.shutdown()

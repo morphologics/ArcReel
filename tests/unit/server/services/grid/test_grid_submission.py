@@ -1,4 +1,4 @@
-"""宫格提交的规划与落地：选目标、在途复用 / 冲突、未切分跳过、整批准入。"""
+"""Planning and committing grid submissions: target selection, in-flight reuse / conflict, skipping unsplit, whole-batch admission."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def _segment(index: int, *, segment_break: bool = False) -> dict[str, Any]:
 
 
 def _script(*, groups: int = 2, per_group: int = 4) -> dict[str, Any]:
-    """``groups`` 个分组，每组 ``per_group`` 个分镜（默认 4，恰好一张 grid_4）。"""
+    """``groups`` groups with ``per_group`` shots each (default 4, exactly one grid_4)."""
     return {
         "episode": 1,
         "content_mode": "narration",
@@ -78,7 +78,7 @@ def project_path(tmp_path: Path) -> Path:
 
 @pytest.fixture
 async def section(project_path: Path) -> AsyncIterator[GridSubmissionSection]:
-    """规划与落地同在一个临界区内。"""
+    """Planning and committing happen within the same critical section."""
     async with grid_submission_section(str(project_path)) as held:
         yield held
 
@@ -103,7 +103,7 @@ async def _plan(
     orphaned: frozenset[str] = frozenset(),
     active_grid_tasks: ActiveGridTaskProbe | None = None,
 ):
-    """``orphaned`` 列出停在 pending / generating 却已没有活动任务的宫格；其余记录的任务都在队列里。"""
+    """``orphaned`` lists grids stuck at pending / generating that no longer have an active task; tasks of all other records are in the queue."""
     project = project or _project()
     script = script or _script()
     _write_project(project_path, project, script)
@@ -125,7 +125,7 @@ async def _plan(
 
 
 def _complete(project_path: Path, grid: GridGeneration, *, split: bool = False, registered: bool = True) -> None:
-    """按执行器出图成功的样子落盘：联合图写入、记录置 completed，并登记为当前产物。"""
+    """Persist the way a successful executor image generation does: the composite is written, the record set to completed and registered as the current artifact."""
     grid.status = "completed"
     grid.grid_image_path = f"grids/{grid.id}.png"
     Image.new("RGB", (8, 8)).save(project_path / "grids" / f"{grid.id}.png")
@@ -184,6 +184,7 @@ async def test_missing_only_generates_every_group_without_storyboards(
     records = GridManager(project_path).list_all()
     assert sorted(g.id for g in records) == sorted(t.grid.id for t in tasks)
     assert [t.payload["scene_ids"] for t in tasks] == [GROUP_1, GROUP_2]
+    # The generation task only produces the composite: the payload no longer carries a range of cells to fill with the task
     assert all("report_scene_ids" not in t.payload for t in tasks)
     assert all(t.payload["prompt"] == g.prompt for t, g in zip(tasks, records, strict=True))
 
@@ -191,8 +192,9 @@ async def test_missing_only_generates_every_group_without_storyboards(
 async def test_regenerating_one_chunk_removes_a_record_spanning_it_but_keeps_the_untouched_chunk(
     project_path: Path, section: GridSubmissionSection
 ) -> None:
-    """16 格分组按非 4K 档切成 9 + 7：点名重画第一张时，横跨两张的旧 4×4 记录已不合当前分块，
-    第二张自己的旧记录不受影响。"""
+    """A 16-cell group is cut into 9 + 7 at the non-4K tier: when the first one is named for redrawing, the old 4x4 record spanning both no longer fits the current chunking,
+    while the second one's own old record is unaffected.
+    """
     ids = [f"E1S{i:02d}" for i in range(1, 17)]
     spanning = _record(project_path, ids, status="completed", split=True, registered=False)
     untouched = _record(project_path, ids[9:], status="completed", split=True, registered=False)
@@ -261,7 +263,7 @@ async def test_partial_overlap_with_an_in_flight_grid_refuses_the_whole_batch(
 async def test_a_record_left_generating_without_an_active_task_does_not_block(
     project_path: Path, section: GridSubmissionSection
 ) -> None:
-    """任务被取消或重启丢失后记录停在 generating：它不再在途，分组变了也照常出图。"""
+    """After a task is cancelled or lost on restart the record is stuck at generating: it is no longer in flight, and images are generated as usual even if the group changed."""
     orphan = _record(project_path, ["E1S03", "E1S04", "E1S05"], status="generating")
 
     plan = await _plan(project_path, section, orphaned=frozenset({orphan.id}))
@@ -273,7 +275,7 @@ async def test_a_record_left_generating_without_an_active_task_does_not_block(
 async def test_a_grid_finishing_while_its_task_is_probed_is_kept_not_paid_for_again(
     project_path: Path, section: GridSubmissionSection
 ) -> None:
-    """记录读出时还在生成，探测队列时任务已跑完：联合图刚出好，等待切分，不当孤儿删掉重画。"""
+    """The record was still generating when read, but by the time the queue was probed the task had finished: the composite has just been produced and awaits splitting, so it is not deleted as an orphan and redrawn."""
     generating = _record(project_path, GROUP_1, status="generating")
 
     async def worker_finishes_first(_grid_ids: list[str]) -> list[str]:
@@ -359,7 +361,7 @@ async def test_missing_only_waits_on_an_unsplit_composite_instead_of_paying_agai
 async def test_missing_only_regenerates_a_composite_the_split_would_refuse(
     project_path: Path, section: GridSubmissionSection
 ) -> None:
-    """盘上有图但产物清单没有登记：切分不认这张联合图，缺失即生成照常重新出图。"""
+    """The image is on disk but not registered in the artifact manifest: splitting does not accept this composite, so generate-if-missing regenerates it as usual."""
     _record(project_path, GROUP_1, status="completed", registered=False)
 
     plan = await _plan(project_path, section, script=_script(groups=1))
@@ -385,7 +387,7 @@ async def test_explicit_request_regenerates_and_supersedes_an_unsplit_composite(
 async def test_a_split_composite_does_not_stop_missing_storyboards_from_regenerating(
     project_path: Path, section: GridSubmissionSection
 ) -> None:
-    """已切分过的联合图不是「未切分」：分镜图仍缺时照常重新出图。"""
+    """An already split composite is not "unsplit": when storyboard images are still missing, images are regenerated as usual."""
     _record(project_path, GROUP_1, status="completed", split=True)
 
     plan = await _plan(project_path, section, script=_script(groups=1))
@@ -408,7 +410,7 @@ async def test_a_script_of_the_other_route_is_refused(project_path: Path, sectio
 async def test_a_plan_cannot_be_committed_once_its_section_has_ended(
     project_path: Path, section: GridSubmissionSection
 ) -> None:
-    """临界区结束后，另一提交可能已改动记录与队列，规划里的在途与弃置判断不再可信。"""
+    """After the critical section ends, another submission may have changed the records and queue, so the plan's in-flight and abandoned judgments are no longer trustworthy."""
     plan = await _plan(project_path, section)
     section.end()
 

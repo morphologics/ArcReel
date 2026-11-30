@@ -1,4 +1,4 @@
-"""图片生效能力：模型条目与调用通道都满足的部分。"""
+"""Effective image capabilities: the part satisfied by both the model entry and the call channel."""
 
 from __future__ import annotations
 
@@ -60,6 +60,7 @@ def test_custom_model_matches_entry_by_name(channel, model_id, expected):
 @pytest.mark.parametrize(
     ("model_id", "overrides", "expected"),
     [
+        # The entry says image-to-image only; the capability override replaces the text-to-image dimension wholesale with enabled.
         ("qwen-image-edit-plus", {"text_to_image": True}, {T2I, I2I}),
         ("qwen-image-edit-plus", {"image_to_image": False}, set()),
         ("relay-image-x", {"image_to_image": False}, {T2I}),
@@ -71,7 +72,7 @@ def test_custom_override_replaces_entry_fact_per_dimension(model_id, overrides, 
 
 
 def test_comfyui_endpoint_ignores_entry_and_overrides():
-    """ComfyUI 端点的能力只从节点绑定推导：名字对上条目也不取交集，存量覆盖不生效。"""
+    """ComfyUI endpoint capabilities are derived only from node bindings: no intersection even when the name matches an entry; stored overrides do not apply."""
     model = custom_image_model_capabilities(
         "qwen-image-edit-plus", overrides={"image_to_image": False}, endpoint_kind="comfyui"
     )

@@ -1,4 +1,4 @@
-"""启动断言测试 — 父进程 env 不得含 provider 密钥。"""
+"""Startup assertion tests: the parent process env must not contain provider keys."""
 
 from __future__ import annotations
 
@@ -19,13 +19,21 @@ from server.app import (
 
 
 def _bwrap_probe_stub(returncode: int = 0, stderr: bytes = b""):
-    """构造 subprocess.run 替身，用于桩 bwrap 试跑结果。"""
+    """Build a subprocess.run stand-in to stub bwrap trial-run results."""
 
     def _stub(cmd, *args, **kwargs):
         assert cmd[0] == "bwrap"
+        # The probe must use unshare-user + unshare-net + unshare-pid to catch three typical failures at startup:
+        # userns creation denied / loopback config denied (missing NET_ADMIN) / pid namespace denied.
+        # Without any one assertion, this test would miss it if the probe command accidentally regressed to a weaker form.
         assert "--unshare-user" in cmd
         assert "--unshare-net" in cmd
         assert "--unshare-pid" in cmd
+        # Lock the key kwargs of the probe call, which decide "startup does not hang + failures yield stderr for diagnosis":
+        # without timeout a hung bwrap would block startup forever; without capture_output there is no
+        # real bwrap stderr for ops to diagnose; check=False lets returncode!=0 also go through
+        # our own SANDBOX_BWRAP_BROKEN wrapping instead of raising CalledProcessError, which would leave
+        # _diagnose_bwrap_failure no chance to run.
         assert kwargs["timeout"] == 5
         assert kwargs["capture_output"] is True
         assert kwargs["check"] is False
@@ -34,6 +42,8 @@ def _bwrap_probe_stub(returncode: int = 0, stderr: bytes = b""):
     return _stub
 
 
+# Reuse the same source of truth that the production code (assert_no_provider_secrets_in_environ) is based on,
+# avoiding drift between the test and the runtime key list. sorted() keeps parametrize test IDs stable.
 _SECRET_KEYS_SORTED = sorted(PROVIDER_SECRET_KEYS)
 
 
@@ -44,7 +54,7 @@ def _clear_secret_envs(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_clean_environ_passes(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_secret_envs(monkeypatch)
-    assert_no_provider_secrets_in_environ()
+    assert_no_provider_secrets_in_environ()  # no raise
 
 
 @pytest.mark.parametrize("leaked_key", _SECRET_KEYS_SORTED)
@@ -56,14 +66,14 @@ def test_any_single_secret_triggers_raise(monkeypatch: pytest.MonkeyPatch, leake
 
 
 def test_empty_string_value_not_treated_as_leak(monkeypatch: pytest.MonkeyPatch) -> None:
-    """空字符串不算泄漏（os.environ.pop 后 SDK 子进程会跳过空值）。"""
+    """An empty string is not a leak (after os.environ.pop the SDK subprocess skips empty values)."""
     _clear_secret_envs(monkeypatch)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
     assert_no_provider_secrets_in_environ()
 
 
 def test_claude_code_oauth_token_does_not_trigger_startup_rejection(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Claude 登录态会在会话环境中清空，但不属于启动期 provider 密钥。"""
+    """The Claude login state is cleared in the session environment but is not a startup provider key."""
     _clear_secret_envs(monkeypatch)
     monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "user-login-token")
     assert_no_provider_secrets_in_environ()
@@ -83,7 +93,7 @@ def test_sandbox_missing_macos_raises(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _linux_which_stub(present: set[str]):
-    """构造 shutil.which 替身：仅 present 集合内的 binary 视为已安装。"""
+    """Build a shutil.which stand-in: only binaries in the present set count as installed."""
 
     def _stub(name: str):
         return f"/usr/bin/{name}" if name in present else None
@@ -106,7 +116,10 @@ def test_sandbox_missing_linux_raises(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_sandbox_missing_socat_only_linux_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Linux sandbox 需同时安装 socat 供网络代理使用。
+    """The Linux sandbox also needs socat installed for the network proxy.
+
+    https://code.claude.com/docs/en/sandboxing#set-up-linux-and-wsl2
+
 
     https://code.claude.com/docs/en/sandboxing#set-up-linux-and-wsl2
     """
@@ -123,10 +136,10 @@ def _patch_sysctls(
     userns_clone: str | None = None,
     max_user_ns: str | None = None,
 ) -> None:
-    """桩三条 host sysctl 读取，模拟不同的失败拓扑。
+    """Stub the three host sysctl reads to simulate different failure topologies.
 
-    None 表示该 sysctl 在测试系统上不存在（read_text 抛 OSError），
-    与 mac / 老内核行为一致。
+    None means the sysctl does not exist on the test system (read_text raises OSError),
+    consistent with mac / old kernel behavior.
     """
 
     def _stub(self: Path, *args, **kwargs):
@@ -146,9 +159,10 @@ def _patch_sysctls(
 def test_sandbox_bwrap_probe_apparmor_userns_diagnoses_ubuntu_2404(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Ubuntu 24.04 默认 kernel.apparmor_restrict_unprivileged_userns=1 →
-    异常信息必须把"在 host 上关 sysctl"作为根因路径透传，因为这是 PR #534
-    实测线上 Oracle Cloud Ubuntu 24.04 撞到的真根因，docker compose 改不动。"""
+    """Ubuntu 24.04 defaults to kernel.apparmor_restrict_unprivileged_userns=1 ->
+    the exception message must pass through "disable the sysctl on the host" as the root-cause path, because this is the real root cause
+    that PR #534 hit in production on Oracle Cloud Ubuntu 24.04, which docker compose cannot change.
+    """
     monkeypatch.setattr(platform, "system", lambda: "Linux")
     monkeypatch.setattr("shutil.which", _linux_which_stub({"bwrap", "socat"}))
     monkeypatch.setattr(
@@ -168,7 +182,7 @@ def test_sandbox_bwrap_probe_apparmor_userns_diagnoses_ubuntu_2404(
 
 
 def test_sandbox_bwrap_probe_userns_clone_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
-    """老内核 / 强化系统：kernel.unprivileged_userns_clone=0 → 给老 sysctl 修复路径。"""
+    """Old kernel / hardened system: kernel.unprivileged_userns_clone=0 -> give the old sysctl fix path."""
     monkeypatch.setattr(platform, "system", lambda: "Linux")
     monkeypatch.setattr("shutil.which", _linux_which_stub({"bwrap", "socat"}))
     monkeypatch.setattr(
@@ -186,8 +200,9 @@ def test_sandbox_bwrap_probe_userns_clone_disabled(monkeypatch: pytest.MonkeyPat
 
 
 def test_sandbox_bwrap_probe_fallback_container_hint(monkeypatch: pytest.MonkeyPatch) -> None:
-    """sysctl 都正常但 bwrap 仍跑不起来 → 兜底给出 docker compose 修复建议
-    （seccomp/apparmor unconfined + NET_ADMIN）。"""
+    """All sysctls are fine but bwrap still cannot run -> fall back to docker compose fix suggestions
+    (seccomp/apparmor unconfined + NET_ADMIN).
+    """
     monkeypatch.setattr(platform, "system", lambda: "Linux")
     monkeypatch.setattr("shutil.which", _linux_which_stub({"bwrap", "socat"}))
     monkeypatch.setattr(
@@ -215,9 +230,10 @@ def test_sandbox_bwrap_probe_exec_failure_linux_raises(
     monkeypatch: pytest.MonkeyPatch,
     exc: Exception,
 ) -> None:
-    """subprocess.run 抛执行类异常（OSError / TimeoutExpired）都要包成
-    SANDBOX_BWRAP_BROKEN。生产 ``except (OSError, subprocess.TimeoutExpired)``，
-    两类必须都跑过——只盖 timeout 半边，未来把 OSError 从元组里删掉 CI 仍会绿。"""
+    """Execution-type exceptions raised by subprocess.run (OSError / TimeoutExpired) must both be wrapped as
+    SANDBOX_BWRAP_BROKEN. Production uses ``except (OSError, subprocess.TimeoutExpired)``,
+    so both must be exercised: covering only the timeout half, CI would stay green if OSError were removed from the tuple later.
+    """
     monkeypatch.setattr(platform, "system", lambda: "Linux")
     monkeypatch.setattr("shutil.which", _linux_which_stub({"bwrap", "socat"}))
 
@@ -230,7 +246,7 @@ def test_sandbox_bwrap_probe_exec_failure_linux_raises(
 
 
 def test_sandbox_windows_warns_not_raises(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """Windows 上 SDK 不支持 sandbox：返回 False + warning，不 raise。"""
+    """On Windows the SDK does not support the sandbox: return False + warning, do not raise."""
     monkeypatch.setattr(platform, "system", lambda: "Windows")
     with caplog.at_level("WARNING", logger="server.app"):
         result = check_sandbox_available()
@@ -254,6 +270,8 @@ def test_detect_no_docker(tmp_path) -> None:
     assert detect_docker_environment(dockerenv_path=tmp_path / "nope", cgroup_path=tmp_path / "also_nope") is False
 
 
+# bool is an int subclass, so ``isinstance(True, int) and True > 0`` is true; this trio of tests
+# prevents the startup log check from regressing to the naive isinstance form and misreporting an abort signal as "sync completed".
 def test_log_profile_sync_outcome_aborted_logs_warning(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -290,7 +308,7 @@ def test_log_profile_sync_outcome_success_counts_logs_info(
 def test_log_profile_sync_outcome_all_zero_is_silent(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """无 abort、所有计数为 0 → 不打日志（避免每次空启动也刷一行）。"""
+    """No abort and all counts 0 -> no log (to avoid printing a line on every empty startup)."""
     stats = {
         "created": 0,
         "repaired": 0,

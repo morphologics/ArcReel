@@ -212,6 +212,7 @@ class TestBuildOptionsCustomModels:
         mock_svc = _make_mock_svc(ready_providers=[])
         options = await _build_options(mock_svc, db_session)
 
+        # No custom- entries
         for key in ("video_backends", "image_backends", "text_backends"):
             assert not any(v.startswith("custom-") for v in options[key])
 
@@ -219,11 +220,13 @@ class TestBuildOptionsCustomModels:
         """If the DB query raises, _build_options still returns preset backends."""
         mock_svc = _make_mock_svc(ready_providers=[])
 
+        # Use a mock session that makes repo queries raise
         mock_session = MagicMock(spec=AsyncSession)
         mock_session.execute = AsyncMock(side_effect=RuntimeError("db unavailable"))
 
         options = await _build_options(mock_svc, mock_session)
 
+        # Should still return valid dict with empty lists (no ready preset providers)
         assert "video_backends" in options
         assert "image_backends" in options
         assert "text_backends" in options
@@ -249,16 +252,19 @@ class TestBuildOptionsCustomModels:
         )
         await db_session.commit()
 
+        # gemini-aistudio as a ready preset provider
         mock_svc = _make_mock_svc(ready_providers=["gemini-aistudio"])
         options = await _build_options(mock_svc, db_session)
 
+        # Preset models present
         assert any("gemini-aistudio/" in v for v in options["video_backends"])
+        # Custom model also present
         assert f"custom-{provider.id}/my-text-model" in options["text_backends"]
 
 
 class TestBuildOptionsProviderNames:
     async def test_returns_provider_names_for_custom_providers(self, session_with_factory):
-        """provider_names 应包含自定义供应商的 ID→display_name 映射。"""
+        """provider_names should contain the ID -> display_name mapping of custom providers."""
         db_session, _factory = session_with_factory
         repo = CustomProviderRepository(db_session)
         provider = await repo.create_provider(
@@ -333,7 +339,7 @@ class TestBuildOptionsProviderNames:
         assert options["provider_names"] == {}
 
     async def test_disabled_models_provider_not_in_names(self, session_with_factory):
-        """如果供应商所有模型都被禁用，则不出现在 provider_names 中。"""
+        """If all models of a provider are disabled, it does not appear in provider_names."""
         db_session, _factory = session_with_factory
         repo = CustomProviderRepository(db_session)
         await repo.create_provider(
@@ -369,6 +375,7 @@ class TestBuildOptionsLocalizedNames:
 
         assert zh["provider_names"]["ark"] == "火山方舟"
         assert en["provider_names"]["ark"] == "Volcengine Ark"
+        # Model display names come from catalog entries, regardless of language; model ids come from the catalog so they do not break when the factory snapshot updates
         model_id = catalog.default_model("ark", "text")
         assert model_id is not None
         model = catalog.get_model("ark", model_id)
@@ -377,7 +384,7 @@ class TestBuildOptionsLocalizedNames:
         assert en["model_names"][f"ark/{model_id}"] == model.display_name
 
     async def test_model_names_key_every_listed_backend(self, session_with_factory):
-        """每个候选都能查到名字——缺键会让下拉退回 model id、译名形同虚设。"""
+        """Every candidate has a name: a missing key would make the dropdown fall back to the model id, rendering the translation useless."""
         db_session, _factory = session_with_factory
         mock_svc = _make_mock_svc(ready_providers=["ark", "openai"])
 

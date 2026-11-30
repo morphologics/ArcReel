@@ -1,13 +1,13 @@
-"""参考生视频完整端到端集成测试。
+"""Full end-to-end integration test for reference-to-video.
 
-覆盖：
-  1. 路由 POST /reference-videos/episodes/{ep}/units → unit 创建
-  2. POST .../generate → GenerationQueue enqueue（mock）
-  3. dispatch 到 execute_reference_video_task
-  4. executor 从正文派生 3 bucket 的参考图（character + scene + prop）
-  5. 正文多行解析 + `@mention` → 主体记号渲染正确性
-  6. mp4 + thumbnail 落盘
-  7. generated_assets.status / video_clip / video_thumbnail 写回
+Covers:
+  1. Route POST /reference-videos/episodes/{ep}/units -> unit creation
+  2. POST .../generate -> GenerationQueue enqueue (mock)
+  3. dispatch to execute_reference_video_task
+  4. the executor derives reference images for 3 buckets from the body text (character + scene + prop)
+  5. multi-line body parsing + `@mention` -> correct rendering of subject tokens
+  6. mp4 + thumbnail persisted
+  7. generated_assets.status / video_clip / video_thumbnail written back
 """
 
 from __future__ import annotations
@@ -95,6 +95,7 @@ def three_bucket_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         encoding="utf-8",
     )
 
+    # Production projects are always on the current schema, and the script together with its evidence chain (episode source -> script_plan) is registered in the artifact manifest.
     (proj_dir / "source" / "episode_1.txt").write_text("原文", encoding="utf-8")
     (proj_dir / "drafts" / "episode_1" / "script_plan_reference_units.json").write_text(
         json.dumps({"episode": 1, "video_units": []}, ensure_ascii=False),
@@ -110,6 +111,7 @@ def three_bucket_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     custom_pm = ProjectManager(tmp_path)
     use_project_manager(monkeypatch, custom_pm)
+    # Keep the real asset hydration, bucketing and duration projection; only isolate the DB capability queries this case does not care about.
     use_reference_projection(monkeypatch, fake_reference_request_projector(durations=(3, 7)))
 
     app = FastAPI()
@@ -149,6 +151,7 @@ async def test_e2e_three_bucket_mentions_with_multi_line_body(three_bucket_clien
     assert captured["task_type"] == "reference_video"
     assert captured["resource_id"] == uid
 
+    # 3) Mock backend: verify @ in the prompt was replaced by subject tokens, with numbering decided by mention order in the body
     captured_backend_kwargs: dict = {}
 
     async def _fake_generate_video_async(**kwargs):
@@ -205,6 +208,7 @@ async def test_e2e_three_bucket_mentions_with_multi_line_body(three_bucket_clien
         }
     )
 
+    # 5) Assert the three-part rendering: the first part binds in body mention order, and all @mentions in the body are replaced by <X>
     rendered = captured_backend_kwargs["prompt"]
     assert rendered.startswith("<张三>@图片1、<酒馆>@图片2、<长剑>@图片3。")
     assert "@张三" not in rendered

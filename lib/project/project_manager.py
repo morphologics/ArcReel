@@ -1,7 +1,7 @@
 """
-项目文件管理器
+Project file manager
 
-管理视频项目的目录结构、分镜剧本读写、状态追踪。
+Manages the video project's directory structure, shot script reads/writes, and status tracking.
 """
 
 import asyncio
@@ -135,12 +135,18 @@ logger = logging.getLogger(__name__)
 
 PROJECT_SLUG_SANITIZER = re.compile(r"[^a-zA-Z0-9]+")
 
+# Generation mode (generation_mode): a required binary, set at creation and immutable afterwards (mutability is
+# enforced by the PATCH model structure). Grid is not a generation mode: it is expressed by the separate
+# grid_storyboard boolean and only meaningful in the `storyboard` generation mode. The legacy third value "grid" has
+# been re-encoded by the v4->v5 migration as storyboard + grid_storyboard=true.
 VALID_GENERATION_MODES: frozenset[str] = frozenset({"storyboard", "reference_video"})
 _DEFAULT_GENERATION_MODE = "storyboard"
 
 
 class _Unset:
-    """哨兵：区分「未传 before」（写盘统一入口自行读盘取改前）与「显式传 None」（无改前）。"""
+    """Sentinel: distinguishes "before not passed" (the unified write entry point reads the pre-change state from disk
+    itself) from "explicitly passed None" (no pre-change state).
+    """
 
 
 _UNSET = _Unset()
@@ -169,18 +175,18 @@ def _file_content_fingerprint(path: Path) -> tuple[str | None, dict[str, Any] | 
 
 
 def grid_storyboard_enabled(project: dict[str, Any]) -> bool:
-    """项目是否按宫格生产分镜图。
+    """Whether the project produces storyboard images via grids.
 
-    宫格是分镜图生视频内的分镜图生产方式：参考生视频无分镜图步骤，
-    即使残留 grid_storyboard=true 也不激活宫格分支。
+    Grid is a way of producing storyboard images within storyboard-to-video: reference-to-video has no storyboard image
+    step, so even a leftover grid_storyboard=true doesn't activate the grid branch.
     """
     return project.get("generation_mode") == "storyboard" and bool(project.get("grid_storyboard"))
 
 
 def find_episode(project: Mapping[str, Any], episode: int | None) -> dict[str, Any] | None:
-    """返回 project.json ``episodes[]`` 中 ``episode == N`` 的条目，缺失则 None。
+    """Return the entry in project.json ``episodes[]`` with ``episode == N``, or None if missing.
 
-    ``episode`` 为 None（集号未知）时不匹配任何条目。
+    When ``episode`` is None (episode number unknown) no entry matches.
     """
     if episode is None:
         return None
@@ -218,35 +224,39 @@ def resolve_episode_script_binding(
 
 
 def is_episode_number(value: object) -> TypeGuard[int]:
-    """这个值是不是一个集号。
+    """Whether this value is an episode number.
 
-    集号是正整数。project.json 与剧本 JSON 都可能是裸读进来的，没过结构校验：``True`` 既是
-    ``int`` 又等于 ``1``，``0`` 与负数则不对应任何一集。按 ``isinstance`` 或只比大小都会让这些
-    值一路冒充集号写进账本。集号的判据只此一处，读账本、写盘校验与集元数据同步共用。
+    Episode numbers are positive integers. Both project.json and script JSON may have been read raw without structural
+    validation: ``True`` is both an ``int`` and equal to ``1``, while ``0`` and negatives correspond to no episode.
+    Checking by ``isinstance`` or only by magnitude would let these values masquerade as episode numbers all the way
+    into the ledger. This is the only episode-number criterion, shared by ledger reads, write validation and episode
+    metadata sync.
     """
 
     return type(value) is int and value >= 1
 
 
 def is_reference_video_project(project: Mapping[str, Any]) -> bool:
-    """项目是否使用参考生视频。
+    """Whether the project uses reference-to-video.
 
-    project.json 的 ``generation_mode`` 是该判定的唯一真相源：模式创建即定、之后不可变，
-    整个项目按同一生成模式生成；广告/短片的剧本骨架也不携带剧本级 ``generation_mode`` 戳
-    （见 ``script_generator``），只看剧本判不出参考生视频。
+    project.json's ``generation_mode`` is the single source of truth for this decision: the mode is set at creation
+    and immutable afterwards, and the whole project generates in the same generation mode; ad/short script skeletons
+    don't carry a script-level ``generation_mode`` stamp either (see ``script_generator``), so reference-to-video can't
+    be determined from the script alone.
     """
     return project.get("generation_mode") == "reference_video"
 
 
 def _resolve_items_or_warn(script: dict, *, script_filename: str | None = None) -> list[Any]:
-    """读取路径的脏数据降级：基于 `resolve_items` 判别三种剧本结构，
-    脏数据（键存在但值非 list）下 log warning + 返回 []。
+    """Dirty-data degradation on the read path: distinguish the three script structures via `resolve_items`; on dirty data
+    (key present but value not a list) log a warning + return [].
 
-    与写入路径（`update_scene_asset` / `batch_update_scene_assets`）共用 `resolve_items` 判别
-    保证三种剧本结构的读写判别一致，避免参考生视频静默落到 drama 兜底返回 []。
-    写入侧应该 fail-loud（让 ScriptEditError 上冒，worker 显式失败，
-    上层 API 5xx 告知数据损坏）；读取侧在脏数据下返回 [] 不阻塞 UI 渲染，但 warning 给运维
-    可观测信号去人工修复，不让降级变隐形。
+    Sharing `resolve_items` with the write path (`update_scene_asset` / `batch_update_scene_assets`) keeps read and
+    write discrimination of the three script structures consistent, so reference-to-video doesn't silently fall into
+    the drama fallback and return []. The write side should fail loudly (let ScriptEditError propagate, the worker
+    fails explicitly, the upper API returns 5xx signaling data corruption); the read side returns [] on dirty data so
+    UI rendering isn't blocked, but the warning gives ops an observable signal to fix it manually, so the degradation
+    doesn't become invisible.
     """
     try:
         items, _id_field, _kind = resolve_items(script)
@@ -261,11 +271,15 @@ def _resolve_items_or_warn(script: dict, *, script_filename: str | None = None) 
 
 
 class EpisodeScriptReboundError(RuntimeError):
-    """加锁前后 episode→script_file 绑定发生变化（并发 PATCH 改绑），调用方应重试。"""
+    """The episode->script_file binding changed between before and after locking (concurrent PATCH rebinding); the caller
+    should retry.
+    """
 
 
 class EmptySourceError(ValueError):
-    """source 目录为空，无法生成概述；与「无可用文本供应商」等配置错误区分，避免路由层误判用户操作。"""
+    """The source directory is empty, so no overview can be generated; distinguished from configuration errors like "no
+    usable text provider", so the routing layer doesn't misjudge it as a user action.
+    """
 
 
 class ProjectOverview(BaseModel):
@@ -275,23 +289,29 @@ class ProjectOverview(BaseModel):
     genre: str = Field(description="题材类型，如：古装宫斗、现代悬疑、玄幻修仙")
     theme: str = Field(description="核心主题，如：复仇与救赎、成长与蜕变")
     world_setting: str = Field(description="时代背景和世界观设定，100-200字")
+    # language is an archived field of the LLM output; the single source of truth is the top-level
+    # project["source_language"], written in sync by generate_overview at write time. All measuring/splitting callers
+    # read the top-level field; don't read overview.language directly.
     language: Literal["zh", "en", "vi", "ru"] = Field(description="小说源语言代码")
 
 
 def _rename_agnostic_errors(
     result: ValidationResult, old_name: str, new_name: str
 ) -> dict[tuple[str, tuple[tuple[str, str], ...]], str]:
-    """把校验错误压成与「被改名的那个身份」无关的指纹，映射到可读文本。
+    """Compress validation errors into fingerprints independent of "the identity being renamed", mapped to readable text.
 
-    资产改名的「不更坏」判据是比对改写前后的错误集合，而不少校验消息会点名是哪个资产
-    （数据格式错误、字段类型非法等），参数位上因此带着资产名。按渲染文本直接做集合差，
-    会把一条原就存在的历史遗留错误当成改写后新增的——名字变了，文本就变了——从而拒绝
-    一次本不更坏的改名。指纹按结构化消息（key + params）构造，并把参数里的新名折回旧名。
+    The "no worse" criterion of an asset rename compares the error sets before and after the rewrite, and many
+    validation messages name the asset (data format errors, invalid field types, etc.), so the asset name appears in
+    parameter slots. Taking a set difference of rendered text directly would treat a pre-existing legacy error as new
+    after the rewrite -- the name changed, so the text changed -- and refuse a rename that isn't actually worse.
+    Fingerprints are built from the structured message (key + params), folding the new name in params back to the old
+    name.
 
-    折叠只认两种确定形态：参数值整体就是新名，以及 ``characters[新名].xxx`` 这类字段路径里
-    的方括号段。不做任意子串替换——新名若恰是某段无关文本的子串，泛化替换会把一条真正新增
-    的错误折到已有指纹上、被静默吞掉。收窄后若漏认某种嵌名形态，失败方向是保守的：历史遗留
-    错误被当作新增，改名被拒而非被放行。
+    Folding only recognizes two definite forms: a param value that is exactly the new name, and the bracketed segment
+    in field paths like ``characters[newname].xxx``. No arbitrary substring replacement -- if the new name happens to be
+    a substring of unrelated text, a generalized replacement would fold a genuinely new error onto an existing
+    fingerprint and silently swallow it. If the narrowing misses some embedded-name form, the failure direction is
+    conservative: a legacy error is treated as new, and the rename is refused rather than let through.
     """
 
     def fold(value: str) -> str:
@@ -311,15 +331,19 @@ def _rename_agnostic_errors(
     return folded
 
 
+#: Rewrite target when the deletion preview borrows the rename scan for counting: no asset name will ever equal it, so
+#: all hit references are counted.
 _DELETION_SCAN_TARGET = "\x00"
 
 
 @dataclass
 class _AssetReferenceScan:
-    """一次资产引用扫描的结果：改写后的剧本与草稿，以及按集归属的引用处数。"""
+    """Result of one asset reference scan: the rewritten scripts and drafts, and reference counts attributed per episode."""
 
     scripts: list[tuple[str, dict, dict]] = field(default_factory=list)
     drafts: list[tuple[Path, dict, str]] = field(default_factory=list)
+    #: Episode directory name (``episode_N``) -> reference count; scripts use the file stem, drafts the containing
+    #: directory name.
     episode_references: Counter[str] = field(default_factory=Counter)
 
     @property
@@ -337,7 +361,7 @@ def project_names_lock(layout: DataRootLayout) -> Generator[None]:
 
 
 class ProjectManager:
-    """视频项目管理器"""
+    """Video project manager"""
 
     SUBDIRS: ClassVar[list[str]] = [
         "source",
@@ -397,7 +421,9 @@ class ProjectManager:
 
     @classmethod
     def for_project_dir(cls, project_dir: str | Path) -> "ProjectManager":
-        """由一个项目目录构造其所在数据根的 ProjectManager（数据根经布局模块推导）。"""
+        """Build the ProjectManager for the data root containing a project directory (the data root is derived via the layout
+        module).
+        """
         return cls(DataRootLayout.for_project_dir(Path(project_dir)).root)
 
     def __init__(
@@ -408,12 +434,15 @@ class ProjectManager:
         script_writer: Callable[[Path, dict], None] | None = None,
     ):
         """
-        初始化项目管理器
+        Initialize the project manager
 
         Args:
-            data_root: 数据根；项目目录等位置由数据根布局给出
-            script_reader: 剧本 JSON 读取 seam；缺省时从文件系统读取。
-            script_writer: 剧本 JSON 原子写入 seam；缺省时使用 atomic_write_json。
+            data_root: data root; locations such as the projects directory come from the data-root layout
+            script_reader: script JSON read seam; reads from the file system by default.
+            script_writer: script JSON atomic write seam; uses atomic_write_json by default.
+
+
+        Args:
         """
         self.layout = DataRootLayout(Path(data_root))
         self.data_root = self.layout.root
@@ -423,11 +452,11 @@ class ProjectManager:
         self._script_writer = script_writer
 
     def list_projects(self) -> list[str]:
-        """列出所有项目（判定见 ``list_project_dirs``）。"""
+        """List all projects (criteria in ``list_project_dirs``)."""
         return [d.name for d in list_project_dirs(self.projects_dir)]
 
     def get_global_assets_root(self) -> Path:
-        """返回全局资产根目录，并确保 character/scene/prop 子目录存在。"""
+        """Return the global assets root directory, ensuring the character/scene/prop subdirectories exist."""
         root = self.layout.global_assets_dir
         root.mkdir(parents=True, exist_ok=True)
         for sub in ("character", "scene", "prop"):
@@ -442,15 +471,21 @@ class ProjectManager:
         publish: bool = True,
     ) -> Path:
         """
-        创建新项目
+        Create a new project
 
         Args:
-            name: 项目标识（全局唯一，用于 URL 和文件系统）
-            content_mode: 创作类型（narration / drama），影响 profile 物化时选哪份变体
-            publish: 是否立即写入最小 project.json；组合创建流程应在完整元数据就绪后再发布
+            name: project identifier (globally unique, used in URLs and the file system)
+            content_mode: content mode (narration / drama), determines which variant profile materialization picks
+            publish: whether to write a minimal project.json immediately; a composite creation flow should publish
+                after the full metadata is ready
 
         Returns:
-            项目目录路径
+            project directory path
+
+
+        Args:
+
+        Returns:
         """
         with self.creating_project(name, content_mode, publish=publish) as project_dir:
             return project_dir
@@ -473,6 +508,8 @@ class ProjectManager:
             except FileExistsError as exc:
                 raise FileExistsError(f"Project '{name}' already exists") from exc
 
+            # A single-step call persists content_mode by default; a composite creation flow can defer to publishing the full
+            # metadata at once.
             try:
                 for subdir in self.SUBDIRS:
                     (project_dir / subdir).mkdir(exist_ok=True)
@@ -484,12 +521,18 @@ class ProjectManager:
                 self.delete_project_directory(name)
                 raise
 
+    # A _project_lock triggered by a concurrent reader (e.g. ProjectEventService's polling scan) may re-touch the lock
+    # file after rmtree has emptied the directory contents but before removing the directory itself: on POSIX this shows
+    # up as rmdir failing because the directory isn't empty (ENOTEMPTY); on Windows the lock file is still held by the
+    # peer process's file lock, showing up as access denied (PermissionError / EACCES). Both are platform-specific
+    # symptoms of the same race; retrying lets the lock file be deleted in the next cleanup round.
     _DELETE_RETRYABLE_ERRNOS = (errno.ENOTEMPTY, errno.EACCES)
 
     def delete_project_directory(self, name: str) -> None:
-        """硬删除项目目录，只用于撤销刚建出的项目；容忍并发扫描与删除操作竞态产生的临时性错误。
+        """Hard-delete a project directory, only to undo a just-created project; tolerates transient errors from races with
+        concurrent scans and deletions.
 
-        创作者删除项目走已删除项目（``lib.project.deleted_projects``），不经这里。
+        Creator project deletion goes through deleted projects (``lib.project.deleted_projects``), not here.
         """
         project_dir = self.get_project_path(name)
         attempts = 5
@@ -498,6 +541,9 @@ class ProjectManager:
                 shutil.rmtree(project_dir)  # hard-delete: rollback -- 撤销创建失败的项目
                 return
             except FileNotFoundError:
+                # The directory no longer exists -- a previous retry already succeeded, or another concurrent deletion completed;
+                # the goal of deletion is reached, no need to keep retrying or report an error. If the directory is still there, a
+                # concurrent residue cleanup (remove_project_directory_residue) deleted its empty directories first; retry.
                 if not project_dir.exists():
                     return
                 if attempt == attempts - 1:
@@ -508,10 +554,11 @@ class ProjectManager:
                 time.sleep(0.05)
 
     def remove_project_directory_residue(self, name: str) -> None:
-        """删除同名项目目录里只剩空目录的残余。
+        """Delete the residue of a same-name project directory that holds only empty directories.
 
-        项目删除后仍在执行的任务，可能经 ``mkdir(parents=True)`` 按旧名补建出空的子目录。目录下
-        有 project.json 时不动，那是同名新建或导入的项目；只删空目录，任何文件都原样保留。
+        Tasks still running after a project was deleted may recreate empty subdirectories under the old name via
+        ``mkdir(parents=True)``. If the directory has a project.json, leave it alone -- that's a newly created or imported
+        project of the same name; only empty directories are deleted, and every file is kept as-is.
         """
         project_dir = safe_join(self.projects_dir, self.normalize_project_name(name))
         if (project_dir / self.PROJECT_FILE).exists():
@@ -528,19 +575,24 @@ class ProjectManager:
         *,
         content_mode: ContentMode | None = None,
     ) -> dict:
-        """物化 agent_runtime_profile 到项目目录的 .claude / CLAUDE.md。
+        """Materialize agent_runtime_profile into the project directory's .claude / CLAUDE.md.
 
-        ``content_mode=None`` 时从 ``project_dir/project.json`` 读取；
-        project.json 缺失或 ``content_mode`` 字段缺失 → 回退到 ``"narration"`` + log info。
-        ``content_mode`` 显式非法值 → 抛 ``ValueError``。
+        When ``content_mode=None`` it is read from ``project_dir/project.json``; if project.json or the ``content_mode``
+        field is missing -> fall back to ``"narration"`` + log info. An explicit invalid ``content_mode`` value -> raise
+        ``ValueError``.
 
-        详见 ``lib.agent.profile_manifest.sync_profile_to_project``：manifest-driven
-        物化流程用 sha256 区分内置 skill 升级（自动传播）/ 用户修改（保留）/ 用户主动
-        删除（不复活）；profile 上游删除时移除项目内未改副本；命名碰撞 /
-        状态机回流等 15 行决策表完整覆盖。
+        See ``lib.agent.profile_manifest.sync_profile_to_project`` for details: the manifest-driven materialization flow
+        uses sha256 to distinguish built-in skill upgrades (propagated automatically) / user modifications (kept) / user
+        deletions (not resurrected); when the profile deletes upstream, unmodified copies in the project are removed; a
+        15-row decision table fully covers naming collisions / state-machine backflow, etc.
 
         Returns:
-            含向后兼容 ``created/repaired/skipped/errors`` + 细分 stat key 的字典
+            dict with backward-compatible ``created/repaired/skipped/errors`` + finer-grained stat keys
+
+
+
+
+        Returns:
         """
         if content_mode is None:
             content_mode = self._resolve_content_mode(project_dir)
@@ -554,12 +606,13 @@ class ProjectManager:
         paths: list[str] | None = None,
         content_mode: ContentMode | None = None,
     ) -> dict:
-        """强制按 profile 覆盖项目内对应文件并刷新 manifest。
+        """Force-overwrite the corresponding project files from the profile and refresh the manifest.
 
-        用于 UI"恢复内置 skill"按钮等显式触发的场景。``paths=None`` 表示全量；
-        指定 paths 中若某文件 profile 已删，会 skip + log warn（不算 error）。
+        Used for explicitly triggered cases such as the UI "restore built-in skill" button. ``paths=None`` means all; if a
+        file in the given paths has been deleted from the profile, it is skipped + log warn (not counted as an error).
 
-        ``content_mode=None`` 时与 ``sync_agent_profile`` 同语义，自动从 project.json 解析。
+        When ``content_mode=None`` it has the same semantics as ``sync_agent_profile``, resolved automatically from
+        project.json.
         """
         if content_mode is None:
             content_mode = self._resolve_content_mode(project_dir)
@@ -572,12 +625,12 @@ class ProjectManager:
         return get_profile_status(agent_profile_dir(), project_dir, content_mode)
 
     def _resolve_content_mode(self, project_dir: Path) -> ContentMode:
-        """从 project_dir/project.json 读 content_mode；缺失回退 narration。
+        """Read content_mode from project_dir/project.json; fall back to narration when missing.
 
-        ``project.json`` 不存在或缺 ``content_mode`` 字段 → 回退 narration（兼容
-        老项目）。文件存在但读取/解析失败 → raise，让上层 sync_all_agent_profiles
-        走 failed_projects 分支；若静默回退到 narration，drama 项目会因 manifest
-        记录的 mode 不匹配触发破坏性 reset，把 profile 错误切回旁白/解说变体。
+        ``project.json`` missing or lacking the ``content_mode`` field -> fall back to narration (compatible with old
+        projects). File present but read/parse fails -> raise, so the upper sync_all_agent_profiles takes the
+        failed_projects branch; silently falling back to narration would make a drama project trigger a destructive reset
+        due to the mode mismatch recorded in the manifest, wrongly switching the profile back to the narration variant.
         """
         pj_path = project_dir / self.PROJECT_FILE
         try:
@@ -597,15 +650,19 @@ class ProjectManager:
         return cast(ContentMode, mode)
 
     def sync_all_agent_profiles(self) -> dict:
-        """扫描所有项目目录，物化 agent_runtime_profile（启动 hook 用）。
+        """Scan all project directories and materialize agent_runtime_profile (for the startup hook).
 
-        单项目失败隔离：捕获普通异常后继续下一项目（``failed_projects`` 计数）。
-        ``ProfileMissingError`` / ``ProfileEmptyError`` 是部署级错误，全部跳过
-        并设 ``aborted=True``，避免静默把所有项目的 .claude 删空。
+        Per-project failure isolation: catch ordinary exceptions and continue with the next project (``failed_projects``
+        count). ``ProfileMissingError`` / ``ProfileEmptyError`` are deployment-level errors; skip everything and set
+        ``aborted=True``, to avoid silently emptying every project's .claude.
 
         Returns:
-            含向后兼容 ``created/repaired/skipped/errors`` + 细分 stat + 兜底
-            ``failed_projects`` / ``aborted`` 字段
+            includes backward-compatible ``created/repaired/skipped/errors`` + finer-grained stats + fallback
+            ``failed_projects`` / ``aborted`` fields
+
+
+
+        Returns:
         """
         totals = {
             "created": 0,
@@ -638,6 +695,8 @@ class ProjectManager:
                     if key in result:
                         totals[key] = totals.get(key, 0) + result[key]
             except (ProfileMissingError, ProfileEmptyError, ProfileMisconfiguredError) as e:
+                # Deployment-level errors (wrong profile path / volume mount failure) -> skip everything; don't fall back to the
+                # destructive behavior of "pretending the profile is empty"
                 logger.error("profile sync ABORTED for ALL projects: %s", e)
                 totals["aborted"] = True
                 break
@@ -650,10 +709,10 @@ class ProjectManager:
         return totals
 
     def get_project_path(self, name: str) -> Path:
-        """获取项目路径（含路径遍历防护）。
+        """Get the project path (with path-traversal protection).
 
-        在执行任务的上下文里，项目已在任务执行期间删除时抛 ``ProjectDeletedDuringTaskError``：
-        同名目录此时可能已属于新建或导入的另一个项目。
+        Within a running task's context, raise ``ProjectDeletedDuringTaskError`` when the project was deleted during task
+        execution: a same-name directory may by now belong to another newly created or imported project.
         """
         name = self.normalize_project_name(name)
         ensure_task_project_claim(name)
@@ -670,7 +729,7 @@ class ProjectManager:
 
     @staticmethod
     def _safe_subpath(base_dir: Path, filename: str) -> str:
-        """校验 filename 拼接后不逃出 base_dir，返回规范化的绝对路径字符串。"""
+        """Check that filename joined to base_dir doesn't escape it; return the normalized absolute path string."""
         try:
             return str(safe_join(base_dir, filename))
         except PathTraversalError as exc:
@@ -678,10 +737,13 @@ class ProjectManager:
 
     def get_project_status(self, name: str) -> dict[str, Any]:
         """
-        获取项目状态
+        Get the project status
 
         Returns:
-            包含各阶段完成情况的字典
+            dict with the completion status of each stage
+
+
+        Returns:
         """
         project_dir = self.get_project_path(name)
 
@@ -833,6 +895,8 @@ class ProjectManager:
                         removed_resource_ids=removed_ids,
                         basis=artifact_basis,
                     )
+                    # Within the project lock, before writing: the deletion record's snapshot needs the pre-rewrite script and
+                    # project.json.
                     before_files = {
                         rel: path.read_bytes()
                         for rel, path in ((f"scripts/{filename}", script_path), (self.PROJECT_FILE, project_file))
@@ -845,6 +909,9 @@ class ProjectManager:
                                 project_path, episode, filename, removed_ids, before_files, manifest_commit
                             )
                             return
+                        # Removed old entries move into the project trash, then are unregistered; the script lock is still held, so the new
+                        # entries' media can't be written first. On overwrite, entries in the old script all get records as structural
+                        # removals (ADR 0080), so even those without media can be recovered.
                         trash_entries(
                             project_path,
                             episode=episode,
@@ -960,33 +1027,41 @@ class ProjectManager:
         before: dict | _Unset | None = _UNSET,
         emit_change: bool = True,
     ) -> Path:
-        """剧本写盘主体：校验 + 更新元数据 + 原子写 + 同步 project.json。
+        """Main body of a script write: validate + update metadata + atomic write + sync project.json.
 
-        **不获取 `_script_lock`**——调用方必须已持有该锁（见 `save_script` / `locked_script`），
-        否则会丧失并发保护。独立抽出是为了避免 `locked_script` 复用 `save_script` 时二次获取
-        同一把 flock 造成同进程自死锁（与 `update_project` 内联 `atomic_write_json` 而不复用
-        `save_project` 同理）。filename 须已去除 `scripts/` 前缀且非 None。
+        **Does not acquire `_script_lock`** -- the caller must already hold it (see `save_script` / `locked_script`),
+        otherwise concurrency protection is lost. It's factored out so that `locked_script` reusing `save_script` doesn't
+        acquire the same flock twice and self-deadlock within the process (same reason `update_project` inlines
+        `atomic_write_json` instead of reusing `save_project`). filename must already have the `scripts/` prefix stripped
+        and not be None.
 
-        `sync_project=False` 时跳过 `sync_episode_from_script`：该同步会经 `update_project`
-        再次获取 `_project_lock`，故已持有项目锁的调用方（见 `locked_episode_script`）须传 False
-        以免同进程自死锁。仅写脚本内容、不改 episode 元数据的场景跳过同步无副作用。
+        With `sync_project=False`, `sync_episode_from_script` is skipped: that sync acquires `_project_lock` again via
+        `update_project`, so callers already holding the project lock (see `locked_episode_script`) must pass False to
+        avoid self-deadlock within the process. Skipping the sync has no side effects when only script content is written
+        and episode metadata isn't changed.
 
-        `validate=True`（默认，fail-safe）时按「不更坏」语义做结构校验：仅当待写数据把一个
-        原本合法的剧本改成非法时才 `raise ScriptStructureValidationError`，改前就已非法的旧
-        剧本照常放行。读-改-写流程（`locked_script` 一族）已持有改前剧本，应作 `before` 传入
-        以零额外读盘；直连保存不传 `before`，由本函数按需读盘取改前（无改前则按严格校验）。
-        资产回写等只动 `generated_assets` 的热路径传 `validate=False` 整体豁免。
+        With `validate=True` (default, fail-safe) structural validation uses "no worse" semantics: only when the data to
+        write turns a previously valid script invalid does it `raise ScriptStructureValidationError`; old scripts that were
+        already invalid before the change pass as usual. Read-modify-write flows (the `locked_script` family) already hold
+        the pre-change script and should pass it as `before` for zero extra disk reads; direct saves don't pass `before`,
+        and this function reads the pre-change state from disk as needed (strict validation when there is none). Hot paths
+        such as asset write-back that only touch `generated_assets` pass `validate=False` for a full exemption.
         """
         scripts_dir = self.get_project_path(project_name) / "scripts"
         real = self._safe_subpath(scripts_dir, filename)
         output_path = Path(real)
 
+        # Structural validation guard ("no worse" semantics), placed before the write so dirty data doesn't lurk until it
+        # surfaces in the worker execution layer.
         if validate:
             before_script = self._load_script_or_none(output_path) if isinstance(before, _Unset) else before
             self._guard_no_worse(before_script, script)
 
+        # Then check filename/internal episode consistency, so it isn't only raised in the sync stage after writing, causing
+        # a partial commit of "script file written, project.json not synced".
         self.require_filename_episode_consistency(script, filename)
 
+        # Update metadata (compatible with old scripts: metadata may be missing, or narration uses segments)
         now = datetime.now(UTC).isoformat()
         metadata = script.get("metadata")
         if not isinstance(metadata, dict):
@@ -996,8 +1071,12 @@ class ProjectManager:
         metadata.setdefault("status", "draft")
         metadata["updated_at"] = now
 
+        # Atomic write (with path-traversal protection; output_path was already resolved before the guard), so concurrent
+        # PATCHes don't corrupt the JSON
         self._persist_script_json(output_path, script)
 
+        # Sync to project.json so the script write and metadata sync are a single transaction (sync uses `_project_lock`, a
+        # different lock from the outer `_script_lock`, so no conflict).
         if sync_project and self.project_exists(project_name) and isinstance(script.get("episode"), int):
             self.sync_episode_from_script(project_name, filename)
 
@@ -1011,15 +1090,17 @@ class ProjectManager:
 
     @staticmethod
     def normalize_script_filename(script_filename: str) -> str:
-        """剥离 `scripts/` 前缀并折叠 `./` 片段，归一到与 `_script_lock`/`_safe_subpath` 一致的身份。
+        """Strip the `scripts/` prefix and collapse `./` segments, normalizing to the same identity as
+        `_script_lock`/`_safe_subpath`.
 
-        `episode_1.json`、`scripts/episode_1.json`、`./episode_1.json`、`./scripts/episode_1.json`
-        是指向同一剧本的合法别名——`_safe_subpath` 底层按真实路径解析，均共享同一把文件锁；调用方
-        需要跨调用比较或做 key（如按剧本分组的并发标记）时应先过这里，避免几种写法各自生成一份
-        身份、互相看不见对方。须先折叠路径片段再剥前缀——顺序反过来的话，`./scripts/x.json` 先剥
-        前缀不命中（前缀前面还有 `./`），折叠后才变回 `scripts/x.json`，会被 `load_script`/
-        `_script_lock` 当成不含前缀的裸文件名再次拼接 `scripts/` 目录，产生 `scripts/scripts/x.json`
-        双重前缀。保留 `..` 片段原样交给 `_safe_subpath` 拒绝，这里不做越界判断。
+        `episode_1.json`, `scripts/episode_1.json`, `./episode_1.json`, `./scripts/episode_1.json` are valid aliases of the
+        same script -- `_safe_subpath` resolves by real path underneath and they all share the same file lock; callers
+        that compare across calls or use it as a key (e.g. concurrency markers grouped by script) should pass through here
+        first, so the different spellings don't each create their own identity invisible to the others. Path segments must
+        be collapsed before stripping the prefix -- in the reverse order, `./scripts/x.json` wouldn't match the prefix (there
+        is still `./` before it) and only becomes `scripts/x.json` after collapsing, which `load_script`/`_script_lock`
+        would treat as a bare file name without prefix and join with the `scripts/` directory again, producing the double
+        prefix `scripts/scripts/x.json`. `..` segments are kept as-is for `_safe_subpath` to reject; no bounds check here.
         """
         normalized = posixpath.normpath(script_filename).removeprefix("scripts/")
         return "" if normalized == "." else normalized
@@ -1034,18 +1115,21 @@ class ProjectManager:
         on_commit: Callable[[Path], None] | None = None,
         prepare_on_commit: Callable[[dict], Callable[[Path], None] | None] | None = None,
     ):
-        """在单一 `_script_lock` 内完成剧本的 load → mutate → save 读-改-写。
+        """Complete a script load -> mutate -> save read-modify-write within a single `_script_lock`.
 
-        yield 出剧本字典供调用方就地修改；正常退出时写回，with 体内抛异常（如目标 scene/unit
-        未找到）则跳过写回、照常释放锁。与 `update_project` 对称，消除"读改写之间被并发写覆盖"
-        的 lost-update 竞态。
+        Yields the script dict for the caller to modify in place; written back on normal exit; if the with body raises
+        (e.g. target scene/unit not found) the write-back is skipped and the lock released as usual. Symmetric with
+        `update_project`, eliminating the lost-update race of "overwritten by a concurrent write between read and write".
 
-        `validate=True`（默认）时在 yield 前快照「改前」剧本，写回走「不更坏」结构校验（零额外
-        读盘）。只动 `generated_assets` 的资产回写热路径传 `validate=False` 整体豁免。
-        ``prepare_on_commit`` 在项目锁内接收修改后的剧本，并返回正式写入后的同步 hook。
+        With `validate=True` (default) the "pre-change" script is snapshotted before yield and the write-back goes through
+        "no worse" structural validation (zero extra disk reads). Asset write-back hot paths that only touch
+        `generated_assets` pass `validate=False` for a full exemption. ``prepare_on_commit`` receives the modified script
+        under the project lock and returns the sync hook for after the formal write.
         """
         norm = self.normalize_script_filename(script_filename)
         with self._script_lock(project_name, norm):
+            # Lock already held; use the unlocked variant to get the script (migration results are written along with the
+            # write-back)
             script, _migrated = self._read_script_unlocked(project_name, norm)
             before = copy.deepcopy(script) if validate else None
             yield script
@@ -1060,13 +1144,17 @@ class ProjectManager:
             )
 
     def script_lock(self, project_name: str, script_filename: str) -> AbstractContextManager[None]:
-        """剧本的排他锁（不可重入），供要在项目锁之外先取剧本锁、再在锁内调用 :meth:`update_script_locked` 的调用方。"""
+        """Exclusive lock of the script (non-reentrant), for callers that take the script lock outside the project lock first
+        and then call :meth:`update_script_locked` within it.
+        """
         return self._script_lock(project_name, script_filename)
 
     def update_script_locked(self, project_name: str, script_filename: str, mutate_fn: Callable[[dict], None]) -> dict:
-        """调用方依次持剧本锁与项目锁（如恢复流水线的落地规则）：读-改-写剧本并同步集索引，返回写回的剧本。
+        """The caller holds the script lock then the project lock (e.g. the restore pipeline's landing rules): read-modify-write
+        the script and sync the episode index; return the written-back script.
 
-        写回经「不更坏」结构校验；与 :meth:`update_project_locked` 一样不做失败回滚，也不发变更提示。
+        The write-back goes through "no worse" structural validation; like :meth:`update_project_locked` it does no
+        rollback on failure and sends no change hints.
         """
         norm = self.normalize_script_filename(script_filename)
         script, _migrated = self._read_script_unlocked(project_name, norm)
@@ -1109,7 +1197,7 @@ class ProjectManager:
             yield project
 
     def _read_project_raw_unlocked(self, project_name: str) -> dict:
-        """裸读 project.json（不取锁、不迁移）。仅供已持 `_project_lock` 的复核调用。"""
+        """Raw-read project.json (no lock, no migration). Only for re-check calls already holding `_project_lock`."""
         project_file = self._get_project_file_path(project_name)
         with open(project_file, encoding="utf-8") as f:
             return json.load(f)
@@ -1123,26 +1211,35 @@ class ProjectManager:
         validate: bool = True,
         on_commit: Callable[[Path], None] | None = None,
     ):
-        """统一「脚本锁 → 项目锁」顺序下，解析 episode→script_file 并对剧本做读-改-写。
+        """Under the unified "script lock -> project lock" order, resolve episode->script_file and read-modify-write the
+        script.
 
-        `resolve_script_file(project) -> script_file`：调用方提供的解析器，从 project.json
-        找到目标 episode、做校验、返回其绑定的脚本文件名（可自行抛异常，如 404/409）。
+        `resolve_script_file(project) -> script_file`: a resolver supplied by the caller that finds the target episode in
+        project.json, validates it, and returns its bound script file name (it may raise itself, e.g. 404/409).
 
-        解析候选 → 加锁 → 复核绑定 → 写入全程在持 `_project_lock` 的临界区内完成，消除
-        「锁外读 script_file 后被并发 PATCH 改绑、写入落到旧脚本」的 TOCTOU。锁获取顺序与
-        worker 回写（`locked_script` → sync）保持一致的 脚本锁 → 项目锁，避免 ABBA 死锁。
+        Resolve candidate -> lock -> re-check binding -> write all happen inside the critical section holding
+        `_project_lock`, eliminating the TOCTOU of "script_file read outside the lock, rebound by a concurrent PATCH, write
+        lands on the old script". The lock acquisition order matches worker write-back (`locked_script` -> sync): script
+        lock -> project lock, avoiding ABBA deadlock.
 
-        写脚本经 `sync_project=False` 跳过 `_write_script_unlocked` 内会二次取项目锁的 sync
-        （避免同进程自死锁）；改在已持有的项目锁内联完成集元数据同步与 project.json 写回，
-        与旧 `locked_script` → sync 路径行为一致（刷新 episodes 元数据与 `updated_at`）。
+        Writing the script uses `sync_project=False` to skip the sync inside `_write_script_unlocked` that would take the
+        project lock again (avoiding self-deadlock within the process); instead the episode metadata sync and project.json
+        write-back are done inline within the already-held project lock, behaving the same as the old `locked_script` ->
+        sync path (refreshing episodes metadata and `updated_at`).
 
-        若加锁前后绑定指向了不同脚本（并发改绑），抛 `EpisodeScriptReboundError` 让调用方重试。
+        If the binding points to different scripts before and after locking (concurrent rebinding), raise
+        `EpisodeScriptReboundError` for the caller to retry.
 
-        ``on_commit`` 在脚本与 project 索引写入后、锁释放前执行，供同一领域提交追加 Artifact
-        Manifest 等最后一步。提交前逐字快照两份 JSON；脚本、project 或 hook 任一步失败都在同一
-        临界区原子恢复旧字节。hook 必须把自身写入设计为「成功后不再抛错」，否则它已经落下的
-        外部状态无法由本方法推断如何撤销。
+        ``on_commit`` runs after the script and project index are written and before the lock is released, for the same
+        domain commit to append final steps such as the Artifact Manifest. Both JSON files are snapshotted byte for byte
+        before committing; if any of the script, project or hook steps fails, the old bytes are restored atomically in the
+        same critical section. The hook must design its own writes to "not raise after succeeding", otherwise this method
+        can't infer how to undo external state it has already written.
         """
+        # Candidate resolution only determines the script lock identity and only reads outside the lock; if the command is
+        # then refused by revision / schema pre-checks, project.json must remain byte-for-byte unchanged. On a successful
+        # commit, migration is written within the project lock below together with the script and index, compensated by the
+        # same old-bytes snapshot.
         candidate = resolve_script_file(self.load_project(project_name))
         norm = self.normalize_script_filename(candidate)
         with self._script_lock(project_name, norm), self._project_lock(project_name):
@@ -1168,6 +1265,8 @@ class ProjectManager:
                     before=before,
                     emit_change=False,
                 )
+                # Sync project.json inline within the already-held project lock (equivalent to update_project's write path, without
+                # taking the lock again)
                 if isinstance(script.get("episode"), int):
                     self._apply_episode_sync(project, script, norm)
                 self._migrate_legacy_resolution_on_save(project)
@@ -1184,10 +1283,11 @@ class ProjectManager:
 
     @staticmethod
     def filename_episode(script_filename: str) -> int | None:
-        """文件名隐含的集号（`episode[-_\\s]*N`，忽略大小写）；文件名不含集号时返回 None。
+        """Episode number implied by the file name (`episode[-_\\s]*N`, case-insensitive); None when the file name has no
+        episode number.
 
-        `episode_0.json` 这种非正数解析结果一律按「不含集号」处理：0 不对应任何一集，认它作归属
-        会让集元数据同步往账本里新建一条 `episode: 0`。
+        Non-positive parse results like `episode_0.json` are always treated as "no episode number": 0 corresponds to no
+        episode, and accepting it as ownership would make episode metadata sync create an `episode: 0` entry in the ledger.
         """
         base_name = ProjectManager.normalize_script_filename(script_filename)
         filename_match = re.search(r"episode[-_\s]*(\d+)", base_name, re.IGNORECASE)
@@ -1198,11 +1298,12 @@ class ProjectManager:
 
     @staticmethod
     def canonical_script_episode(script_filename: str) -> int | None:
-        """这份剧本归属哪一集：文件名正是规范名 `episode_N.json` 时为第 N 集，其余一律认不出。
+        """Which episode this script belongs to: episode N when the file name is exactly the canonical name
+        `episode_N.json`; anything else is unrecognized.
 
-        归属只看文件名，与账本绑定无关：`script_file` 自 v15 起只能是该集的规范路径
-        （见 `lib.project.project_migrations.v14_to_v15_formal_script_truth`），`episode_1_old.json`、
-        `custom.json` 这类文件不属于任何一集。
+        Ownership depends only on the file name, not on the ledger binding: since v15 `script_file` can only be the
+        episode's canonical path (see `lib.project.project_migrations.v14_to_v15_formal_script_truth`), so files like
+        `episode_1_old.json` or `custom.json` belong to no episode.
         """
         base_name = ProjectManager.normalize_script_filename(script_filename)
         episode = ProjectManager.filename_episode(base_name)
@@ -1212,10 +1313,12 @@ class ProjectManager:
 
     @staticmethod
     def require_filename_episode_consistency(script: dict, script_filename: str) -> None:
-        """校验文件名是某一集的规范名，且脚本内 `episode` 字段与之一致；否则 raise ValueError。
+        """Check that the file name is an episode's canonical name and the script's internal `episode` field matches it;
+        otherwise raise ValueError.
 
-        非规范名的剧本不属于任何一集，一律拒绝，不按脚本内 `episode` 写盘或登记为集绑定。
-        脚本内无 `episode` int 时只要求文件名是规范名。
+        Scripts with non-canonical names belong to no episode and are always refused; they are not written or registered as
+        an episode binding based on the script's internal `episode`. When the script has no int `episode`, only a canonical
+        file name is required.
         """
         base_name = ProjectManager.normalize_script_filename(script_filename)
         owner_episode = ProjectManager.canonical_script_episode(base_name)
@@ -1234,18 +1337,22 @@ class ProjectManager:
             )
 
     def _persist_script_json(self, path: Path, script: dict) -> None:
-        """剧本 JSON 落盘的单一出口：缺省原子写，注入了 ``script_writer`` 时改走注入实现。"""
+        """The single exit for writing script JSON to disk: atomic write by default, the injected implementation when
+        ``script_writer`` is injected.
+        """
         if self._script_writer is None:
             atomic_write_json(path, script)
         else:
             self._script_writer(path, script)
 
     def _load_script_or_none(self, path: Path) -> dict | None:
-        """裸读剧本 JSON 取「改前」快照；剧本不存在或损坏时返回 None（→ 按严格校验处理）。
+        """Raw-read script JSON for the "pre-change" snapshot; return None when the script doesn't exist or is corrupt (->
+        handled with strict validation).
 
-        与 ``_read_script_unlocked`` 共用 ``script_reader`` seam，改前快照与正式读取取自同一
-        来源。注入的 reader 以 ``OSError``（不存在或不可读）或 ``ValueError``（内容损坏）表达
-        取不到剧本，本函数据此归一为 None；其余异常照常上抛。
+        Shares the ``script_reader`` seam with ``_read_script_unlocked``, so the pre-change snapshot and the formal read
+        come from the same source. An injected reader signals an unobtainable script with ``OSError`` (missing or
+        unreadable) or ``ValueError`` (corrupt content), which this function normalizes to None; other exceptions propagate
+        as usual.
         """
         if self._script_reader is None:
             loaded = load_json_or_none(path)
@@ -1258,11 +1365,11 @@ class ProjectManager:
 
     @staticmethod
     def _guard_no_worse(before: dict | None, after: dict) -> None:
-        """「不更坏」守卫：仅当待写数据引入新结构错误时拒绝。
+        """"No worse" guard: refuse only when the data to write introduces new structural errors.
 
-        改后合法 → 放行；改后非法时：改前合法或无改前 → 拒绝（`raise`）；改前已非法 → 放行
-        （不为历史遗留背锅）。校验器经函数内延迟 import，打破 project_manager → 校验器 →
-        data_validator → project_manager 的导入环。
+        Valid after change -> allow; invalid after change: valid before or no pre-change state -> refuse (`raise`); already
+        invalid before -> allow (not taking the blame for legacy problems). The validator is imported lazily inside the
+        function, breaking the import cycle project_manager -> validator -> data_validator -> project_manager.
         """
         from lib.script.script_structure_validator import (
             ScriptStructureValidationError,
@@ -1278,15 +1385,15 @@ class ProjectManager:
 
     @staticmethod
     def resolve_episode_from_script(script: dict, script_filename: str) -> int:
-        """从剧本解析集号。
+        """Resolve the episode number from the script.
 
-        优先使用 script 顶层 `episode` 字段（真相源），fallback 到文件名正则
-        `episode[-_\\s]*(\\d+)`（支持下划线/空格/连字符分隔）；两者都无则抛 ValueError。
+        Prefer the script's top-level `episode` field (source of truth), falling back to the file-name regex
+        `episode[-_\\s]*(\\d+)` (supports underscore/space/hyphen separators); raise ValueError when neither exists.
 
-        用于替代调用方重复传入 `--episode` CLI 参数造成的错配风险。
+        Replaces callers repeatedly passing the `--episode` CLI argument, which risks mismatches.
 
-        `bool` 是 `int` 的子类，故显式排除：剧本 `episode: true`（脏数据）当作字段缺失走文件名，
-        不静默当成第 1 集。
+        `bool` is a subclass of `int`, so it's excluded explicitly: a script with `episode: true` (dirty data) is treated
+        as a missing field and goes to the file name, not silently treated as episode 1.
         """
         ep = script.get("episode")
         if isinstance(ep, int) and not isinstance(ep, bool):
@@ -1299,34 +1406,45 @@ class ProjectManager:
 
     def sync_episode_from_script(self, project_name: str, script_filename: str) -> dict:
         """
-        从剧本文件同步集数信息到 project.json
+        Sync episode info from the script file into project.json
 
-        Agent 写入剧本后必须调用此方法以确保 WebUI 能正确显示剧集列表。
+        The Agent must call this after writing a script to make sure the WebUI shows the episode list correctly.
 
         Args:
-            project_name: 项目名称
-            script_filename: 剧本文件名（如 episode_1.json）
+            project_name: project name
+            script_filename: script file name (e.g. episode_1.json)
 
         Returns:
-            更新后的 project 字典
+            updated project dict
 
         Raises:
-            ValueError: 当文件名不是规范名 `episode_N.json`，或文件名的集号与脚本内
-                `episode` 字段不一致时抛出，避免错误的脚本数据覆盖真实集号条目
-                （例如 episode_10.json 内部错写为 episode=1，会覆盖第 1 集）。
+            ValueError: when the file name isn't the canonical name `episode_N.json`, or the file name's episode number
+                doesn't match the script's internal `episode` field, so wrong script data doesn't overwrite the real
+                episode entry (e.g. episode_10.json mistakenly containing episode=1 would overwrite episode 1).
+
+
+
+        Args:
+
+        Returns:
+
+        Raises:
         """
+        # Use the unlocked variant: this method is called by the unified write entry point while holding `_script_lock`, and
+        # `load_script`'s migration write-back would take the same lock again and self-deadlock.
         script, _migrated = self._read_script_unlocked(project_name, script_filename)
         return self.update_project_reconciling_episode_bindings(
             project_name, lambda project: self._apply_episode_sync(project, script, script_filename)
         )
 
     def _apply_episode_sync(self, project: dict, script: dict, script_filename: str) -> None:
-        """把剧本的集号/标题/script_file 同步进 `project`（就地修改，不取锁、不写盘）。
+        """Sync the script's episode number/title/script_file into `project` (in place, no lock, no write).
 
-        供 `sync_episode_from_script`（在 `update_project` 锁内）与 `locked_episode_script`
-        （在已持 `_project_lock` 的临界区内）共用，避免重复实现集元数据同步逻辑。
+        Shared by `sync_episode_from_script` (inside the `update_project` lock) and `locked_episode_script` (inside the
+        critical section already holding `_project_lock`), avoiding duplicate implementations of the episode metadata sync.
         """
         base_name = self.normalize_script_filename(script_filename)
+        # Defense in depth: the SSE scan path calls this function directly (not via save_script), so it also needs validation
         self.require_filename_episode_consistency(script, base_name)
 
         script_episode = script.get("episode")
@@ -1334,13 +1452,18 @@ class ProjectManager:
         episode_title = script.get("title", "")
         script_file = f"scripts/{base_name}"
 
+        # Find or create the episode entry (the whole RMW happens within a single _project_lock, so concurrent syncs aren't
+        # lost)
         episodes = project.setdefault("episodes", [])
         episode_entry: dict[str, Any] | None = next((ep for ep in episodes if ep["episode"] == episode_num), None)
         if episode_entry is None:
             episode_entry = {"episode": episode_num, SOURCE_ORIGIN_FIELD: SourceOrigin.NONE.value}
             episodes.append(episode_entry)
+        # Sync core metadata (excluding statistics fields, which are computed at read time by the project summary)
         episode_entry["title"] = episode_title
         episode_entry["script_file"] = script_file
+        # Entry numbers are only issued, never reused: every number that appeared in a written script is recorded into the
+        # episode's largest used number
         try:
             items, id_field, _kind = resolve_items(script)
         except ScriptEditError:
@@ -1354,7 +1477,9 @@ class ProjectManager:
         logger.info("Synced episode info: Episode %d - %s", episode_num, episode_title)
 
     def item_id_floor(self, project: Mapping[str, Any], script: Mapping[str, Any], episode: int) -> int:
-        """本集条目编号已用过的最大主序号：账本记录的最大号与剧本现存编号取大。"""
+        """The largest main sequence number already used for entries in this episode: the max of the ledger's recorded maximum
+        and the numbers currently in the script.
+        """
         try:
             items, id_field, _kind = resolve_items(dict(script))
         except ScriptEditError:
@@ -1375,9 +1500,11 @@ class ProjectManager:
         return self.item_id_floor(project, script, episode)
 
     def reserve_item_ids(self, project_name: str, episode: int, kind: str, count: int) -> list[str]:
-        """为剧本之外先占号的写入点（脚本规划草稿）发 ``count`` 个新编号，并把本集最大号推进到最后一个。
+        """Issue ``count`` new numbers for write points that take numbers before the script (script plan drafts), advancing
+        the episode's maximum to the last one.
 
-        集不在账本里时不记最大号：剧本首次落盘时建条目，届时按剧本里的编号补记。
+        When the episode isn't in the ledger the maximum isn't recorded: the entry is created when the script is first
+        written, and the numbers in the script are recorded then.
         """
         issued: list[str] = []
 
@@ -1393,23 +1520,35 @@ class ProjectManager:
 
     def load_script(self, project_name: str, filename: str, *, snapshot: bytes | None = None) -> dict:
         """
-        加载分镜剧本（含存量迁移，迁移结果在剧本锁内回写落盘）
+        Load a shot script (including legacy migration; migration results are written back under the script lock)
 
         Args:
-            project_name: 项目名称
-            filename: 剧本文件名
+            project_name: project name
+            filename: script file name
 
         Returns:
-            剧本字典
+            script dict
+
+
+        Args:
+
+        Returns:
         """
         norm = self.normalize_script_filename(filename)
         if snapshot is None or self._script_reader is not None:
+            # Read once without the lock first: the vast majority of scripts were absorbed long ago, so this path takes no lock
+            # and creates no lock file; read concurrency and file-system side effects stay the same as before migration (a
+            # missing script also fails loudly before a lock file is created).
             script, migrated = self._read_script_unlocked(project_name, norm)
         else:
             script, migrated = self._migrate_read_script(json.loads(snapshot.decode("utf-8")), norm)
         if not migrated:
             return script
         with self._script_lock(project_name, norm):
+            # Re-read once under the lock before writing back: read-modify-write must happen within the same script lock,
+            # otherwise content written by a concurrent writer between the lock-free read and the write-back would be overwritten
+            # by the migration result. Not via _write_script_unlocked: migration is only format absorption and shouldn't refresh
+            # metadata.updated_at or trigger project.json sync and change hints.
             script, migrated = self._read_script_unlocked(project_name, norm)
             if migrated:
                 real = Path(self._safe_subpath(self.get_project_path(project_name) / "scripts", norm))
@@ -1426,19 +1565,24 @@ class ProjectManager:
         return script
 
     def _read_script_unlocked(self, project_name: str, filename: str) -> tuple[dict, bool]:
-        """裸读剧本并就地跑存量迁移，返回 ``(剧本, 是否发生迁移)``；**不取剧本锁**。
+        """Raw-read the script and run legacy migration in place; return ``(script, whether migration occurred)``; **does not
+        take the script lock**.
 
-        取锁与回写的责任在调用方，三类调用方共用：
-        - 已持有 `_script_lock` 的读-改-写（`locked_script` 一族、写盘统一入口的集元数据同步）
-          ——它们退出时照常写回，迁移结果随之落盘；此处二次取同一把 flock 会同进程自死锁。
-        - `load_script` 的无锁探测——未发生迁移就直接返回，不为读剧本引入锁竞争。
-        - `load_script` 取锁后的重读——回写前在锁内重新取一次最新内容。
+        Locking and write-back are the caller's responsibility; shared by three kinds of callers:
+        - Read-modify-write already holding `_script_lock` (the `locked_script` family, the unified write entry point's
+          episode metadata sync) -- they write back on exit as usual, and the migration result is written with it; taking
+          the same flock again here would self-deadlock within the process.
+        - `load_script`'s lock-free probe -- returns directly when no migration happened, introducing no lock contention for
+          reading scripts.
+        - `load_script`'s re-read after taking the lock -- fetch the latest content again under the lock before writing
+          back.
         """
         project_dir = self.get_project_path(project_name)
         filename = self.normalize_script_filename(filename)
         real = Path(self._safe_subpath(project_dir / "scripts", filename))
 
         if self._script_reader is None:
+            # The existence check only holds for the file-system path; whether the script exists is decided by the actual reader.
             if not real.exists():
                 raise FileNotFoundError(f"Script file does not exist: {real}")
             with open(real, encoding="utf-8") as f:
@@ -1456,23 +1600,26 @@ class ProjectManager:
         return script, migrated
 
     def list_scripts(self, project_name: str) -> list[str]:
-        """列出项目中的所有剧本"""
+        """List all scripts in the project"""
         project_dir = self.get_project_path(project_name)
         scripts_dir = project_dir / "scripts"
         return [f.name for f in scripts_dir.glob("*.json")]
 
     def _canonical_episode_scripts(self, project_name: str) -> list[str]:
-        """``scripts/`` 下文件名为规范名的剧本，排序后返回：批量引用改写的候选集。
+        """Scripts under ``scripts/`` with canonical file names, sorted: the candidate set for batch reference rewrites.
 
-        归属只看文件名（见 ``canonical_script_episode``）：非规范名的 JSON 不属于任何一集，改写它既无依据，也会在写盘的集号一致性校验处抛
-        ``ValueError`` 中断整次改名。
+        Ownership depends only on the file name (see ``canonical_script_episode``): JSON with non-canonical names belongs
+        to no episode; rewriting it has no basis and would raise ``ValueError`` at the write's episode-number consistency check, aborting the whole
+        rename.
         """
         return sorted(
             name for name in self.list_scripts(project_name) if self.canonical_script_episode(name) is not None
         )
 
     def update_character_sheet(self, project_name: str, script_filename: str, name: str, sheet_path: str) -> dict:
-        """更新角色资产图路径"""
+        """Update the character sheet path"""
+        # Asset write-back hot path: only touches runtime fields, the structure can't get worse from it, so exempt from
+        # structural validation.
         with self.locked_script(project_name, script_filename, validate=False) as script:
             key = resolve_asset_key(script.get("characters"), name)
             if key is None:
@@ -1483,13 +1630,18 @@ class ProjectManager:
     @staticmethod
     def create_generated_assets(content_mode: str = "narration") -> dict:
         """
-        创建标准的 generated_assets 结构
+        Create the standard generated_assets structure
 
         Args:
-            content_mode: 创作类型（'narration' 或 'drama'）
+            content_mode: content mode ('narration' or 'drama')
 
         Returns:
-            标准的 generated_assets 字典
+            standard generated_assets dict
+
+
+        Args:
+
+        Returns:
         """
         return {
             "storyboard_image": None,
@@ -1507,14 +1659,19 @@ class ProjectManager:
     @staticmethod
     def create_scene_template(scene_id: str, duration_seconds: int = 8) -> dict:
         """
-        创建标准场景对象模板
+        Create a standard scene object template
 
         Args:
-            scene_id: 分镜 ID（如 "E1S01"），集号已编码在 ID 中
-            duration_seconds: 分镜时长（秒）
+            scene_id: shot ID (e.g. "E1S01"), the episode number is encoded in the ID
+            duration_seconds: shot duration (seconds)
 
         Returns:
-            标准的场景字典
+            standard scene dict
+
+
+        Args:
+
+        Returns:
         """
         return {
             "scene_id": scene_id,
@@ -1538,13 +1695,18 @@ class ProjectManager:
 
     def normalize_scene(self, scene: dict) -> dict:
         """
-        补全单个场景中缺失的字段
+        Fill in missing fields in a single scene
 
         Args:
-            scene: 场景字典
+            scene: scene dict
 
         Returns:
-            补全后的场景字典
+            completed scene dict
+
+
+        Args:
+
+        Returns:
         """
         template = self.create_scene_template(
             scene_id=scene.get("scene_id", "000"),
@@ -1565,6 +1727,9 @@ class ProjectManager:
                 if key not in scene["audio"]:
                     scene["audio"][key] = template["audio"][key]
 
+        # Fill in the generated_assets field. generated_assets comes from on-disk script JSON and external edits may corrupt
+        # it into a non-dict (None/string etc.); normalize via get_generated_assets first, so the membership checks/assignments
+        # below don't raise TypeError.
         assets = get_generated_assets(scene)
         assets_template = self.create_generated_assets()
         for key in assets_template:
@@ -1591,19 +1756,28 @@ class ProjectManager:
 
     def update_scene_status(self, scene: dict) -> str:
         """
-        根据 generated_assets 内容更新并返回场景状态
+        Update and return the scene status based on generated_assets content
 
-        状态值:
-        - pending: 未开始
-        - storyboard_ready: 分镜图完成
-        - completed: 视频完成
+        Status values:
+        - pending: not started
+        - storyboard_ready: storyboard image done
+        - completed: video done
 
         Args:
-            scene: 场景字典
+            scene: scene dict
 
         Returns:
-            更新后的状态值
+            updated status value
+
+
+
+        Args:
+
+        Returns:
         """
+        # generated_assets comes from on-disk script JSON and external edits may corrupt it into a non-dict (None/string
+        # etc.); get_generated_assets normalizes it to an empty dict treated as "not generated", so chained .get() access
+        # doesn't raise AttributeError.
         assets = get_generated_assets(scene)
 
         has_image = bool(assets.get("storyboard_image"))
@@ -1631,18 +1805,31 @@ class ProjectManager:
         on_commit: Callable[[Path], None] | None = None,
     ) -> dict:
         """
-        更新场景的生成资源路径
+        Update a scene's generated resource path
 
         Args:
-            project_name: 项目名称
-            script_filename: 剧本文件名
-            scene_id: 分镜 ID
-            asset_type: 资源类型 ('storyboard_image' 或 'video_clip')
-            asset_path: 资源路径
+            project_name: project name
+            script_filename: script file name
+            scene_id: shot ID
+            asset_type: resource type ('storyboard_image' or 'video_clip')
+            asset_path: resource path
 
         Returns:
-            更新后的剧本
+            updated script
+
+
+        Args:
+
+        Returns:
         """
+        # Asset write-back hot path: only touches generated_assets, the structure can't get worse from it, so exempt from
+        # structural validation. But "shot array key corrupted (e.g. segments: null)" is more severe corruption, and the
+        # write side must fail loudly -- a silent no-op would hide data loss: the worker writes N video_clips thinking it
+        # succeeded, but the UI sees no write-back at all. Let ScriptEditError propagate; the worker layer handles
+        # degradation (record task failure, manual repair). `resolve_items`'s discrimination of the three script structures
+        # shares one source with `_write_script_unlocked` / the read helpers, avoiding the path where reference-to-video
+        # falls into the drama fallback, takes the "scenes" key, silently returns [], and a KeyError "shot not found" masks
+        # the root cause.
         with self.locked_script(
             project_name,
             script_filename,
@@ -1664,6 +1851,8 @@ class ProjectManager:
         content_mode = script.get("content_mode", "narration")
         items, id_field, _kind = resolve_items(script)
         for item in items:
+            # Non-dict elements of a corrupted script are skipped (mirroring the isinstance guard of script_editor._find_index),
+            # so item.get(id_field) doesn't raise AttributeError; a miss still goes to the KeyError fail-loud below.
             if not isinstance(item, dict):
                 continue
             if str(item.get(id_field)) != str(scene_id):
@@ -1699,6 +1888,8 @@ class ProjectManager:
         restoring blanket snapshots over a concurrent script edit.
         """
 
+        # All named scripts with canonical file names are locked and rewritten; the rest belong to no episode and are left
+        # untouched.
         normalized = tuple(
             sorted(
                 {
@@ -1742,6 +1933,7 @@ class ProjectManager:
                         before=before,
                         emit_change=False,
                     )
+                    # Only sync the episode the ledger actually binds to this script: the write doesn't use the occasion to rebind.
                     script_episode = script.get("episode")
                     if isinstance(script_episode, int) and resolve_episode_script_binding(
                         project, script_episode, name, require_indexed=True
@@ -1776,22 +1968,34 @@ class ProjectManager:
         on_commit: Callable[[Path], None] | None = None,
         prepare_on_commit: Callable[[dict], Callable[[Path], None] | None] | None = None,
     ) -> dict:
-        """批量更新多个场景的生成资源路径（单次读写）。
+        """Batch-update the generated resource paths of multiple scenes (single read/write).
 
         Args:
-            project_name: 项目名称
-            script_filename: 剧本文件名
-            updates: 列表，每项为 (scene_id, asset_type, asset_path)
-            on_commit: 剧本与 project.json 写入后、正式事务退出前执行的同步 hook
-            prepare_on_commit: 项目锁内基于修改后剧本准备 ``on_commit`` 的回调；与
-                ``on_commit`` 互斥
+            project_name: project name
+            script_filename: script file name
+            updates: list, each item is (scene_id, asset_type, asset_path)
+            on_commit: sync hook run after the script and project.json are written, before the formal transaction exits
+            prepare_on_commit: callback preparing ``on_commit`` from the modified script under the project lock; mutually
+                exclusive with ``on_commit``
 
         Returns:
-            更新后的剧本
+            updated script
+
+
+        Args:
+
+        Returns:
         """
         if not updates:
             return {}
 
+        # Asset write-back hot path: only touches generated_assets, the structure can't get worse from it, so exempt from
+        # structural validation. Both kinds of errors -- corrupted shot array key (resolve_items raises ScriptEditError) and
+        # id misses -- fail loudly: a silent no-op would discard the N clip paths the worker wrote while SSE still broadcasts
+        # "all updated", and the UI stays pending forever. Id misses are collected for a full round and raised together, so
+        # the worker sees the complete failure set rather than only the first; if locked_script's with body raises, nothing
+        # is written back (aligned with the single-item update_scene_asset). resolve_items lets the reference-to-video worker
+        # index video_units by unit_id correctly too.
         with self.locked_script(
             project_name,
             script_filename,
@@ -1802,6 +2006,8 @@ class ProjectManager:
             content_mode = script.get("content_mode", "narration")
             items, id_field, _kind = resolve_items(script)
 
+            # Build a scene_id -> item index to avoid O(N*M) lookup. Non-dict elements of a corrupted script are filtered out
+            # (mirroring script_editor.new_item_ids); updates hitting such ids land in missing -> KeyError fail-loud.
             item_by_id: dict[str, dict] = {str(item.get(id_field)): item for item in items if isinstance(item, dict)}
             missing: list[str] = []
 
@@ -1830,71 +2036,94 @@ class ProjectManager:
 
     def get_pending_scenes(self, project_name: str, script_filename: str, asset_type: str) -> list[dict]:
         """
-        获取待处理的分镜列表
+        Get the list of pending shots
 
         Args:
-            project_name: 项目名称
-            script_filename: 剧本文件名
-            asset_type: 资源类型
+            project_name: project name
+            script_filename: script file name
+            asset_type: resource type
 
         Returns:
-            待处理分镜列表
+            list of pending shots
+
+
+        Args:
+
+        Returns:
         """
         script = self.load_script(project_name, script_filename)
 
+        # `_resolve_items_or_warn` discriminates the three script structures uniformly and degrades dirty data with
+        # warn-and-skip -- silence on the read side is safer than silence on the write side (rendering an empty list in the
+        # UI beats a 5xx blocking the page), but the warning gives an observable signal; the write side
+        # (update_scene_asset / batch_update_scene_assets) uses `resolve_items` to raise ScriptEditError directly, ensuring
+        # data corruption always has an explicit signal. Reference-to-video correctly returns video_units too, not silently
+        # falling into the drama fallback and losing reference-to-video data.
         items = _resolve_items_or_warn(script, script_filename=script_filename)
 
+        # item.generated_assets missing / null / non-dict all count as "not generated" -- dirty-data tolerance on the read
+        # side, normalized via get_generated_assets, mirroring the isinstance check of the write-side update_scene_asset.
         def _missing(item: dict) -> bool:
             return not get_generated_assets(item).get(asset_type)
 
+        # Non-dict elements of a corrupted script are dropped outright (mirroring the filter of script_editor.new_item_ids),
+        # so the UI doesn't render junk items.
         return [item for item in items if isinstance(item, dict) and _missing(item)]
 
     def get_source_path(self, project_name: str, filename: str) -> Path:
-        """获取源文件路径"""
+        """Get the source file path"""
         return self.get_project_path(project_name) / "source" / filename
 
     def get_character_path(self, project_name: str, filename: str) -> Path:
-        """获取角色资产图路径"""
+        """Get the character sheet path"""
         return self._get_asset_path("character", project_name, filename)
 
     def get_storyboard_path(self, project_name: str, filename: str) -> Path:
-        """获取分镜图片路径"""
+        """Get the storyboard image path"""
         return self.get_project_path(project_name) / "storyboards" / filename
 
     def get_video_path(self, project_name: str, filename: str) -> Path:
-        """获取视频路径"""
+        """Get the video path"""
         return self.get_project_path(project_name) / "videos" / filename
 
     def get_output_path(self, project_name: str, filename: str) -> Path:
-        """获取输出路径"""
+        """Get the output path"""
         return self.get_project_path(project_name) / "output" / filename
 
     def get_scenes_needing_storyboard(self, project_name: str, script_filename: str) -> list[dict]:
         """
-        获取需要生成分镜图的分镜列表（两种模式统一逻辑）
+        Get the list of shots needing storyboard images (unified logic for both modes)
 
         Args:
-            project_name: 项目名称
-            script_filename: 剧本文件名
+            project_name: project name
+            script_filename: script file name
 
         Returns:
-            需要生成分镜图的分镜列表
+            list of shots needing storyboard images
+
+
+        Args:
+
+        Returns:
         """
         script = self.load_script(project_name, script_filename)
 
+        # Same as get_pending_scenes: resolve_items three-mode discrimination + warn-and-skip degradation +
+        # get_generated_assets normalization tolerance.
         items = _resolve_items_or_warn(script, script_filename=script_filename)
 
         def _missing_storyboard(item: dict) -> bool:
             return not get_generated_assets(item).get("storyboard_image")
 
+        # Same as get_pending_scenes: drop non-dict elements, mirroring script_editor.new_item_ids.
         return [item for item in items if isinstance(item, dict) and _missing_storyboard(item)]
 
     def _get_project_file_path(self, project_name: str) -> Path:
-        """获取项目元数据文件路径"""
+        """Get the project metadata file path"""
         return self.get_project_path(project_name) / self.PROJECT_FILE
 
     def project_exists(self, project_name: str) -> bool:
-        """检查项目元数据文件是否存在"""
+        """Check whether the project metadata file exists"""
         try:
             return self._get_project_file_path(project_name).exists()
         except FileNotFoundError:
@@ -1902,13 +2131,18 @@ class ProjectManager:
 
     def load_project(self, project_name: str) -> dict:
         """
-        加载项目元数据：不取锁、不迁移、不写盘，返回 project.json 的内存快照
+        Load project metadata: no lock, no migration, no write; returns an in-memory snapshot of project.json
 
         Args:
-            project_name: 项目名称
+            project_name: project name
 
         Returns:
-            项目元数据字典
+            project metadata dict
+
+
+        Args:
+
+        Returns:
         """
         project_file = self._get_project_file_path(project_name)
 
@@ -1920,10 +2154,10 @@ class ProjectManager:
 
     @contextmanager
     def _project_lock(self, project_name: str):
-        """通过隐藏 lock file 获取项目文件的排他锁。
+        """Acquire an exclusive lock on the project file via a hidden lock file.
 
-        使用独立的 .project.json.lock 而非数据文件本身，避免 os.replace
-        更换 inode 后锁失效的问题。
+        Uses a separate .project.json.lock rather than the data file itself, avoiding the lock becoming invalid after
+        os.replace swaps the inode.
         """
         project_file = self._get_project_file_path(project_name)
         with project_metadata_lock(project_file.parent):
@@ -1946,12 +2180,14 @@ class ProjectManager:
 
     @contextmanager
     def locked_source_registration(self, project_name: str) -> Generator[tuple[Path, dict, ExitStack]]:
-        """:meth:`locked_source_mutation` 的登记变体：源文文件与 project.json 的登记在同一把项目锁内改。
+        """Registration variant of :meth:`locked_source_mutation`: source files and their registration in project.json are
+        changed under the same project lock.
 
-        产出 ``(source_dir, project, undo)``；块内就地修改 ``project``（整本源文清单、分集账本），块正常
-        退出时先按盘上源文重记源文是否还有未规划的原文，``project`` 有变化时写回 ``project.json``。调用方
-        每改一处盘上文件，就把它的撤销回调登记进 ``undo``；块内抛错或写回 ``project.json`` 失败时不写回，
-        并在锁内按登记的逆序执行这些回调。
+        Yields ``(source_dir, project, undo)``; the block modifies ``project`` in place (whole-source list, episode ledger);
+        on normal exit it first re-records from on-disk source whether source text remains unplanned, and writes back
+        ``project.json`` if ``project`` changed. For each on-disk file the caller changes, it registers an undo callback in
+        ``undo``; if the block raises or writing back ``project.json`` fails, nothing is written back and these callbacks
+        run under the lock in reverse registration order.
         """
         project_file = self._get_project_file_path(project_name)
         changed = False
@@ -1961,6 +2197,8 @@ class ProjectManager:
             undo = ExitStack()
             try:
                 yield source_dir, project, undo
+                # The block may have changed only the source text without touching the registration: whether source text remains
+                # unplanned is re-recorded from on-disk source every time
                 record_source_remaining(source_dir.parent, project)
                 if json.dumps(project, sort_keys=True, ensure_ascii=False) != before:
                     self._apply_project_mutation_unlocked(project_name, project, lambda _project: None)
@@ -1984,6 +2222,8 @@ class ProjectManager:
         """Cancellation-safe async counterpart of :meth:`file_lock`."""
         lock_path = path.parent / f".{path.name}.lock"
 
+        # Register the handle as soon as it is opened: if cancellation lands during the open, the return value is lost, and
+        # this is what closes it.
         handles: list[BinaryIO] = []
 
         def _open_lock_file() -> BinaryIO:
@@ -2016,13 +2256,13 @@ class ProjectManager:
 
     @contextmanager
     def file_lock(self, path: Path):
-        """通过隐藏 lock file 获取任意文件的排他锁，公开供跨模块共享同一把互斥。
+        """Acquire an exclusive lock on any file via a hidden lock file; public so modules can share the same mutex.
 
-        lock 文件命名为 `.{basename}.lock`（以 `.` 开头），位于该文件所在目录，
-        与 `_project_lock` / `_script_lock` 同一约定，自动被目录 glob 过滤排除。
-        供同一份文件存在多个读-改-写入口（如 script_plan 草稿的迁移写回与正文保存）
-        且需要相互串行化时使用——各入口对同一 real path 取本锁即可互斥，不必
-        知道彼此的存在。
+        The lock file is named `.{basename}.lock` (starting with `.`), in the file's directory, same convention as
+        `_project_lock` / `_script_lock`, automatically excluded by directory globs. Use it when one file has several
+        read-modify-write entry points (such as the migration write-back and body save of a script_plan draft) that need
+        to serialize with each other -- each entry point takes this lock on the same real path to be mutually exclusive,
+        without needing to know about the others.
         """
         path.parent.mkdir(parents=True, exist_ok=True)
         lock_path = path.parent / f".{path.name}.lock"
@@ -2032,11 +2272,11 @@ class ProjectManager:
 
     @contextmanager
     def _script_lock(self, project_name: str, script_filename: str):
-        """通过隐藏 lock file 获取剧本文件的排他锁。
+        """Acquire an exclusive lock on a script file via a hidden lock file.
 
-        **关键**：用 `_safe_subpath` 规范化 filename 再派生 lock key，避免
-        `./episode_1.json` 与 `episode_1.json` 解析到同一个 real path 却拿到
-        不同锁、从而绕过互斥的别名问题。
+        **Key**: normalize filename with `_safe_subpath` before deriving the lock key, avoiding the aliasing problem where
+        `./episode_1.json` and `episode_1.json` resolve to the same real path but get different locks, bypassing mutual
+        exclusion.
         """
         scripts_dir = self.get_project_path(project_name) / "scripts"
         scripts_dir.mkdir(parents=True, exist_ok=True)
@@ -2047,14 +2287,19 @@ class ProjectManager:
 
     def save_project(self, project_name: str, project: dict) -> Path:
         """
-        保存项目元数据
+        Save project metadata
 
         Args:
-            project_name: 项目名称
-            project: 项目元数据字典
+            project_name: project name
+            project: project metadata dict
 
         Returns:
-            保存的文件路径
+            saved file path
+
+
+        Args:
+
+        Returns:
         """
         project_file = self._get_project_file_path(project_name)
 
@@ -2081,17 +2326,23 @@ class ProjectManager:
         on_commit: Callable[[Path], None] | None = None,
         formal_paths: Sequence[Path] | Callable[[], Sequence[Path]] = (),
     ) -> dict:
-        """原子性地更新 project.json：加文件锁 → 读 → 修改 → 原子写回。
+        """Update project.json atomically: file lock -> read -> modify -> atomic write-back.
 
-        避免并发任务（如同时生成多张角色图片）之间的 lost-update 竞态。
-        返回写回后的项目元数据 dict，调用方无需再 load_project 一次。
+        Avoids lost-update races between concurrent tasks (e.g. generating several character images at once). Returns the
+        written-back project metadata dict, so the caller needn't load_project again.
 
         Args:
-            project_name: 项目名称
-            mutate_fn: 接收 project dict 并就地修改的回调函数
+            project_name: project name
+            mutate_fn: callback receiving the project dict and modifying it in place
 
         Returns:
-            写回后的项目元数据字典（与 load_project 返回结构一致）
+            written-back project metadata dict (same structure as load_project returns)
+
+
+
+        Args:
+
+        Returns:
         """
         project_file = self._get_project_file_path(project_name)
 
@@ -2111,9 +2362,11 @@ class ProjectManager:
         return project
 
     def update_project_locked(self, project_name: str, mutate_fn: Callable[[dict], None]) -> dict:
-        """:meth:`update_project` 的锁内一步：调用方已持有项目锁（不可重入），如恢复流水线的落地规则。
+        """The in-lock step of :meth:`update_project`: the caller already holds the project lock (non-reentrant), e.g. the
+        restore pipeline's landing rules.
 
-        读、改、规整后原子写回并返回写回的项目元数据；不做失败回滚，也不发变更提示。
+        Read, modify, normalize, then atomically write back and return the written-back project metadata; no rollback on
+        failure, no change hints.
         """
         project = self._read_project_raw_unlocked(project_name)
         self._apply_project_mutation_unlocked(project_name, project, mutate_fn)
@@ -2252,9 +2505,14 @@ class ProjectManager:
 
         if self._requires_unique_asset_namespace(project):
             ensure_project_asset_namespace(project)
+        # The change may move entries out of the ledger: first let the historical highest number record the episode IDs
+        # before the change
         raise_episode_id_high_water(project)
         planning_inputs = source_planning_inputs(project)
         mutate_fn(project)
+        # Episode planning, manual splitting, adopting a replan, reset and episode deletion all change the ledger through
+        # here: when the ledger or source registration changed, re-record from on-disk source whether source text remains
+        # unplanned; the project list reads that instead of the source
         if source_planning_inputs(project) != planning_inputs:
             record_source_remaining(self.get_project_path(project_name), project)
         if self._requires_unique_asset_namespace(project):
@@ -2270,7 +2528,7 @@ class ProjectManager:
         *,
         on_commit: Callable[[Path], None] | None = None,
     ) -> dict:
-        """在项目锁内把文件复制、project.json 与可选 sidecar hook 作为一个事务提交。"""
+        """Commit file copies, project.json and an optional sidecar hook as one transaction under the project lock."""
 
         return self._update_project_with_files(
             project_name,
@@ -2288,12 +2546,13 @@ class ProjectManager:
         writes: list[tuple[bytes, Path]] | None = None,
         on_commit: Callable[[Path], None] | None = None,
     ) -> dict:
-        """在项目锁内把文件变更与 project.json 写回作为一个可回滚事务提交。
+        """Commit file changes and the project.json write-back as one rollback-able transaction under the project lock.
 
-        ``mutate_fn`` 可在锁内完成最终名称规划并向两个列表追加操作。回调抛错时不会安装
-        任何文件；所有复制/字节写入先完成暂存，再逐个替换目标。安装或 JSON 写回失败时按
-        相反顺序恢复，恢复失败仅记录日志并保留原始异常；提交成功后清理备份。全部目标必须
-        互不重复，避免同一事务内操作顺序产生歧义。
+        ``mutate_fn`` may finish final name planning under the lock and append operations to both lists. If the callback
+        raises, no files are installed; all copies/byte writes are staged first, then targets are replaced one by one. If
+        installation or the JSON write-back fails, restore in reverse order; restore failures are only logged and the
+        original exception kept; backups are cleaned up after a successful commit. All targets must be distinct, to avoid
+        ambiguity from operation order within the same transaction.
         """
         project_file = self._get_project_file_path(project_name)
         copies = copies if copies is not None else []
@@ -2317,6 +2576,8 @@ class ProjectManager:
                 self._migrate_legacy_resolution_on_save(project)
                 self._touch_metadata(project)
 
+                # mutate_fn may finish final name planning and fill copies under the lock; so target uniqueness must also be checked
+                # after the callback, while still holding the same project lock.
                 replacement_destinations = [destination for _source, destination in copies] + [
                     destination for _content, destination in writes
                 ]
@@ -2349,6 +2610,7 @@ class ProjectManager:
                 for destination, backup in reversed(installed):
                     try:
                         if destination.exists() or destination.is_symlink():
+                            # remove the files newly installed this time when the write fails
                             destination.unlink()  # hard-delete: rollback -- 写入失败时移除本次新装的文件
                         if backup is not None:
                             os.replace(backup, destination)
@@ -2378,7 +2640,9 @@ class ProjectManager:
 
     @staticmethod
     def _touch_metadata(project: dict) -> None:
-        """每次写 project.json 前的收尾：刷新更新时间，并让历史最高号覆盖账本里的集 ID。"""
+        """Finishing step before every project.json write: refresh the update time, and let the historical highest number
+        cover the episode IDs in the ledger.
+        """
         raise_episode_id_high_water(project)
         now = datetime.now(UTC).isoformat()
         if "metadata" not in project:
@@ -2388,16 +2652,16 @@ class ProjectManager:
 
     @staticmethod
     def _requires_unique_asset_namespace(project: dict) -> bool:
-        """schema v6 起禁止普通业务写继续操作已损坏的资产名称空间。"""
+        """From schema v6, ordinary business writes may no longer operate on a corrupted asset name space."""
         return parse_project_schema_version(project) >= 6
 
     @staticmethod
     def _migrate_legacy_resolution_on_save(project: dict) -> None:
-        """若 project.model_settings 含 resolution，清除 video_model_settings 中命中的 legacy 条目。
+        """If project.model_settings contains resolution, clear the matching legacy entries in video_model_settings.
 
-        规则：对每个 new model_settings key（形如 "<provider>/<model>"），若其 resolution 已设置，
-        则从 video_model_settings[<model>] 中移除 resolution 字段；如该条目变空则删除该 key；
-        legacy dict 变空时整体删除 video_model_settings。
+        Rule: for each new model_settings key (shaped "<provider>/<model>"), if its resolution is set, remove the
+        resolution field from video_model_settings[<model>]; delete that key if the entry becomes empty; delete
+        video_model_settings entirely when the legacy dict becomes empty.
         """
         model_settings = project.get("model_settings") or {}
         legacy = project.get("video_model_settings") or {}
@@ -2418,12 +2682,16 @@ class ProjectManager:
         if not legacy:
             project.pop("video_model_settings", None)
 
+    # Ad/short projects are always single-episode: episodes is always a single entry for episode 1, and the script is
+    # episode 1's script file
     AD_SINGLE_EPISODE: ClassVar[dict[str, str | int]] = {
         "episode": 1,
         "title": "",
         "script_file": episode_script_relpath(1),
         SOURCE_ORIGIN_FIELD: SourceOrigin.NONE.value,
     }
+    # Data-layer fallback when the create entry point didn't pass target_duration (same value as the creation wizard's
+    # default option)
     AD_DEFAULT_TARGET_DURATION = 60
 
     def create_project_metadata(
@@ -2461,6 +2729,8 @@ class ProjectManager:
         project_title = str(title).strip() if title is not None else ""
         resolved_mode = content_mode or "narration"
 
+        # Data-layer guard: mode-specific fields are mutually exclusive. The routing layer already returns 400; this is an
+        # extra backstop for non-route callers.
         if resolved_mode == "ad":
             if default_duration is not None:
                 raise ValueError("Ad/short projects do not hold default_duration (shot durations are planned per shot from the target_duration budget)")
@@ -2476,10 +2746,14 @@ class ProjectManager:
             if brief is not None:
                 raise ValueError("brief is only available for ad/short projects (content_mode=ad)")
 
+        # schema_version aligns with CURRENT_SCHEMA_VERSION: a new project is already in the latest shape, so startup
+        # migration doesn't mishandle it (e.g. v0->v1 wrongly clearing scenes/props when "no clues field").
         from lib.project.project_migrations import CURRENT_SCHEMA_VERSION
 
         project = {
             "schema_version": CURRENT_SCHEMA_VERSION,
+            # Empty string allowed: the frontend falls back to displaying the i18n "Untitled project", avoiding freezing a
+            # slug-style project_name as the user-visible title.
             "title": project_title,
             "content_mode": resolved_mode,
             "aspect_ratio": aspect_ratio or "9:16",
@@ -2519,8 +2793,14 @@ class ProjectManager:
         if style_template_id is not None:
             project["style_template_id"] = style_template_id
         if extras:
+            # Data-layer guard: the retired single field image_backend must not be written (the resolution chain doesn't read it,
+            # and writing it back would only recreate the silently ignored legacy shape). The routing layer already returns 400;
+            # this is an extra backstop for non-route callers.
             if "image_backend" in extras:
                 raise ValueError("image_backend is deprecated; use image_provider_t2i / image_provider_i2i instead")
+            # extras may only append optional fields and must not overwrite the core fields validated/built above -- otherwise
+            # non-route callers could bypass the mode mutual-exclusion guard via extras (e.g. an ad project writing back
+            # default_duration).
             reserved = set(project) | {
                 "default_duration",
                 EPISODE_TARGET_DURATION_FIELD,
@@ -2533,6 +2813,9 @@ class ProjectManager:
                 raise ValueError(f"extras may not override core fields: {sorted(forbidden)}")
             project.update(extras)
 
+        # Generation mode and grid switch: the routing layer already enforces the required binary and the ad mutual exclusion
+        # (400/422); this is an extra backstop for non-route callers; when not passed, explicit values are back-filled from
+        # the data-layer defaults, so a new project has both fields on disk from the start (aligned with the schema v5 shape).
         generation_mode = project.setdefault("generation_mode", _DEFAULT_GENERATION_MODE)
         if not isinstance(generation_mode, str) or generation_mode not in VALID_GENERATION_MODES:
             raise ValueError(
@@ -2554,42 +2837,57 @@ class ProjectManager:
 
     def add_episode(self, project_name: str, episode: int, title: str, script_file: str) -> dict:
         """
-        向项目添加剧集
+        Add an episode to the project
 
         Args:
-            project_name: 项目名称
-            episode: 集数
-            title: 剧集标题
-            script_file: 剧本文件相对路径
+            project_name: project name
+            episode: episode number
+            title: episode title
+            script_file: script file relative path
 
         Returns:
-            更新后的项目元数据
+            updated project metadata
+
+
+        Args:
+
+        Returns:
         """
 
         def _mutate(project: dict) -> None:
+            # Update if it exists, otherwise append (the whole RMW happens within a single _project_lock)
             for ep in project["episodes"]:
                 if ep["episode"] == episode:
                     ep["title"] = title
                     ep["script_file"] = script_file
                     return
+            # A new episode goes at the end of the episode order (excluding statistics fields, computed at read time by the
+            # project summary)
             project["episodes"].append({"episode": episode, "title": title, "script_file": script_file})
 
         return self.update_project(project_name, _mutate)
 
     def sync_project_status(self, project_name: str) -> dict:
         """
-        [已废弃] 同步项目状态
+        [Deprecated] Sync project status
 
-        此方法已废弃。status、progress、item_count 等统计字段
-        由项目摘要读时计算，不存储在 JSON 文件中。
+        This method is deprecated. Statistics fields such as status, progress and item_count are computed at read time by
+        the project summary and not stored in the JSON file.
 
-        保留此方法仅为向后兼容，实际不执行任何写入操作。
+        Kept only for backward compatibility; it performs no writes.
 
         Args:
-            project_name: 项目名称
+            project_name: project name
 
         Returns:
-            项目元数据（不含统计字段，统计字段由项目摘要注入）
+            project metadata (without statistics fields, which are injected by the project summary)
+
+
+
+
+        Args:
+
+        Returns:
         """
         import warnings
 
@@ -2601,13 +2899,18 @@ class ProjectManager:
         return self.load_project(project_name)
 
     def _add_asset(self, asset_type: str, project_name: str, name: str, entry: dict) -> bool:
-        """新增 entry 到 project[bucket][name]。同类型已存在时返回 False。
+        """Add an entry to project[bucket][name]. Returns False when one of the same type already exists.
 
-        通过 update_project 在单一文件锁内完成 read-modify-write，避免并发新增时的
-        lost-update 竞态。
+        Completes the read-modify-write within a single file lock via update_project, avoiding lost-update races on
+        concurrent adds.
 
         Raises:
-            ProjectAssetNameConflictError: 名称已被其它资产类型占用，或与已有资产只差大小写。
+            ProjectAssetNameConflictError: the name is already taken by another asset type, or differs from an existing
+                asset only in case.
+
+
+
+        Raises:
         """
         name = validate_asset_name(name)
         spec = ASSET_SPECS[asset_type]
@@ -2616,6 +2919,8 @@ class ProjectManager:
         def _mutate(project):
             nonlocal added
             bucket = project.setdefault(spec.bucket_key, {})
+            # Existing keys may be NFD; check conflicts after resolving by coordinates, to avoid a second visually identical
+            # asset
             if resolve_asset_key(bucket, name) is not None:
                 logger.debug("%s '%s' already exists in project.json, skipping", spec.label_zh, name)
                 return
@@ -2629,15 +2934,22 @@ class ProjectManager:
         return added
 
     def _add_assets_batch(self, asset_type: str, project_name: str, entries: dict[str, dict]) -> int:
-        """批量新增 entries。已存在的 name 跳过，返回新增数量。
+        """Batch-add entries. Existing names are skipped; returns the number added.
 
-        通过 update_project 在单一文件锁内完成 read-modify-write，避免并发批量新增时
-        的 lost-update 竞态。任一名称与其它资产类型冲突时整批不落盘。
+        Completes the read-modify-write within a single file lock via update_project, avoiding lost-update races on
+        concurrent batch adds. If any name conflicts with another asset type, nothing in the batch is written.
 
         Raises:
-            ProjectAssetNameConflictError: 任一名称已被其它资产类型占用，或与已有资产只差大小写。
+            ProjectAssetNameConflictError: any name is already taken by another asset type, or differs from an existing
+                asset only in case.
+
+
+
+        Raises:
         """
         spec = ASSET_SPECS[asset_type]
+        # NFC/NFD dual forms) must not silently overwrite each other; the whole batch fails loudly with nothing written, so
+        # the caller notices the collision and de-duplicates.
         normalized_entries: dict[str, dict] = {}
         raw_keys_by_normalized: dict[str, str] = {}
         for raw_name, entry in entries.items():
@@ -2670,30 +2982,38 @@ class ProjectManager:
         return added
 
     def upsert_assets(self, project_name: str, table: str, entries: dict[str, dict]) -> dict[str, Any]:
-        """按 table（characters/scenes/props/products）+ name upsert 资产：不存在则新增、存在则改字段。
+        """Upsert assets by table (characters/scenes/props/products) + name: add if absent, update fields if present.
 
-        在 `update_project` 的单一文件锁内完成 read-modify-write；apply 后、落盘前对结果
-        project dict 做 payload 级结构校验，按**「不更坏」语义**裁决：仅当该 upsert 把原本
-        合法的 project 改成非法时才 raise 且**不落盘**（mutation 抛错时 `update_project` 不执行
-        atomic_write）；改前已非法（历史遗留脏数据，如空 `style`）则照常放行——否则带历史问题的
-        项目会整条 patch_project 路径不可用（旧 `add_assets.py` 报告校验错误也不阻断写入）。
-        与剧本写盘统一入口的 `_guard_no_worse` 同源。把「只能加」扩为「可改」。
+        Completes the read-modify-write within `update_project`'s single file lock; after applying and before writing, the
+        resulting project dict is structurally validated at payload level and decided by **"no worse" semantics**: only
+        when the upsert turns a previously valid project invalid does it raise and **write nothing** (when the mutation
+        raises, `update_project` doesn't run atomic_write); if it was already invalid before (legacy dirty data, such as
+        an empty `style`), it passes as usual -- otherwise projects with historical problems would find the whole
+        patch_project path unusable (the old `add_assets.py` reporting validation errors didn't block writes either). Same
+        origin as `_guard_no_worse` of the unified script write entry point. Extends "add only" to "can update".
 
-        返回**诊断 dict**（不是 project 元数据）：``added``（新建条目名列表）、``merged``
-        （合并已有条目名列表）、``dropped_fields``（被白名单丢弃的非允许字段，{name: [字段名]}）、
-        ``dropped_legacy``（被剔除的历史字段如 type/importance，{name: [字段名]}）。caller
-        （MCP tool 层）据此构造对 Agent 的明确反馈——silent drop 是设计意图（least privilege），
-        但纯 silent 让 Agent 误以为 reference_image / sheet_field 写入成功；返回诊断让工具层
-        把忽略原因明示给 Agent，避免 Agent 重复尝试同样会被丢的字段。
+        Returns a **diagnostic dict** (not project metadata): ``added`` (list of newly created entry names), ``merged``
+        (list of merged existing entry names), ``dropped_fields`` (disallowed fields dropped by the whitelist,
+        {name: [field names]}), ``dropped_legacy`` (removed legacy fields such as type/importance, {name: [field names]}).
+        The caller (MCP tool layer) uses it to build explicit feedback for the Agent -- silent drop is the design intent
+        (least privilege), but pure silence makes the Agent believe reference_image / sheet_field were written
+        successfully; returning diagnostics lets the tool layer tell the Agent why things were ignored, so it doesn't keep
+        retrying fields that will be dropped anyway.
         """
+        # data_validator imports this module at module level (VALID_GENERATION_MODES), so import lazily to break the cycle.
         from lib.project.asset_derivatives import merge_agent_derivatives, normalize_agent_derivatives
         from lib.project.data_validator import DataValidator
 
         asset_type = self._resolve_asset_type(table)
+        # A wrong entries type and an empty object need different hints, so the Agent can fix its input precisely.
         if not is_shape(entries, dict):
             raise ValueError(f"entries must be an object (dict), got {type(entries).__name__}")
         if not entries:
             raise ValueError("entries must not be empty (at least one name → attrs entry is required)")
+        # Normalize name: non-empty after strip + NFC, and must be a path-safe single component (validate_asset_name; names
+        # are joined into file paths and single-segment route parameters). An Agent mistakenly passing a name with spaces like
+        # the same key after normalization -> the latter would silently overwrite the former; fail loudly so the Agent clearly
+        # notices the collision and de-duplicates.
         normalized_entries: dict[str, dict] = {}
         raw_keys_by_normalized: dict[str, str] = {}
         for raw_name, attrs in entries.items():
@@ -2713,9 +3033,23 @@ class ProjectManager:
             raw_keys_by_normalized[name] = raw_name
 
         spec = ASSET_SPECS[asset_type]
+        # The field whitelist uses the spec's "Agent permission dimension" `agent_editable_extra_fields` and **does not
+        # reuse** the schema dimension `extra_string_fields` -- the latter includes system/user path fields such as
+        # `reference_image` (same nature as sheet_field, updated via the dedicated `update_character_reference_image` API),
+        # which the Agent's patch_project shouldn't change directly. Disallowed fields likewise include `sheet_field`
+        # (character_sheet / scene_sheet / prop_sheet, written back by the asset generation pipeline via the dedicated
+        # `_update_asset_sheet` API once the image is ready) and any key outside the spec. `_strip_legacy_asset_fields`
+        # handles legacy fields such as type/importance; this layer adds the whitelist to form "least privilege".
+        # `derivatives` in the whitelist (only for types with that capability) is normalized and merged per the Agent write
+        # rules of `lib.project.asset_derivatives`: only change descriptions are writable; sheet paths are kept by the
+        # generation pipeline.
         allowed_fields = spec.agent_writable_fields
+        # Collect fields dropped by the whitelist / legacy fields removed for the caller to tell the Agent explicitly. Silent
+        # drop is still the design intent, but the returned dict tells the tool layer explicitly "what was dropped", and the
+        # tool layer informs the Agent accordingly, so the LLM doesn't keep retrying.
         cleaned: dict[str, dict[str, Any]] = {}
         dropped_fields: dict[str, list[str]] = {}
+        # name -> [fields removed by _LEGACY_ASSET_FIELDS]
         dropped_legacy: dict[str, list[str]] = {}
         for name, attrs in normalized_entries.items():
             legacy_keys = sorted(set(attrs) & self._LEGACY_ASSET_FIELDS)
@@ -2753,19 +3087,32 @@ class ProjectManager:
             before_errors = set(validator.validate_project_payload(project).errors)
             bucket = project.setdefault(spec.bucket_key, {})
             if not isinstance(bucket, dict):
+                # Legacy dirty data: bucket_key exists but isn't a dict (e.g. list/str). Continuing would make bucket.get /
+                # bucket[name].update below raise a vague AttributeError, so fail loudly first with the unexpected type and the
+                # offending key (a mutation physically can't be applied to a non-dict; unrelated to "no worse").
                 raise ValueError(f"project[{spec.bucket_key!r}] must be an object, got {type(bucket).__name__}")
             for name, attrs in cleaned.items():
+                # An existing entry's key may be NFD: resolve the real key and update in place, rather than creating a second entry
+                # under the NFC name
                 match = find_project_asset_name(project, name)
                 if match is not None and not match.is_entry(asset_type, name):
                     raise ProjectAssetNameConflictError(name, match, asset_type)
                 key = match.name if match is not None else name
                 existing = isinstance(bucket.get(key), dict)
+                # The derivative table is merged by name (same name updates the description, new names are added, unmentioned ones
+                # stay); whole-table replacement would wipe the sheets of unmentioned derivatives; other fields of the base-look entry
+                # are still overwritten as whole values. An empty table doesn't count as a change, same no-op as "all fields dropped".
                 derivatives = attrs.get(DERIVATIVES_FIELD) or {}
                 body_attrs = {k: v for k, v in attrs.items() if k != DERIVATIVES_FIELD}
+                # Only detect no-op for existing entries: when all fields were dropped by the whitelist/legacy strip, update({})
+                # changes nothing, so count it as noop rather than merged to avoid a false "merged 1". A new entry is created as usual
+                # even if cleaned is empty, with description defaulting to an empty string -- the description is only required when
+                # generating a sheet.
                 if existing and not body_attrs and not derivatives:
                     noop.append(name)
                     continue
                 if existing:
+                    # update: merge fields, keeping existing fields such as the sheet path
                     bucket[key].update(body_attrs)
                     merged.append(name)
                 else:
@@ -2774,6 +3121,13 @@ class ProjectManager:
                 if derivatives:
                     merge_agent_derivatives(bucket[key], derivatives)
             after_errors = set(validator.validate_project_payload(project).errors)
+            # "No worse" is judged by error set diff: after must not have any errors that before didn't.
+            #   - valid before, invalid after -> new_errors = all after errors -> refuse
+            #   - dirty before, same dirt after -> new_errors = empty -> allow (projects with legacy dirty data can keep patching)
+            #   - dirty before, new errors after (e.g. an entry's description isn't a string) -> new_errors non-empty -> refuse
+            #   - dirty before, partly fixed after -> new_errors = empty -> allow (patches may improve legacy dirty data)
+            # Stricter than just comparing the valid flag: blocks "structural errors of a new entry piggybacking onto disk in a
+            # project with legacy dirty data".
             new_errors = after_errors - before_errors
             if new_errors:
                 raise ValueError("project.json structure validation failed: " + "; ".join(sorted(new_errors)))
@@ -2788,10 +3142,13 @@ class ProjectManager:
         }
 
     def delete_asset(self, project_name: str, table: str, name: str) -> dict:
-        """删除一个项目资产：条目、资产图、原图与参考音频、版本历史与名下衍生一起成为一条删除记录。
+        """Delete a project asset: the entry, sheet, original images and reference audio, version history and its derivatives
+        together become one deletion record.
 
-        资产条目拥有资产图清单登记的身份，登记留着会让清单指向不存在的资产，所以全部调用方共用这一处；
-        project.json、版本记录与清单在同一个正式写入事务里改写，删除记录建不成时一起回滚。
+        The asset entry owns the identity of the sheet's manifest registration; leaving the registration would make the
+        manifest point at a nonexistent asset, so all callers share this one place; project.json, version records and the
+        manifest are rewritten in the same formal write transaction and roll back together if the deletion record can't be
+        created.
         """
 
         from lib.project import asset_trash
@@ -2826,15 +3183,20 @@ class ProjectManager:
         )
 
     def preview_asset_deletion(self, project_name: str, table: str, name: str) -> AssetDeletionPreview:
-        """删除资产前的引用预览（只读）：剧本与草稿里有多少处引用会在删除后悬空。
+        """Reference preview before deleting an asset (read-only): how many references in scripts and drafts would dangle
+        after deletion.
 
-        删除本身不改写这些引用（见 :meth:`delete_asset`），悬空引用要到生成时才被拦下；预览是提前
-        告诉用户的唯一机会。扫描借用重命名的同一套改写，引用数与重命名预览一致，衍生引用
-        （``角色/衍生``）随本体一并计入。
+        Deletion itself doesn't rewrite these references (see :meth:`delete_asset`), and dangling references are only
+        stopped at generation time; the preview is the only chance to tell the user in advance. The scan borrows the same
+        character/derivative) are counted along with the base look.
 
         Raises:
-            FileNotFoundError: 项目不存在。
-            KeyError: 资产不存在。
+            FileNotFoundError: the project doesn't exist.
+            KeyError: the asset doesn't exist.
+
+
+
+        Raises:
         """
         asset_type = self._resolve_asset_type(table)
         spec = ASSET_SPECS[asset_type]
@@ -2865,16 +3227,22 @@ class ProjectManager:
 
     @classmethod
     def _resolve_asset_type(cls, table: str) -> str:
-        """bucket_key → 资产类型；未知表名抛 ValueError（message 列出合法取值）。"""
+        """bucket_key -> asset type; an unknown table name raises ValueError (the message lists the allowed values)."""
         return resolve_asset_type(table)
 
     _LEGACY_ASSET_FIELDS = frozenset({"type", "importance"})
 
     @classmethod
     def _strip_legacy_asset_fields(cls, attrs: dict) -> dict:
-        """剔除旧式 type/importance 字段（schema 演进遗留），返回新 dict。"""
+        """Strip the old-style type/importance fields (left over from schema evolution); return a new dict."""
         return {k: v for k, v in attrs.items() if k not in cls._LEGACY_ASSET_FIELDS}
 
+    #: The script_plan final content, editable draft and invalid draft file names that cascading rename must also rewrite
+    #: (structured JSON -- they carry reference arrays / ``@[name]`` body text and flow back into final content after
+    #: promotion). The draft part takes the full registry of ``lib.script.draft_quarantine`` instead of listing each:
+    #: missing one source would leave that route's drafts with the old name, judged a violation for "unregistered
+    #: reference" on promotion, unresolvable until the draft is edited by hand. Legacy ``.md`` free-text aliases aren't
+    #: listed: the read layer only accepts them for browsing, and the write and generation sides no longer accept them.
     _RENAME_DRAFT_FILENAMES = frozenset(
         {
             *SCRIPT_PLAN_FILENAMES.values(),
@@ -2884,10 +3252,12 @@ class ProjectManager:
 
     @contextmanager
     def _asset_cascade_locks(self, project_name: str) -> Generator[tuple[list[str], list[Path]]]:
-        """持有级联改写全部剧本与草稿所需的锁，产出 ``(剧本文件名, 草稿路径)``。
+        """Hold the locks needed to cascade-rewrite all scripts and drafts; yields ``(script file names, draft paths)``.
 
-        锁序为规划文件（按路径排序）→ 剧本（按文件名排序）→ 项目。持规划锁后才枚举剧本，
-        以纳入并发确认新建的正式剧本。若取锁期间文件集合变化，释放全部锁后重新取锁。
+        The lock order is planning files (sorted by path) -> scripts (sorted by file name) -> project. Scripts are listed
+        only once the planning locks are held, so formal scripts created by a concurrent confirm are included. If the set
+        of files changes while the locks are being taken, all locks are released and taken again. Shared by rename,
+        derivative rename and merge.
         """
         drafts_root = self.get_project_path(project_name) / "drafts"
 
@@ -2909,7 +3279,9 @@ class ProjectManager:
 
     @staticmethod
     def _artifact_manifest_adapter(project_dir: Path):
-        """项目已有产物清单时给出它的适配器，没有则 ``None``（改名不凭空建清单）。"""
+        """The artifact manifest adapter when the project already has a manifest, otherwise ``None`` (a rename doesn't create
+        a manifest out of thin air).
+        """
         from lib.artifacts.artifact_manifest import MANIFEST_FILENAME, ProjectArtifactManifestAdapter
 
         manifest_path = project_dir / MANIFEST_FILENAME
@@ -2926,9 +3298,11 @@ class ProjectManager:
         old_name: str,
         new_name: str,
     ) -> _AssetReferenceScan:
-        """在 ``_asset_cascade_locks`` 内把剧本与草稿里指向 *old_name* 的引用改写为 *new_name*（只改内存载荷）。
+        """Within ``_asset_cascade_locks``, rewrite references to *old_name* in scripts and drafts to *new_name* (in-memory
+        payloads only).
 
-        重命名的预览与执行、删除前的引用预览共用这一次扫描，三者的引用数因此一致。
+        The rename preview, rename execution and pre-deletion reference preview share this one scan, so their reference
+        counts agree.
         """
         scan = _AssetReferenceScan()
         for filename in script_files:
@@ -2952,12 +3326,15 @@ class ProjectManager:
     def _carry_script_plan_confirmations(
         self, project_dir: Path, project: dict, changed_drafts: Sequence[tuple[Path, dict, str]]
     ) -> None:
-        """级联改写只换资产的名字，不改规划内容：确认的恰是改写前内容的集，确认指纹随之平移。
+        """Cascading rewrites only change asset names, not plan content: for episodes whose confirmation is exactly the
+        pre-rewrite content, the confirmation fingerprint is carried over.
 
-        ``changed_drafts`` 是 ``(路径, 改写后载荷, 改写前指纹)``，指纹与确认记录同一口径（整份 JSON 的
-        规范化哈希，见 ``content_fingerprint_of_data``）；只有各集的正式脚本规划参与确认判定。
-        ``project`` 是将随这批改写提交的 project.json 载荷。不平移时确认指纹与改写后的规划对不上，
-        用户只改了个名字，那一集就退回待确认、被引向覆盖正式脚本的确认操作。
+        ``changed_drafts`` is ``(path, rewritten payload, pre-rewrite fingerprint)``; the fingerprint uses the same basis
+        as confirmation records (a normalized hash of the whole JSON, see ``content_fingerprint_of_data``); only each
+        episode's formal script plan takes part in the confirmation decision. ``project`` is the project.json payload to be
+        committed with this batch of rewrites. Without carrying over, the confirmation fingerprint wouldn't match the
+        rewritten plan; the user only changed a name, yet that episode would fall back to pending confirmation and be
+        steered to the confirmation action that overwrites the final script.
         """
         from lib.script.script_review import (
             carry_confirmation_through_migration,
@@ -2973,24 +3350,29 @@ class ProjectManager:
     def rename_asset(
         self, project_name: str, table: str, old_name: str, new_name: str, *, dry_run: bool = False
     ) -> AssetRenameReport:
-        """资产级联重命名的单一事务入口（UI 与 Agent 共用，见 docs/adr/0057）。
+        """Single transactional entry point for cascading asset rename (shared by UI and Agent, see docs/adr/0057).
 
-        在「规划文件锁 → 剧本锁 → 项目锁」内一次完成：扫描全部剧集
-        剧本与 script_plan 草稿的名称引用、规划关联文件迁移、对 project.json 变更做「不更坏」
-        结构校验；``dry_run=True`` 时到此为止只返回影响报告（预览与执行共用同一套扫描，
-        数字必然一致），否则按 剧本 → 草稿 → 关联文件 → 版本历史 → project.json →
-        Artifact Manifest 的顺序落盘。Manifest 以整份文件的一次 CAS 最后重键；若进程在
-        project.json 提交后退出，重跑同一次重命名会凭旧 claim 与新项目绑定完成剩余 CAS。
-        锁获取顺序与
-        ``locked_episode_script`` 的 脚本锁 → 项目锁 一致，避免 ABBA 死锁。
+        Within "planning file locks -> script locks -> project lock" it does everything at once:
+        scan name references in all episode scripts and script_plan drafts, plan associated file moves, and run "no worse"
+        structural validation on the project.json change; with ``dry_run=True`` it stops there and only returns the impact
+        report (preview and execution share the same scan, so numbers always match); otherwise it writes in the order
+        scripts -> drafts -> associated files -> version history -> project.json -> Artifact Manifest. The manifest is
+        re-keyed last with one CAS on the whole file; if the process exits after project.json is committed, rerunning the
+        same rename completes the remaining CAS from the old claim and the new project binding. The lock acquisition order
+        is consistent with ``locked_episode_script``'s script lock -> project lock, avoiding ABBA deadlock.
 
         Raises:
-            ValueError: table 未知或新名非法（``validate_asset_name``）/ 结构校验失败。
-            AssetRenameNotFoundError: 旧名不存在（message 含幂等恢复提示）。
-            AssetRenameConflictError: 新名与既有同类型资产归一化判定冲突。
-            AssetRenameFileCollisionError: 某个关联文件的迁移目标已被孤儿文件占用。
-            AssetRenameHistoryCollisionError: 新名下已有属于别的资产的版本历史。
+            ValueError: unknown table or invalid new name (``validate_asset_name``) / structural validation failed.
+            AssetRenameNotFoundError: the old name doesn't exist (the message includes an idempotent-recovery hint).
+            AssetRenameConflictError: the new name conflicts with an existing same-type asset under normalization.
+            AssetRenameFileCollisionError: an associated file's move target is already taken by an orphan file.
+            AssetRenameHistoryCollisionError: the new name already has version history belonging to another asset.
+
+
+
+        Raises:
         """
+        # data_validator imports this module at module level; import lazily to break the cycle (same as upsert_assets).
         from lib.artifacts.version_manager import VersionManager
         from lib.project.asset_derivative_rename import (
             owner_derivative_renames,
@@ -3092,6 +3474,9 @@ class ProjectManager:
             moves = plan_asset_file_renames(project_dir, spec, old_key, new_clean)
             version_manager = VersionManager(project_dir)
             version_files = version_manager.rename_resource(spec.bucket_key, old_key, new_clean, dry_run=True)
+            # Derivative images, version snapshots and manifest keys under the asset all have the base name as their first
+            # segment and move along with the base look (see lib/project/asset_derivative_rename); with no derivatives the plan
+            # is empty and nothing is done at write time.
             derivative_renames = (
                 owner_derivative_renames(project[spec.bucket_key][old_key]) if spec.supports_derivatives else ()
             )
@@ -3103,6 +3488,8 @@ class ProjectManager:
                 renames=derivative_renames,
             )
 
+            # The project.json change is first applied to a copy and checked for "no worse": if validation fails it is rejected
+            # as a whole and nothing is written anywhere.
             mutated = copy.deepcopy(project)
             validator = DataValidator(str(self.projects_dir))
             before_errors = _rename_agnostic_errors(validator.validate_project_payload(mutated), old_key, new_clean)
@@ -3142,6 +3529,7 @@ class ProjectManager:
             if dry_run:
                 return report
 
+            # -- Write (each step idempotent; after a mid-way failure, rerunning the same rename converges) --
             for filename, script, before in changed_scripts:
                 self._write_script_unlocked(
                     project_name,
@@ -3181,11 +3569,14 @@ class ProjectManager:
         *,
         moves: Iterable[tuple[Path, Path]],
     ) -> None:
-        """宫格记录冻结的参考图随改名改写名字与路径（规则见 ``rewrite_grid_reference_images``）。
+        """Reference images frozen in grid records have their names and paths rewritten with the rename (rules in
+        ``rewrite_grid_reference_images``).
 
-        *renames* 是本次改写的（旧引用名 → 新引用名）：改名与衍生改名各一对，资产合并是每个随图迁到
-        保留方名下的衍生一对。在文件迁移之前写：中途失败重跑同一次改名或合并时，已改写的记录不再命中
-        旧名，未改写的记录对应的文件迁移也还在规划里，两种情况都能收敛。读不出的记录原样留下。
+        *renames* are this rewrite's (old reference name -> new reference name): one pair each for rename and derivative
+        rename; for an asset merge, one pair per derivative moved with its image under the kept asset. Written before the
+        file moves: when rerunning the same rename or merge after a mid-way failure, already rewritten records no longer
+        match the old name, and the file moves for not-yet-rewritten records are still in the plan, so both cases converge.
+        Unreadable records are left as-is.
         """
         from lib.script.grid.grid_manager import GridManager
 
@@ -3268,6 +3659,8 @@ class ProjectManager:
             old_reference = derivative_reference(base_key, old_key)
             new_reference = derivative_reference(base_key, new_clean)
 
+            # -- Scan (same shape as rename_asset: change everything in memory first, then write scripts -> drafts ->
+            # project.json) --
             changed_scripts: list[tuple[str, dict, dict]] = []
             for filename in script_files:
                 script, _migrated = self._read_script_unlocked(project_name, filename)
@@ -3283,6 +3676,9 @@ class ProjectManager:
                 if rewrite_payload_references(payload, asset_type, old_reference, new_reference):
                     changed_drafts.append((path, payload, fingerprint))
 
+            # The derivative sheet's three coordinates (image, version snapshots, manifest key) all include the derivative name
+            # and move along with the entry key; planning precedes any write, so conflicts are rejected here as a whole with zero
+            # bytes written.
             relocation = plan_derivative_sheet_relocation(
                 project_dir,
                 manifest_adapter=self._artifact_manifest_adapter(project_dir),
@@ -3331,24 +3727,36 @@ class ProjectManager:
         as_derivative: bool = False,
         dry_run: bool = False,
     ) -> "AssetMergeReport":
-        """资产合并的单一事务入口（UI 与 Agent 共用）：把被并方并入同类型的保留方。
+        """Single transactional entry point for asset merge (shared by UI and Agent): merge the merged-away asset into a
+        same-type kept asset.
 
-        与 :meth:`rename_asset` 同一组锁、同一套「先扫描、再落盘」：全部剧集剧本与 script_plan 草稿里
-        指向被并方的引用改指保留方（规则见 :mod:`lib.project.asset_merge`），保留方原样不动，只追加
-        别名（并为本体）或衍生（并为衍生）。被并方的描述、资产图及版本历史、声音设置、原图与参考音频
-        不并入，连同条目成为一条删除记录；它名下的衍生迁到保留方，与保留方已有衍生同名（只差大小写也算）的并入那个。
-        ``dry_run=True`` 时只返回影响报告，预览与执行共用同一次扫描，数字必然一致。
+        Same lock set and same "scan first, then write" as :meth:`rename_asset`: references to the merged-away asset in all
+        episode scripts and script_plan drafts are repointed to the kept asset (rules in :mod:`lib.project.asset_merge`);
+        the kept asset stays unchanged, only gaining aliases (merge as base look) or a derivative (merge as derivative).
+        The merged-away asset's description, sheet and version history, voice settings, original images and reference
+        audio are not merged in, and together with the entry become one deletion record; its derivatives move under the
+        kept asset, and those with the same name as an existing derivative of the kept asset (case-only differences count)
+        are merged into that one. With ``dry_run=True`` only the impact report is returned; preview and execution share the
+        same scan, so numbers always match.
 
-        落盘顺序：剧本 → 草稿 → 衍生资产图搬迁 → 同一个正式写入事务里的 project.json、清单与被并方的删除记录。
-        project.json 提交前中途失败时，重跑同一次合并即可收敛（已改写的引用不再计数）。
+        Write order: scripts -> drafts -> derivative sheet moves -> project.json, manifest and the merged-away asset's
+        deletion record in the same formal write transaction. If it fails mid-way before project.json is committed,
+        rerunning the same merge converges (already rewritten references are no longer counted).
 
         Raises:
-            ValueError: table 未知 / 结构校验失败。
-            AssetMergeRejectedError: 类型不可合并、并入自己，或非角色并为衍生。
-            AssetMergeNotFoundError: 被并方或保留方不存在。
-            AssetRenameFileCollisionError: 迁移衍生资产图的目标已被孤儿文件占用。
-            AssetRenameHistoryCollisionError: 迁移衍生的目标 id 下已有别的版本历史。
+            ValueError: unknown table / structural validation failed.
+            AssetMergeRejectedError: type not mergeable, merging into itself, or non-character merged as derivative.
+            AssetMergeNotFoundError: the merged-away or kept asset doesn't exist.
+            AssetRenameFileCollisionError: the target of a derivative sheet move is already taken by an orphan file.
+            AssetRenameHistoryCollisionError: the target id of a derivative move already has other version history.
+
+
+
+
+        Raises:
         """
+        # The derivative and artifact modules depend back on this module via artifact planning; import lazily to break the
+        # cycle (same as rename_asset).
         from lib.project import asset_trash
         from lib.project.asset_derivative_rename import (
             plan_derivative_sheet_relocation,
@@ -3399,6 +3807,10 @@ class ProjectManager:
             if not isinstance(source_entry, dict) or not isinstance(target_entry, dict):
                 raise ValueError(f"project asset {spec.bucket_key} entries must be objects")
 
+            # Derivatives of the merged character: those moved under the kept asset move together with their images, versions
+            # and manifest keys; those merged into an existing same-name derivative are cleared entirely. Reference rewriting
+            # needs the planned derivative names (when merged into an existing derivative differing only in case, its name is
+            # used), so plan before scanning.
             derivative_plan = (
                 plan_derivative_merge(source_entry, target_entry, source, as_derivative=as_derivative)
                 if spec.supports_derivatives
@@ -3487,8 +3899,12 @@ class ProjectManager:
                 carry_unlisted=False,
             )
 
+            # The project.json change is first applied to a copy and checked for "no worse": if validation fails it is rejected
+            # as a whole and nothing is written anywhere.
             mutated = copy.deepcopy(project)
             validator = DataValidator(str(self.projects_dir))
+            # A merge doesn't rename any retained asset, so error fingerprints are compared on the original text (folding is the
+            # identity).
             before_errors = _rename_agnostic_errors(validator.validate_project_payload(mutated), target, target)
             merged_bucket = mutated[spec.bucket_key]
             discarded = merged_bucket.pop(source)
@@ -3543,6 +3959,9 @@ class ProjectManager:
             self._carry_script_plan_confirmations(project_dir, mutated, changed_drafts)
             for path, payload, _fingerprint in changed_drafts:
                 atomic_write_json(path, payload)
+            # Derivatives moved with their images only changed names, so the names and paths frozen in grid records are rewritten
+            # too, in the same cascade as rename; those merged into an existing derivative switched to a different image, so the
+            # record isn't repointed and the grid is judged stale as usual.
             self._rename_grid_references(
                 project_dir,
                 asset_type,
@@ -3552,6 +3971,10 @@ class ProjectManager:
             relocation.relocate()
             self._touch_metadata(mutated)
             project_file = self._get_project_file_path(project_name)
+            # The merged-away asset's sheet, version history, name-based files and the derivatives merged into an existing
+            # same-name derivative go into the project trash: leaving them in place would let a future same-name asset pick up
+            # history that doesn't belong to it. Derivatives moved under the kept asset have already moved by now, and the record
+            # doesn't include them.
             with formal_write_transaction(*asset_trash.state_paths(project_dir)):
                 atomic_write_json(project_file, mutated)
                 relocation.commit_manifest()
@@ -3577,10 +4000,10 @@ class ProjectManager:
         *,
         on_commit: Callable[[Path], None] | None = None,
     ) -> dict:
-        """更新资产 sheet 字段路径。资产不存在抛 KeyError。
+        """Update the asset sheet field path. Raises KeyError if the asset doesn't exist.
 
-        通过 update_project 在单一文件锁内完成 read-modify-write，避免与并发 add /
-        update 任务的 lost-update 竞态。
+        Completes the read-modify-write within a single file lock via update_project, avoiding lost-update races with
+        concurrent add / update tasks.
         """
         spec = ASSET_SPECS[asset_type]
 
@@ -3653,7 +4076,7 @@ class ProjectManager:
         return project
 
     def _get_asset(self, asset_type: str, project_name: str, name: str) -> dict:
-        """获取资产定义。不存在抛 KeyError。"""
+        """Get the asset definition. Raises KeyError if it doesn't exist."""
         spec = ASSET_SPECS[asset_type]
         project = self.load_project(project_name)
         bucket = project.get(spec.bucket_key)
@@ -3663,7 +4086,7 @@ class ProjectManager:
         return bucket[key]
 
     def _get_asset_path(self, asset_type: str, project_name: str, filename: str) -> Path:
-        """获取资产文件在项目目录下的绝对路径。"""
+        """Get the absolute path of an asset file under the project directory."""
         spec = ASSET_SPECS[asset_type]
         return self.get_project_path(project_name) / spec.subdir / filename
 
@@ -3676,22 +4099,29 @@ class ProjectManager:
         character_sheet: str | None = None,
     ) -> dict:
         """
-        向项目添加角色（项目级）
+        Add a character to the project (project-level)
 
         Args:
-            project_name: 项目名称
-            name: 角色名称
-            description: 角色描述
-            voice_style: 声音风格
-            character_sheet: 角色资产图路径
+            project_name: project name
+            name: character name
+            description: character description
+            voice_style: voice style
+            character_sheet: character sheet path
 
         Returns:
-            更新后的项目元数据
+            updated project metadata
+
+
+        Args:
+
+        Returns:
         """
         name = validate_asset_name(name)
 
         def _mutate(project: dict) -> None:
             bucket = project["characters"]
+            # Overwrites must also land on the existing real key (possibly NFD), otherwise a visually identical old entry would
+            # remain
             match = find_project_asset_name(project, name)
             if match is not None and not match.is_entry("character", name):
                 raise ProjectAssetNameConflictError(name, match, "character")
@@ -3701,6 +4131,8 @@ class ProjectManager:
                 description,
                 {"voice_style": voice_style or "", "character_sheet": character_sheet or ""},
             )
+            # Overwrites only replace base-look fields: derivatives hang inside the base-look entry, and replacing the whole entry
+            # would wipe the registered derivatives too.
             previous = bucket.get(key)
             if isinstance(previous, dict):
                 inherited = previous.get(DERIVATIVES_FIELD)
@@ -3711,20 +4143,25 @@ class ProjectManager:
         return self.update_project(project_name, _mutate)
 
     def update_project_character_sheet(self, project_name: str, name: str, sheet_path: str) -> dict:
-        """更新项目级角色资产图路径"""
+        """Update the project-level character sheet path"""
         return self._update_asset_sheet("character", project_name, name, sheet_path)
 
     def update_character_reference_image(self, project_name: str, char_name: str, ref_path: str) -> dict:
         """
-        更新角色的参考图路径
+        Update the character's reference image path
 
         Args:
-            project_name: 项目名称
-            char_name: 角色名称
-            ref_path: 参考图相对路径
+            project_name: project name
+            char_name: character name
+            ref_path: reference image relative path
 
         Returns:
-            更新后的项目数据
+            updated project data
+
+
+        Args:
+
+        Returns:
         """
 
         def _mutate(project: dict) -> None:
@@ -3763,23 +4200,31 @@ class ProjectManager:
 
     def update_character_reference_audio(self, project_name: str, char_name: str, ref_path: str) -> dict:
         """
-        更新角色的参考音频路径（空串表示清空）
+        Update the character's reference audio path (empty string means clear)
 
-        同时机械戳 ``voice_updated_at``（覆盖上传/清空两条路径），用于跟已生成片段的
-        ``generated_assets.video_generated_at`` 比较，判定片段是否早于当前声音设置——
-        无需额外「已关闭」布尔位，关闭态用 ``voice_notice_dismissed_at`` 时间戳与本字段
-        比较即可自然表达「新版本」。
+        Also mechanically stamps ``voice_updated_at`` (covering both the upload-overwrite and clear paths), compared against
+        generated clips' ``generated_assets.video_generated_at`` to determine whether a clip predates the current voice
+        settings -- no extra "dismissed" boolean is needed; the dismissed state is naturally expressed as "new version" by
+        comparing the ``voice_notice_dismissed_at`` timestamp with this field.
 
-        另一处戳点在 ``server/routers/assets.py::apply_to_project``：全局资产库批量导入
-        在单次 update_project 内一并写 characters，走不通本方法，故就地戳同一字段。
+        The other stamp point is in ``server/routers/assets.py::apply_to_project``: global asset library batch import
+        writes characters within a single update_project and can't go through this method, so it stamps the same field in
+        place.
 
         Args:
-            project_name: 项目名称
-            char_name: 角色名称
-            ref_path: 参考音频相对路径
+            project_name: project name
+            char_name: character name
+            ref_path: reference audio relative path
 
         Returns:
-            更新后的项目数据
+            updated project data
+
+
+
+
+        Args:
+
+        Returns:
         """
 
         def _mutate(project: dict) -> None:
@@ -3875,49 +4320,50 @@ class ProjectManager:
         )
 
     def get_project_character(self, project_name: str, name: str) -> dict:
-        """获取项目级角色定义"""
+        """Get the project-level character definition"""
         return self._get_asset("character", project_name, name)
 
     def update_scene_sheet(self, project_name: str, name: str, sheet_path: str) -> dict:
-        """更新场景资产图路径"""
+        """Update the scene sheet path"""
         return self._update_asset_sheet("scene", project_name, name, sheet_path)
 
     def get_scene(self, project_name: str, name: str) -> dict:
-        """获取场景定义"""
+        """Get the scene definition"""
         return self._get_asset("scene", project_name, name)
 
     def get_scene_path(self, project_name: str, filename: str) -> Path:
-        """获取场景资产图路径"""
+        """Get the scene sheet path"""
         return self._get_asset_path("scene", project_name, filename)
 
     def update_prop_sheet(self, project_name: str, name: str, sheet_path: str) -> dict:
-        """更新道具资产图路径"""
+        """Update the prop sheet path"""
         return self._update_asset_sheet("prop", project_name, name, sheet_path)
 
     def get_prop(self, project_name: str, name: str) -> dict:
-        """获取道具定义"""
+        """Get the prop definition"""
         return self._get_asset("prop", project_name, name)
 
     def get_prop_path(self, project_name: str, filename: str) -> Path:
-        """获取道具资产图路径"""
+        """Get the prop sheet path"""
         return self._get_asset_path("prop", project_name, filename)
 
     def update_product_sheet(self, project_name: str, name: str, sheet_path: str) -> dict:
-        """更新商品标准参考图（product sheet）路径"""
+        """Update the product standard reference image (product sheet) path"""
         return self._update_asset_sheet("product", project_name, name, sheet_path)
 
     def get_product(self, project_name: str, name: str) -> dict:
-        """获取商品定义"""
+        """Get the product definition"""
         return self._get_asset("product", project_name, name)
 
     def get_product_path(self, project_name: str, filename: str) -> Path:
-        """获取商品图片路径"""
+        """Get the product image path"""
         return self._get_asset_path("product", project_name, filename)
 
     def add_product_reference_image(self, project_name: str, product_name: str, ref_path: str) -> dict:
-        """向商品的 reference_images 列表追加一张原图路径（已存在则不重复追加）。
+        """Append an original image path to the product's reference_images list (not appended again if already present).
 
-        原图是商品保真的验收锚点，只增不改；删除/重排走资产 PATCH 通道。
+        Original images are the acceptance anchors of product fidelity, append-only; deletion/reordering goes through the
+        asset PATCH channel.
         """
 
         def _mutate(project: dict) -> None:
@@ -3937,31 +4383,35 @@ class ProjectManager:
 
     @staticmethod
     def _build_asset_entry(asset_type: str, description: str, source: dict | None = None) -> dict:
-        """按 ASSET_SPECS 构造新条目，见 :func:`lib.project.asset_types.build_asset_entry`。"""
+        """Build a new entry per ASSET_SPECS, see :func:`lib.project.asset_types.build_asset_entry`."""
         return build_asset_entry(asset_type, description, source)
 
     def add_character(self, project_name: str, name: str, description: str, voice_style: str = "") -> bool:
-        """直接添加角色到 project.json；同类型已存在返回 False，跨类型冲突则抛错。"""
+        """Add a character directly to project.json; returns False if one of the same type exists, raises on cross-type
+        conflict.
+        """
         entry = self._build_asset_entry("character", description, {"voice_style": voice_style})
         return self._add_asset("character", project_name, name, entry)
 
     def add_project_scene(self, project_name: str, name: str, description: str) -> bool:
-        """直接添加场景到 project.json；同类型已存在返回 False，跨类型冲突则抛错。"""
+        """Add a scene directly to project.json; returns False if one of the same type exists, raises on cross-type conflict."""
         entry = self._build_asset_entry("scene", description)
         return self._add_asset("scene", project_name, name, entry)
 
     def add_prop(self, project_name: str, name: str, description: str) -> bool:
-        """直接添加道具到 project.json；同类型已存在返回 False，跨类型冲突则抛错。"""
+        """Add a prop directly to project.json; returns False if one of the same type exists, raises on cross-type conflict."""
         entry = self._build_asset_entry("prop", description)
         return self._add_asset("prop", project_name, name, entry)
 
     def add_product(self, project_name: str, name: str, description: str, brand: str = "") -> bool:
-        """直接添加商品到 project.json；同类型已存在返回 False，跨类型冲突则抛错。"""
+        """Add a product directly to project.json; returns False if one of the same type exists, raises on cross-type
+        conflict.
+        """
         entry = self._build_asset_entry("product", description, {"brand": brand})
         return self._add_asset("product", project_name, name, entry)
 
     def add_characters_batch(self, project_name: str, characters: dict[str, dict]) -> int:
-        """批量添加角色；同类型已存在的跳过，跨类型冲突时整批不落盘。"""
+        """Batch-add characters; same-type existing ones are skipped; on cross-type conflict nothing in the batch is written."""
         entries = {
             name: self._build_asset_entry("character", data.get("description", ""), data)
             for name, data in characters.items()
@@ -3969,14 +4419,14 @@ class ProjectManager:
         return self._add_assets_batch("character", project_name, entries)
 
     def add_scenes_batch(self, project_name: str, scenes: dict[str, dict]) -> int:
-        """批量添加场景；同类型已存在的跳过，跨类型冲突时整批不落盘。"""
+        """Batch-add scenes; same-type existing ones are skipped; on cross-type conflict nothing in the batch is written."""
         entries = {
             name: self._build_asset_entry("scene", data.get("description", ""), data) for name, data in scenes.items()
         }
         return self._add_assets_batch("scene", project_name, entries)
 
     def add_props_batch(self, project_name: str, props: dict[str, dict]) -> int:
-        """批量添加道具；同类型已存在的跳过，跨类型冲突时整批不落盘。"""
+        """Batch-add props; same-type existing ones are skipped; on cross-type conflict nothing in the batch is written."""
         entries = {
             name: self._build_asset_entry("prop", data.get("description", ""), data) for name, data in props.items()
         }
@@ -3984,17 +4434,23 @@ class ProjectManager:
 
     def collect_reference_images(self, project_name: str, scene: dict) -> list[Path]:
         """
-        收集场景所需的所有参考图
+        Collect all reference images needed by a scene
 
         Args:
-            project_name: 项目名称
-            scene: 场景字典
+            project_name: project name
+            scene: scene dict
 
         Returns:
-            参考图路径列表
+            list of reference image paths
 
-        剧本里的资产名与资产桶 key 可能是 NFC/NFD 中的任一形态（登记闸口落 NFC，存量剧本
-        与桶均无需迁移），索引前按 ``lib.project.asset_types`` 的比对坐标系归一。
+        Asset names in scripts and asset bucket keys may be in either NFC or NFD form (the registration gate stores NFC;
+        existing scripts and buckets need no migration), so they are normalized by the comparison coordinates of
+        ``lib.project.asset_types`` before indexing.
+
+
+        Args:
+
+        Returns:
         """
         project = self.load_project(project_name)
         project_dir = self.get_project_path(project_name)
@@ -4023,11 +4479,11 @@ class ProjectManager:
 
     def _read_source_files(self, project_name: str, max_chars: int = 50000) -> str:
         """
-        读取项目 source 目录下的所有 UTF-8 文本文件内容。
+        Read the contents of all UTF-8 text files under the project's source directory.
 
-        非 UTF-8 文件会抛 SourceDecodeError —— 上传路径已统一规范化为 UTF-8，
-        启动迁移已修历史项目；这里若仍遇到非 UTF-8，说明用户绕过 API 直接拷贝
-        文件，需显式报错而非"源目录为空"误导。
+        Non-UTF-8 files raise SourceDecodeError -- upload paths already normalize to UTF-8 and startup migration has fixed
+        old projects; if non-UTF-8 is still encountered here, the user copied files directly bypassing the API, which
+        needs an explicit error rather than a misleading "source directory is empty".
         """
         from lib.script.source_loader.errors import SourceDecodeError
 
@@ -4064,13 +4520,18 @@ class ProjectManager:
 
     async def generate_overview(self, project_name: str) -> dict:
         """
-        使用 Gemini API 异步生成项目概述
+        Asynchronously generate the project overview using the Gemini API
 
         Args:
-            project_name: 项目名称
+            project_name: project name
 
         Returns:
-            生成的 overview 字典，包含 synopsis, genre, theme, world_setting, generated_at
+            generated overview dict, containing synopsis, genre, theme, world_setting, generated_at
+
+
+        Args:
+
+        Returns:
         """
         from lib.artifacts.artifact_provenance import DEFAULT_SOURCE_LANGUAGE
         from lib.backends.providers import CallPurpose
@@ -4086,8 +4547,14 @@ class ProjectManager:
             TextTaskType.OVERVIEW, project_name, purpose=CallPurpose.PROJECT_OVERVIEW
         )
 
+        # Call TextGenerator (Structured Outputs). When all source files are screenplays, switch to "extract first": the
+        # author's written creative-plan preface is used as-is first, falling back to summarizing from the body only when
+        # missing; when mixed, use the novel basis.
         project_data = await asyncio.to_thread(self.load_project, project_name)
         source_kind = project_overview_source_kind(project_data)
+        # source_language comes from project.json and may be non-string dirty data; non-string or empty string falls back to
+        # the default language
+        # YouReel (owner 2026-11-20): the fallback is the default locale's language (artifact_provenance), English in
         raw_source_language = project_data.get("source_language")
         target_language = (
             raw_source_language
@@ -4109,6 +4576,7 @@ class ProjectManager:
         overview_dict = overview.model_dump()
         overview_dict["generated_at"] = datetime.now(UTC).isoformat()
 
+        # Save to project.json (RMW within a single _project_lock, avoiding concurrent overwrites of other fields)
         def _mutate(project: dict) -> None:
             project["overview"] = overview_dict
             project["source_language"] = overview_dict["language"]
@@ -4121,14 +4589,15 @@ class ProjectManager:
 
 @functools.cache
 def _project_manager_singleton() -> ProjectManager:
+    # Construction ensures the projects directory exists; the no-arg cache guarantees it runs only once per process
     return ProjectManager(app_data_dir())
 
 
 def get_project_manager() -> ProjectManager:
-    """返回懒加载的全局 ProjectManager 单例（标准项目根目录）。"""
+    """Return the lazily loaded global ProjectManager singleton (standard projects root)."""
     return _project_manager_singleton()
 
 
 def reset_project_manager_for_tests() -> None:
-    """清掉 :func:`get_project_manager` 的单例，下次调用按当前数据根重建。"""
+    """Clear the :func:`get_project_manager` singleton; the next call rebuilds it from the current data root."""
     _project_manager_singleton.cache_clear()

@@ -1,14 +1,14 @@
-"""端点定义的诊断载体：稳定错误码 + 定位路径 + locale-neutral 消息。
+"""Carrier for endpoint definition diagnostics: stable error code + location path + locale-neutral message.
 
-保存、``validate`` 接口、端点测试与 import 期共用同一份诊断，消费边界各自渲染语言，因此产出
-点只带 ``ValidationMessage``（key + params），不带成品文案。``code`` 是跨边界的稳定契约：前端
-按它决定高亮哪一节，测试按它断言，翻译按它取文案（每个码都有 ``val_ce_<code>`` 消息键）。
+Save, the `validate` API, endpoint tests and import all share the same diagnostics, and each consuming boundary renders its own language, so the producing
+point carries only a `ValidationMessage` (key + params), not finished text. `code` is a stable contract across boundaries: the frontend
+uses it to decide which section to highlight, tests assert on it, and translation looks up text by it (every code has a `val_ce_<code>` message key).
 
-``path`` 是定义 JSON 内的定位串，根为 ``$``，其余按 ``submit.extract.video_url[0]`` 这样的
-点号 + 下标写法拼出，直接对应 UI 里的字段。
+`path` is a location string within the definition JSON, rooted at `$`, with the rest built from dot + index notation like `submit.extract.video_url[0]`,
+mapping directly to a field in the UI.
 
-本模块在包顶层而不在某一种 ``kind`` 的子包内：每种 kind 的校验实现都产出这套
-诊断，放进其中一个 kind 的包里会让另一个 kind 反向依赖它。
+This module sits at the package top level rather than inside one `kind` subpackage: every kind's validator produces this set of
+diagnostics, and putting it inside one kind's package would make the other kind depend on it in reverse.
 """
 
 from __future__ import annotations
@@ -20,17 +20,18 @@ from typing import Any
 
 from arcreel_market_core.validation_messages import Translator, ValidationMessage
 
+# Common prefix of diagnostic message keys: `code` and message key correspond one to one, and a new code must add messages in all three languages.
 MESSAGE_KEY_PREFIX = "val_ce_"
 
 ROOT_PATH = "$"
 
 
 class DefinitionErrorCode(StrEnum):
-    """定义校验能产出的全部诊断码。
+    """All diagnostic codes definition validation can produce.
 
-    前半段是结构层（JSON Schema 转译而来），中段是声明式定义的语义层（占位符作用域、凭证唯一
-    写入口、能力两向一致、JSONPath 子集），再往后是 ComfyUI 定义的语义层（节点绑定与 workflow
-    的交叉判定）。结构层与占位符作用域两段由两种 kind 共用。warning 码单列在末尾。
+        The first part is the structure layer (translated from JSON Schema), the middle is the semantic layer of declarative definitions (placeholder scope, the single
+        credential write entry, two-way capability consistency, the JSONPath subset), and after that is the semantic layer of ComfyUI definitions (cross-checks between node
+        bindings and the workflow). The structure layer and placeholder scope sections are shared by both kinds. Warning codes are listed separately at the end.
     """
 
     MISSING_FIELD = "missing_field"
@@ -108,19 +109,20 @@ class DefinitionErrorCode(StrEnum):
 
     COMFYUI_UI_FORMAT_WORKFLOW = "comfyui_ui_format_workflow"
 
+    # ---- warning ----
     POLL_WITHOUT_TASK_ID = "poll_without_task_id"
     JSONPATH_WILDCARD_ORDER = "jsonpath_wildcard_order"
     AUTH_LITERAL_CREDENTIAL = "auth_literal_credential"
 
 
 def message_key(code: DefinitionErrorCode) -> str:
-    """诊断码对应的 i18n 消息键。"""
+    """The i18n message key for each diagnostic code."""
     return f"{MESSAGE_KEY_PREFIX}{code.value}"
 
 
 @dataclass(frozen=True)
 class DefinitionIssue:
-    """一条诊断：定位路径 + 稳定码 + 待渲染的消息。"""
+    """One diagnostic: location path + stable code + message to render."""
 
     path: str
     code: DefinitionErrorCode
@@ -131,15 +133,15 @@ class DefinitionIssue:
         return ValidationMessage(message_key(self.code), self.params)
 
     def to_payload(self, translate: Translator) -> dict[str, str]:
-        """渲染成接口契约里的 ``{path, code, message}``。"""
+        """Render into the `{path, code, message}` of the API contract."""
         return {"path": self.path, "code": self.code.value, "message": self.message.render(translate)}
 
 
 @dataclass(frozen=True)
 class DefinitionDiagnostics:
-    """一次校验的完整结果。
+    """The complete result of one validation.
 
-    ``errors`` 非空即拒绝写入；``warnings`` 只提示（如轮询没引用 task_id），不拦保存。
+        A non-empty `errors` means the write is rejected; `warnings` are hints only (e.g. polling does not reference task_id) and do not block saving.
     """
 
     errors: tuple[DefinitionIssue, ...] = ()
@@ -157,7 +159,7 @@ class DefinitionDiagnostics:
 
 
 def join_path(base: str, key: str | int) -> str:
-    """把一段键名或下标接到定位路径末尾。"""
+    """Append a key name or index to the end of a location path."""
     if isinstance(key, int):
         return f"{base}[{key}]"
     return key if base == ROOT_PATH else f"{base}.{key}"

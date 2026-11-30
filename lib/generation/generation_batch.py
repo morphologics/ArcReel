@@ -45,6 +45,7 @@ class GenerationBatchRequestedItem(BaseModel):
     prior_artifact_path: str | None = None
     prior_artifact_status: ArtifactStatus | None = None
     admission: dict[str, Any] = Field(default_factory=dict)
+    #: Prerequisite member within the same batch: this member runs only after its task succeeds; if it fails, this member is not submitted to the provider.
     depends_on: str | None = None
 
 
@@ -135,6 +136,7 @@ class GenerationBatchCancelResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     cancelled: list[str] = Field(default_factory=list)
+    #: Members already executing and not cancellable: they run to completion as usual and their results become artifacts as usual.
     skipped_running: list[str] = Field(default_factory=list)
     skipped_terminal: list[str] = Field(default_factory=list)
 
@@ -371,6 +373,7 @@ def _poll_after_seconds(tasks: list[dict[str, Any]], queue_depth: dict[str, int]
     bases = {"video": 10, "reference_video": 10, "grid": 8, "tts": 4}
     base = max((bases.get(str(task["task_type"]), 3) for task in active), default=3)
     depth = max((queue_depth.get(str(task["task_type"]), 0) for task in active), default=0)
+    # ponytail: coarse queue heuristic; replace with measured completion percentiles if polling load becomes material.
     return min(30, base + depth // 5)
 
 

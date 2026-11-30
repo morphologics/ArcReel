@@ -48,7 +48,6 @@ class GenerationBatchCost(BaseModel):
     #: Settled provider calls. / 已结算的供应商调用数。
     calls: int
     #: Priced spend per currency; calls costing 0 or unpriced are not in it.
-    #: 按币种合计的已定价花费；费用为 0 或未定价的调用不计入。
     cost: dict[str, float] = Field(default_factory=dict)
     #: Settled calls without a price. / 未定价的已结算调用数。
     unpriced_calls: int
@@ -64,7 +63,6 @@ class GenerationBatchResponse(GenerationBatchReadModel):
     目前的实际花费。"""
 
     #: Client label that submitted the batch (``webui``, ``mcp``, ``embedded``, or the request's ``X-Client``).
-    #: 提交该批次的客户端标签（``webui``、``mcp``、``embedded``，或请求的 ``X-Client``）。
     source: str
     cost: GenerationBatchCost
 

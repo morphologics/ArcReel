@@ -1,11 +1,13 @@
-"""一台 ComfyUI 服务的 HTTP 面：上传素材、提交 workflow、查历史、取产物。
+"""The HTTP surface of one ComfyUI server: upload assets, submit workflows, query history, fetch outputs.
 
-凭据按端点定义的 ``auth`` 节渲染一次，全部路由共用同一份——ComfyUI 原生无鉴权，凭据只有套在
-反向代理后面时才需要，而代理认的是同一组头 / 查询参数，逐路由各渲染一次只会让其中一条漏掉。
+Credentials are rendered once from the ``auth`` section of the endpoint definition and shared by all routes —
+ComfyUI natively has no auth; credentials are only needed behind a reverse proxy, and the proxy accepts the same set
+of headers / query parameters, so rendering per route would only let one of them slip.
 
-本模块只管协议形状（发什么、收到的原文长什么样），不判业务终态：一次执行是成功、失败还是仍在
-排队，要读 ``output`` 绑定的那个节点才知道，那是 backend 的事。故这里只在「连协议都不成立」时
-抛失败码——上传没成功、提交被拒。
+This module only handles protocol shape (what is sent, what the raw response looks like) and does not judge business
+terminal states: whether an execution succeeded, failed or is still queued can only be known by reading the node
+bound to ``output``, which is the backend's job. So failure codes are only raised here when "even the protocol does
+not hold" — an upload did not succeed, a submit was rejected.
 """
 
 from __future__ import annotations
@@ -38,23 +40,27 @@ from lib.infra.retry import retry_async
 
 logger = logging.getLogger(__name__)
 
+#: Uploaded assets all land in this subdirectory of the server's ``input`` area, not mixed with images the user uploaded themselves.
 UPLOAD_SUBFOLDER = "arcreel"
 
+#: Client identifier prefix sent with submissions, to recognize who sent them in ComfyUI's queue UI.
 CLIENT_ID_PREFIX = "arcreel-"
 
+#: ComfyUI's ``type`` dimension: ``input`` is the input area that image-loading nodes can reference.
 _INPUT_TYPE = "input"
 
+#: Trace callback: same shape as the declarative runtime (stage + raw text), hooked by the backend to the task's diagnostics column.
 RecordResponse = Callable[[ProviderResponseStage, object], Awaitable[None]]
 
 
 def normalize_comfyui_base_url(base_url: str) -> str:
-    """补协议 + 去尾斜杠。
+    """Add the scheme + strip trailing slashes.
 
-    不剥版本段：ComfyUI 的路由全在根下（``/prompt`` / ``/history``），没有声明式定义那种
-    ``base_url`` 与定义各带一次版本前缀、拼出 ``/v1/v2`` 的形态。
+    Version segments are not stripped: ComfyUI's routes are all at the root (``/prompt`` / ``/history``), without the
+    declarative definition's form where ``base_url`` and the definition each carry a version prefix and build ``/v1/v2``.
 
-    无 scheme 的纯域名补 ``https://``——httpx 拒收缺协议的相对 URL，而自定义供应商的 ``base_url``
-    是不受约束的字符串。
+    Bare domains without a scheme get ``https://`` — httpx rejects relative URLs without a scheme, and a custom
+    provider's ``base_url`` is an unconstrained string.
     """
     stripped = base_url.strip().rstrip("/")
     if stripped and "://" not in stripped:
@@ -63,7 +69,7 @@ def normalize_comfyui_base_url(base_url: str) -> str:
 
 
 def media_reference(subfolder: str, name: str) -> str:
-    """服务端上传响应的 ``subfolder`` / ``name`` 拼成读图节点认的那个引用值。"""
+    """Join the ``subfolder`` / ``name`` of the server's upload response into the reference value image-loading nodes accept."""
     return f"{subfolder}/{name}" if subfolder else name
 
 
@@ -79,16 +85,16 @@ def upload_filename(task_id: str, key: str, path: Path, index: int | None = None
 
 
 def _mime_of(path: Path) -> str:
-    """按扩展名给真值。
+    """Give the real value by extension.
 
-    ComfyUI 服务端按 multipart 的 content type 判这份上传收不收，``application/octet-stream``
-    会被部分部署直接拒掉。
+    The ComfyUI server decides whether to accept the upload by the multipart content type, and
+    ``application/octet-stream`` is rejected outright by some deployments.
     """
     return IMAGE_MIME_TYPES.get(path.suffix.lower()) or mimetypes.guess_type(path.name)[0] or "image/png"
 
 
 class ComfyuiClient:
-    """按一份端点定义与一个供应商配置，接上一台 ComfyUI 服务。"""
+    """Connect to a ComfyUI server from an endpoint definition and a provider config."""
 
     def __init__(self, *, base_url: str, api_key: str, definition: Mapping[str, Any]) -> None:
         self._base_url = normalize_comfyui_base_url(base_url)
@@ -102,22 +108,23 @@ class ComfyuiClient:
         return f"{self._base_url}{path}"
 
     def _authed_url(self, path: str) -> str:
-        """一条路由的地址，按 query 传的凭证拼在上面。
+        """The address of a route, with credentials passed by query appended to it.
 
-        ``request_with_scoped_credentials`` 约定首跳的 auth query 由调用方拼进 URL（它只在同源
-        续跳时补回），且它不收 ``params``——那会把这里拼上的查询串整串替换掉。带自有查询参数的
-        ``/view`` 因此不走这条，凭证与参数一起交给 ``stream_to_file`` 的首跳 ``params``。
+        ``request_with_scoped_credentials`` requires the caller to put the first hop's auth query into the URL (it only adds
+        it back on same-origin follow-up hops), and it does not take ``params`` — that would replace the whole query string
+        appended here. ``/view``, which has its own query parameters, therefore does not take this path; credentials and
+        parameters go together into the first hop's ``params`` of ``stream_to_file``.
         """
         url = httpx.URL(self._url(path))
         return str(url.copy_merge_params(self._query) if self._query else url)
 
     @property
     def _credential_origin(self) -> tuple[str, str, int | None]:
-        """凭证只许发往这台 ComfyUI 自己的源。
+        """Credentials may only be sent to this ComfyUI's own origin.
 
-        反向代理把 ``/view`` 之类的路由 302 到对象存储 / CDN 是常见部署，而 httpx 跨源只摘
-        ``Authorization``——auth 节允许任意头名，交给 ``follow_redirects`` 会把 ``X-API-Key``
-        原样送到第三方。
+        Reverse proxies 302-ing routes like ``/view`` to object storage / CDN is a common deployment, and httpx only strips
+        ``Authorization`` cross-origin — the auth section allows arbitrary header names, so leaving it to
+        ``follow_redirects`` would send ``X-API-Key`` as is to a third party.
         """
         return url_origin(self._base_url)
 
@@ -163,13 +170,14 @@ class ComfyuiClient:
         client_id: str,
         record: RecordResponse | None = None,
     ) -> str:
-        """提交一份实发 workflow，返回服务端分配的 ``prompt_id``。
+        """Submit an actual workflow and return the ``prompt_id`` the server assigned.
 
-        ``node_errors`` 随 200 回来与 400 同判失败：ComfyUI 对「图能提交、但某个节点的入参过不了
-        校验」回的就是这两种形状，放行它等于让任务进轮询后永远等不到产物。
+        ``node_errors`` returned with 200 count as failure just like 400: these are the two shapes ComfyUI returns for "the
+        graph can be submitted but some node's inputs fail validation"; letting it through means the task enters polling
+        and never gets an output.
 
-        ``record`` 可缺省：图像通道没有留痕通道（``ImageGenerationRequest`` 不带诊断回调），传一个
-        什么都不做的回调只是把这件事写成看起来有。
+        ``record`` may be omitted: the image channel has no trace channel (``ImageGenerationRequest`` carries no diagnostics
+        callback), and passing a do-nothing callback would only make it look like there is one.
         """
 
         async def note(stage: ProviderResponseStage, body: object) -> None:
@@ -189,8 +197,8 @@ class ComfyuiClient:
                 body = _body_or_text(response)
                 await note("submit", body)
                 if response.status_code == 400:
-                    # 400 是 ComfyUI 拒收这份图的固定形状，与 200 带 node_errors 同因；交给
-                    # submit_post 按状态码分流会把它说成一次通用的上游拒绝。
+                    # 400 is ComfyUI's fixed shape for rejecting this graph, the same cause as 200 with node_errors; leaving it to
+                    # submit_post's status code branching would describe it as a generic upstream rejection.
                     raise _node_errors_error(body, workflow)
             return response
 
@@ -206,13 +214,13 @@ class ComfyuiClient:
         return prompt_id
 
     async def fetch_history(self, http: httpx.AsyncClient, prompt_id: str) -> Mapping[str, Any] | None:
-        """取一次执行记录；还没有记录时返回 ``None``。
+        """Fetch an execution record once; ``None`` when there is no record yet.
 
-        两种形状都接受：``{prompt_id: {...}}`` 包裹的与根即条目的。不同版本与代理各有一种，按
-        其中一种写死会让另一半部署永远轮询不到终态。
+        Both shapes are accepted: wrapped in ``{prompt_id: {...}}`` and with the root being the entry. Different versions and
+        proxies each use one; hard-coding one would make the other half of deployments never reach a terminal state when polling.
 
-        2xx 却读不出记录（非 JSON 的代理错误页、``{"error": ...}`` 之类）不在这里吸收：这一格
-        与声明式通道同口径，判为确定性失败而不是继续轮询。
+        2xx but no readable record (non-JSON proxy error pages, ``{"error": ...}`` etc.) is not absorbed here: this cell
+        follows the same rule as the declarative channel and is judged a deterministic failure rather than continuing to poll.
         """
         response = await request_with_scoped_credentials(
             http,
@@ -234,16 +242,17 @@ class ComfyuiClient:
         return entry or None
 
     async def queue_snapshot(self, http: httpx.AsyncClient) -> tuple[list[str], list[str]] | None:
-        """``GET /queue`` 的两张单子，各取其中的 ``prompt_id``（running 在前、pending 在后）。
+        """The two lists of ``GET /queue``, taking the ``prompt_id`` from each (running first, pending after).
 
-        条目是数组 ``[序号, prompt_id, prompt, 待执行节点, 额外数据]``，id 在下标 1；一并认
-        ``{"prompt_id": ...}`` 形态的条目，反向代理改写这张表时给的是后者。
+        extra data) with the id at index 1; entries in ``{"prompt_id": ...}`` form are recognized too, which is what reverse
+        proxies give when they rewrite this table.
 
-        读不出这张表时给 ``None`` 而不是两张空单子：调用方据「不在队列里」判任务丢失，把一份
-        看不懂的响应算成空队列会因为代理回了一页 HTML 就把仍在跑的执行判死。两张单子缺一或不是
-        数组同属读不出——``{"error": "restarting"}`` 这类 200 响应解得出 JSON，却同样没有队列
-        内容可读。``None`` 只管响应体读不懂这一种；HTTP 失败照常抛出，由调用方按自己那一格该不该
-        据此判死来处置。
+        When the table cannot be read, give ``None`` instead of two empty lists: callers judge a task lost by "not in the
+        queue", and counting an unreadable response as an empty queue would declare a still-running execution dead just
+        because the proxy returned an HTML page. Missing either list or a list that is not an array also counts as
+        unreadable — a 200 response like ``{"error": "restarting"}`` decodes as JSON but has no queue content to read either.
+        ``None`` only covers an unreadable response body; HTTP failures are raised as usual, and callers handle them by
+        whether their own cell should declare death from them.
         """
         response = await request_with_scoped_credentials(
             http,
@@ -269,10 +278,10 @@ class ComfyuiClient:
         return _queue_ids(running), _queue_ids(pending)
 
     async def server_version(self, http: httpx.AsyncClient) -> str | None:
-        """``GET /system_stats`` 回的 ``system.comfyui_version``；读不到给 ``None``。
+        """``system.comfyui_version`` returned by ``GET /system_stats``; ``None`` when unreadable.
 
-        与连通性检查读的是同一个字段。老版本与部分代理不回这一字段，故「读不到」不是错误，
-        由调用方按低版本路径处置。
+        The same field the connectivity check reads. Old versions and some proxies do not return this field, so "unreadable"
+        is not an error; callers handle it via the low-version path.
         """
         response = await request_with_scoped_credentials(
             http,
@@ -285,24 +294,26 @@ class ComfyuiClient:
         try:
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
+            # The address carries credentials passed by query, and a bare HTTPStatusError's message would write it as is into logs.
             raise redacted_status_error(exc) from None
         body = response.json()
         system = body.get("system") if isinstance(body, Mapping) else None
         version = system.get("comfyui_version") if isinstance(system, Mapping) else None
+        # Non-strings all count as unreadable: callers take the low-version path accordingly, which works on new versions too.
         return version.strip() or None if isinstance(version, str) else None
 
     async def cancel_job(self, http: httpx.AsyncClient, prompt_id: str) -> None:
-        """``POST /api/jobs/{id}/cancel``：新版本上一个动作同时覆盖排队中与执行中。"""
+        """``POST /api/jobs/{id}/cancel``: on new versions one action covers both queued and running."""
         await self._post_and_raise(http, f"/api/jobs/{prompt_id}/cancel", body=None)
 
     async def drop_from_queue(self, http: httpx.AsyncClient, prompt_id: str) -> None:
-        """``POST /queue {"delete": [id]}``：低版本上取消一个还在排队的执行。"""
+        """``POST /queue {"delete": [id]}``: on low versions, cancel an execution still in the queue."""
         await self._post_and_raise(http, "/queue", body={"delete": [prompt_id]})
 
     async def interrupt(self, http: httpx.AsyncClient) -> None:
-        """``POST /interrupt``：低版本上打断**当前正在执行**的那一个，不认 id。
+        """``POST /interrupt``: on low versions, interrupts the **currently executing** one, ignoring ids.
 
-        因此调用方必须先确认 running 里就是自己这一笔，否则打断的是别人的活。
+        So the caller must first confirm that the running one is its own, otherwise it interrupts someone else's job.
         """
         await self._post_and_raise(http, "/interrupt", body=None)
 
@@ -329,10 +340,10 @@ class ComfyuiClient:
         max_wait: float,
         max_bytes: int,
     ) -> None:
-        """按一条产物条目取文件落到 ``output_path``，响应体超过 ``max_bytes`` 即中止。
+        """Fetch the file of one output entry into ``output_path``, aborting when the response body exceeds ``max_bytes``.
 
-        ``/view`` 与其余路由同源，故带上同一份凭据；VHS 的 ``fullpath`` 不用——那是服务端本机的
-        绝对路径，只有与 ComfyUI 同机部署时才碰巧可读。
+        ``/view`` shares the origin with the other routes, so the same credentials are sent; VHS's ``fullpath`` is not used —
+        it is an absolute path on the server machine, only readable by coincidence when deployed on the same machine as ComfyUI.
         """
 
         async def once() -> None:
@@ -342,8 +353,8 @@ class ComfyuiClient:
                 output_path,
                 max_bytes=max_bytes,
                 headers=self._headers,
-                # 凭证与产物参数同走首跳的 params：``stream_to_file`` 的 ``params`` 会整串替换
-                # 查询串，拼进 URL 的那一份会被它冲掉。同源续跳时由 ``auth_query`` 补回。
+                # Credentials and output parameters both go in the first hop's params: ``stream_to_file``'s ``params`` replaces the whole
+                # query string, washing out anything put into the URL. On same-origin follow-up hops ``auth_query`` adds it back.
                 params={
                     **self._query,
                     "filename": str(artifact.get("filename") or ""),
@@ -355,6 +366,7 @@ class ComfyuiClient:
             )
 
         await with_artifact_retry(once, label="comfyui artifact download", max_wait=max_wait)
+        # Remuxing happens outside the download budget, so its time does not turn an already downloaded output into a download timeout
         await faststart_video_artifact(output_path)
 
 
@@ -382,10 +394,9 @@ def _body_or_text(response: httpx.Response) -> object:
 
 
 def _node_errors_error(body: object, workflow: Mapping[str, Any]) -> ComfyuiError:
-    """把一次拒收编码成失败：params 只带节点数与首条摘要，完整结构留痕在诊断列上。
+    """Encode a rejection as a failure: params only carry the node count and first summary; the full structure is traced in the diagnostics column.
 
-    摘要取 ``<节点标题或 class_type>: <message>``：用户在 ComfyUI 里看到的是标题，报里只给
-    节点号要他自己去图上数。
+    the title; giving only the node number in the report would make them count it out on the graph themselves.
     """
     node_errors = body.get("node_errors") if isinstance(body, Mapping) else None
     if isinstance(node_errors, Mapping) and node_errors:
@@ -396,10 +407,10 @@ def _node_errors_error(body: object, workflow: Mapping[str, Any]) -> ComfyuiErro
 
 
 def _node_error_summary(node_id: str, detail: object, workflow: Mapping[str, Any]) -> str:
-    """节点标题优先于 class_type：用户在 ComfyUI 画布上看到的是自己起的标题。
+    """Node title takes precedence over class_type: what the user sees on the ComfyUI canvas is the title they gave it.
 
-    标题只在 workflow 的 ``_meta`` 里，``node_errors`` 自己不带；底稿改过标题而报错沿用 class_type
-    时，用户得对着图逐个数节点号才认得出是哪一个。
+    Titles only live in the workflow's ``_meta``, ``node_errors`` itself does not carry them; when the template changed a
+    title but the error keeps class_type, the user would have to count node numbers on the graph one by one to recognize which one it is.
     """
     if not isinstance(detail, Mapping):
         return node_id
@@ -415,7 +426,7 @@ def _node_error_summary(node_id: str, detail: object, workflow: Mapping[str, Any
 
 
 def _rejection_summary(body: object) -> str:
-    """没有 ``node_errors`` 的拒收（整图级的错误、或代理自己回的 400）取它的 message。"""
+    """For rejections without ``node_errors`` (graph-level errors, or a 400 returned by the proxy itself), take its message."""
     error = body.get("error") if isinstance(body, Mapping) else None
     if isinstance(error, Mapping):
         return str(error.get("message") or error.get("type") or "").strip() or "prompt was refused"

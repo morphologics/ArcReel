@@ -1,17 +1,16 @@
-"""视频单元正文的读时派生：utterances + 降级可见性 warning。
+"""Read-time derivation from video unit text: utterances + degradation visibility warnings.
 
-正文是唯一真相，utterances 与参考图一样机械派生、不落盘（见 ADR 0064）。
+The text is the single source of truth; utterances, like reference images, are derived mechanically and not saved
+(see ADR 0064).
 
-台词语法（与 :mod:`lib.script.reference_video.text_parser` 的行内切分原语同源）：
+Dialogue syntax (same source as the inline splitting primitives of :mod:`lib.script.reference_video.text_parser`):
 
-- ``@[角色]{台词}``（mention 与花括号之间允许空白或中英冒号）→ ``dialogue`` utterance
-- 裸 ``{台词}`` → ``voiceover`` utterance
-- 两者都可出现在行内任意位置，一行可有多条；花括号没被识别成发声记号时不派生、原样保留，
-  只出 warning——不做「行内最近 mention 猜 speaker」启发式，推断错误会把台词静默绑到
-  错误角色的参考音频上
+- Both may appear anywhere in a line, several per line; braces not recognized as utterance markers derive nothing
+  and are kept as-is, only emitting a warning -- no "guess the speaker from the nearest mention in the line"
+  heuristic, since a wrong guess would silently bind the dialogue line to the wrong character's reference audio
 
-warning 是 locale-neutral 的 ``{"key", "params"}`` 条目（同 ``result.warnings`` 既有形态），
-由 router / 任务列表按请求语言渲染。
+Warnings are locale-neutral ``{"key", "params"}`` entries (same shape as the existing ``result.warnings``),
+rendered by the router / task list in the request language.
 """
 
 from __future__ import annotations
@@ -48,7 +47,7 @@ WARN_UNIT_WITHOUT_SCENE = "ref_warn_unit_without_scene"
 
 @dataclass(frozen=True)
 class ScriptPreview:
-    """一份视频单元正文的读时派生结果，即编辑器「解析预览面板」的内容源。"""
+    """The read-time derivation result of one video unit text, i.e. the content source of the editor's "parse preview panel"."""
 
     utterances: list[Utterance]
     warnings: list[dict[str, Any]] = field(default_factory=list)
@@ -59,13 +58,15 @@ def _warning(key: str, **params: Any) -> dict[str, Any]:
 
 
 def derive_utterances(text: str) -> tuple[list[Utterance], list[dict[str, Any]]]:
-    """逐行派生 utterances，并收集语法层 warning（未闭合花括号 / 未识别的花括号）。
+    """Derive utterances line by line and collect syntax-level warnings (unclosed braces / unrecognized braces).
 
-    发声记号可出现在行内任意位置，一行可派生多条 utterance，顺序即正文出现顺序。warning
-    只看**记号之外**的残余描述：行内已识别的记号不该因为同行还写着别的花括号而被吞掉；
-    ``line`` 参数是 1-based 行号，让呈现层把 warning 锚回正文的具体一行。
+    Utterance markers may appear anywhere in a line, one line may derive several utterances, in the order they appear
+    in the text. Warnings only look at the residual description **outside markers**: a marker already recognized in a
+    line should not be swallowed because the same line also has other braces; the ``line`` parameter is a 1-based line
+    number so the presentation layer can anchor the warning to a specific line of the text.
 
-    纯语法层：不认识项目资产表，speaker 是否登记由 :func:`build_script_preview` 另行判定。
+    Pure syntax layer: it doesn't know the project asset table; whether a speaker is registered is decided separately
+    by :func:`build_script_preview`.
     """
     utterances: list[Utterance] = []
     warnings: list[dict[str, Any]] = []
@@ -88,11 +89,11 @@ def derive_utterances(text: str) -> tuple[list[Utterance], list[dict[str, Any]]]
 
 @dataclass(frozen=True)
 class VoiceBindings:
-    """一份文稿的声音派生结果：谁在说话、谁绑到了第几段参考音频。
+    """The voice derivation result of a text: who speaks and who is bound to which reference audio clip.
 
-    ``speakers`` 是已登记的 dialogue speaker（首现顺序）——第一段声音特征声明按此顺序逐条发出。
-    ``audio_speakers`` 是其中真正绑上参考音频的子集，**顺序即 ``@音频N`` 编号与
-    ``VideoGenerationRequest.reference_audio_files`` 的字段顺序**（两者同一份派生，不各自重算）。
+    ``speakers`` are the registered dialogue speakers (first-appearance order) -- part one's voice trait declarations
+    are emitted in this order. ``audio_speakers`` is the subset actually bound to reference audio, **and its order is
+    come from one derivation, not recomputed separately).
     """
 
     speakers: list[str]
@@ -107,43 +108,47 @@ def derive_voice_bindings(
     *,
     speakers_with_reference_image: Collection[str] | None = None,
 ) -> VoiceBindings:
-    """从 utterances 机械派生声音绑定：说话人顺序、参考音频编号与降级 warning。
+    """Mechanically derive voice bindings from utterances: speaker order, reference audio numbering and degradation warnings.
 
-    ``settings`` 收口本次渲染的声音输入档（见 :class:`~lib.script.reference_video.voice_settings
-    .VoiceRenderSettings`）。只有 ``native``（A 类·原生音频参考）才谈得上参考音频的绑定与
-    上限，故「未设参考音频」「超出段数上限」两条只在该档发出；``none``（真无声）时改发一条
-    无声知会。
+    ``settings`` gathers the voice input profile of this render (see :class:`~lib.script.reference_video.voice_settings
+    .VoiceRenderSettings`). Only ``native`` (class A, native audio reference) involves reference audio binding and
+    limits, so the "no reference audio set" and "over the clip limit" warnings are only emitted for that profile; for
+    ``none`` (truly silent) a silent notice is emitted instead.
 
-    ``settings.requested_generate_audio`` 为 False 时无论模型档位如何都不产出
-    ``audio_speakers``，改发一条本集无声知会。参考音频只在这一处收口，prompt 的 ``@音频N``
-    与 ``reference_audio_files`` 因此同源消失，不会出现文本承诺了音色参考、请求里却没有对应
-    音频段的分叉；台词渲染与本开关无关（另见 :func:`lib.script.reference_video.prompt_render
-    ._render_segment_two`），供应商可继续拿台词文本做口型参考。无声知会优先于 ``none`` 档的
-    ``WARN_SILENT_MODEL``：两者都是「这一集听不到声音」，用户主动关掉音频时说模型不产音会指错
-    排查方向。
+    When ``settings.requested_generate_audio`` is False, ``audio_speakers`` is never produced regardless of the model
+    tier, and an "episode is silent" notice is emitted instead. Reference audio is gated only here, so the prompt's
+    promises a voice reference but the request has no matching audio clip; dialogue rendering is independent of this
+    switch (see also :func:`lib.script.reference_video.prompt_render
+    ._render_segment_two`), and the provider can still use the dialogue text as a lip-sync reference. The silent
+    notice takes precedence over the ``none`` profile's ``WARN_SILENT_MODEL``: both mean "this episode has no audible
+    sound", and when the user deliberately turned audio off, saying the model produces no audio would point
+    troubleshooting in the wrong direction.
 
-    ``settings.audio_ready`` 为 None 时按角色资产的 ``reference_audio`` 字段非空判定；执行层
-    传入已解析且确实存在的文件对应的角色名，让编号与实际随请求发出的音频段数严格等长——字段
-    指向已删文件时编号若不同步，``@音频N`` 会指向不存在的段。两条路径共用本函数，避免预览
-    承诺的绑定与生成实际发出的绑定分叉。非 None 时降级原因区分两种：角色 ``reference_audio``
-    字段未设置发 ``WARN_SPEAKER_WITHOUT_AUDIO``；字段有值但不在集合内发
-    ``WARN_SPEAKER_AUDIO_UNAVAILABLE``——前者该去角色设置里补音频，后者字段已填好，该去查
-    它指向的音频本身，排查方向不同，不能合并成一条 warning。后者的成因不止一种（文件被删、
-    字段值指到 ``characters/refs_audio`` 之外都会被
-    :func:`lib.script.reference_video.prompt_render.resolve_reference_audio_paths` 排除），故文案
-    只说「不可用」，不断言具体是哪一种。
+    When ``settings.audio_ready`` is None, decide by the character asset's ``reference_audio`` field being non-empty;
+    the execution layer passes the names of characters whose files are resolved and actually exist, so that the
+    numbering is strictly the same length as the audio clips actually sent with the request -- if the field points to a
+    function, avoiding divergence between the binding the preview promises and the one generation actually sends. When
+    not None, two degradation reasons are distinguished: the character's ``reference_audio`` field unset emits
+    ``WARN_SPEAKER_WITHOUT_AUDIO``; the field set but not in the set emits ``WARN_SPEAKER_AUDIO_UNAVAILABLE`` -- the
+    former means add audio in the character settings, the latter means the field is filled and the audio it points to
+    should be checked; different troubleshooting directions, so they can't be merged into one warning. The latter has
+    more than one cause (a deleted file, or a field value pointing outside ``characters/refs_audio``, are both excluded
+    by :func:`lib.script.reference_video.prompt_render.resolve_reference_audio_paths`), so the copy only says
+    "unavailable" without asserting which.
 
-    ``settings.requires_reference_image`` 为 True 时（目标 backend 的音频必须逐段挂在具体
-    参考素材项上，如 wan2.7-r2v），纯画外（无参考图）speaker 即使有可用音频也不绑定——绑定后
-    该角色的音频段数会算进 ``max_reference_audio``，但 backend 没有素材项可挂，要么错配给
-    别的角色/场景要么硬失败。降级发一条独立 warning（而非复用「未设参考音频」，原因不同：
-    这里音频确实可用，只是没有画面可挂）。``speakers_with_reference_image`` 是本次实际随
-    请求发出的参考图对应的角色名集合，仅在该位为 True 时读取。
+    When ``settings.requires_reference_image`` is True (the target backend requires each audio clip to be attached to a
+    specific reference item, e.g. wan2.7-r2v), off-screen-only (no reference image) speakers are not bound even with
+    usable audio -- once bound, that character's audio clip would count toward ``max_reference_audio``, but the backend
+    has no item to attach it to, so it would either be mismatched to another character/scene or fail hard. The
+    degradation emits its own warning (rather than reusing "no reference audio set", since the cause differs: here the
+    audio really is usable, there's just no visual to attach to). ``speakers_with_reference_image`` is the set of
+    character names for the reference images actually sent with this request, read only when that flag is True.
 
-    角色表与两个按名字判定的集合（``audio_ready`` / ``speakers_with_reference_image``）都先归一
-    到资产名比对坐标系（:func:`lib.project.asset_types.asset_name_comparison_key`）。少归一一侧的后果不是
-    报错而是静默降级——该角色被判「未登记」而不发音色声明、或判「无可用音频」而不绑参考音频，
-    用户拿到的是一条声音不对的成片加一条非阻断 warning。
+    The character table and the two name-based sets (``audio_ready`` / ``speakers_with_reference_image``) are all
+    first normalized into the asset-name comparison coordinate system
+    (:func:`lib.project.asset_types.asset_name_comparison_key`). Missing normalization on one side doesn't error but
+    silently degrades -- the character is judged "unregistered" and gets no voice declaration, or "no usable audio" and
+    gets no reference audio binding, and the user gets a final cut with the wrong voice plus a non-blocking warning.
     """
     warnings: list[dict[str, Any]] = []
     characters = normalize_asset_bucket(characters)
@@ -163,6 +168,11 @@ def derive_voice_bindings(
 
     audio_speakers: list[str] = []
     if settings.is_silent:
+        # Only notify for attributed dialogue: unattributed narration never enters the prompt (see
+        # :func:`lib.script.reference_video.prompt_render._render_segment_two`), and both messages say "dialogue is only used
+        # as prompt reference", which would point troubleshooting the wrong way for a text with only narration. Unregistered
+        # speakers count as attributed -- their lines are rendered as in the original. The "audio turned off for this
+        # episode" notice takes precedence over "model produces no audio" -- the former is a switch the user can change now.
         if any(entry.speaker for entry in utterances):
             if not settings.requested_generate_audio:
                 warnings.append(_warning(WARN_SILENT_EPISODE))
@@ -175,6 +185,7 @@ def derive_voice_bindings(
             if settings.audio_ready is not None
             else None
         )
+        # Audio numbering = dialogue speaker first-appearance order, truncated at the max_reference_audio limit.
         for speaker in registered:
             char_data = characters.get(speaker)
             audio_field_set = bool(char_data.get("reference_audio")) if isinstance(char_data, dict) else False
@@ -197,15 +208,17 @@ def derive_voice_bindings(
 
 
 def unit_lacks_scene_reference(text: str, project: dict) -> bool:
-    """该单元正文一个已登记场景资产都没引用（项目登记了场景时才成立）。
+    """The unit text references no registered scene asset at all (only applies when the project has registered scenes).
 
-    未引用场景时画面地点由模型自由决定，室内外交替的相邻单元会各自发挥、对不上；项目一张
-    场景资产都没登记时恒为 False——那时没有可引用的场景，提示指不出任何动作（商品为主体的
-    广告项目即属此列）。
+    Without a scene reference the model freely decides the location, and adjacent units alternating indoors/outdoors
+    each improvise and don't match up; when the project has not registered any scene asset this is always False --
+    there is no scene to reference and the hint could suggest no action (product-centered ad projects fall into this
+    case).
 
-    判据的唯一出口：编辑器预览的读时 warning 与拆分回执的逐 unit 提示都经本函数，分成两处
-    各自判定时，同一份正文会在两个面板给出相反的结论。按未裁剪的派生结果判定：这条问的是
-    作者写没写场景引用，与能力上限裁掉了哪几张图无关。
+    The single exit for this criterion: the editor preview's read-time warning and the per-unit hint in the split
+    receipt both go through this function; if each decided separately, the same text would give opposite conclusions in
+    the two panels. Decided on the untrimmed derived result: this asks whether the author wrote a scene reference, not
+    which images the capability limit trimmed.
     """
     if not (project.get(BUCKET_KEY["scene"]) or {}):
         return False
@@ -234,6 +247,9 @@ def build_script_preview(
     references, missing = derive_references_from_text(text, project)
 
     character_references = build_reference_catalog(project).reference_names("character")
+    # The same name may be written both outside markers and in a speaker slot; the two are deduplicated separately and
+    # don't exclude each other; without subtracting missing, the same unregistered derivative would show two identical
+    # hints in the preview panel.
     already_reported = set(missing)
     unknown_derivatives = [
         reference

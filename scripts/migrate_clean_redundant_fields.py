@@ -1,12 +1,16 @@
 """
-清理现有项目中的冗余字段
+Clean up redundant fields in existing projects.
 
-此脚本用于迁移现有数据，移除已改为读时计算的冗余字段。
-运行前请确保已备份数据。
+This script migrates existing data, removing redundant fields that have been changed to read-time computation.
+Make sure your data is backed up before running.
 
-用法:
+Usage:
     python scripts/migrate_clean_redundant_fields.py
-    python scripts/migrate_clean_redundant_fields.py --dry-run  # 仅预览不修改
+    python scripts/migrate_clean_redundant_fields.py --dry-run  # preview only, no changes
+
+
+
+    python scripts/migrate_clean_redundant_fields.py
 """
 
 import argparse
@@ -21,14 +25,19 @@ from lib.infra.data_root_layout import DataRootLayout, list_project_dirs
 
 def migrate_project(project_dir: Path, dry_run: bool = False) -> dict:
     """
-    清理单个项目的冗余字段
+    Clean up redundant fields of a single project.
 
     Args:
-        project_dir: 项目目录路径
-        dry_run: 是否仅预览不修改
+        project_dir: Path of the project directory
+        dry_run: Whether to preview only without modifying
 
     Returns:
-        迁移统计信息
+        Migration statistics
+
+
+    Args:
+
+    Returns:
     """
     stats = {"project_cleaned": False, "scripts_cleaned": 0, "fields_removed": []}
 

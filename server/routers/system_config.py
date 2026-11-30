@@ -91,7 +91,9 @@ def _read_app_version() -> str:
 
 
 def get_app_version_reader() -> Callable[[], str]:
-    """版本读取器的路由依赖；读失败的处置归路由，故注入可调用对象而非版本值。"""
+    """Route dependency for the version reader; handling of read failures belongs to the route, so a callable is
+    injected rather than the version value.
+    """
     return _read_app_version
 
 
@@ -158,9 +160,11 @@ async def _get_latest_release(
 
 @dataclass(frozen=True)
 class _ModelCandidate:
-    """一个可选模型及其任务类型桶归属，供不过滤的默认层与按桶过滤的细分层共用。"""
+    """A selectable model and its task type bucket membership, shared by the unfiltered default layer and the
+    per-bucket filtered detail layer.
+    """
 
-    option: str
+    option: str  # "provider_id/model_id"
     media_type: str
     fit: BucketFit
     display_name: str
@@ -257,7 +261,7 @@ async def _enumerate_candidates(
             if pid not in provider_names and model.provider_id in provider_name_map:
                 provider_names[pid] = provider_name_map[model.provider_id]
     except Exception:
-        pass
+        pass  # Non-fatal: custom providers unavailable shouldn't break the options endpoint
 
     return candidates, provider_names
 
@@ -388,10 +392,11 @@ def _lifecycle_notices(
 
 
 def _model_names(candidates: list[_ModelCandidate]) -> dict[str, str]:
-    """``"provider_id/model_id"`` → 已成文的模型名，两个端点共用的那张表。
+    """``"provider_id/model_id"`` -> rendered model name; the one table shared by both endpoints.
 
-    不按媒体类型收窄：同屏的文本档位与旁白配音下拉取自 ``/system/config`` 的候选，共用这一份
-    译名表，缺键会让它们退回 model id。
+    Not narrowed by media type: the text tier and narration voiceover dropdowns on the same screen take their
+    candidates from ``/system/config`` and share this one translation table; a missing key would make them fall back
+    to the model id.
     """
     return {c.option: c.display_name for c in candidates}
 
@@ -439,13 +444,18 @@ class MediaCandidates(BaseModel):
 class ModelCandidatesResponse(BaseModel):
     image: MediaCandidates
     video: MediaCandidates
+    # Provider id -> name rendered in the request language; same rule as options (the same translate_or path).
     provider_names: dict[str, str]
+    # "provider_id/model_id" -> model name rendered in the request language; the keys cover candidates of all media
+    # types (including text / audio, used only by options), and frontend dropdowns show the translated names from it.
     model_names: dict[str, str]
     lifecycle: dict[str, LifecycleNotice]
 
 
 class SystemConfigPatchRequest(BaseModel):
     default_video_backend: str | None = None
+    # Video task type buckets (docs/adr/0054): i2v = image-to-video / grid, r2v = reference-to-video; empty = fall
+    # back to the default layer
     default_video_backend_i2v: str | None = None
     default_video_backend_r2v: str | None = None
     default_image_backend: str | None = None
@@ -467,10 +477,19 @@ class SystemConfigPatchRequest(BaseModel):
     claude_code_subagent_model: str | None = None
     agent_session_cleanup_delay_seconds: int | None = None
     agent_max_concurrent_sessions: int | None = None
+    # Text task tiers (docs/adr/0051): call sites are assigned to tiers in code, here only each tier's backend is
+    # configured; an unset tier falls back to default_text_backend.
     text_backend_simple: str | None = None
     text_backend_complex: str | None = None
 
 
+# DEPRECATED: anthropic_api_key / anthropic_base_url have moved to the agent_anthropic_credentials table (spec
+#             2026-05-11-agent-url-config-optimization). Reading/writing anthropic_base_url is kept here only for
+#             old-client compatibility; the new UI uses the /api/v1/agent/credentials/* endpoints. The
+#             anthropic_api_key / anthropic_base_url fields are planned for removal in 0.14.0; the anthropic_*_model
+#             series stays (still managed by Section 2 Model Routing).
+# Setting keys that map directly to string DB settings
+#
 _STRING_SETTINGS = (
     "anthropic_base_url",
     "anthropic_model",
@@ -487,6 +506,7 @@ async def get_system_config(
     locale: Locale,
     session: AsyncSession = Depends(get_async_session),
 ) -> dict[str, Any]:
+    # Read all settings in a single query
     all_s = await svc.get_all_settings()
     video_generate_audio_raw = all_s.get("video_generate_audio", "")
     video_generate_audio = (
@@ -495,6 +515,9 @@ async def get_system_config(
         else ConfigResolver._DEFAULT_VIDEO_GENERATE_AUDIO
     )
     anthropic_key = all_s.get("anthropic_api_key", "")
+    # Compatibility with the new credential catalog: when the old system_settings is not filled but
+    # agent_anthropic_credentials has an active one, it also counts as is_set, to avoid a false "not configured" red
+    # dot on the dashboard
     if not anthropic_key:
         from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
 
@@ -502,6 +525,7 @@ async def get_system_config(
         if active_cred is not None:
             anthropic_key = active_cred.api_key
 
+    # The speech rate setting is stored as a string; corrupt values (manual DB edits etc.) are treated as unset
     narration_speed = ConfigService.parse_narration_speed(all_s.get("narration_speed", ""))
 
     settings: dict[str, Any] = {
@@ -711,6 +735,8 @@ async def get_tts_model_capabilities(
     try:
         profile = await model_profile(session, *pair)
     except ModelNotInCatalogError:
+        # The referenced model is not in the provider's list: let the app-level handler return a 400 asking to
+        # reselect the model (a ValueError subclass, must be caught before it)
         raise
     except ValueError as exc:
         raise UnprocessableError("narration_tts_model_invalid") from exc
@@ -759,6 +785,7 @@ def _is_valid_proxy_prefix(prefix: str) -> bool:
         return False
     try:
         parts = urlsplit(prefix)
+        # Accessing it validates the port; an invalid port raises ValueError
         parts.port  # noqa: B018 -- 访问即校验端口，非法端口抛 ValueError
     except ValueError:
         return False
@@ -788,6 +815,7 @@ async def patch_system_config(
         validate_backend_value(patch["default_audio_backend"].strip(), "default_audio_backend")
     await patch_global_tts(svc, session, patch)
 
+    # Validate backend references (empty string = auto-resolve)
     for backend_key in (
         "default_video_backend",
         "default_video_backend_i2v",
@@ -805,12 +833,17 @@ async def patch_system_config(
                 validate_backend_value(value, backend_key)
             await svc.set_setting(backend_key, value)
 
+    # GitHub raw proxy prefix for the market source: only prepended to raw.githubusercontent.com addresses; must be an
+    # https address with a host name, without whitespace or control characters, and without user name and password
+    # (the value is echoed back as is by GET and is not stored as a credential), and without query string or fragment
+    # (raw addresses are appended to the prefix by path); empty string = clear
     if "market_github_proxy_prefix" in patch:
         prefix = str(patch["market_github_proxy_prefix"] or "").strip()
         if prefix and not _is_valid_proxy_prefix(prefix):
             raise UnprocessableError("market_github_proxy_prefix_invalid")
         await svc.set_setting(PROXY_PREFIX_SETTING, prefix)
 
+    # Boolean settings
     if "video_generate_audio" in patch and patch["video_generate_audio"] is not None:
         await svc.set_setting("video_generate_audio", "true" if patch["video_generate_audio"] else "false")
 
@@ -820,6 +853,7 @@ async def patch_system_config(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=_t("video_poll_timeout_minimum")) from exc
 
+    # Anthropic API key (secret)
     if "anthropic_api_key" in patch:
         value = patch["anthropic_api_key"]
         if value:
@@ -827,6 +861,7 @@ async def patch_system_config(
         else:
             await svc.set_setting("anthropic_api_key", "")
 
+    # Integer settings with range validation
     _INT_SETTINGS_RANGES = {
         "agent_session_cleanup_delay_seconds": (10, 3600),
         "agent_max_concurrent_sessions": (1, 20),
@@ -841,6 +876,7 @@ async def patch_system_config(
                 )
             await svc.set_setting(key, str(value))
 
+    # String settings
     for key in _STRING_SETTINGS:
         if key in patch:
             value = patch[key]
@@ -848,4 +884,5 @@ async def patch_system_config(
 
     await session.commit()
 
+    # Return updated config
     return await get_system_config(svc=svc, locale=locale, session=session)

@@ -38,7 +38,7 @@ class SelectVideoVersionRequest(BaseModel):
 
 
 def project_video_unit_ids(projects: ProjectManager, project_name: str, project: dict[str, Any]) -> set[str]:
-    """项目全部剧本里的视频单元 ID：分镜图生视频为分镜 ID，参考生视频为 unit_id。"""
+    """Video unit IDs across all scripts of the project: shot IDs for storyboard mode, unit_id for reference-to-video."""
     kind = "video_units" if is_reference_video_project(project) else None
     found: set[str] = set()
     for script_name in sorted(projects.list_scripts(project_name)):
@@ -53,7 +53,9 @@ def project_video_unit_ids(projects: ProjectManager, project_name: str, project:
 
 
 def _api_problem(exc: ApiError, *, unit_id: str, versions: VersionManager, resource_type: str) -> ToolOutcome[Any]:
-    """服务的领域异常按默认语言转述给 Agent，问题码沿用异常的 i18n key。"""
+    """Domain exceptions of the service are relayed to the Agent in the default language; the issue code reuses the
+    exception's i18n key.
+    """
     detail = translate(exc.key, DEFAULT_LOCALE, **exc.params)
     params: dict[str, Any] | None = None
     if exc.key == "version_not_found":

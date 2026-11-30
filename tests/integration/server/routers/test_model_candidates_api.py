@@ -51,18 +51,21 @@ CANDIDATES_URL = "/api/v1/system/config/model-candidates"
 
 
 def _custom_option(body: dict, model_id: str) -> str:
-    """从响应里取自定义供应商那一项的 "provider/model"。
+    """Take the "provider/model" of the custom provider item from the response.
 
-    provider_names 同时含内置 ready 供应商，故按 custom- 前缀挑，不能取第一个键。
+    provider_names also contains built-in ready providers, so pick by the custom- prefix rather than the first key.
     """
     return next(pid for pid in body["provider_names"] if pid.startswith("custom-")) + f"/{model_id}"
 
 
-DS_I2V_ONLY = "dashscope/wan2.7-i2v"
-DS_T2V_ONLY = "dashscope/wan2.7-t2v"
-DS_R2V = "dashscope/wan2.7-r2v"
+# dashscope video models (video capability values come from backend declarations, see the module docstring)
+DS_I2V_ONLY = "dashscope/wan2.7-i2v"  # i2v ✓ / r2v ✗
+DS_T2V_ONLY = "dashscope/wan2.7-t2v"  # i2v ✗ / r2v ✗
+DS_R2V = "dashscope/wan2.7-r2v"  # i2v ✓ / r2v ✓
+# dashscope image models
 DS_IMAGE_BOTH = "dashscope/qwen-image-2.0"
 DS_IMAGE_I2I_ONLY = "vidu/viduq1"
+# Sample of a media type with no bucket dimension (audio has no bucket)
 DS_AUDIO = "dashscope/qwen3-tts-flash"
 
 
@@ -183,6 +186,7 @@ class TestBuiltinBucketFiltering:
     def test_default_tier_is_unfiltered(self, make_client):
         with make_client(["dashscope", "vidu"]) as client:
             body = client.get(CANDIDATES_URL).json()
+        # The default tier promises no capability: models without i2v or r2v are listed anyway
         assert DS_T2V_ONLY in body["video"]["default"]
         assert DS_IMAGE_I2I_ONLY in body["image"]["default"]
 
@@ -272,6 +276,7 @@ class TestCustomProviderBucketFiltering:
     ):
         factory, _engine = session_factory_and_engine
         with make_client([]) as client:
+            # openai-video is system-judged max_reference_images=1, first_frame=True
             await _seed_custom_models(
                 factory,
                 [{"model_id": "relay-sora", "display_name": "Sora 2", "endpoint": "openai-video", "is_enabled": True}],
@@ -300,12 +305,14 @@ class TestCustomProviderBucketFiltering:
             body = client.get(CANDIDATES_URL).json()
         option = _custom_option(body, "relay-sora")
         assert option not in body["video"]["buckets"]["r2v"]
+        # The override only touches the reference image dimension; i2v and the default tier are unaffected
         assert option in body["video"]["buckets"]["i2v"]
         assert option in body["video"]["default"]
 
     async def test_custom_image_model_filtered_by_endpoint_capabilities(self, make_client, session_factory_and_engine):
         factory, _engine = session_factory_and_engine
         with make_client([]) as client:
+            # openai-images-edits only declares image_to_image
             await _seed_custom_models(
                 factory,
                 [
@@ -693,6 +700,8 @@ class TestCatalogDisplayNames:
             en = client.get(CANDIDATES_URL, headers={"Accept-Language": "en"}).json()
         assert zh["provider_names"]["ark"] == "火山方舟"
         assert en["provider_names"]["ark"] == "Volcengine Ark"
+        # Model display names come from catalog entries, regardless of language; model numbers come from the catalog so they
+        # do not go stale with factory snapshot updates
         model_id = catalog.default_model("ark", "text")
         assert model_id is not None
         model = catalog.get_model("ark", model_id)
@@ -701,7 +710,7 @@ class TestCatalogDisplayNames:
         assert en["model_names"][f"ark/{model_id}"] == model.display_name
 
     def test_model_names_cover_media_types_without_buckets(self, make_client):
-        """model_names 不按 image/video 收窄——文本 / 音频下拉共用同一份译名表。"""
+        """model_names is not narrowed by image/video -- text / audio dropdowns share the same name table."""
         with make_client(["dashscope"]) as client:
             body = client.get(CANDIDATES_URL).json()
         assert DS_AUDIO in body["model_names"]
@@ -745,11 +754,11 @@ class TestBucketJudgement:
         assert builtin_model_buckets(provider_id, model_id, model_info) == frozenset()
 
     def test_builtin_video_r2v_reads_backend_declaration(self):
-        """r2v 归属只看 backend 的 max_reference_images，目录的模型事实不参与。
+        """r2v membership looks only at the backend's max_reference_images; catalog model facts do not take part.
 
-        viduq3-pro 不在 Vidu 的 /reference2video 端点白名单内，backend 据此声明
-        max_reference_images=0；同 provider 的 viduq3 在白名单内、声明 7。两者的目录
-        模型事实都不带能力位，桶归属仍按 backend 分开。
+        viduq3-pro is not on the allowlist of Vidu's /reference2video endpoint, so the backend declares
+        max_reference_images=0; viduq3 of the same provider is on the allowlist and declares 7. Neither one's catalog
+        model facts carry capability bits; bucket membership is still split by backend.
         """
         pro, plain = catalog.get_model("vidu", "viduq3-pro"), catalog.get_model("vidu", "viduq3")
         assert pro is not None
@@ -760,15 +769,16 @@ class TestBucketJudgement:
     @pytest.mark.parametrize(
         ("provider_id", "model_id"),
         [
+            # Only on the /reference2video allowlist; submitting a first frame errors while building the request
             ("vidu", "viduq3"),
             ("dashscope", "happyhorse-1.0-r2v"),
         ],
     )
     def test_builtin_video_i2v_reads_backend_declaration(self, provider_id: str, model_id: str):
-        """i2v 归属只看 backend 的 first_frame，目录的模型事实不参与。
+        """i2v membership looks only at the backend's first_frame; catalog model facts do not take part.
 
-        这两个 model 的 backend first_frame=False 与请求构造同源，执行期不接首帧——放进 i2v 桶
-        就等于让用户配出必败的组合。
+        These two models' backend first_frame=False comes from the same source as request construction, and execution does
+        not accept a first frame -- putting them in the i2v bucket would let users configure a combination bound to fail.
         """
         model_info = catalog.get_model(provider_id, model_id)
         assert model_info is not None
@@ -781,13 +791,17 @@ class TestBucketJudgement:
         assert custom_model_buckets(endpoint="openai-chat", model_id="gpt-4o") == frozenset()
 
     def test_chat_image_endpoint_declares_both_image_buckets(self):
-        """openai-chat-image 与 openai-chat 打同一个 API，但按图片端点入桶：文生图、图生图都可选。"""
+        """openai-chat-image hits the same API as openai-chat but is bucketed as an image endpoint: both text-to-image and
+        image-to-image are selectable.
+        """
         assert custom_model_buckets(endpoint="openai-chat-image", model_id="gemini-3-pro-image") == frozenset(
             {"t2i", "i2i"}
         )
 
     def test_a_comfyui_model_row_takes_its_buckets_from_the_node_bindings(self):
-        """ComfyUI 模型行的桶归属只看绑定表：首帧格子进 i2v，参考图格子进 r2v。"""
+        """A ComfyUI model row's bucket membership looks only at the binding table: first-frame slots go to i2v, reference
+        image slots to r2v.
+        """
         from lib.custom_provider.endpoints import comfyui_endpoint_spec
         from tests.factories import comfyui_endpoint_definition
 
@@ -805,14 +819,20 @@ class TestBucketJudgement:
                 endpoint="ce-7", model_id="my-wan-workflow", endpoint_spec=comfyui_endpoint_spec("ce-7", definition)
             )
 
+        # Pure text-to-video: the i2v bucket judges first frame with has_image=True; without a first-frame slot it cannot
+        # get in.
         assert buckets(t2v) == frozenset()
         assert buckets(i2v) == frozenset({"i2v"})
+        # End frame is "support", not another bucket: first/last-frame workflows stay in i2v, with end frame exposed as a
+        # separate capability bit.
         assert buckets(flf) == frozenset({"i2v"})
         assert comfyui_endpoint_spec("ce-7", flf).end_image_capable is True
         assert buckets(r2v) == frozenset({"r2v"})
 
     def test_a_stored_capability_override_does_not_move_a_comfyui_row(self):
-        """该协议关闭能力覆盖：存量脏值在合成侧被丢弃，桶归属仍只由绑定决定。"""
+        """This protocol turns capability overrides off: legacy dirty values are dropped on the synthesis side; bucket
+        membership is still decided only by bindings.
+        """
         from lib.custom_provider.endpoints import comfyui_endpoint_spec
         from tests.factories import comfyui_endpoint_definition
 

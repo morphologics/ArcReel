@@ -1,4 +1,4 @@
-"""lib.backends.minimax_shared 纯函数单元测试（不打真实 HTTP）。"""
+"""Unit tests for the pure functions of lib.backends.minimax_shared (no real HTTP)."""
 
 from __future__ import annotations
 
@@ -47,6 +47,8 @@ class TestBaseUrlDerivation:
         assert minimax_text_base_url("https://api.minimax.io/") == "https://api.minimax.io/v1"
 
     def test_whitespace_falls_back_to_default(self):
+        # A whitespace-only base_url is truthy and would bypass `or`; it must be stripped and fall back to the default host,
+        # not be stripped to an empty string that derives an invalid relative URL like "/v1".
         assert minimax_text_base_url("   ") == MINIMAX_BASE_URL
 
 
@@ -88,6 +90,7 @@ class TestExtractImageUrl:
         assert extract_image_url({"data": ["x"]}) is None
 
     def test_non_dict_payload_tolerated(self):
+        # Relay proxies / error responses may return a non-dict top level (list / str): must not raise AttributeError.
         assert extract_image_url(["not", "a", "dict"]) is None
         assert extract_image_url("error") is None
         assert extract_image_url(None) is None
@@ -103,6 +106,7 @@ class TestExtractImageBase64:
         assert extract_image_base64({}) is None
 
     def test_non_dict_payload_tolerated(self):
+        # A non-dict top level (proxy / error response) always returns None, no AttributeError.
         assert extract_image_base64(["x"]) is None
         assert extract_image_base64(None) is None
 
@@ -115,6 +119,7 @@ class TestFailureReason:
         assert minimax_failure_reason({}) is None
 
     def test_non_dict_payload_returns_none(self):
+        # A non-dict top level (proxy / error response) does not raise AttributeError; returns None as "no business error".
         assert minimax_failure_reason(["x"]) is None
         assert minimax_failure_reason("boom") is None
 
@@ -156,6 +161,7 @@ class TestSafeBodyForLog:
         assert view == {"model": "image-01", "prompt_len": 1}
 
     def test_empty_subject_reference_omitted(self):
+        # Empty list explicitly skipped: no subject_reference field leaks (log redaction is a security-critical path; edges must be covered explicitly).
         view = safe_body_for_log({"model": "image-01", "subject_reference": []})
         assert "subject_reference" not in view
         assert view == {"model": "image-01"}
@@ -202,6 +208,7 @@ class TestVideoStateMachine:
         assert "2013" in reason
 
     def test_query_base_resp_hard_error_is_failure(self):
+        # The query endpoint itself fails (e.g. task_id does not exist): a non-zero base_resp is a terminal failure.
         payload = {"status": "", "base_resp": {"status_code": 1004, "status_msg": "invalid task_id"}}
         assert minimax_video_failure_reason(payload) is not None
 

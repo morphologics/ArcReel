@@ -31,6 +31,7 @@ async def _seed(session_manager, meta_store, *, frames=None, status="idle"):
     meta = await meta_store.create("demo", "sdk-user-input")
     await meta_store.update_status(meta.id, status)
 
+    # The read callback uses SessionManager's production implementation; result settling and CLI state frames all go through the real paths.
     callbacks: list = []
 
     def _on_message(m, msg):
@@ -48,10 +49,12 @@ async def _seed(session_manager, meta_store, *, frames=None, status="idle"):
     managed.resolved_sdk_id = meta.id
     managed.sdk_id_event.set()
     session_manager.sessions[meta.id] = managed
+    # spawn inbox processor so _finalize_turn runs on result messages
     managed._process_task = asyncio.create_task(
         session_manager._process_inbox(managed),
         name=f"inbox-{meta.id}",
     )
+    # Ensure inbox sentinel is pushed when actor ends.
     if actor._task is not None:
 
         def _done_cb(_t):
@@ -83,12 +86,13 @@ class TestSessionManagerUserInput:
             accepted = await session_manager.send_message(meta.id, "hello realtime")
 
             assert client.sent_queries == ["hello realtime"]
+            # Locally synthesized messages are not broadcast: until the CLI starts processing one it is only delivered as a queued message
             assert _drain(queue) == [{"type": "queued_message", "op": "upsert", "message": accepted["queued_message"]}]
         finally:
             await _finish(managed)
 
     async def test_image_only_replay_is_recognized_by_its_uuid(self, session_manager, meta_store):
-        """SDK 解析器丢掉 image 块，正文为空的带图消息回放时内容为空，只能按 uuid 认出。"""
+        """The SDK parser drops image blocks, so a replayed image message with empty text has empty content and can only be recognized by its uuid."""
         meta, managed, client = await _seed(session_manager, meta_store)
         image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}}
         try:
@@ -117,6 +121,7 @@ class TestSessionManagerUserInput:
         try:
             await session_manager.send_message(meta.id, "hi")
 
+            # send_message returns once the prompt is sent to the SDK; wait for the actor's background drain and inbox processing to finish.
             for _ in range(200):
                 await asyncio.sleep(0)
                 if managed.status != "running" and managed._inbox.empty():
@@ -128,7 +133,7 @@ class TestSessionManagerUserInput:
             await _finish(managed)
 
     async def test_closing_a_session_withdraws_its_queued_messages(self, session_manager, meta_store):
-        """CLI 已断开，排队消息不会再被处理：移出列表，并告知跨驱逐存活的订阅者。"""
+        """The CLI has disconnected, so queued messages will never be processed: remove them from the list and notify subscribers that survive eviction."""
         meta, managed, _client = await _seed(session_manager, meta_store, status="running")
         accepted = await session_manager.send_message(meta.id, "等一下再做")
         queue = managed.channel.subscribe()
@@ -140,7 +145,7 @@ class TestSessionManagerUserInput:
     async def test_cleanup_on_error_disconnect_timeout_does_not_block(
         self, session_manager, meta_store, monkeypatch, caplog
     ):
-        """启动失败清理路径里 send_disconnect 挂起时，超时兜底让清理仍在限时内完成。"""
+        """When send_disconnect hangs on the startup-failure cleanup path, the timeout fallback still lets cleanup finish within the time limit."""
         proj_dir = session_manager.layout.projects_dir / "demo"
         proj_dir.mkdir(parents=True)
         (proj_dir / "project.json").write_text('{"title": "t"}', encoding="utf-8")
@@ -164,6 +169,8 @@ class TestSessionManagerUserInput:
                     cmd.error = RuntimeError("SDK 拒绝了这次投递")
                     cmd.done.set()
                 elif cmd.type == "disconnect":
+                    # Simulate the SDK side hanging: delivery gets stuck, send_disconnect cannot even get cmd.done,
+                    # and only asyncio.wait_for's timeout lets _cleanup_on_error get out.
                     await asyncio.Event().wait()
                 else:
                     cmd.done.set()
@@ -190,13 +197,14 @@ class TestSessionManagerUserInput:
 
         assert "disconnect" in seen_commands
         assert any("timed out" in r.getMessage() for r in caplog.records)
+        # When the disconnect hangs the actor must be cancelled, otherwise the coroutine leaks along with the failed session.
         assert cancelled == [True]
         assert session_manager.sessions == {}
 
     async def test_cleanup_on_error_disconnect_timeout_settles_the_startup_failure_as_error(
         self, meta_store, monkeypatch, tmp_path
     ):
-        """会话跑起来后才启动失败、断开又挂起时，终态是 error 而不是 interrupted。"""
+        """When startup fails only after the session is running and the disconnect then hangs, the terminal state is error, not interrupted."""
         session_manager = SessionManager(project_root=tmp_path, meta_store=meta_store, sdk_id_timeout=0.05)
         proj_dir = session_manager.layout.projects_dir / "demo"
         proj_dir.mkdir(parents=True)
@@ -216,6 +224,8 @@ class TestSessionManagerUserInput:
 
             async def enqueue(self, cmd):
                 if cmd.type == "query":
+                    # Delivery succeeds: status becomes "running", but the SDK never returns the init message,
+                    # so the session is stuck waiting for sdk_session_id and eventually times out into _cleanup_on_error.
                     captured_sessions.extend(session_manager.sessions.values())
                     cmd.done.set()
                 elif cmd.type == "disconnect":
@@ -299,15 +309,19 @@ class TestSessionManagerUserInput:
             await _finish(managed)
 
     async def test_interrupt_session_requests_interrupt_and_keeps_consumer_alive(self, session_manager, meta_store):
+        # The stand-in sends no result frame, so this turn stays in flight both before and after the interrupt
         meta, managed, client = await _seed(session_manager, meta_store, status="running")
         try:
             await session_manager.send_message(meta.id, "prompt")
 
             new_status = await session_manager.interrupt_session(meta.id)
 
+            # interrupt_session returns whatever managed.status is after send_interrupt.
+            # Without a result message, status stays "running".
             assert client.interrupted
             assert managed.interrupt_requested
             assert new_status in ("running", "interrupted")
+            # Consumer/actor task should still be alive (not cancelled).
             assert managed.actor._task is not None
             assert not managed.actor._task.done()
         finally:

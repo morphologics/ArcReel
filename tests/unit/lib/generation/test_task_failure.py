@@ -32,6 +32,7 @@ class TestEncodeFailure:
             encode_failure("totally_unknown_code")
 
     def test_every_known_code_round_trips_through_render(self):
+        # Each known code must encode and render to a non-empty, non-raw string.
         translate = _translator("en")
         for code in FAILURE_CODE_KEYS:
             encoded = encode_failure(code, provider_id="p", media_type="video", detail="boom")
@@ -99,6 +100,7 @@ class TestRenderKnownCodes:
         vi = render_failure(encoded, _translator("vi"), make_display_names("vi"))
         assert "Grok" in vi
         assert "image" in vi
+        # locales differ
         assert render_failure(encoded, _translator("zh"), make_display_names("zh")) != render_failure(
             encoded, _translator("en"), make_display_names("en")
         )
@@ -192,6 +194,7 @@ class TestCascadeBlockedDependency:
             for locale in ("zh", "en", "vi")
         }
         for locale, text in rendered.items():
+            # A nested reason must render in the same locale as the outer one rather than fall back to another language.
             assert render_failure(inner, _translator(locale), make_display_names(locale)) in text
             assert "task-1" in text
             assert "[" not in text
@@ -318,6 +321,7 @@ class TestPassthrough:
         assert render_failure(legacy, _translator("en"), make_display_names("en")) == legacy
 
     def test_legacy_bracket_prefix_with_chinese_tail_passthrough(self):
+        # Old format: [code] followed by free Chinese text (non-JSON tail).
         legacy = "[restart_lost] image 任务无法接续，需手动重试以避免重复计费"
         assert render_failure(legacy, _translator("en"), make_display_names("en")) == legacy
 
@@ -334,6 +338,7 @@ class TestPassthrough:
         assert render_failure(msg, _translator("en"), make_display_names("en")) == msg
 
     def test_detail_with_braces_does_not_break_format(self):
+        # str(exc) can contain literal braces; they must not be re-interpreted by .format.
         encoded = encode_failure("resume_unsupported_detail", detail="weird {placeholder} text")
         rendered = render_failure(encoded, _translator("en"), make_display_names("en"))
         assert "weird {placeholder} text" in rendered
@@ -352,7 +357,7 @@ def _aio_rpc_error(code, details: str):
 
 
 def test_grpc_invalid_argument_encodes_as_provider_rejection():
-    """xAI 走 gRPC：确定性拒绝按 HTTP 等价状态码结构化落库，不落 AioRpcError 的调试表示。"""
+    """xAI uses gRPC: deterministic rejections are stored structured with the HTTP-equivalent status code, not as AioRpcError's debug representation."""
     import grpc
 
     exc = _aio_rpc_error(grpc.StatusCode.INVALID_ARGUMENT, "`reference_images` is not supported for this model.")
@@ -370,7 +375,7 @@ def test_grpc_invalid_argument_encodes_as_provider_rejection():
 
 
 def test_grpc_unauthenticated_drops_details():
-    """认证失败的详情可能回显凭证，与 HTTP 401 同口径只落状态码。"""
+    """Auth failure details may echo the credential; same as HTTP 401, only the status code is stored."""
     import grpc
 
     stored = encode_task_failure_message(_aio_rpc_error(grpc.StatusCode.UNAUTHENTICATED, "bad key xai-SECRET"))
@@ -380,7 +385,7 @@ def test_grpc_unauthenticated_drops_details():
 
 
 def test_grpc_transient_error_is_not_classified_as_rejection():
-    """瞬态码（限流、不可用）不是确定性拒绝，不套 provider_rejected 的「修改输入」。"""
+    """Transient codes (rate limit, unavailable) are not deterministic rejections and do not get provider_rejected's "change the input"."""
     import grpc
 
     stored = encode_task_failure_message(_aio_rpc_error(grpc.StatusCode.UNAVAILABLE, "Socket closed"))

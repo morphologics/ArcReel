@@ -1,7 +1,8 @@
 """
-script_generator.py - 剧本生成器
+script_generator.py - script generator
 
-读取脚本规划结构化中间文件，调用文本生成 Backend 生成最终 JSON 剧本
+Reads the structured intermediate files of the script plan and calls the text generation Backend to produce the
+final JSON script
 """
 
 import asyncio
@@ -151,25 +152,33 @@ from lib.video_runtime.resolution import read_video_request_facts
 
 logger = logging.getLogger(__name__)
 
+# Normalization of drama script_plan durations: the same as DramaSceneContent.duration_seconds (non-strict int), so the
+# validation side and the persistence side don't disagree on values like "4" / 4.0. The default also comes from the field declaration, no separate literal.
 _DURATION_ADAPTER = TypeAdapter(int)
 _DRAMA_DEFAULT_DURATION = DramaSceneContent.model_fields["duration_seconds"].default
 
+#: Dry-run answer when there are no entries to author this time: a real run would not call the text model, so there is no prompt to preview.
 _NO_ENTRY_TO_AUTHOR_NOTE = (
     "No entries to write this time: the text model is not called. To overwrite existing visual layers, name the entries with entry_ids and pass rewrite=true."
 )
 
+#: What ad reference-to-video unit text lets through: these speaker-attribution problems are carried by the needs_replan flag and don't block persistence.
 _AD_UNIT_REPLAN_CODES = frozenset({"mixed_speech", "empty_speaker", "parse_failed"})
 
+# LLM visual layer responses for prompt authoring: skeleton kind -> validation model. Reference-to-video units use a separate structure-preserving text rewrite.
 _VISUAL_RESPONSE_SCHEMA: dict[str, type[BaseModel]] = {
     "segments": NarrationVisualEpisodeScript,
     "scenes": DramaVisualScript,
     "shots": AdVisualScript,
 }
 
+# Quality probe thresholds: only catch extremely short samples; normal complete descriptions should be far above these.
 _QUALITY_PROBE_SCENE_MIN_LEN = 40
 _QUALITY_PROBE_ACTION_MIN_LEN = 25
 _QUALITY_PROBE_UNIT_TEXT_MIN_LEN = 15
 
+# Skeleton kind -> response validation model. Model classes are upper-layer dependencies and stay out of the narrow SKELETONS table, so the mapping lives here.
+# Keys correspond one to one with SKELETONS; adding a fifth skeleton makes the exhaustiveness assertion fail for each.
 _KIND_PARSE_SCHEMA: dict[str, type[BaseModel]] = {
     "segments": NarrationEpisodeScript,
     "scenes": DramaEpisodeScript,
@@ -179,7 +188,7 @@ _KIND_PARSE_SCHEMA: dict[str, type[BaseModel]] = {
 
 
 class PromptAuthoringTargetError(ValueError):
-    """提示词编写的对象无效：该集尚无正式脚本，或 ``entry_ids`` 点名的条目不在正式脚本里。"""
+    """Invalid prompt authoring target: the episode has no final script yet, or an entry named by ``entry_ids`` is not in the final script."""
 
 
 class ReferenceAuthoringFailed(ValueError):
@@ -193,11 +202,13 @@ class ReferenceAuthoringFailed(ValueError):
 
 
 class PromptAuthoringUnitRejected(ValueError):
-    """提示词编写调用文本模型前，正式脚本里待编写单元的现值没有通过预判。
+    """Before prompt authoring calls the text model, the current value of a pending authoring unit in the final script failed the pre-check.
 
-    这是输入问题：编写会逐字保留单元台词，重试同一份输入必然再次失败，出路是在时间线上修改该单元。
-    ``code`` 与 ``params`` 是任务失败的问题码与参数，界面按问题码本地化；``params["position"]`` 是该单元
-    在本集视频单元里的位置（从 1 起），界面按位置称呼单元。消息面向 Agent，按单元 ID 定位。
+    This is an input problem: authoring keeps the unit's dialogue lines verbatim, so retrying the same input will surely
+    fail again; the way out is to edit the unit on the timeline. ``code`` and ``params`` are the problem code and params
+    of the task failure, localized by the UI per problem code; ``params["position"]`` is the unit's position among the
+    episode's video units (from 1), and the UI refers to the unit by position. The message is for the Agent and locates
+    by unit ID.
     """
 
     def __init__(self, message: str, *, code: str, params: dict[str, Any]) -> None:
@@ -207,10 +218,11 @@ class PromptAuthoringUnitRejected(ValueError):
 
 
 class UnitDurationOffTier(ValueError):
-    """待编写单元的现时长不在该单元所落参考桶的生效档位内（通常是模型、分辨率或参考图状态变化让档位收窄）。
+    """The current duration of a pending authoring unit is not among the effective duration options of its reference bucket (usually because a model, resolution or reference image state change narrowed the options).
 
-    ``unit_id`` / ``duration_seconds`` / ``tiers`` 供调用方按自己的口径转成面向用户的提示；消息面向 Agent。
-    ``position`` 是单元在所判那份内容里的界面位置（从 1 起）；判的是正式剧本时为 None，调用方按正式剧本自行定位。
+    ``unit_id`` / ``duration_seconds`` / ``tiers`` let callers turn it into a user-facing hint their own way; the message
+    is for the Agent. ``position`` is the unit's UI position in the content being checked (from 1); None when checking the
+    final script, and callers locate it in the final script themselves.
     """
 
     def __init__(
@@ -235,7 +247,7 @@ class AdScriptRejected(ValueError):
 
 
 class AdScriptOverwriteRequired(ValueError):
-    """整份重做会替换已有的正式脚本，而调用方未认可覆盖；携带丢失清单。"""
+    """A full redo would replace the existing final script and the caller has not acknowledged the overwrite; carries the loss list."""
 
     def __init__(self, overwrite: FormalScriptOverwrite) -> None:
         self.overwrite = overwrite
@@ -244,7 +256,7 @@ class AdScriptOverwriteRequired(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class PromptAuthoringTargets:
-    """一次提示词编写的对象：正式脚本快照，与本次要补视觉层的条目（按剧本顺序）。"""
+    """Target of one prompt authoring run: the final script snapshot plus the entries whose visual layer is filled this time (in script order)."""
 
     kind: str
     id_field: str
@@ -257,18 +269,18 @@ class PromptAuthoringTargets:
         return tuple(str(entry[self.id_field]) for entry in self.entries)
 
     def fields_of(self, entry_id: str) -> tuple[str, ...]:
-        """该条目本次写回的视觉层字段。"""
+        """The visual layer fields of this entry written back this time."""
         return next(entry.fields for entry in self.selection.entries if entry.entry_id == entry_id)
 
     @property
     def items(self) -> list[Any]:
-        """正式脚本里该骨架的全部条目，供 prompt 渲染前后文。"""
+        """All entries of this skeleton in the final script, for prompt rendering context."""
         return cast(list[Any], self.script[self.kind])
 
 
 @dataclass(frozen=True, slots=True)
 class ScriptPlanMaterializationReceipt:
-    """内容确认把脚本规划整份转为正式剧本的回执。"""
+    """Receipt of content review converting the whole script plan into the final script."""
 
     episode: int
     script_filename: str
@@ -277,20 +289,22 @@ class ScriptPlanMaterializationReceipt:
 
 
 class ScriptPlanNotFoundError(FileNotFoundError):
-    """该集的脚本规划文件缺失（含仅剩结构化前旧拆分表）：三条路线的规划加载器统一抛此类型。
+    """The episode's script plan file is missing (including when only the pre-structured old split table remains): the plan loaders of all three routes raise this type.
 
-    仍是 ``FileNotFoundError`` 的子类，按缺文件处理的调用方不受影响；需要把「缺规划」与
-    「缺项目 / 缺其他文件」区分开的调用方按本类型捕获。
+    Still a subclass of ``FileNotFoundError``, so callers treating it as a missing file are unaffected; callers that need
+    to tell "missing plan" from "missing project / other file" catch this type.
     """
 
 
 @dataclass(frozen=True)
 class PlanningVideoFacts:
-    """剧本规划读取的视频请求事实：本路线各任务类型桶的读侧求值结果。
+    """Video request facts read by script planning: read-side evaluation results for each task-type bucket of this route.
 
-    分镜路线只有项目生成模式所落的那一个桶；参考生视频路线求 r2v（带可用参考图）与 i2v（无图）
-    两桶，单元按可用参考图定桶后各读自己那一桶。失败对象原样保存，到需要成功事实的检查点才抛出
-    :class:`VideoRequestFactsError`，问题码与预检、执行同族。
+    The storyboard route has only the one bucket the project's generation mode falls into; the reference-to-video route
+    evaluates the r2v (with available reference images) and i2v (no images) buckets, and units, once bucketed by available
+    reference images, each read their own bucket. Failure objects are kept as is and only raised as
+    :class:`VideoRequestFactsError` at checkpoints that need successful facts, with problem codes in the same family as
+    preflight and execution.
     """
 
     by_bucket: Mapping[VideoGenerationType, VideoRequestFacts | VideoRequestFactsFailure]
@@ -299,18 +313,18 @@ class PlanningVideoFacts:
         return self.by_bucket[generation_type]
 
     def require(self, generation_type: VideoGenerationType) -> VideoRequestFacts:
-        """该桶的成功事实；解析不出即抛 :class:`VideoRequestFactsError`。"""
+        """Successful facts of this bucket; raises :class:`VideoRequestFactsError` when it can't be resolved."""
         return require_video_request_facts(self.result(generation_type))
 
     def planning_durations(self, generation_type: VideoGenerationType) -> list[int]:
-        """该桶规划可选的时长档位（端点固定时借规划档位）；解析不出即抛。"""
+        """Duration options selectable for planning in this bucket (borrowing planning options when endpoint-fixed); raises when it can't be resolved."""
         return planning_durations(self.require(generation_type))
 
 
 def _require_overwrite_acknowledged(
     targets: PromptAuthoringTargets, baseline: str | None, overwrite_revision: str | None
 ) -> None:
-    """显式重写会替换已有视觉层内容时，覆盖令牌须与读取目标时的正式剧本指纹一致。"""
+    """When an explicit rewrite would replace existing visual layer content, the overwrite token must match the final script fingerprint from when the target was read."""
     overwritten = targets.selection.overwritten
     if overwritten and (overwrite_revision is None or fingerprint_of_revision(overwrite_revision) != baseline):
         raise PromptOverwriteRequired(PromptOverwrite(fingerprint=baseline, entries=overwritten))
@@ -318,11 +332,13 @@ def _require_overwrite_acknowledged(
 
 class ScriptGenerator:
     """
-    剧本生成器
+    Script generator
 
-    提示词编写按正式剧本补写待编写条目；内容确认时把脚本规划机械转为正式剧本；ad 尚无正式剧本时整份生成
+    Prompt authoring fills pending authoring entries of the final script; content review mechanically converts the
+    script plan into the final script; ad generates the whole script when there is no final script yet
     """
 
+    # Class attribute default, so instances built bypassing __init__ also read None; resolution falls back to the production ConfigResolver as needed.
     config_resolver: ConfigResolver | None = None
 
     def __init__(
@@ -333,17 +349,22 @@ class ScriptGenerator:
         config_resolver: ConfigResolver | None = None,
     ):
         """
-        初始化生成器
+        Initialize the generator
 
         Args:
-            project_path: 项目目录路径，如 projects/test0205
-            generator: TextGenerator 实例（可选）。若为 None 则仅支持 build_prompt() dry-run。
-            config_resolver: 能力解析器；缺省时解析期构造连接生产数据库的 ConfigResolver。
+            project_path: project dir path, e.g. projects/test0205
+            generator: TextGenerator instance (optional). If None, only build_prompt() dry-run is supported.
+            config_resolver: capability resolver; when omitted, a ConfigResolver connected to the production database is
+                built at resolution time.
+
+
+        Args:
         """
         self.project_path = Path(project_path)
         self.generator = generator
         self.config_resolver = config_resolver
         self._script_plan_fingerprint: str | None = None
+        #: Top-level ``new_assets`` of the script plan read by the loader; used at materialization to rewrite references and register.
         self._script_plan_new_assets: object = None
         self._artifact_basis: ArtifactBasisDescriptor | None = None
         self._script_plan_input_claim: ArtifactInputClaim | None = None
@@ -353,16 +374,16 @@ class ScriptGenerator:
 
     @property
     def generation_mode(self) -> str | None:
-        """项目生成模式（project.json 顶层字段）：创建即定、之后不可变，不随集号变化。"""
+        """Project generation mode (top-level project.json field): fixed at creation, immutable afterwards, independent of episode number."""
         return self.project_json.get("generation_mode")
 
     def _episode_entry(self, episode: int) -> dict:
-        """按集号取 project.json episodes 条目；缺失返回空 dict。"""
+        """Get the project.json episodes entry by episode number; missing returns an empty dict."""
         return episode_ledger_entry(self.project_json, episode)
 
     @staticmethod
     def _entry_outline(entry: dict) -> dict:
-        """账本条目的 outline 字段归一化为 dict（缺失/形状异常返回空 dict）。"""
+        """Normalize the ledger entry's outline field to a dict (missing/malformed returns an empty dict)."""
         return ledger_outline(entry)
 
     @classmethod
@@ -372,7 +393,7 @@ class ScriptGenerator:
         *,
         config_resolver: ConfigResolver | None = None,
     ) -> "ScriptGenerator":
-        """异步工厂方法，自动从 DB 加载供应商配置创建 TextGenerator。"""
+        """Async factory method; loads provider config from the DB automatically to create a TextGenerator."""
         project_name = Path(project_path).name
         generator = await TextGenerator.create(TextTaskType.SCRIPT, project_name, purpose=CallPurpose.SCRIPT_GENERATION)
         # Episode and storyboard prompts are written from the project's style: a style picture still waiting for its
@@ -389,12 +410,12 @@ class ScriptGenerator:
         )
 
     def _formal_script_baseline(self, episode: int, output_filename: str | None) -> tuple[str, str | None]:
-        """该集正式剧本的文件名与写入基线指纹（文件不存在时指纹为 None）。"""
+        """File name and write-baseline fingerprint of the episode's final script (fingerprint None when the file doesn't exist)."""
         filename = output_filename or formal_script_filename(self.project_path, self.project_json, episode)
         return filename, content_fingerprint(self.project_path / "scripts" / filename)
 
     def _save_script(self, script_data: dict[str, Any], filename: str, **kwargs: Any) -> Path:
-        """经写盘统一入口保存剧本；ProjectManager 构造时会建目录，须在线程里调用。"""
+        """Save the script via the unified write entry; ProjectManager creates dirs on construction, so must be called in a thread."""
         pm = ProjectManager.for_project_dir(self.project_path)
         return pm.save_script(self.project_path.name, script_data, filename, **kwargs)
 
@@ -406,11 +427,11 @@ class ScriptGenerator:
         *,
         rewrite: bool = False,
     ) -> PromptAuthoringTargets | None:
-        """读正式脚本并定出本次编写的条目；正式脚本不存在时返回 None。
+        """Read the final script and determine the entries to author this time; return None when the final script doesn't exist.
 
-        ``entry_ids`` 为空时范围是全部带待编写标记的条目，非空时是这些条目，其中任一 id 不在正式脚本里
-        即抛 ``PromptAuthoringTargetError``。范围内的条目按补缺或显式重写选出（见
-        ``select_prompt_authoring``）。不读脚本规划。
+        When ``entry_ids`` is empty the scope is all entries with the pending authoring flag; when non-empty it is these
+        entries, and any id not in the final script raises ``PromptAuthoringTargetError``. Entries in scope are selected for
+        gap filling or explicit rewrite (see ``select_prompt_authoring``). Does not read the script plan.
         """
         resolver = active_artifact_currency_resolver(self.project_path, self.project_json)
         if (
@@ -456,37 +477,56 @@ class ScriptGenerator:
         registered_assets: list[dict[str, str]] | None = None,
     ) -> Path:
         """
-        为正式剧本补写视觉层（提示词编写）；ad 项目尚无正式剧本、或显式整份重做时整份生成。
+        Fill the visual layer of the final script (prompt authoring); generate the whole script when an ad project has no final script yet or a full redo is explicit.
 
-        输入是正式剧本自身的内容字段，不读脚本规划。本次编写的条目只覆盖视觉层（参考生视频
-        单元改写正文）并清除待编写标记，内容字段与用户字段原样保留；其余条目逐字节不变。
-        没有要编写的条目时不调用文本模型、不写盘。
+        Input is the final script's own content fields; the script plan is not read. Entries authored this time only get their
+        visual layer overwritten (reference-to-video units get their text rewritten) and the pending authoring flag cleared;
+        content fields and user fields are kept as is; all other entries stay byte-identical. With no entries to author, the
+        text model is not called and nothing is written.
 
         Args:
-            episode: 剧集编号
-            output_filename: 输出文件名，默认 episode_{episode}.json。剧本一律经写盘统一入口写入
-                项目 scripts/ 目录，故此参数只决定文件名、不接受目录。
-            instructions: 用户输入的附加指令原文；非空时以中性「附加指令」分节追加到
-                prompt 末尾（遵循强度由正文表达），所有 content_mode / 生成模式同口径。
-            entry_ids: 本次编写的范围；为空时是全部待编写条目。任一 id 不在正式剧本内即报错、不落盘。
-                点名只划定范围：补缺时视觉层已齐的条目照常跳过。
-            rewrite: 显式重写范围内条目的全部视觉层；为 False 时补缺，只写缺失的视觉层字段。
-            overwrite_revision: 调用方认可覆盖的正式剧本指纹（取自丢失清单的 ``revision``）。显式重写
-                会替换已有视觉层内容时，缺失或与当前正式剧本不符即抛 ``PromptOverwriteRequired``、不调用模型。
-            rewritten_entry_ids: 可选收集器；非 None 时就地填入本次编写的条目 id（剧本顺序），
-                供调用方在回执里列出。ad 整份生成时保持为空。
-            skipped_entry_ids: 可选收集器；非 None 时就地填入范围内因视觉层已齐而未编写的条目 id。
-            regenerate: 仅 ad：整份重做，替换已有的正式剧本。已有正式剧本时，``overwrite_revision`` 须等于
-                其丢失清单的 ``revision``，否则抛 ``AdScriptOverwriteRequired``、不调用模型。
-            registered_assets: 可选收集器；ad 整份生成时就地填入本次登记的新资产与衍生
-                （``{"type", "name"}``，衍生名写作 ``本体/衍生``）。
+            episode: episode number
+            output_filename: output file name, default episode_{episode}.json. Scripts are always written via the unified
+                write entry into the project scripts/ dir, so this only decides the file name and accepts no directory.
+            instructions: raw text of user-entered instructions; when non-empty, appended at the end of the prompt as a
+                content_mode / generation modes.
+            entry_ids: scope of this authoring; empty means all pending authoring entries. Any id not in the final script
+                is an error, nothing is written. Naming only sets the scope: in gap-filling mode entries whose visual layer
+                is complete are skipped as usual.
+            rewrite: explicitly rewrite the whole visual layer of entries in scope; when False, fill gaps, writing only
+                missing visual layer fields.
+            overwrite_revision: final script fingerprint the caller acknowledged for overwrite (``revision`` from the loss
+                list). When an explicit rewrite would replace existing visual layer content and this is missing or doesn't
+                match the current final script, raises ``PromptOverwriteRequired`` without calling the model.
+            rewritten_entry_ids: optional collector; when not None, filled in place with the entry ids authored this time
+                (script order), for callers to list in the receipt. Stays empty for ad whole-script generation.
+            skipped_entry_ids: optional collector; when not None, filled in place with ids of entries in scope not authored
+                because their visual layer was complete.
+            regenerate: ad only: full redo, replacing the existing final script. When a final script exists,
+                ``overwrite_revision`` must equal the ``revision`` of its loss list, otherwise raises
+                ``AdScriptOverwriteRequired`` without calling the model.
+            registered_assets: optional collector; for ad whole-script generation, filled in place with the new assets and
+                base look/derivative).
 
         Returns:
-            正式剧本 JSON 文件路径
+            path of the final script JSON file
+
+
+
+        Args:
+
+        Returns:
         """
         if self.generator is None:
             raise RuntimeError("TextGenerator is not initialized; use the ScriptGenerator.create() factory method")
 
+        # Honor the docstring contract "only decides the file name, accepts no directory": the write choke point _safe_subpath
+        # blocks absolute paths and path traversal, but not subdirectories (the realpath of `subdir/x.json` is still inside
+        # scripts/, which would write the script to scripts/subdir/x.json, breaking the flat layout). Fail fast at the public API
+        # entry, honoring the contract and avoiding running the whole generation flow before hitting the error.
+        # Explicitly reject `\\`: POSIX Path doesn't treat it as a separator but Windows does; defensive for cross-platform.
+        # The empty string "" is also explicitly rejected: Path("").name == "" equals output_filename and passes the first two
+        # checks, and an empty filename flowing to save_script would only crash at write time; failing fast at the entry keeps timing consistent.
         if output_filename is not None and (
             not output_filename or Path(output_filename).name != output_filename or "\\" in output_filename
         ):
@@ -499,6 +539,8 @@ class ScriptGenerator:
         self._artifact_basis = None
         self._script_plan_input_claim = None
         gen_mode = self.generation_mode
+        # Baseline before reading the final script: the authoring snapshot and expected_fingerprint come from before the same
+        # moment, so a concurrent save landing in between is rejected as a conflict at write time instead of being overwritten by this write-back.
         filename, formal_baseline = await asyncio.to_thread(self._formal_script_baseline, episode, output_filename)
         if regenerate:
             if self.content_mode != "ad":
@@ -528,6 +570,7 @@ class ScriptGenerator:
                 )
             if entry_ids:
                 raise PromptAuthoringTargetError(f"episode (id={episode}) has no final script yet; entry_ids cannot be matched")
+            # Both ad generation modes generate in one click without script_plan; reference-to-video directly produces self-contained video_units.
             prompt, schema = await self._compose_ad(episode, gen_mode, instructions)
             return await self._generate_and_save(
                 prompt,
@@ -600,7 +643,7 @@ class ScriptGenerator:
     async def _build_visual_prompt(
         self, episode: int, targets: PromptAuthoringTargets, instructions: str | None
     ) -> str:
-        """分镜类条目（segments / scenes / shots）的视觉层 prompt：输入是正式剧本里这些条目的内容字段。"""
+        """Visual layer prompt for storyboard-type entries (segments / scenes / shots): input is the content fields of these entries in the final script."""
         entries = list(targets.entries)
         if targets.kind == "scenes":
             return self._build_drama_prompt_authoring_prompt(entries, episode, instructions)
@@ -616,6 +659,7 @@ class ScriptGenerator:
             script_plan_segments=entries,
             aspect_ratio=self._resolve_aspect_ratio(),
             episode=episode,
+            # Output language follows the project source_language, the same language as the content fields passed through from the final script (same as drama)
             target_language=self.project_json.get("source_language") or DEFAULT_SOURCE_LANGUAGE,
             instructions=instructions,
         )
@@ -625,7 +669,7 @@ class ScriptGenerator:
         return bucket if isinstance(bucket, dict) else {}
 
     def _parse_visual_layer(self, response_text: str, targets: PromptAuthoringTargets) -> list[dict]:
-        """按骨架种类严格校验视觉层响应，返回逐条目视觉层 dict（id + image_prompt + video_prompt）。"""
+        """Strictly validate the visual layer response per skeleton kind; return per-entry visual layer dicts (id + image_prompt + video_prompt)."""
         text = strip_json_code_fences(response_text)
         try:
             data = json.loads(text)
@@ -639,9 +683,10 @@ class ScriptGenerator:
 
     @staticmethod
     def _merge_visual_layer(targets: PromptAuthoringTargets, visual_items: list[dict], episode: int) -> list[dict]:
-        """把视觉层按条目 id 写回正式剧本条目：只写本次选出的视觉层字段，其余字段原样保留。
+        """Write the visual layer back into final script entries by entry id: only the visual layer fields selected this time, other fields kept as is.
 
-        视觉层须与本次编写的条目一一对应：缺、多、重都 fail-loud，杜绝错配与漏写。
+        The visual layer must correspond one to one with the entries authored this time: missing, extra or duplicate all fail
+        loud, ruling out mismatches and omissions.
         """
         id_field = targets.id_field
         visual_by_id: dict[str, dict] = {}
@@ -678,10 +723,11 @@ class ScriptGenerator:
         reference_unit_durations: dict[str, int] | None = None,
         facts: PlanningVideoFacts | None = None,
     ) -> dict[str, Any]:
-        """把本次编写的条目按 id 放回正式剧本快照，返回待落盘的整份剧本。
+        """Put the entries authored this time back into the final script snapshot by id, and return the whole script to persist.
 
-        条目级元数据（清除待编写标记、needs_replan 重判、参考单元取档校验）只作用于本次编写的
-        条目；剧本级字段沿用快照，metadata 只刷新 ``updated_at`` 与 ``generator``。
+        Entry-level metadata (clearing the pending authoring flag, needs_replan re-check, reference unit duration option
+        validation) only applies to the entries authored this time; script-level fields come from the snapshot, and metadata
+        only refreshes ``updated_at`` and ``generator``.
         """
         finished = self._add_metadata(
             {targets.kind: authored},
@@ -689,6 +735,7 @@ class ScriptGenerator:
             reference_unit_durations=reference_unit_durations,
             facts=facts,
         )[targets.kind]
+        # _add_metadata rewrites the id prefix per episode number; ids in the final script are the write-back anchors and don't change with authoring.
         replacements: dict[str, dict] = {}
         for entry_id, item in zip(targets.ids, finished, strict=True):
             item[targets.id_field] = entry_id
@@ -742,24 +789,28 @@ class ScriptGenerator:
         project_update: Callable[[dict[str, Any]], None],
         validate_locked: Callable[[dict[str, Any], Path], None] | None = None,
     ) -> ScriptPlanMaterializationReceipt:
-        """内容确认时把脚本规划整份转为正式剧本：旧剧本（若有）整份被替换，不沿用任何条目。
+        """At content review, convert the whole script plan into the final script: the old script (if any) is replaced entirely, no entry is carried over.
 
-        条目编号在落盘时一律另发新号，编号只分配、不复用（``docs/adr/0090``）。
+        Entry ids are always newly issued at persistence; ids are only allocated, never reused (``docs/adr/0090``).
 
-        投影见 ``lib.script.script_document.build_materialized_script``。``expected_plan_revision`` 是确认记录的脚本规划指纹，加载到的
-        规划不是这份即抛 ``ScriptPlanWriteConflict``；``expected_script_fingerprint`` 是调用方认可覆盖时
-        看到的正式剧本指纹（无剧本为 None），落盘时不匹配抛 ``ScriptWriteConflict``。旧剧本的条目名下产物
-        随本次写入撤登记，历史版本与当前媒体文件移进项目回收站。``project_update`` 与剧本在同一写事务内修改
-        project.json，确认记录借此与正式剧本一起落盘。
+        For the projection see ``lib.script.script_document.build_materialized_script``. ``expected_plan_revision`` is the
+        script plan fingerprint the review record confirmed; if the loaded plan is not that one, ``ScriptPlanWriteConflict``
+        is raised; ``expected_script_fingerprint`` is the final script fingerprint the caller saw when acknowledging the
+        overwrite (None when no script), and a mismatch at persistence raises ``ScriptWriteConflict``. Artifacts under the old
+        script's entries are unregistered with this write, and history versions and current media files move into the project
+        trash. ``project_update`` modifies project.json in the same write transaction as the script, so the review record is
+        persisted together with the final script.
         """
         self._script_plan_fingerprint = None
         self._script_plan_new_assets = None
         self._artifact_basis = None
         self._script_plan_input_claim = None
         plan_kind, plan_entries = await self._load_plan_entries_for_materialization(episode)
+        # The loader froze the plan fingerprint read this time inside await; static narrowing doesn't see this rewrite.
         loaded_revision = cast(str | None, self._script_plan_fingerprint)
         if loaded_revision != expected_plan_revision:
             raise ScriptPlanWriteConflict(expected=expected_plan_revision, actual=loaded_revision, current_content=None)
+        # New assets of this episode rewrite entry references per their handling decision and are registered into the project in the same write as the final script and the review record.
         new_assets = resolve_new_assets(self.project_json, self._script_plan_new_assets)
         plan_entries = new_assets.rewrite_entries(plan_entries)
         registered_project = copy.deepcopy(self.project_json)
@@ -781,6 +832,7 @@ class ScriptGenerator:
             project_update(project)
 
         filename = await asyncio.to_thread(formal_script_filename, self.project_path, self.project_json, episode)
+        # Episode title comes from the episode ledger: titles the model put in the drama plan are filled but not adopted, so a derived episode name isn't frozen and the user's title isn't overwritten.
         script_data = build_materialized_script(
             self.project_json, episode, plan_kind=plan_kind, plan_entries=plan_entries, title=None
         )
@@ -791,6 +843,8 @@ class ScriptGenerator:
         claim = self._script_plan_input_claim
 
         def _commit() -> None:
+            # Persist after rechecking the fingerprint under the script plan lock: a script plan saved, rerun or promoted after
+            # loading must not materialize with old content, nor let the review record store a fingerprint that was already replaced.
             with formal_script_plan_lock(self.project_path, episode, plan_path):
                 current_revision = content_fingerprint(plan_path)
                 if current_revision != expected_plan_revision:
@@ -822,18 +876,20 @@ class ScriptGenerator:
         )
 
     async def _assert_drama_script_plan_durations(self, content_scenes: list) -> None:
-        """校验 drama script_plan 已定分镜时长在当前能力集合内，越界 fail-loud。
+        """Check that the decided shot durations of the drama script_plan are within the current capability set; out of range fails loud.
 
-        与 narration（``_load_narration_script_plan``）、reference_video（``_load_reference_script_plan``）
-        对称：drama 的时长同样由 script_plan 定稿、prompt_authoring 只出视觉层并原样透传，而落盘前的静态校验只
-        要求正整数。缺这道校验时，script_plan 在某个分辨率下拆好、随后项目切到约束更严的分辨率再跑
-        prompt_authoring，越界时长会一路存进剧本，直到视频入队才被拒。
+        Symmetric with narration (``_load_narration_script_plan``) and reference_video (``_load_reference_script_plan``):
+        drama durations are likewise finalized by script_plan, prompt_authoring only outputs the visual layer and passes them
+        through, and the static validation before persistence only requires positive integers. Without this check, a
+        script_plan split at one resolution and then run through prompt_authoring after the project switched to a stricter
+        resolution would carry out-of-range durations all the way into the script, rejected only when the video is enqueued.
 
-        取值按**最终 schema 的归一化口径**（``TypeAdapter(int)``，即 ``DramaSceneContent``
-        的非 strict ``int`` 字段所用的那套）而非 ``isinstance(..., int)``：后者会把 ``"4"``
-        与 ``4.0`` 整个跳过，而它们会被归一成 4 存进剧本，等于给越界值开了一条绕路。缺键与显式
-        ``null`` 同取该字段的声明默认值——不填不代表不校验，落盘时补的正是这个默认值。归一化
-        失败（如 ``"abc"``）不在此报错，交给落盘前的静态校验统一 fail-loud。
+        Values follow the **normalization of the final schema** (``TypeAdapter(int)``, the one used by the non-strict ``int``
+        field of ``DramaSceneContent``) rather than ``isinstance(..., int)``: the latter skips ``"4"`` and ``4.0`` entirely,
+        yet they'd be normalized to 4 and stored in the script, opening a detour for out-of-range values. Missing keys and
+        explicit ``null`` both take the field's declared default -- not filled doesn't mean not checked, the default is exactly
+        what persistence fills in. Normalization failures (e.g. ``"abc"``) are not reported here, but left to the static
+        validation before persistence to fail loud uniformly.
         """
         supported = self._storyboard_planning_durations(await self._fetch_video_request_facts())
         allowed = {int(d) for d in supported}
@@ -857,7 +913,7 @@ class ScriptGenerator:
     def _build_drama_prompt_authoring_prompt(
         self, content_scenes: list, episode: int, instructions: str | None = None
     ) -> str:
-        """构建 drama prompt_authoring（视觉层）prompt：把 script_plan 内容渲染为输入，仅求 image_prompt / video_prompt。"""
+        """Build the drama prompt_authoring (visual layer) prompt: render script_plan content as input, asking only for image_prompt / video_prompt."""
         characters = self.project_json.get("characters")
         characters = characters if isinstance(characters, dict) else {}
         scenes = self.project_json.get("scenes")
@@ -871,6 +927,7 @@ class ScriptGenerator:
             scenes_content=render_drama_content_for_prompt_authoring(content_scenes),
             episode=episode,
             aspect_ratio=self._resolve_aspect_ratio(),
+            # Output language follows the project source_language, same as script_plan (normalize), so non-Chinese projects don't get script_plan content and prompt_authoring visuals in different languages
             target_language=self.project_json.get("source_language") or DEFAULT_SOURCE_LANGUAGE,
             characters=characters,
             scenes=scenes,
@@ -888,12 +945,13 @@ class ScriptGenerator:
         previous: FormalScriptOverwrite | None = None,
         registered_assets: list[dict[str, str]] | None = None,
     ) -> Path:
-        """ad 整份生成的尾段：调用 TextBackend → 解析校验 → 落实新增资产 → 补元数据 → 经写盘统一入口保存。
+        """Tail of ad whole-script generation: call TextBackend -> parse and validate -> settle new assets -> add metadata -> save via the unified write entry.
 
-        产出违约（解析不出、结构不合、引用落不到资产上、新增资产的处理决定解析不出、条目为空）一律抛
-        ``AdScriptRejected``：不写正式脚本、不登记资产、不落草稿。``needs_replan`` 单元照常写入。
-        ``previous`` 是用户认可覆盖的旧正式剧本：以它的指纹为写入基线，旧条目名下的产物随写入撤登记。
-        条目编号在落盘时由服务端另发（编号只分配、不复用）。
+        Output violations (unparseable, wrong structure, references not resolving to assets, unparseable handling decisions
+        for new assets, empty entries) all raise ``AdScriptRejected``: no final script written, no assets registered, no draft
+        stored. ``needs_replan`` units are written as usual. ``previous`` is the old final script the user acknowledged
+        overwriting: its fingerprint is the write baseline, and artifacts under the old entries are unregistered with the
+        write. Entry ids are issued by the server at persistence (ids only allocated, never reused).
         """
         assert self.generator is not None
         if previous is None:
@@ -915,16 +973,24 @@ class ScriptGenerator:
             script_data, new_assets = self._parse_ad_reference_response(response_text, episode)
         else:
             script_data, new_assets = self._parse_ad_storyboard_response(response_text, episode)
+        # An empty final script is valid for hand-written ones, but AI whole-script generation must produce entries: "non-empty" is only checked here.
         items, id_field, _kind = resolve_kind_items(script_data)
         if not isinstance(items, list) or not items:
             raise AdScriptRejected([f"the AI-generated script for episode {episode} has no entries"])
         registered_project = self._settle_ad_new_assets(script_data, new_assets, id_field)
+        # Units with non-compliant speaker attribution are carried by needs_replan and written as usual: the flag is judged on entries after reference rewriting.
         script_data = self._add_metadata(script_data, episode)
         structure = validate_script_structure(script_data)
         if not structure.valid:
             raise AdScriptRejected(structure.errors)
+        # The basis includes the asset table: frozen against the project after registering this run's new assets, so the written final script is current.
         self._freeze_ad_artifact_basis(episode, registered_project)
 
+        # Save via the unified write entry: whole-episode generation has no "before", validated by strict structure (equivalent to
+        # the old response_schema Pydantic validation), and inherits metadata recomputation, locking, filename<->episode
+        # consistency and project.json sync -- eliminating the "bare json.dump bypass", making _write_script_unlocked the single script write point.
+        # New assets of this run are registered into the project in the same write transaction as the final script.
+        # Ids given by the model are only placeholders: entries of a whole-script generation always get new ids never used in this episode, and old script entries move wholesale into the project trash.
         def _issue_and_save() -> Path:
             return self._save_script(
                 script_data,
@@ -946,10 +1012,11 @@ class ScriptGenerator:
     def _settle_ad_new_assets(
         self, script_data: dict[str, Any], new_assets: NewAssetResolution, id_field: str
     ) -> dict[str, Any]:
-        """按处理决定改写剧本条目里的引用，返回登记本次新增资产后的项目视图。
+        """Rewrite references in script entries per handling decision; return the project view after registering this run's new assets.
 
-        改写后的引用须已登记或是本次登记的新增资产 / 衍生；商品不在新增范围内，``products_in_shot``
-        只认已登记商品。有落不到资产上的引用即抛 ``AdScriptRejected``。
+        Rewritten references must be registered or be new assets / derivatives registered this time; products are not in the
+        new-asset scope, ``products_in_shot`` only accepts registered products. Any reference not resolving to an asset
+        raises ``AdScriptRejected``.
         """
         items, _id_field, kind = resolve_kind_items(script_data)
         if not all(isinstance(item, dict) for item in items):
@@ -980,10 +1047,11 @@ class ScriptGenerator:
         return registered_project
 
     async def _compose_ad(self, episode: int, gen_mode: str | None, instructions: str | None) -> tuple[str, type]:
-        """ad 分支的 (prompt, response_schema) 构造，generate/build_prompt 共用。
+        """Build (prompt, response_schema) for the ad branch, shared by generate/build_prompt.
 
-        reference 路径不消费供应商能力（unit 编排时长不按供应商档位量化），跳过能力查询；
-        storyboard 路径解析一次 supported_durations，prompt 时长枚举与 schema enum 同源。
+        The reference path doesn't consume provider capabilities (unit planned duration isn't quantized to provider options),
+        so the capability query is skipped; the storyboard path resolves supported_durations once, so the prompt duration
+        enum and the schema enum share a source.
         """
         if gen_mode == "reference_video":
             supported = None
@@ -996,12 +1064,14 @@ class ScriptGenerator:
     def _build_ad_prompt(
         self, episode: int, gen_mode: str | None, supported: list[int] | None, instructions: str | None
     ) -> str:
-        """构建广告/短片 prompt：brief + 商品信息 + 审定配比表，不读 script_plan 中间文件。
+        """Build the ad/short prompt: brief + product info + approved ratio table, without reading script_plan intermediate files.
 
-        storyboard 路径把 supported_durations 作为单分镜时长枚举写进 prompt；参考生视频
-        直接输出统一引用语法 video unit，八段式只作为内容规划而不持久化。
+        The storyboard path writes supported_durations into the prompt as the per-shot duration enum; reference-to-video
+        directly outputs video units in the unified writing syntax, with the eight-part structure only as content planning,
+        not persisted.
         """
         direct_inputs = project_ad_episode_script_inputs(episode, project=self.project_json)
+        # Asset descriptions and aliases only help the model recognize who's who and list new assets, they don't enter the artifact basis: editing a description doesn't make generated scripts stale.
         common = {
             **self._ad_prompt_common(episode, instructions),
             "target_duration": direct_inputs["target_duration"],
@@ -1027,9 +1097,10 @@ class ScriptGenerator:
         rewrite: bool = False,
         overwrite_revision: str | None = None,
     ) -> None:
-        """提交前的覆盖预检：与 ``generate`` 同一套对象选择，未认可的覆盖抛 ``PromptOverwriteRequired``。
+        """Overwrite preflight before submit: same target selection as ``generate``; an unacknowledged overwrite raises ``PromptOverwriteRequired``.
 
-        点名的条目不在正式剧本里同样抛 ``PromptAuthoringTargetError``；尚无正式剧本时不检查。
+        Named entries not in the final script likewise raise ``PromptAuthoringTargetError``; no check when there's no final
+        script yet.
         """
         filename = formal_script_filename(self.project_path, self.project_json, episode)
         baseline = content_fingerprint(self.project_path / "scripts" / filename)
@@ -1046,12 +1117,13 @@ class ScriptGenerator:
         rewrite: bool = False,
     ) -> str:
         """
-        构建 Prompt（用于 dry-run 模式）
+        Build the prompt (for dry-run mode)
 
-        与 `generate()` 同一套对象选择：ad 尚无正式剧本时渲染整份生成 prompt，否则只渲染本次
-        要编写的条目（``entry_ids`` 或全部待编写条目）；没有要编写的条目时回答那句事实，而不是
-        渲染一份不会被发出的空 prompt。``instructions`` 的注入口径与 `generate()` 一致。
-        dry-run 恒以该集绑定的正式剧本为准：它不落盘，也就没有 ``output_filename`` 可言。
+        Same target selection as `generate()`: when an ad has no final script yet, render the whole-script generation prompt;
+        otherwise render only the entries to author this time (``entry_ids`` or all pending authoring entries); with no entries
+        to author, answer with that fact instead of rendering an empty prompt that would never be sent. ``instructions`` is
+        injected the same way as in `generate()`. Dry-run always uses the final script bound to the episode: it doesn't
+        persist, so there is no ``output_filename`` to speak of.
         """
 
         def load_targets() -> PromptAuthoringTargets | None:
@@ -1082,16 +1154,17 @@ class ScriptGenerator:
 
     @property
     def _storyboard_bucket(self) -> VideoGenerationType:
-        """分镜路线（旁白 / 剧情 / 广告分镜）按项目生成模式所落的任务类型桶。"""
+        """Task-type bucket of the storyboard route (narration / drama / ad storyboard) per the project generation mode."""
         return video_bucket_for_generation_mode(self.generation_mode)
 
     async def _fetch_video_request_facts(self) -> PlanningVideoFacts:
-        """按路线逐桶求值读侧视频请求事实，与预检、执行同一份收窄结果。
+        """Evaluate read-side video request facts bucket by bucket per route, the same narrowing result as preflight and execution.
 
-        身份按当前配置解析（经桶能力闸），解析不出的桶保存失败对象而不抛出、不回退到项目自报
-        身份或 registry：退到别的来源写出的时长与参考图数量，执行期照样被同一道闸拒掉，报错带
-        问题码与修复指引，比先写一份必败的剧本更省事。参考生视频路线求 r2v 与 i2v 两桶，单元按
-        可用参考图定桶后各读自己那一桶。
+        Identity is resolved from the current config (through the bucket capability gate); buckets that can't be resolved
+        keep a failure object, without raising or falling back to the project's self-reported identity or the registry: durations
+        and reference image counts written from another source would be rejected by the same gate at execution anyway, and an
+        error carrying a problem code and fix hint is simpler than writing a script doomed to fail. The reference-to-video
+        route evaluates the r2v and i2v buckets, and units, once bucketed by available reference images, each read their own.
         """
         resolver = self.config_resolver or ConfigResolver(async_session_factory)
         route: VideoRoute
@@ -1111,22 +1184,23 @@ class ScriptGenerator:
         return PlanningVideoFacts(by_bucket=by_bucket)
 
     def _storyboard_planning_durations(self, facts: PlanningVideoFacts) -> list[int]:
-        """分镜路线规划可选的时长档位：交给 prompt / 动态 schema 之前已按分辨率收窄。
+        """Duration options selectable for storyboard route planning: already narrowed by resolution before going to the prompt / dynamic schema.
 
-        ``supported_durations`` 是型号的时长全集，不含「分辨率↔时长」联动约束；不收窄的话设了
-        1080p 的 Veo 项目的剧本会产出 4/6 秒分镜，到视频入队时才被 backend 拒，用户已无统一纠正
-        入口。解析不出即抛 :class:`VideoRequestFactsError`。
+        ``supported_durations`` is the model's full duration set, without "resolution<->duration" coupling constraints;
+        without narrowing, a Veo project set to 1080p would produce 4/6-second shots in the script, rejected by the backend
+        only when the video is enqueued, when the user no longer has a single place to fix it. Raises
+        :class:`VideoRequestFactsError` when it can't be resolved.
         """
         return facts.planning_durations(self._storyboard_bucket)
 
     def _unit_duration_off_every_tier(
         self, duration: int, *, facts: PlanningVideoFacts, generation_type: VideoGenerationType
     ) -> list[int] | None:
-        """时长在带图与不带图两桶档位下都出局时返回该单元所落桶的档位，任一合法则返回 None。
+        """When the duration is out under both the with-image and without-image bucket options, return the options of the unit's bucket; if either is valid, return None.
 
-        prompt_authoring 可以给 unit 增删 `@[名称]` 提及，只在其中一桶出局的时长仍可能落地合法——
-        提前判死会拦掉本会成功的生成。两桶都出局才是与参考图无关的必然失败
-        （模型或分辨率配置变化所致），可以在付费调用前拦下。解析不出的桶按出局计。
+        valid -- rejecting early would block generations that would have succeeded. Out in both buckets is a certain failure
+        independent of reference images (caused by model or resolution config changes) and can be stopped before the paid
+        call. Buckets that can't be resolved count as out.
         """
         for candidate in ("r2v", "i2v"):
             if self._unit_duration_off_tier(duration, facts=facts, generation_type=candidate) is None:
@@ -1136,9 +1210,10 @@ class ScriptGenerator:
     def _unit_duration_off_tier(
         self, duration: int, *, facts: PlanningVideoFacts, generation_type: VideoGenerationType
     ) -> list[int] | None:
-        """时长落在该桶生效档位之外时返回该档位集，落在内则返回 None。
+        """When the duration falls outside this bucket's effective options, return that option set; if inside, return None.
 
-        生效档位逐 unit 算：单元此刻有可用参考图走 r2v，没有走 i2v；该桶事实不可解析时返回空档位。
+        Effective options are computed per unit: a unit with available reference images right now goes r2v, without goes i2v;
+        when that bucket's facts can't be resolved, return empty options.
         """
         result = facts.result(generation_type)
         if not isinstance(result, VideoRequestFacts):
@@ -1147,19 +1222,20 @@ class ScriptGenerator:
         return None if resolve_duration_slot(duration, tiers).seconds == duration else tiers
 
     def _hydrate_reference_units(self, units: Sequence[dict]) -> tuple[ReferenceUnitHydration, ...]:
-        """按执行侧同款判据（文件存在且产物清单认领）逐单元水合声明引用，得出各单元此刻所落的桶。
+        """Hydrate declared references unit by unit with the same criterion as the execution side (file exists and claimed by the artifact manifest), yielding the bucket each unit falls into right now.
 
-        与内容确认面板、整批准入同一份判据：正文带 ``@`` 但引用缺图或图未被清单认领的单元落 i2v。
+        Same criterion as the content review panel and batch admission: units whose text has ``@`` but whose reference lacks an
+        image, or whose image isn't claimed by the manifest, fall into i2v.
         """
         return hydrate_reference_units(self.project_json, self.project_path, units)
 
     @staticmethod
     def _reference_migration_durations(facts: PlanningVideoFacts) -> list[int] | None:
-        """结构收编用的时长全集：r2v 与 i2v 两桶声明全集的并集；任一桶解析不出时为 None，只做结构收编。"""
+        """Full duration set for structure absorption: union of the full sets declared by the r2v and i2v buckets; None when either bucket can't be resolved, then only structure absorption is done."""
         return reference_migration_durations(facts.result("r2v"), facts.result("i2v"))
 
     def _resolve_aspect_ratio(self) -> str:
-        """解析项目的 aspect_ratio，向后兼容。narration / ad 默认竖屏（ad 与创建向导默认一致）。"""
+        """Resolve the project's aspect_ratio, backward compatible. narration / ad default to portrait (ad matches the creation wizard default)."""
         if "aspect_ratio" in self.project_json and isinstance(self.project_json["aspect_ratio"], str):
             return self.project_json["aspect_ratio"]
         return "9:16" if self.content_mode in ("narration", "ad") else "16:9"
@@ -1176,7 +1252,7 @@ class ScriptGenerator:
         return result.max_reference_images if isinstance(result, VideoRequestFacts) else None
 
     def _load_project_json(self) -> dict:
-        """加载 project.json"""
+        """Load project.json"""
         path = self.project_path / "project.json"
         if not path.exists():
             raise FileNotFoundError(f"project.json not found: {path}")
@@ -1218,14 +1294,15 @@ class ScriptGenerator:
         self._artifact_basis = ArtifactBasisDescriptor.from_basis(basis)
 
     def _load_script_plan(self, episode: int) -> str:
-        """加载 drama 形状两段式的脚本规划结构化中间文件原始文本。
+        """Load the raw text of the drama-shaped two-stage structured intermediate file of the script plan.
 
-        每种模式只对应一个期望文件，缺失时显式报错并指明期望路径——不降级改读
-        其他模式的中间文件（静默 fallback 会让剧本基于错误模式的中间产物生成）。
-        本方法只服务 drama 形状的两段式结构化内容；narration 另经 ``_load_narration_script_plan``、
-        reference_video 另经 ``_load_reference_script_plan``。
+        Each mode maps to exactly one expected file; when missing, raise explicitly naming the expected path -- no degrading to
+        reading another mode's intermediate file (a silent fallback would generate the script from the wrong mode's
+        intermediate artifact). This method only serves drama-shaped two-stage structured content; narration goes via
+        ``_load_narration_script_plan`` and reference_video via ``_load_reference_script_plan``.
         """
         drafts_path = episode_drafts_dir(self.project_path, episode)
+        # Take the registered structured file name per content_mode; dirty values fall back to drama.
         script_plan_path = drafts_path / SCRIPT_PLAN_FILENAMES.get(self.content_mode, SCRIPT_PLAN_FILENAMES["drama"])
 
         if not script_plan_path.exists():
@@ -1244,14 +1321,14 @@ class ScriptGenerator:
         episode: int,
         supported_durations: list[int] | None,
     ) -> list[dict]:
-        """加载并校验 reference_video script_plan 结构化中间文件 ``script_plan_reference_units.json``。
+        """Load and validate the reference_video script_plan structured intermediate file ``script_plan_reference_units.json``.
 
-        返回 unit dict 列表（unit_id / text / duration_seconds / source_text），供内容确认整份转为正式剧本。
-        校验：结构合法（``ReferenceScriptPlanDraft``）、units 非空、unit_id 唯一、
-        ``supported_durations`` 只用于存量结构收编，时长准入随后按逐单元事实校验。
-        仅存在结构化前的旧 ``script_plan_reference_units.md`` 时给
-        明确的「重跑拆分」报错——不写 md→json 迁移器（旧 md 产于结构化中间态引入前，
-        与 narration 同决策）。
+        Returns a list of unit dicts (unit_id / text / duration_seconds / source_text) for content review to convert wholesale
+        into the final script. Validation: valid structure (``ReferenceScriptPlanDraft``), non-empty units, unique unit_id;
+        ``supported_durations`` is only used to absorb legacy structure, duration admission is then checked against per-unit
+        facts. When only the pre-structured old ``script_plan_reference_units.md`` exists, give a clear "rerun the split"
+        error -- no md->json migrator is written (the old md predates the structured intermediate state, same decision as
+        narration).
         """
         drafts_path = episode_drafts_dir(self.project_path, episode)
         script_plan_json = drafts_path / REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME
@@ -1274,6 +1351,9 @@ class ScriptGenerator:
             except json.JSONDecodeError as e:
                 raise ValueError(f"script_plan_reference_units.json parse failed: {e}") from e
 
+            # Per-shot durations of legacy drafts are absorbed once to unit level and written back (a second load doesn't trigger it).
+            # When i2v facts are available, absorb per structural options; when i2v is unknown, don't borrow r2v to rewrite seconds of image-less units.
+            # When absorption rewrites durations the plan fingerprint drifts along, so materialization rechecks against the confirmed fingerprint and refuses, never persisting seconds the user hasn't seen.
             migrate_script_plan_draft_in_place(
                 self.project_path,
                 raw,
@@ -1303,6 +1383,9 @@ class ScriptGenerator:
         if dupes:
             raise ValueError(f"script_plan_reference_units.json duplicate unit_id: {dupes}")
 
+        # Before persisting, _add_metadata rewrites the E\d+ prefix to the current episode: original ids differ but may collide after
+        # rewriting (E1U01 and E2U01 both become E2U01 at episode=2). Fail loud early, so duplicate ids never persist silently.
+        # Same rule as _load_narration_script_plan / _load_drama_script_plan_content.
         rewritten_ids = [str(rewrite_episode_prefix(uid, episode)) for uid in ids]
         rewritten_dupes = sorted(uid for uid, count in Counter(rewritten_ids).items() if count > 1)
         if rewritten_dupes:
@@ -1314,14 +1397,15 @@ class ScriptGenerator:
         return units
 
     def _load_narration_script_plan(self, episode: int, supported_durations: list[int]) -> list[dict]:
-        """加载并校验 narration script_plan 结构化中间文件 ``script_plan_segments.json``。
+        """Load and validate the narration script_plan structured intermediate file ``script_plan_segments.json``.
 
-        返回逐字 ``novel_text``、时长、``segment_break`` 等内容字段的分镜列表（dict），
-        供 prompt_authoring prompt 渲染与视觉层合并复用——novel_text 由此透传、不经 prompt_authoring 的 LLM 重出。
-        校验：结构合法、segment_id 唯一、``duration_seconds`` ∈ ``supported_durations``
-        （duration 约束由原 prompt_authoring schema enum 前移到 script_plan，因 prompt_authoring 不再产出该字段）。
-        仅存在结构化前的旧 ``script_plan_segments.md`` 时给明确的「重跑拆分」报错——不写
-        md→json 迁移器（旧 md 产于结构化中间态引入前、不含手工编辑）。
+        Returns the shot list (dicts) with content fields such as verbatim ``novel_text``, duration and ``segment_break``, for
+        prompt_authoring prompt rendering and visual layer merging -- novel_text passes through here and is not regenerated by
+        the prompt_authoring LLM. Validation: valid structure, unique segment_id, ``duration_seconds`` ∈
+        ``supported_durations`` (the duration constraint moved from the old prompt_authoring schema enum up to script_plan,
+        since prompt_authoring no longer outputs that field). When only the pre-structured old ``script_plan_segments.md``
+        exists, give a clear "rerun the split" error -- no md->json migrator (the old md predates the structured intermediate
+        state and contains no manual edits).
         """
         drafts_path = episode_drafts_dir(self.project_path, episode)
         narration_json = SCRIPT_PLAN_FILENAMES["narration"]
@@ -1365,6 +1449,8 @@ class ScriptGenerator:
         if dupes:
             raise ValueError(f"script_plan_segments.json duplicate segment_id: {dupes}")
 
+        # Before persisting, _add_metadata rewrites the E\d+ prefix to the current episode: original ids differ but may collide after
+        # rewriting (E1S02_1 and E2S02_1 both become E2S02_1 at episode=2). Fail loud early, so duplicate ids never persist silently.
         rewritten_ids = [str(rewrite_episode_prefix(sid, episode)) for sid in ids]
         rewritten_dupes = sorted(sid for sid, count in Counter(rewritten_ids).items() if count > 1)
         if rewritten_dupes:
@@ -1381,14 +1467,15 @@ class ScriptGenerator:
         return segments
 
     def _load_drama_script_plan_content(self, episode: int) -> dict:
-        """加载并解析 drama 的 script_plan 结构化内容（``script_plan_normalized_script.json``）。
+        """Load and parse the drama script_plan structured content (``script_plan_normalized_script.json``).
 
-        返回 ``{title, scenes: [...]}`` dict；缺文件抛 FileNotFoundError（_load_script_plan）、
-        内容非合法 JSON / 顶层非对象 / scenes 非非空列表 / 含非对象分镜项 / scene_id 非非空字符串 /
-        scene_id 改写到当前集号后重复，均抛 ValueError。各分镜的内部字段（utterances / source_text 等）
-        由 prompt_authoring 合并后经 save_script 的结构校验把关，此处只做最外层形状守卫——但 scenes 形状与 scene_id
-        须在此 fail-fast，否则坏 script_plan 会被当成空剧本静默落盘、scene_id 撞键拖到产物文件名 / 资产键才暴露，
-        或在 render/merge 阶段抛内部异常而非明确的 script_plan 校验错误。
+        Returns a ``{title, scenes: [...]}`` dict; a missing file raises FileNotFoundError (_load_script_plan); content that is
+        not valid JSON / top level not an object / scenes not a non-empty list / non-object shot items / scene_id not a
+        non-empty string / scene_id duplicated after rewriting to the current episode number all raise ValueError. Inner fields
+        of each shot (utterances / source_text etc.) are guarded by save_script's structure validation after prompt_authoring
+        merges; only the outermost shape is guarded here -- but scenes shape and scene_id must fail fast here, otherwise a bad
+        script_plan would persist silently as an empty script, scene_id collisions would only surface in artifact file names /
+        asset keys, or render/merge would raise internal exceptions instead of a clear script_plan validation error.
         """
         raw = self._load_script_plan(episode)
         try:
@@ -1419,6 +1506,9 @@ class ScriptGenerator:
                     "non-empty string"
                 )
             scene_ids.append(scene_id)
+        # Before persisting, _add_metadata rewrites the E\d+ prefix to the current episode: original ids differ but may collide after
+        # rewriting (E1S02_1 and E2S02_1 both become E2S02_1 at episode=2). Fail loud early, so duplicate ids never persist silently
+        # and downstream artifact file names / asset keys don't collide. Same rule as _load_narration_script_plan.
         rewritten_ids = [str(rewrite_episode_prefix(sid, episode)) for sid in scene_ids]
         rewritten_dupes = sorted(sid for sid, count in Counter(rewritten_ids).items() if count > 1)
         if rewritten_dupes:
@@ -1431,10 +1521,11 @@ class ScriptGenerator:
     def _assert_reference_script_plan_durations(
         self, script_plan_units: list[dict], *, facts: PlanningVideoFacts
     ) -> None:
-        """转为正式剧本前判脚本规划已确认的单元时长仍在当前生效档位内；正文由之后的提示词编写改写并校验。
+        """Before converting to the final script, check that unit durations confirmed in the script plan are still within the current effective options; text is rewritten and validated by later prompt authoring.
 
-        单元按此刻可用的参考图定桶（无引用、引用缺图或图未被清单认领落 i2v），须有所落桶的事实。越档时抛
-        ``UnitDurationOffTier``，按脚本规划里的单元位置称呼（与内容确认面板的「视频单元 N」同口径），不带内部单元 ID。
+        Units are bucketed by reference images available right now (no reference, reference lacking an image, or image not
+        claimed by the manifest falls into i2v), and facts must exist for that bucket. Out of options raises
+        N) in the content review panel), without internal unit IDs.
         """
         hydrations = self._hydrate_reference_units(script_plan_units)
         for position, (unit, hydration) in enumerate(zip(script_plan_units, hydrations, strict=True), start=1):
@@ -1461,6 +1552,7 @@ class ScriptGenerator:
             bucket = hydration.hydrated_generation_type
             facts.require(bucket)
             duration = int(unit["duration_seconds"])
+            # Stop durations that will surely fail before the paid call; stopping them only in _add_metadata would be after the TextBackend cost was incurred.
             off_tiers = self._unit_duration_off_every_tier(duration, facts=facts, generation_type=bucket)
             if off_tiers is not None:
                 tiers = sorted(set(off_tiers))
@@ -1477,9 +1569,9 @@ class ScriptGenerator:
     def _unit_rejection(
         self, targets: PromptAuthoringTargets, exc: DraftViolation
     ) -> PromptAuthoringUnitRejected | None:
-        """把正式脚本单元的预判违约转成任务失败的问题码：台词念不完带上估算秒数，其余违约只指出单元。
+        """Turn a pre-check violation of a final script unit into the task failure problem code: dialogue that can't be spoken in time carries the estimated seconds, other violations only point to the unit.
 
-        违约定位不到正式脚本里的单元时返回 None。
+        Returns None when the violation can't be located to a unit in the final script.
         """
         first = violation_items(exc)[0]
         found = find_item(targets.script, first.item_id) if first.item_id else None
@@ -1501,7 +1593,7 @@ class ScriptGenerator:
     def _duration_rejection(
         targets: PromptAuthoringTargets, exc: UnitDurationOffTier
     ) -> PromptAuthoringUnitRejected | None:
-        """单元时长越出生效档位转成修改输入：按界面位置称呼单元，带上现时长与可选档位。定位不到时返回 None。"""
+        """Turn a unit duration outside the effective options into an edit-the-input failure: refer to the unit by UI position, with current duration and selectable options. Returns None when it can't be located."""
         found = find_item(targets.script, exc.unit_id)
         if found is None:
             return None
@@ -1514,15 +1606,15 @@ class ScriptGenerator:
         return PromptAuthoringUnitRejected(str(exc), code="prompt_authoring_duration_off_tier", params=params)
 
     def _assert_reference_unit_text_valid(self, units: list[dict], *, max_refs: int | None) -> None:
-        """按机器产物的严格口径预判正式脚本各 unit 正文，违约时把定位与出路指回时间线。
+        """Pre-check each unit's text in the final script by the strict machine-output rules; on violation, point the location and the way out back to the timeline.
 
-        与 ``_merge_reference_visual`` 用的是同一个 ``validate_unit_text``：同一把尺量两处，
-        避免「script_plan 放行、prompt_authoring 必拒」的死角。此处只判、不取派生结果——参考图是执行期从正文
-        派生的，落盘物只有正文本身。
+        Uses the same ``validate_unit_text`` as ``_merge_reference_visual``: one ruler for both places, avoiding the dead end
+        "script_plan lets it through, prompt_authoring surely rejects". Only judges here, without taking derived results --
+        reference images are derived from the text at execution, and only the text itself is persisted.
 
-        台词口播时长同样在此复判：拆分工具只在产出当时判过一次，内容确认时改短 unit 时长或
-        补写台词都能绕开它，而 prompt_authoring 逐字保留台词、之后再无口播量校验——不复判就会让念不完的
-        unit 一路落盘。
+        Dialogue speaking time is also re-checked here: the split tool checked only once at output time, and shortening a unit
+        duration or adding dialogue at content review both bypass it, while prompt_authoring keeps dialogue verbatim with no
+        later speaking-time check -- without re-checking, units whose lines can't be spoken in time would persist all the way.
         """
         source_language = self.project_json.get("source_language")
         speech_rate_override = project_speech_rate_override(self.project_json)
@@ -1581,7 +1673,7 @@ class ScriptGenerator:
 
     @staticmethod
     def _unit_durations(targets: PromptAuthoringTargets) -> dict[str, int]:
-        """待编写单元的时长：编写不改时长，取档校验按落地正文对着这份值重算。"""
+        """Durations of pending authoring units: authoring doesn't change durations; option validation recomputes against these values from the landed text."""
         return {str(unit["unit_id"]): int(unit["duration_seconds"]) for unit in targets.entries}
 
     async def _author_reference_units(
@@ -1836,6 +1928,8 @@ class ScriptGenerator:
             data = json.loads(text)
         except json.JSONDecodeError as e:
             raise ValueError(f"JSON parse failed: {e}") from e
+        # The missing/blank title fallback must come before validation: title is not written back, and the model omitting the whole
+        # field on a non-constrained decoding channel shouldn't fail a paid expansion (same fallback as _parse_response).
         if isinstance(data, dict):
             raw_title = data.get("title")
             if not (isinstance(raw_title, str) and raw_title.strip()):
@@ -1885,6 +1979,7 @@ class ScriptGenerator:
                 assert_dialogue_preserved(label, str(unit.get("text") or ""), flat_unit.text)
                 validate_unit_text(label, flat_unit.text, self.project_json, max_refs=None)
             except DraftViolation as exc:
+                # Same pass-through rule as ad whole-script generation: speaker-attribution problems are carried by the needs_replan flag and don't block persistence.
                 blocking = [item for item in violation_items(exc) if item.code not in _AD_UNIT_REPLAN_CODES]
                 if blocking:
                     problems.extend(str(item) for item in blocking)
@@ -1905,7 +2000,7 @@ class ScriptGenerator:
         return output_path
 
     def _ad_prompt_common(self, episode: int, instructions: str | None) -> dict[str, Any]:
-        """ad 两类 prompt（整份生成与提示词编写）共用的持久输入槽位，与产物依据同源。"""
+        """Persistent input slots shared by both ad prompts (whole-script generation and prompt authoring), same source as the artifact basis."""
         direct_inputs = project_ad_episode_script_inputs(episode, project=self.project_json)
         return {
             "project_overview": cast(dict[str, Any], direct_inputs["overview"]),
@@ -1942,14 +2037,19 @@ class ScriptGenerator:
 
     def _parse_response(self, response_text: str, episode: int) -> dict:
         """
-        解析并验证 TextBackend 响应
+        Parse and validate the TextBackend response
 
         Args:
-            response_text: API 返回的 JSON 文本
-            episode: 剧集编号
+            response_text: JSON text returned by the API
+            episode: episode number
 
         Returns:
-            验证后的剧本数据字典
+            validated script data dict
+
+
+        Args:
+
+        Returns:
         """
         text = strip_json_code_fences(response_text)
 
@@ -1960,10 +2060,14 @@ class ScriptGenerator:
         if not isinstance(data, dict):
             raise ValueError(f"JSON top level must be an object, got {type(data).__name__}")
 
+        # Missing/blank title fallback: on non-constrained decoding channels the model may omit the whole field. title is display only and
+        # user-editable, not worth failing a whole-episode generation for; same fallback as _merge_narration_visual.
         title = data.get("title")
         if not (isinstance(title, str) and title.strip()):
             data["title"] = episode_title(self.project_json, episode)
 
+        # The validation model determines the skeleton kind via canonical resolution (storyboard mode per content mode, reference-to-video uniformly video_units);
+        # the kind->model mapping lives here (models are upper-layer dependencies, not in the narrow SKELETONS table).
         kind = resolve_declared_kind(self.content_mode, self.generation_mode)
         schema = _KIND_PARSE_SCHEMA[kind]
         try:
@@ -1971,21 +2075,22 @@ class ScriptGenerator:
         except ValidationError as e:
             logger.warning("Data validation warning: %s", e)
             return data
+        # The script model doesn't take this episode's new assets; they come back with the output and are taken and resolved by the caller.
         if NEW_ASSETS_FIELD in data:
             parsed[NEW_ASSETS_FIELD] = data[NEW_ASSETS_FIELD]
         return parsed
 
     def _resolve_ad_new_assets(self, raw_items: object) -> NewAssetResolution:
-        """按项目现状解析整份生成带出的新增资产；处理决定解析不出即违约。"""
+        """Resolve the new assets brought out by whole-script generation against the current project; an unresolvable handling decision is a violation."""
         try:
             return resolve_new_assets(self.project_json, raw_items)
         except NewAssetsError as exc:
             raise AdScriptRejected([problem.message for problem in exc.problems]) from exc
 
     def _parse_ad_storyboard_response(self, response_text: str, episode: int) -> tuple[dict, NewAssetResolution]:
-        """解析广告/短片分镜整份生成的输出：剧本与本次新增资产的处理决定。
+        """Parse the output of ad/short storyboard whole-script generation: the script and the handling decisions for this run's new assets.
 
-        集标题取分集账本（可为空），模型给出的标题不采用。
+        The episode title comes from the episode ledger (may be empty); the title the model gives is not adopted.
         """
         try:
             data = self._parse_response(response_text, episode)
@@ -1996,10 +2101,10 @@ class ScriptGenerator:
         return data, self._resolve_ad_new_assets(raw_new_assets)
 
     def _parse_ad_reference_response(self, response_text: str, episode: int) -> tuple[dict, NewAssetResolution]:
-        """把广告/短片的参考生视频的扁平 LLM 输出机械提升为自包含 ``video_units``，并解析本次新增资产。
+        """Mechanically lift the flat LLM output of ad/short reference-to-video into self-contained ``video_units`` and resolve this run's new assets.
 
-        正文里的 ``@[名称]`` 须已登记或在本次新增项中：校验对着叠加了新增项的项目视图判。发声归属问题
-        由 ``needs_replan`` 承接，其余违约一并收齐后拒绝。集标题取分集账本（可为空），模型给出的标题不采用。
+        with the new items. Speaker-attribution problems are carried by ``needs_replan``; other violations are collected and
+        rejected together. The episode title comes from the episode ledger (may be empty); the model's title is not adopted.
         """
         text = strip_json_code_fences(response_text)
         try:
@@ -2051,24 +2156,32 @@ class ScriptGenerator:
         facts: PlanningVideoFacts | None = None,
     ) -> dict:
         """
-        补充剧本元数据
+        Add script metadata
 
         Args:
-            script_data: 剧本数据
-            episode: 剧集编号
-            reference_unit_durations: reference_video 路径按 unit_id（改写后）机械覆盖 LLM
-                输出的 unit 时长——script_plan 确认的原始值，未经取档；取档按下方逐 unit 重算，
-                见 ``generate`` 内的构造处注释
-            facts: 逐 unit 取生效档位的视频请求事实；给了 ``reference_unit_durations`` 就必须给，
-                取档校验不跳过
+            script_data: script data
+            episode: episode number
+            reference_unit_durations: for the reference_video path, mechanically overrides the LLM-output unit durations by
+                unit_id (after rewriting) -- the raw values confirmed in script_plan, not snapped to options; options are
+                recomputed per unit below, see the comment where it's built in ``generate``
+            facts: video request facts for taking effective options per unit; required when ``reference_unit_durations``
+                is given, option validation is not skipped
 
         Returns:
-            补充元数据后的剧本数据
+            script data with metadata added
+
+
+        Args:
+
+        Returns:
         """
         gen_mode = self.generation_mode
         rewritten_output_ids = prepare_script_entries(script_data, project=self.project_json, episode=episode)
 
         if reference_unit_durations is not None:
+            # Durations are only overridden when the unit_id set exactly matches script_plan: the LLM omitting a confirmed unit or
+            # outputting unit_ids foreign to script_plan both mean the output is detached from the script_plan base, which overriding
+            # durations can't hide -- same fail-loud rule as the shot visual layer write-back (_merge_visual_layer).
             dupes = sorted(uid for uid, count in Counter(rewritten_output_ids).items() if count > 1)
             if dupes:
                 raise ValueError(f"reference_video output has duplicate unit_id: {dupes}")
@@ -2089,12 +2202,15 @@ class ScriptGenerator:
             ]
             if facts is None:
                 raise ValueError("reference_video duration tier check requires video request facts")
+            # is decided by the LLM in the prompt_authoring output and may differ from script_plan; the bucket is judged by the
+            # reference images available for that text right now, same criterion as the content review panel and execution, each reading its bucket's video request facts.
             for s, hydration in zip(authored, self._hydrate_reference_units(authored), strict=True):
                 target_duration = reference_unit_durations[s[id_field]]
                 bucket = hydration.hydrated_generation_type
                 try:
                     facts.require(bucket)
                 except VideoRequestFactsError as exc:
+                    # A video model config problem rather than a text violation: state the reason and way out per problem code; the Web view localizes per problem code.
                     params: dict[str, Any] = exc.params
                     raise DraftViolation(
                         f"unit {s[id_field]}: {translate(exc.code, **params)} ({exc.failure.summary()})",
@@ -2105,6 +2221,10 @@ class ScriptGenerator:
                     ) from exc
                 unit_tiers = self._unit_duration_off_tier(target_duration, facts=facts, generation_type=bucket)
                 if unit_tiers is not None:
+                    # Effective options narrowed to exclude the confirmed value: don't silently snap and rewrite -- the duration/cost the user
+                    # approved must not be persisted as a value never seen. Raise a content violation (rather than a bare ValueError) so the
+                    # reference path stores this paid output as an invalid draft: the cause is usually that this generation added/removed an
+                    # `@` reference for this unit, fixable by editing the reference in the draft text, not by discarding and re-rolling.
                     raise DraftViolation(
                         f"unit {s[id_field]} confirmed duration {target_duration}s is not among the currently available durations "
                         f"{sorted(set(unit_tiers))}; usually this generation added or removed references for the unit, "
@@ -2135,19 +2255,23 @@ class ScriptGenerator:
         )
 
     def _quality_probe(self, script_data: dict, episode: int) -> None:
-        """落盘后的轻量质量探针：仅日志，不阻断、不重试。
+        """Lightweight quality probe after persistence: log only, no blocking, no retry.
 
-        统计极端短样本（scene/action/shot text 字符数低于阈值），定位"内容
-        过短"风险。阈值仅捕"明显异常"，正常完整描述应远超这些值。
-        外层 try/except 兜底：当 _parse_response 在校验失败时返回 raw dict、
-        其中嵌套字段类型不符合 schema 时（如 image_prompt 是字符串），
-        探针只 warning 不阻断 generate。
+        Counts extremely short samples (scene/action/shot text character count below threshold), flagging "content too short"
+        risk. Thresholds only catch "clearly abnormal"; normal complete descriptions should be far above them. Outer
+        try/except fallback: when _parse_response returns a raw dict after validation failure and nested field types don't
+        match the schema (e.g. image_prompt is a string), the probe only warns and doesn't block generate.
         """
         try:
             short_ids: list[str] = []
 
+            # The skeleton is discriminated via canonical resolution; the entry array and id field come from resolve_kind_items (same as the _add_metadata
+            # id rewrite). Too-short samples of video_units sit in the unit text, a different data shape from the image_prompt/video_prompt
+            # probes of narration/drama/ad flat entries -- structural branches distinguish explicitly by kind, not by skeleton dispatch.
             kind = resolve_declared_kind(self.content_mode, self.generation_mode)
             raw_items, id_key, _kind = resolve_kind_items(script_data, kind=kind)
+            # In a raw dict saved in degraded mode, arrays may be non-list dirty values; `... or []` doesn't stop truthy scalars,
+            # and the isinstance guard avoids the `for` iteration crashing (the outer try/except would swallow it but wrongly skip the whole probe).
             items = raw_items if isinstance(raw_items, list) else []
             if kind == "video_units":
                 for u in items:
@@ -2177,6 +2301,8 @@ class ScriptGenerator:
                     sorted(set(short_ids)),
                 )
 
+            # Observe ad total duration deviation: the script total should be close to target_duration, but quantization error of the
+            # provider duration enum makes an exact hit unrealistic. WARN only, no blocking/retry/frontend push.
             if self.content_mode == "ad":
                 target = self.project_json.get("target_duration")
                 if isinstance(target, int) and not isinstance(target, bool) and target > 0:

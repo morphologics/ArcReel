@@ -1,4 +1,4 @@
-"""SourceLoader：编排各 extractor，处理冲突、raw 备份与原子写入。"""
+"""SourceLoader: orchestrates the extractors, handles conflicts, raw backups and atomic writes."""
 
 from __future__ import annotations
 
@@ -38,12 +38,12 @@ class SourceLoader:
 
     @classmethod
     def detect_conflict(cls, original_filename: str, dst_dir: Path) -> tuple[bool, str]:
-        """返回 (has_conflict, suggested_stem).
+        """Return (has_conflict, suggested_stem).
 
-        冲突条件：
-        - dst_dir/<stem>.txt 存在
-        - dst_dir/raw/<original_filename> 存在
-        suggested_stem 从 stem_1, stem_2, ... 递增到不冲突为止。
+        Conflict conditions:
+        - dst_dir/<stem>.txt exists
+        - dst_dir/raw/<original_filename> exists
+        suggested_stem increments through stem_1, stem_2, ... until there is no conflict.
         """
         stem = Path(original_filename).stem
         normalized = safe_join(dst_dir, f"{stem}.txt")
@@ -60,6 +60,7 @@ class SourceLoader:
             if not candidate_norm.exists() and not candidate_raw.exists():
                 return True, candidate_stem
             idx += 1
+        # Unreachable in theory (the user would need 10k files with the same stem in dst). Raise explicitly rather than loop forever silently.
         raise ConflictError(
             existing=f"{stem}.txt",
             suggested_name=f"{stem}_{_MAX_CONFLICT_ITER}",
@@ -73,9 +74,10 @@ class SourceLoader:
         original_filename: str | None = None,
         max_bytes: int = DEFAULT_MAX_BYTES,
     ) -> ExtractedText:
-        """只把上传文件规范化为 UTF-8 文本，不落盘；格式与大小校验与 :meth:`load` 相同。
+        """Only normalize the uploaded file to UTF-8 text without writing to disk; format and size validation are the same as :meth:`load`.
 
-        供逐集原文登记使用：文本写到集文件，不按原文件名落到 ``source/``，也不保留原始格式备份。
+        Used for per-episode source registration: the text is written to the episode file, not to ``source/`` under the
+        original file name, and no backup of the original format is kept.
         """
         original_filename = original_filename or src.name
         ext = Path(original_filename).suffix.lower()
@@ -96,29 +98,36 @@ class SourceLoader:
         on_conflict: OnConflict = "fail",
         max_bytes: int = DEFAULT_MAX_BYTES,
     ) -> NormalizeResult:
-        """规范化上传文件为 UTF-8 .txt，并在转换非字节等价时备份原始内容。
+        """Normalize an uploaded file to UTF-8 .txt, backing up the original content when the conversion is not byte-equivalent.
 
         Args:
-            src: 临时文件路径（上传层已落盘）。
-            dst_dir: 目标项目的 source/ 目录。
-            original_filename: 用户上传时的原始文件名（含扩展名）。默认取 src.name。
-            on_conflict: 冲突策略 — "fail"/"replace"/"rename"。
-            max_bytes: 原始文件字节上限（默认 50 MB）。
+            src: Temp file path (already written to disk by the upload layer).
+            dst_dir: The target project's source/ directory.
+            original_filename: The original file name at upload (with extension). Defaults to src.name.
+            on_conflict: Conflict strategy — "fail"/"replace"/"rename".
+            max_bytes: Byte limit of the original file (default 50 MB).
 
         Returns:
-            NormalizeResult：normalized_path 必定存在；raw_path 仅当字节非等价时非 None。
+            NormalizeResult: normalized_path always exists; raw_path is non-None only when bytes are not equivalent.
 
         Raises:
-            UnsupportedFormatError: 扩展名不在 SUPPORTED_EXTS（路由层映射到 HTTP 400）。
-            FileSizeExceededError: 原始文件超过 max_bytes（HTTP 413）。
-            ConflictError: on_conflict="fail" 且 dst_dir 已存在同名（HTTP 409）。
-            SourceDecodeError: 文本解码失败（HTTP 422）。
-            CorruptFileError: DOCX/EPUB/PDF 损坏或为扫描件（HTTP 422）。
+            UnsupportedFormatError: Extension not in SUPPORTED_EXTS (routing layer maps to HTTP 400).
+            FileSizeExceededError: Original file exceeds max_bytes (HTTP 413).
+            ConflictError: on_conflict="fail" and the same name already exists in dst_dir (HTTP 409).
+            SourceDecodeError: Text decoding failed (HTTP 422).
+            CorruptFileError: DOCX/EPUB/PDF is corrupt or a scan (HTTP 422).
 
-        原子性：normalized .txt 写入后，raw 备份若失败（磁盘满 / IO 异常）会在此函数
-        内部回滚 normalized_path 并让原异常向上冒泡；调用方无需额外清理。
+        Atomicity: after the normalized .txt is written, if the raw backup fails (disk full / IO error) this function
+        rolls back normalized_path internally and lets the original exception propagate; callers need no extra cleanup.
 
-        并发：非线程/进程安全。多进程 uvicorn worker 下调用方需保证 dst_dir 互斥。
+        Concurrency: not thread/process safe. With multi-process uvicorn workers, callers must ensure mutual exclusion on dst_dir.
+
+
+        Args:
+
+        Returns:
+
+        Raises:
         """
         original_filename = original_filename or src.name
         ext = Path(original_filename).suffix.lower()
@@ -155,7 +164,8 @@ class SourceLoader:
                 effective_filename=effective_filename,
             )
         except Exception:
-            # hard-delete: rollback -- 原始上传件备份失败时移除目标路径的规范化文本；replace 时被覆盖的旧内容不会恢复
+            # raw backup failed: roll back the normalized file already written, so an orphan file doesn't mislead later detect_conflict
+            # (hard-delete reason) when the original upload backup fails, remove the normalized text at the target path; old content overwritten by replace is not restored
             normalized_path.unlink(missing_ok=True)
             raise
 
@@ -176,6 +186,9 @@ class SourceLoader:
         dst_dir: Path,
         effective_filename: str,
     ) -> Path | None:
+        # Skip the backup only when the normalized .txt is byte-equivalent to the original (plain UTF-8 without BOM).
+        # Any encoding conversion (BOM stripping, GBK→UTF-8, docx/epub/pdf parsing) is considered lossy,
+        # and raw must be kept to support the frontend "download original format" button and QA replay.
         if ext in {".txt", ".md"} and extracted.used_encoding == "utf-8":
             return None
         raw_dir = safe_join(dst_dir, "raw")

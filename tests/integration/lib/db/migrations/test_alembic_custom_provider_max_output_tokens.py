@@ -1,4 +1,4 @@
-"""Alembic 迁移：custom_provider_model.max_output_tokens 的 upgrade / downgrade。"""
+"""Alembic migration: upgrade / downgrade of custom_provider_model.max_output_tokens."""
 
 from __future__ import annotations
 

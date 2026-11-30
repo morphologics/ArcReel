@@ -216,11 +216,13 @@ def test_report_describes_the_completed_chain_and_keeps_legacy_audio_skips(tmp_p
     }
     status = WorkflowStateService(ProjectManager(tmp_path)).get_status(project_dir.name, 1)
     assert status.migration_report == report
+    # The selected version record of old audio has no TTS settings, so it is not registered and the project is judged
+    # as post-dubbed
     assert _read_json(project_dir / "project.json")["narration_delivery"] == "post_production"
 
 
 async def _tts_status(project_dir: Path, unit_id: str) -> ArtifactStatus:
-    """工作流状态与缺失补齐读到的旁白配音时效。"""
+    """Narration audio currency as read by workflow status and gap filling."""
 
     comparison = ArtifactCurrencyResolver(project_dir).compare(
         ArtifactKey.episode_audio(1, unit_id), artifact_path=resource_relative_path("audio", unit_id)
@@ -303,6 +305,8 @@ async def test_tts_snapshot_takes_the_most_recently_generated_audio_settings(tmp
     project = _read_json(project_dir / "project.json")
     assert project["narration_delivery"] == "use_tts"
     assert (project["audio_backend"], project["narration_voice"]) == ("openai/tts-1", "alloy")
+    # The snapshot does not set speech rate: the "follow global default" speech rate field of old projects is no
+    # longer kept
     assert "narration_speed" not in project
     assert await _tts_status(project_dir, "E1S2") is ArtifactStatus.CURRENT
     assert await _tts_status(project_dir, "E1S1") is ArtifactStatus.STALE
@@ -393,6 +397,7 @@ def test_project_without_registered_narration_audio_becomes_post_production(tmp_
         "whole_source_files": [{"source_file": "source/1-7-0227.txt"}],
         "narration_delivery": "post_production",
         EPISODE_ID_HIGH_WATER_KEY: 1,
+        # The whole source has not been cut into episodes yet
         "source_remaining": True,
         "schema_version": 16,
     }
@@ -476,6 +481,7 @@ async def test_current_presentation_and_subtitle_stay_current_and_preview_rebuil
     project_dir = _v15_legacy_presentation(tmp_path)
     legacy = _read_json(project_dir / _PRESENTATION_PATH)
     adapter = ProjectArtifactManifestAdapter(project_dir)
+    # The v15 reading: a registration equal to the old basis computed from live transitions is current.
     assert adapter.get_entry(_PRESENTATION_KEY) == ArtifactManifestEntry(
         _PRESENTATION_PATH, _legacy_digest_of(legacy, transition="fade")
     )
@@ -670,7 +676,9 @@ def test_high_water_ignores_asset_names_that_look_like_item_ids(tmp_path: Path) 
 
 
 def test_script_plans_stale_only_by_the_next_episode_outline_stay_current(tmp_path: Path) -> None:
-    """下集大纲改为「没有规划数据时给标题」：只因此变了依据的脚本规划登记随升级改写，仍是时新。"""
+    """The next-episode outline changed to "give the title when there is no planning data": script plan registrations
+    whose basis changed only because of that are rewritten by the upgrade and remain current.
+    """
 
     project_dir = write_legacy_script_plan_project(tmp_path / "projects", variant="drama", schema_version=10)
     advance_project_schema(project_dir, to_version=15)
@@ -687,7 +695,9 @@ def test_script_plans_stale_only_by_the_next_episode_outline_stay_current(tmp_pa
 
 
 def _register_script_plans_as_v15_did(project_dir: Path, variant: str) -> None:
-    """按 v15 的口径重登记脚本规划：剧情演绎的依据含项目级类型，参考生视频的依据不分类型。"""
+    """Re-register script plans per the v15 rule: the drama basis includes the project-level kind, the
+    reference-to-video basis does not distinguish kinds.
+    """
     project = _read_json(project_dir / "project.json")
     view = project
     if variant == "drama":
@@ -722,7 +732,9 @@ def _register_script_plans_as_v15_did(project_dir: Path, variant: str) -> None:
 def test_screenplay_project_records_the_source_kind_on_each_source(
     tmp_path: Path, variant: str, plan_name: str, expected: ArtifactStatus
 ) -> None:
-    """项目级类型补记到各集原文上：剧情演绎的脚本规划依据不变；参考生视频此前按小说出稿，改后读为过期。"""
+    """The project-level kind is recorded on each episode source: the drama script plan basis is unchanged;
+    reference-to-video previously drafted as novel and now reads as stale.
+    """
 
     project_dir = write_legacy_script_plan_project(
         tmp_path / "projects", variant=variant, schema_version=10, source_kind="screenplay"
@@ -778,12 +790,16 @@ def test_episode_file_without_a_ledger_entry_becomes_an_own_source_episode(tmp_p
     assert status.content.episode_source == "present"
     assert status.content.source_remaining is True
     assert status.operations["prepare_script_plan"].state == "admitted"
+    # The project list does not read sources but the conclusion recorded by the migration: consistent with workflow
+    # status; all existing episodes being complete does not make the project complete
     assert project["source_remaining"] is True
     assert WorkflowStateService(pm).get_project_summary(project_dir.name, currency="registered").source_remaining
 
 
 def test_screenplay_whole_source_files_and_cut_episodes_read_as_screenplay(tmp_path: Path) -> None:
-    """剧情演绎的项目级类型补记到整本源文的每个文件与自带原文的集上；切出集取范围起点所在文件。"""
+    """The drama project-level kind is recorded on every file of the whole source and on episodes with their own
+    source; a cut episode takes the file where its range starts.
+    """
 
     project_dir = write_legacy_episode_sources_project(
         tmp_path / "projects", content_mode="drama", source_kind="screenplay"

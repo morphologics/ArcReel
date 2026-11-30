@@ -53,6 +53,9 @@ def test_decode_big5_via_charset_normalizer():
 
 
 def test_decode_random_bytes_raises():
+    # Use pseudo-random bytes with a fixed seed: charset-normalizer cannot give a confident result,
+    # and the gb18030 errors='replace' fallback also produces � far above the 5% threshold, triggering
+    # SourceDecodeError.
     rng = random.Random(42)
     raw = bytes(rng.randint(0, 255) for _ in range(4000))
     with pytest.raises(SourceDecodeError) as exc_info:
@@ -62,16 +65,24 @@ def test_decode_random_bytes_raises():
 
 
 def test_decode_clean_gb18030_without_replacements():
-    # 使用 GB18030 4 字节序列（U+20000 "𠀀"），绕过 GBK/Big5 的误检，
-    # 要么被 charset-normalizer 正确识别为 gb18030，要么直接走 gb18030 干净兜底。
+    # Short, very few sinograms — charset-normalizer may not be confident
+    # (chaos >= 0.5 → falls through to gb18030 fallback). Decoding should
+    # still succeed cleanly (no \ufffd) and be labeled "gb18030" (not "-lossy").
+    # Use a GB18030 4-byte sequence (U+20000 "𠀀") to avoid GBK/Big5 misdetection;
+    # it is either correctly detected as gb18030 by charset-normalizer or goes straight to the clean gb18030 fallback.
     raw = "𠀀".encode("gb18030")
     text, enc = decode_txt(raw)
     assert text == "𠀀"
+    # Either charset-normalizer correctly identified it (any variant) OR
+    # the gb18030 clean path was taken. Both are acceptable; what's NOT
+    # acceptable is the "-lossy" label for clean output.
     assert "lossy" not in enc
 
 
 def test_extractor_writes_via_decode(tmp_path):
     src = tmp_path / "novel.txt"
+    # The sample must be long enough and have a realistic Chinese distribution for charset-normalizer to
+    # reliably detect the gbk family
     src.write_bytes(("第一章 内容起点。" * 50).encode("gbk"))
     result = TxtExtractor().extract(src)
     assert "内容" in result.text
@@ -89,6 +100,7 @@ def test_gb18030_fallback_clean_is_labeled_gb18030(monkeypatch):
             return None
 
     monkeypatch.setattr(mod.charset_normalizer, "from_bytes", lambda _raw: _NoBest())
+    # Valid GB18030 bytes — no decode replacements needed
     raw = ("一二三四五" * 10).encode("gb18030")
     text, enc = mod.decode_txt(raw)
     assert "一二三四五" in text
@@ -104,7 +116,10 @@ def test_gb18030_fallback_with_replacements_is_labeled_lossy(monkeypatch):
             return None
 
     monkeypatch.setattr(mod.charset_normalizer, "from_bytes", lambda _raw: _NoBest())
+    # Mostly valid GB18030 mixed with a handful of illegal 0x80 lead bytes
+    # (0x80 is not a valid GB18030 lead byte → replacement char)
     raw = ("一二三四" * 100).encode("gb18030") + b"\x80" * 5
     text, enc = mod.decode_txt(raw)
+    # Replaces present but ratio < 5%, so no raise; labeled lossy
     assert "\ufffd" in text
     assert enc == "gb18030-lossy"

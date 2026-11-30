@@ -1,12 +1,13 @@
 """
-生成 API 路由
+Generation API routes
 
-处理分镜图、视频、角色图、线索图的生成请求。
-所有生成请求入队到 GenerationQueue，由 GenerationWorker 异步执行。
+Handles generation requests for storyboard images, videos, character images and clue images.
+All generation requests are enqueued to GenerationQueue and executed asynchronously by GenerationWorker.
 
-错误处理：路由函数体只保留 happy path。领域异常（``lib.infra.api_errors``）与 lib 层异常
-（``FileNotFoundError`` / ``ScriptEditError`` / ``TaskSpecValidationError`` / 未预期异常）
-由 app 级 exception handler 统一映射为 HTTP 响应并脱敏（见 ``server/error_handlers.py``）。
+Error handling: route function bodies keep only the happy path. Domain exceptions (``lib.infra.api_errors``) and
+lib-layer exceptions (``FileNotFoundError`` / ``ScriptEditError`` / ``TaskSpecValidationError`` / unexpected
+exceptions) are mapped uniformly to HTTP responses and sanitized by the app-level exception handlers (see
+``server/error_handlers.py``).
 """
 
 import asyncio
@@ -187,6 +188,8 @@ def _storyboard_image_lane(project_name: str, segment_id: str, script_file: str)
 
 
 class GenerateVideoRequest(BaseModel):
+    # The narration delivery method is project config and does not affect the video request; the deleted per-request
+    # delivery field is rejected as an unknown field.
     model_config = ConfigDict(extra="forbid")
 
     prompt: str | dict
@@ -288,6 +291,8 @@ async def generate_storyboard(
         resolved = find_storyboard_item(items, id_field, segment_id)
         if resolved is None:
             raise NotFoundError("segment_not_found", id=segment_id)
+        # The final script's prompt is the generation basis: refuse when the entry's prompt is pending generation; the
+        # prompt in the request body cannot replace it.
         if resolved[0].get("image_prompt") is None:
             raise ConflictError("script_prompt_pending", segment_id=segment_id)
         require_admitted_storyboard_references(project, [resolved[0]])
@@ -335,6 +340,8 @@ async def generate_storyboard(
         )
         extra_payload = await _chosen_image_model_payload(project, lane, req.image_model)
 
+    # Structural validation + construction go through a single guard point (same source as SDK enqueueing, rules do
+    # not fork); validation failure raises TaskSpecValidationError, mapped to 400 by the app-level handler
     spec = TaskSpec.from_request(
         task_type="storyboard",
         media_type="image",
@@ -417,9 +424,21 @@ async def generate_video(
         project = pm_local.load_project(project_name)
         project_path = pm_local.get_project_path(project_name)
 
+        # The generation mode check comes before the storyboard image existence check: reference-to-video projects
+        # have no storyboard image step, and would otherwise get the misleading guidance "please generate storyboard
+        # images first". Storyboard images on disk that do not apply to the current mode do not take part in the check
+        # even if they exist; the generation mode takes project.json as the single source of truth, ensuring request
+        # execution and cost estimation use the same axis.
         if is_reference_video_project(project):
             raise ConflictError("video_route_is_reference_video")
 
+        # Consistent with the worker: storyboard images only count via the explicit binding in
+        # generated_assets.storyboard_image, not inferred from same-named files. Grid projects pointing to
+        # scene_{id}_first.png still resolve normally.
+        # Missing script (FileNotFoundError) / dirty script (corrupted shot array key, ScriptEditError) both fail
+        # fast: must not silently degrade to the default path; when the default file happens to exist, the request
+        # would "first return submitted successfully, then fail when the worker parses the script", breaking user
+        # expectations. Both are mapped uniformly by the app-level handler to sanitized responses (404 / 400).
         script = pm_local.load_script(project_name, req.script_file)
         artifact_episode = _resolve_request_artifact_episode(project, script, req.script_file)
         items, id_field, _, _, _ = get_storyboard_items(script)
@@ -427,11 +446,17 @@ async def generate_video(
         if resolved is None:
             raise NotFoundError("segment_not_found", id=segment_id)
         require_admitted_storyboard_references(project, [resolved[0]])
+        # At execution the worker generates from the script's current video_prompt; the request prompt in the enqueued
+        # payload takes no part in execution; utterance admission is therefore based on the unit on disk.
         admission = admit_script_unit(resolve_script_kind(script), resolved[0])
         if not admission.allowed:
             raise HTTPException(status_code=409, detail=admission.to_dict())
+        # Same as the storyboard image endpoint: pending generation is judged by the final script's video_prompt; the
+        # prompt in the request body cannot replace it.
         if resolved[0].get("video_prompt") is None:
             raise ConflictError("script_prompt_pending", segment_id=segment_id)
+        # Field values come from the script JSON on disk and are untrusted; path validation and the explicit binding
+        # requirement after schema activation share the same resolver with the worker / current baseline rebuild.
         try:
             resolve_usable_storyboard_video_inputs(
                 project_path=project_path,
@@ -450,6 +475,11 @@ async def generate_video(
 
     project, item = await run_sync_transaction(_sync)
 
+    # Bucketing is evaluated by the project generation mode (docs/adr/0054), same source as the execution layer's lane
+    # declaration, without hard-coding i2v a second time; the generation mode check above already blocks
+    # reference-to-video, so for reachable projects this is always i2v. The resolve-gate pre-check lets missing
+    # capabilities / dangling references return fix guidance at the submission entry, rather than an async failure in
+    # the task panel.
     _video_bucket = video_bucket_for_generation_mode(project.get("generation_mode"))
     override = {VIDEO_MODEL_OVERRIDE_KEY: req.video_model} if req.video_model else None
     if override is None:
@@ -473,10 +503,15 @@ async def generate_video(
             if (failure := end_frame_duration_failure(facts, duration)) is not None:
                 raise UnprocessableError(failure.code, **failure.parameters())
     else:
+        # a chosen model goes through the same gate; the audio-switch check reads the configured model, so a
+        # chosen model's audio form is checked by the worker
         # a chosen model goes through the same gate; the audio-switch and end-frame checks read the configured
         # model, so a chosen model's are checked by the worker
         await require_video_bucket_capability(project, _video_bucket, override)
 
+    # Structural validation + construction go through a single guard point (same source as SDK enqueueing, rules do
+    # not fork).
+    # duration is a capability dimension, validated by the execution layer after provider resolution (see ADR-0001).
     extra_payload: dict[str, object] = {
         "seed": req.seed,
         "duration_seconds": req.duration_seconds,
@@ -492,6 +527,7 @@ async def generate_video(
         extra_payload=extra_payload,
     )
 
+    # Enqueue (the provider is resolved automatically by the service layer from config; callers need not pass it)
     result = await get_generation_queue().enqueue_task(
         project_name=project_name,
         task_type=spec.task_type,
@@ -563,11 +599,13 @@ async def quote_video_models(project_name: str, segment_id: str, req: VideoModel
 
 
 async def _require_audio_provider_configured(project: dict) -> str:
-    """未配置任何 audio 供应商时直接 400，让用户在生成入口就看到清晰提示。
+    """Return 400 immediately when no audio provider is configured, so the user sees a clear hint at the generation
+    entry.
 
-    解析失败（无全局默认且 auto-resolve 找不到 ready 的 audio 供应商）即视为未配置；
-    解析成功但凭证失效等运行期错误与图片/视频一致，留给 worker 在任务面板暴露。
-    返回解析出的 provider_id，入队时直接复用，避免每段重复解析。
+    Resolution failure (no global default and auto-resolve finds no ready audio provider) counts as not configured;
+    runtime errors after successful resolution, such as an invalid credential, are left to the worker to surface in
+    the task panel, consistent with image/video.
+    Returns the resolved provider_id, reused directly when enqueueing, to avoid resolving again for every segment.
     """
     from lib.db import async_session_factory
     from lib.video_runtime.audio import AudioRuntime
@@ -575,6 +613,8 @@ async def _require_audio_provider_configured(project: dict) -> str:
     try:
         resolved = await AudioRuntime(ConfigResolver(async_session_factory)).read_identity(project)
     except ModelNotInCatalogError:
+        # The referenced model is not in the provider list: let the app-level handler return a 400 asking to choose
+        # another model (a ValueError subclass, must be caught before it)
         raise
     except NoAvailableProviderError as exc:
         raise BadRequestError("audio_default_model_not_set") from exc
@@ -723,6 +763,9 @@ async def generate_tts_batch(
         }
 
     task_ids: list[str] = []
+    # Give each segment its own task row: the caller's optimistic occupancy markers must each wait on their own; using
+    # the whole batch list would make every segment wait until the whole batch is saved; skipped segments are not in
+    # the mapping, and the caller uses that to not mark them.
     task_ids_by_segment: dict[str, str] = {}
     deduped_flags: list[bool] = []
     for seg_id in missing_ids:
@@ -739,6 +782,7 @@ async def generate_tts_batch(
         deduped_flags.append(bool(result.get("deduped", False)))
 
     message = _t("tts_batch_submitted", count=len(task_ids)) if task_ids else _t("tts_batch_none_missing")
+    # Batch semantics: only counts as deduped when every enqueue hit an existing task (no new task created this time)
     return {
         "success": True,
         "task_ids": task_ids,
@@ -748,6 +792,10 @@ async def generate_tts_batch(
     }
 
 
+# Rough guard on preview text length (same value as the frontend VOICE_SAMPLE_TEXT_MAX_LENGTH). Reference audio must
+# be 2-10 seconds, and "how many characters synthesize to how many seconds" varies with language and voice and cannot
+# be determined exactly before submission; this only blocks certain failures and needless billing caused by pasting a
+# whole passage, while the real duration check still happens in the execution layer after saving.
 VOICE_SAMPLE_TEXT_MAX_LENGTH = 200
 
 
@@ -771,6 +819,10 @@ async def get_audio_backend_voices(project_name: str, _t: Translator):
         audio=AudioLaneRequest(),
     )
     audio = ctx.audio
+    # For providers carrying descriptive text, such as DashScope, the backend's VoiceOption.label stores a lib/i18n
+    # translation key (not literal text), rendered by this layer in the request locale; for providers without
+    # description info whose label equals the id anyway (e.g. OpenAI), _t() returns the original string unchanged when
+    # no key is found, with no side effects.
     return {
         "configured": True,
         "provider_id": audio.provider_model.provider_id,
@@ -895,6 +947,12 @@ async def confirm_character_voice_sample(
         except KeyError as exc:
             raise NotFoundError("character_not_found", name=char_name) from exc
 
+        # The target file name is fixed as {char_name}.wav: when confirming again after regeneration, the
+        # reference_audio field value is unchanged (the same path string), so the field-level diff of project.json
+        # detects no change and does not broadcast a refresh event automatically, but the saved bytes have really been
+        # replaced. Explicitly send a character:updated event carrying the new mtime fingerprint, so other clients
+        # with this project open can cache-bust the audio file too, instead of only syncing by chance on the next
+        # unrelated project refresh.
         try:
             emit_project_change_batch(
                 project_name,
@@ -958,15 +1016,18 @@ async def _enqueue_asset_generation(
     _t: Translator,
     image_model: str | None = None,
 ) -> dict:
-    """项目级资产（character / scene / prop / product）资产图生成共用入队逻辑。
+    """Shared enqueue logic for sheet generation of project-level assets (character / scene / prop / product).
 
-    请求体没有 prompt：描述只取项目里存储的条目，执行时按当次的项目状态重读。
+    The request body has no prompt: the description is taken only from the entry stored in the project, re-read from
+    the project state at execution time.
     """
     spec = ASSET_SPECS[asset_type]
     keys = _ASSET_GENERATE_I18N[asset_type]
 
     def _sync() -> tuple[dict, str]:
         project = get_project_manager().load_project(project_name)
+        # Existing keys may be NFD; resolve existence via the coordinate system and take the real saved key; malformed
+        # buckets that are non-dict / explicit null are treated as empty buckets by resolve_asset_key
         resolved = resolve_asset_key(project.get(spec.bucket_key), resource_name)
         if resolved is None:
             raise NotFoundError(keys["not_found"], name=resource_name)
@@ -1387,11 +1448,13 @@ async def quote_asset_sheet_models(project_name: str, asset_type: str, name: str
 
 
 async def _require_i2i_image_provider_configured(project: dict) -> str:
-    """项目 i2i 槽解析不出可用供应商时直接 400，不创建任务。
+    """Return 400 immediately without creating a task when the project's i2i slot cannot resolve a usable provider.
 
-    图片编辑必然 i2i 且入队即知（唯一例外，见 ``docs/adr/0001`` 与 GLOSSARY.md「图片编辑」），
-    故解析前置到入队；执行层 ``generate_image_async`` 的能力 gating 保留兜底。
-    返回解析出的 provider_id，入队时直接复用（限流池路由按 i2i 槽精确记账）。
+    Image editing is always i2i and known at enqueue time (the only exception, see ``docs/adr/0001`` and "image
+    editing" in GLOSSARY.md), so resolution is moved forward to enqueue; the capability gating in the execution
+    layer's ``generate_image_async`` remains as a fallback.
+    Returns the resolved provider_id, reused directly when enqueueing (rate-limit pool routing bills exactly against
+    the i2i slot).
     """
     from lib.db import async_session_factory
     from lib.video_runtime.image_resolution import ImageRuntime
@@ -1399,6 +1462,8 @@ async def _require_i2i_image_provider_configured(project: dict) -> str:
     try:
         resolved, _ = await ImageRuntime(ConfigResolver(async_session_factory)).read_identity(project, "i2i")
     except ModelNotInCatalogError:
+        # The referenced model is not in the provider list: let the app-level handler return a 400 asking to choose
+        # another model (a ValueError subclass, must be caught before it)
         raise
     except ValueError as exc:
         raise BadRequestError("image_edit_i2i_unavailable") from exc
@@ -1460,6 +1525,8 @@ async def edit_image(
 
     provider_id = await _require_i2i_image_provider_configured(project)
 
+    # Structural validation + construction go through a single guard point (same source as SDK enqueueing, rules do
+    # not fork)
     spec = TaskSpec.from_request(
         task_type="image_edit",
         media_type="image",
@@ -1476,6 +1543,9 @@ async def edit_image(
         media_type=spec.media_type,
         resource_id=spec.resource_id,
         script_file=spec.script_file,
+        # image_edit shares the same task_type across the four asset types + storyboard, and resource_id namespaces
+        # are not mutually exclusive (a character and a prop may share a name); include it in the dedup key to avoid
+        # misjudging tasks of different types as duplicates.
         resource_type=req.resource_type,
         payload=spec.payload,
         source=client,

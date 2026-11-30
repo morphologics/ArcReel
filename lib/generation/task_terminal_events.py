@@ -1,11 +1,12 @@
-"""任务终态 → 项目事件的转换与发布。
+"""Task terminal state -> conversion to and publishing of project events.
 
-任务队列的终态迁移（succeeded / failed / cancelled）复用既有的项目事件通道推送，
-让前端不必靠轮询才发现任务结束。事件走 ``project_change_hints`` 的 batch 总线，
-与其它项目变更同一条 SSE（``/projects/{name}/events/stream``），不新增连接。
+Terminal transitions of the task queue (succeeded / failed / cancelled) are pushed over the existing project event
+channel, so the frontend doesn't need polling to find out a task has ended. Events go through the batch bus of
+``project_change_hints``, on the same SSE as other project changes (``/projects/{name}/events/stream``), with no new
+connection.
 
-这些变更是**刷新信号**而非实体变更：``important=False`` + ``focus=None``，
-前端据此不弹通知、不触发聚焦跳转，只用来重拉任务列表与受影响的画布数据。
+These changes are **refresh signals**, not entity changes: ``important=False`` + ``focus=None``, so the frontend
+shows no notification and triggers no focus jump, only refetches the task list and affected canvas data.
 """
 
 from __future__ import annotations
@@ -46,7 +47,6 @@ def build_task_terminal_change(event: dict[str, Any]) -> dict[str, Any] | None:
     if action is None:
         return None
     # task_type: the frontend uses it to decide which canvas needs refetching (currently only reference_video uses it).
-    # task_type：前端据此判定哪类画布需要重拉（当前只有 reference_video 用到）。
     return build_task_change(event, action)
 
 

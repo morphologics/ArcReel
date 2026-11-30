@@ -1,11 +1,14 @@
-"""`ProjectManager.locked_episode_script` 的跨锁竞态（TOCTOU）防护测试。
+"""Cross-lock race (TOCTOU) protection tests for `ProjectManager.locked_episode_script`.
 
-覆盖：
-  1. 写脚本不经会二次取项目锁的 `sync_episode_from_script`（避免自死锁），但仍在持锁内联
-     刷新 project.json 的 `updated_at`；
-  2. 解析→写入全程持 `_project_lock`，并发 `update_project` 被挡到临界区之外；
-  3. 加锁前后绑定改变（并发 PATCH 改绑）抛 `EpisodeScriptReboundError`，不误写任何脚本；
-  4. 整段不挂起（sync 自死锁回归）。
+Covers:
+1. Writing the script does not go through `sync_episode_from_script`, which would take the project lock a
+   second time (avoiding self-deadlock), but still refreshes project.json's `updated_at` inline while
+   holding the lock;
+2. `_project_lock` is held for the whole resolve -> write, and a concurrent `update_project` is kept out
+   of the critical section;
+3. A binding change between before and after locking (a concurrent PATCH rebind) raises
+   `EpisodeScriptReboundError` and writes no script by mistake;
+4. The whole thing does not hang (sync self-deadlock regression).
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 
 
 def _seed(pm: ProjectManager, name: str) -> None:
-    """创建项目 + 一个 参考生视频的 episode_1 剧本。"""
+    """Create a project + one reference-to-video episode_1 script."""
     pm.create_project(name)
     pm.save_project(
         name,
@@ -42,16 +45,22 @@ def _seed(pm: ProjectManager, name: str) -> None:
             "video_units": [],
         },
         "episode_1.json",
+        # The lock/TOCTOU tests use a simplified stand-in script; structural guards are out of scope for this
+        # test
         validate=False,
     )
 
 
 def test_locked_episode_script_no_relock_but_refreshes_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """locked_episode_script 不走会二次取项目锁的 sync_episode_from_script，但仍刷新 project.json。"""
+    """locked_episode_script does not use sync_episode_from_script, which takes the project lock a second
+    time, but still refreshes project.json.
+    """
     pm = ProjectManager(tmp_path)
     name = "p-sync"
     _seed(pm, name)
 
+    # Set project.json's updated_at to an old sentinel value (bypassing write paths that touch it
+    # automatically)
     from lib.infra.json_io import atomic_write_json
 
     project_file = pm._get_project_file_path(name)
@@ -65,14 +74,18 @@ def test_locked_episode_script_no_relock_but_refreshes_project(tmp_path: Path, m
     with pm.locked_episode_script(name, lambda _proj: "episode_1.json", validate=False) as script:
         script["video_units"] = [{"unit_id": "E1U1", "generated_assets": {"status": "pending"}}]
 
-    # 不调用会二次取项目锁的 sync_episode_from_script（否则自死锁）
+    # Does not call sync_episode_from_script, which takes the project lock a second time (otherwise
+    # self-deadlock)
     assert calls == [], "locked_episode_script 不应调用 sync_episode_from_script"
+    # But project.json's updated_at is still refreshed inline (matching the old path's behavior)
     refreshed = pm.load_project(name)
     assert refreshed["metadata"]["updated_at"] != "2020-01-01T00:00:00+00:00", "project.json updated_at 未刷新"
 
 
 def test_locked_episode_script_holds_project_lock_until_write_done(tmp_path: Path) -> None:
-    """临界区内持有项目锁：并发 update_project 被阻塞直到 with 块退出。"""
+    """The project lock is held inside the critical section: a concurrent update_project blocks until the
+    with block exits.
+    """
     pm = ProjectManager(tmp_path)
     name = "p-lock"
     _seed(pm, name)
@@ -94,6 +107,8 @@ def test_locked_episode_script_holds_project_lock_until_write_done(tmp_path: Pat
     try:
         with pm.locked_episode_script(name, lambda _proj: "episode_1.json", validate=False) as script:
             inside.set()
+            # Wait until the other side has really started acquiring, instead of sleeping and guessing whether
+            # it got there; only if it got there and still has not finished is it blocked by the lock
             assert attempting.wait(timeout=5), "另一线程应已开始申请项目锁"
             assert not other_done.is_set(), "持项目锁期间 update_project 不应完成"
             order.append("critical-section")
@@ -106,11 +121,15 @@ def test_locked_episode_script_holds_project_lock_until_write_done(tmp_path: Pat
 
 
 def test_locked_episode_script_detects_rebind(tmp_path: Path) -> None:
-    """加锁前后解析出的 script_file 不同（并发改绑）→ 抛 EpisodeScriptReboundError，不误写。"""
+    """The script_file resolved before and after locking differs (concurrent rebind) -> raise
+    EpisodeScriptReboundError, write nothing by mistake.
+    """
     pm = ProjectManager(tmp_path)
     name = "p-rebind"
     _seed(pm, name)
 
+    # Stateful resolver: the candidate resolution returns the old binding, the locked recheck returns the new
+    # one
     seq = iter(["scripts/episode_1.json", "scripts/episode_2.json"])
 
     def _resolver(_project: dict) -> str:
@@ -124,8 +143,10 @@ def test_locked_episode_script_detects_rebind(tmp_path: Path) -> None:
 
 
 def test_locked_episode_script_title_write_mirrors_to_project(tmp_path: Path) -> None:
-    """写剧本顶层 title → 内联 _apply_episode_sync 把镜像同步进 project.json episodes[].title；
-    且后续保存脚本不丢标题（这是 PATCH /episodes/{episode} 改名端点依赖的机制）。"""
+    """Writing the script's top-level title -> the inline _apply_episode_sync mirrors it into project.json
+    episodes[].title; and later script saves do not lose the title (this is the mechanism the PATCH
+    /episodes/{episode} rename endpoint relies on).
+    """
     pm = ProjectManager(tmp_path)
     name = "p-title"
     _seed(pm, name)
@@ -145,7 +166,9 @@ def test_locked_episode_script_title_write_mirrors_to_project(tmp_path: Path) ->
 
 
 def test_locked_episode_script_no_self_deadlock(tmp_path: Path) -> None:
-    """正常写入路径不挂起（sync 自死锁回归）：写入在超时内完成且生效。"""
+    """The normal write path does not hang (sync self-deadlock regression): the write completes within the
+    timeout and takes effect.
+    """
     pm = ProjectManager(tmp_path)
     name = "p-nodeadlock"
     _seed(pm, name)

@@ -1,4 +1,4 @@
-"""会话事件日志：写入点定型、seq 单调、幂等键、懒生成。"""
+"""Session event log: write-point typing, monotonic seq, idempotency key, lazy generation."""
 
 from __future__ import annotations
 
@@ -26,13 +26,14 @@ async def log_store(db_factory):
 
 @pytest.fixture
 async def file_log_store(file_db_factory):
-    """文件 SQLite + NullPool：并发测试需要独立连接（内存库 StaticPool 会串扰）。"""
+    """File SQLite + NullPool: concurrency tests need independent connections (an in-memory StaticPool would cross-talk)."""
     return EventLogStore(session_factory=file_db_factory)
 
 
 class _FakeDriverError(Exception):
-    """带驱动侧属性的伪 DBAPI 错误（asyncpg 的 sqlstate/constraint_name、
-    sqlite3 的 sqlite_errorname），用于构造本地化文案下的 IntegrityError。"""
+    """Fake DBAPI error with driver-side attributes (asyncpg's sqlstate/constraint_name,
+    sqlite3's sqlite_errorname), used to build an IntegrityError with localized messages.
+    """
 
     def __init__(
         self,
@@ -193,7 +194,7 @@ class TestNormalizeInterrupt:
         assert is_interrupt_entry(entries[0])
 
     def test_interrupt_prefix_midway_is_not_interrupt(self):
-        """只有整条内容即中断回显才定型；正文中途出现同字样不误判。"""
+        """Only typed when the whole content is the interrupt echo; the same phrase appearing mid-text is not misjudged."""
         entries = normalize_sdk_message_to_entries(
             {"type": "user", "content": "日志里出现 [Request interrupted by user] 是什么意思"}
         )
@@ -274,7 +275,7 @@ class TestNormalizeTaskNotificationXml:
         assert entries[0]["type"] == "user"
 
     def test_two_notifications_batched_in_one_message_both_typed(self):
-        """同一 tick 内两个后台任务的通知被批到一条消息时，两条都要保留成条目。"""
+        """When notifications of two background tasks in the same tick are batched into one message, both must be kept as entries."""
         xml2 = self.XML.replace("t9", "t10").replace("tu-9", "tu-10").replace("子智能体完成", "另一子智能体完成")
         entries = normalize_sdk_message_to_entries(
             {"type": "user", "content": self.XML + "\n" + xml2, "uuid": "n-multi"}
@@ -282,12 +283,14 @@ class TestNormalizeTaskNotificationXml:
         assert len(entries) == 2
         assert [e["task_id"] for e in entries] == ["t9", "t10"]
         assert [e["subtype"] for e in entries] == ["task_notification", "task_notification"]
+        # With multiple entries the uuid gets an index suffix, to avoid colliding with the single-entry uuid
         assert entries[0]["uuid"] == "n-multi-tn0"
         assert entries[1]["uuid"] == "n-multi-tn1"
 
     def test_two_notifications_without_base_uuid_get_distinct_uuids(self):
-        """消息本身没有 uuid 时，批量通知不能都退化成同一个 "None-tn{i}"——否则
-        与单条场景一样会在前端归并/查找时互相覆盖。"""
+        """When the message itself has no uuid, batched notifications must not all degrade to the same "None-tn{i}"; otherwise,
+        as in the single-entry case, they would overwrite each other during frontend merging/lookup.
+        """
         xml2 = self.XML.replace("t9", "t10").replace("tu-9", "tu-10").replace("子智能体完成", "另一子智能体完成")
         entries = normalize_sdk_message_to_entries({"type": "user", "content": self.XML + "\n" + xml2})
         assert len(entries) == 2
@@ -295,8 +298,9 @@ class TestNormalizeTaskNotificationXml:
         assert all(e["uuid"] for e in entries)
 
     def test_subagent_notification_carries_parent_tool_use_id(self):
-        """subagent 内产生的后台任务通知需带 parent_tool_use_id，前端时间线才能
-        把它路由进对应 subagent 卡片，而不是退化到顶层时间线。"""
+        """Background task notifications produced inside a subagent must carry parent_tool_use_id so the frontend timeline can
+        route them into the corresponding subagent card instead of falling back to the top-level timeline.
+        """
         entries = normalize_sdk_message_to_entries(
             {"type": "user", "content": self.XML, "uuid": "n-sub", "parent_tool_use_id": "tu-parent"}
         )
@@ -304,13 +308,13 @@ class TestNormalizeTaskNotificationXml:
         assert entries[0]["parent_tool_use_id"] == "tu-parent"
 
     def test_subagent_notification_parent_key_case_variants_normalized(self):
-        """归属键的大小写变体走既有归一化 helper，与其它分支同口径。"""
+        """Case variants of the ownership key go through the existing normalization helper, consistent with other branches."""
         for key in ("parent_tool_use_id", "parentToolUseID", "parentToolUseId"):
             entries = normalize_sdk_message_to_entries({"type": "user", "content": self.XML, key: "tu-p"})
             assert entries[0]["parent_tool_use_id"] == "tu-p", key
 
     def test_batched_notifications_all_carry_same_parent(self):
-        """同一消息批多条通知时，每条都带同一 parent。"""
+        """When one message batches several notifications, each carries the same parent."""
         xml2 = self.XML.replace("t9", "t10").replace("tu-9", "tu-10").replace("子智能体完成", "另一子智能体完成")
         entries = normalize_sdk_message_to_entries(
             {"type": "user", "content": self.XML + "\n" + xml2, "uuid": "n-multi", "parent_tool_use_id": "tu-parent"}
@@ -319,8 +323,9 @@ class TestNormalizeTaskNotificationXml:
         assert all(e["parent_tool_use_id"] == "tu-parent" for e in entries)
 
     def test_top_level_notification_has_no_parent_key(self):
-        """不带 parent 的消息归一化产出的 task_notification 条目不含该字段
-        （既有行为不回归）。"""
+        """task_notification entries normalized from messages without a parent do not contain that field
+        (existing behavior does not regress).
+        """
         entries = normalize_sdk_message_to_entries({"type": "user", "content": self.XML, "uuid": "n-top"})
         assert len(entries) == 1
         assert "parent_tool_use_id" not in entries[0]
@@ -371,7 +376,7 @@ class TestNormalizeQuestionAnswer:
         assert entry["is_error"] is False
 
     def test_answer_without_structured_result_keeps_raw_content(self):
-        """旧 transcript 无 toolUseResult 时仍定型为答复条目，内容原样保留。"""
+        """An old transcript without toolUseResult is still typed as an answer entry, with content kept as is."""
         normalizer = SdkMessageNormalizer()
         self._ask_assistant(normalizer)
         entries = normalizer.normalize(
@@ -427,9 +432,10 @@ class TestNormalizeQuestionAnswer:
         assert entries[1]["subtype"] == "question_answer"
 
     def test_two_questions_batched_in_one_message_do_not_share_answers(self):
-        """并行两个 AskUserQuestion 的 tool_result 批进同一条消息时，消息级
-        tool_use_result 无法按 tool_use_id 拆分——宁可都回退原始文本，也不能把
-        同一份 answers 错配给两个问题。"""
+        """When the tool_results of two parallel AskUserQuestion calls are batched into one message, the message-level
+        tool_use_result cannot be split by tool_use_id: better to fall back to raw text for both than to mismatch
+        the same answers to both questions.
+        """
         normalizer = SdkMessageNormalizer()
         normalizer.normalize(
             {
@@ -538,7 +544,7 @@ class TestSkillInvocationTyping:
         assert second[0]["tool_use_id"] is None
 
     def test_concurrent_skill_calls_in_one_message_consumed_in_order(self):
-        """同一 assistant 消息内并发发起两个 Skill 调用：按调用顺序逐一消费，不覆盖。"""
+        """Two Skill calls launched concurrently in the same assistant message: consumed one by one in call order, without overwriting."""
         normalizer = SdkMessageNormalizer()
         normalizer.normalize(
             {
@@ -557,7 +563,7 @@ class TestSkillInvocationTyping:
         assert second[0]["tool_use_id"] == "tu-b"
 
     def test_skill_state_keyed_by_parent_context(self):
-        """主线与 subagent 消息在 live 流中交错：skill 关联互不串扰。"""
+        """Main-line and subagent messages interleave in the live stream: skill associations do not cross-talk."""
         normalizer = SdkMessageNormalizer()
         normalizer.normalize(
             {
@@ -606,7 +612,7 @@ class TestSkillInvocationTyping:
         assert entries[2]["content"] == [{"type": "text", "text": "普通文本"}]
 
     def test_camel_case_parent_variants_normalized_at_write_point(self):
-        """三种大小写 key 变体在写入点归一化为 parent_tool_use_id。"""
+        """Three key case variants are normalized to parent_tool_use_id at the write point."""
         for key in ("parent_tool_use_id", "parentToolUseID", "parentToolUseId"):
             entries = normalize_sdk_message_to_entries(
                 {"type": "assistant", key: "tu-p", "content": [{"type": "text", "text": "x"}]}
@@ -669,9 +675,10 @@ class TestEventLogStore:
     async def test_append_retries_pk_conflict_even_without_literal_seq_in_message(
         self, log_store: EventLogStore, monkeypatch
     ):
-        """seq 竞争判定不依赖错误信息字面包含 "seq"：驱动/配置不同,主键冲突的
-        DETAIL 文案未必带这个词,只要不是 client_key 冲突就该按 seq 竞争重试
-        （该表仅有 (session_id, seq) 主键与 client_key 唯一索引两个约束）。"""
+        """Seq race detection does not depend on the error message literally containing "seq": depending on driver/config, the primary-key conflict
+        DETAIL message may not contain the word; as long as it is not a client_key conflict it should be retried as a seq race
+        (the table only has two constraints: the (session_id, seq) primary key and the client_key unique index).
+        """
         from sqlalchemy.exc import IntegrityError
 
         calls = {"n": 0}
@@ -697,9 +704,10 @@ class TestEventLogStore:
     async def test_append_retries_seq_race_with_localized_pg_error_via_sqlstate(
         self, log_store: EventLogStore, monkeypatch
     ):
-        """唯一约束冲突判定以 SQLSTATE 为准：PostgreSQL 错误文案随 lc_messages
-        本地化，非英文环境下不含 "duplicate key"/"UNIQUE" 字样，子串匹配会把
-        可重试的 seq 竞争误判为真实错误抛成 500。"""
+        """Unique-constraint conflict detection is based on SQLSTATE: PostgreSQL error messages are localized per lc_messages,
+        and in non-English environments they do not contain "duplicate key"/"UNIQUE"; substring matching would misjudge a
+        retryable seq race as a real error and raise a 500.
+        """
         from sqlalchemy.exc import IntegrityError
 
         localized = _FakeDriverError(
@@ -725,8 +733,9 @@ class TestEventLogStore:
     async def test_append_client_key_conflict_detected_by_constraint_name_when_localized(
         self, log_store: EventLogStore, monkeypatch
     ):
-        """client_key 冲突判定优先用驱动暴露的约束名（不随 locale 翻译）：
-        本地化文案下仍能走幂等短路，返回既有条目而非抛出。"""
+        """client_key conflict detection prefers the constraint name exposed by the driver (not translated per locale):
+        with localized messages it can still take the idempotent short-circuit and return the existing entry instead of raising.
+        """
         from sqlalchemy.exc import IntegrityError
 
         entry = build_user_entry([{"type": "text", "text": "hi"}])
@@ -751,9 +760,10 @@ class TestEventLogStore:
     async def test_append_client_key_conflict_detected_via_context_without_explicit_cause(
         self, log_store: EventLogStore, monkeypatch
     ):
-        """约束名探测优先走 ``__cause__``，驱动异常仅隐式关联（无显式
-        ``raise ... from``）时回退 ``__context__``：不因链路断裂漏判 client_key
-        冲突，误当作普通 seq 竞争重试到耗尽。"""
+        """Constraint-name probing prefers ``__cause__`` and falls back to ``__context__`` when the driver exception is only implicitly
+        chained (no explicit ``raise ... from``): a broken chain must not cause a missed client_key conflict that is
+        mistaken for an ordinary seq race and retried until exhausted.
+        """
         from sqlalchemy.exc import IntegrityError
 
         entry = build_user_entry([{"type": "text", "text": "hi"}])
@@ -776,8 +786,9 @@ class TestEventLogStore:
         assert result == [existing]
 
     async def test_first_driver_attr_terminates_on_cyclic_exception_chain(self):
-        """``__cause__``/``__context__`` 链人为构造成环（正常异常传播不会产生,
-        但不排除病态构造）时按 id() 去重仍能终止,不陷入死循环。"""
+        """When the ``__cause__``/``__context__`` chain is artificially made cyclic (normal exception propagation never does this,
+        but pathological construction cannot be ruled out), deduplicating by id() still terminates instead of looping forever.
+        """
         from sqlalchemy.exc import IntegrityError
 
         from server.agent_runtime.event_log import _first_driver_attr
@@ -794,10 +805,11 @@ class TestEventLogStore:
         assert result is None
 
     async def test_is_client_key_violation_ignores_sql_statement_text_when_orig_is_none(self):
-        """``exc.orig`` 为 None 时的兜底不能对 ``str(exc)`` 全文匹配：
-        SQLAlchemy 把 INSERT 语句（含 client_key 列名）拼进异常文本，任何
-        与 client_key 无关的异常（如 seq 主键竞争）都会被误判为 client_key
-        冲突；需先剥离 ``[SQL: ...]`` 之后的部分再匹配。"""
+        """The fallback when ``exc.orig`` is None must not match against the full ``str(exc)``:
+        SQLAlchemy splices the INSERT statement (including the client_key column name) into the exception text, so any
+        exception unrelated to client_key (e.g. a seq primary-key race) would be misjudged as a client_key
+        conflict; the part after ``[SQL: ...]`` must be stripped before matching.
+        """
         from sqlalchemy.exc import IntegrityError
 
         from server.agent_runtime.event_log import _is_client_key_violation
@@ -813,13 +825,16 @@ class TestEventLogStore:
     async def test_append_seq_race_retries_when_client_key_absent_despite_false_positive_violation_check(
         self, log_store: EventLogStore, monkeypatch
     ):
-        """本次调用未传 client_key 时，即便冲突文案把 client_key 判成命中，
-        也应结构性排除 client_key 冲突分类——未传 client_key 的写入根本不可能
-        撞上 client_key 唯一约束，不能让误判把普通 seq 竞争的重试关掉。"""
+        """When this call passed no client_key, even if the conflict message makes client_key look like a hit,
+        the client_key conflict class should be structurally excluded: a write without a client_key cannot possibly
+        hit the client_key unique constraint, so a misjudgment must not turn off retries for an ordinary seq race.
+        """
         from sqlalchemy.exc import IntegrityError
 
         calls = {"n": 0}
         original_append_once = log_store._append_once
+        # The driver only gives a message containing the word client_key: the real classifier judges True from it, which is exactly
+        # the kind of misjudgment to be structurally excluded.
         misleading = _FakeDriverError(
             "UNIQUE constraint failed: agent_session_event_log.client_key",
             sqlite_errorname="SQLITE_CONSTRAINT_PRIMARYKEY",
@@ -839,8 +854,9 @@ class TestEventLogStore:
         assert result[0]["uuid"] == "u1"
 
     async def test_append_raises_non_unique_integrity_error_without_retry(self, log_store: EventLogStore, monkeypatch):
-        """非唯一约束的 IntegrityError（如外键冲突 SQLSTATE 23503）不属于
-        seq 竞争，应立即抛出而非重试。"""
+        """An IntegrityError from a non-unique constraint (e.g. foreign-key violation SQLSTATE 23503) is not a
+        seq race and should be raised immediately instead of retried.
+        """
         from sqlalchemy.exc import IntegrityError
 
         calls = {"n": 0}
@@ -860,8 +876,9 @@ class TestEventLogStore:
         assert calls["n"] == 1
 
     async def test_append_retries_seq_race_via_sqlite_errorname(self, log_store: EventLogStore, monkeypatch):
-        """SQLite 侧用 sqlite_errorname 判定（PRIMARYKEY/UNIQUE 两个扩展码都算），
-        不依赖错误文案。"""
+        """On SQLite, detection uses sqlite_errorname (both PRIMARYKEY/UNIQUE extended codes count),
+        not the error message.
+        """
         from sqlalchemy.exc import IntegrityError
 
         driver_error = _FakeDriverError("constraint failed", sqlite_errorname="SQLITE_CONSTRAINT_PRIMARYKEY")
@@ -882,11 +899,13 @@ class TestEventLogStore:
         assert result[0]["uuid"] == "u1"
 
     async def test_find_new_session_by_client_key_scans_across_sessions(self, log_store: EventLogStore):
-        """跨会话按幂等键定位新会话受理条目（seq 0）：进程内映射重启/淘汰
-        丢失后，重试凭此命中既有会话而非重复建会话。"""
+        """Locate a new session's acceptance entry (seq 0) by idempotency key across sessions: after the in-process map is lost on restart/eviction,
+        a retry uses this to hit the existing session instead of creating a duplicate.
+        """
         first = build_user_entry([{"type": "text", "text": "hi"}])
         await log_store.append("sdk-a", [first], client_key="ck-new")
         await log_store.append("sdk-b", [build_user_entry([{"type": "text", "text": "other"}])])
+        # Idempotency keys of regular messages that are not the first entry (seq>0) are not new-session acceptances and do not take part in matching
         mid = build_user_entry([{"type": "text", "text": "mid"}])
         await log_store.append("sdk-b", [mid], client_key="ck-mid")
 
@@ -915,7 +934,7 @@ class TestEventLogStore:
 
 
 class TestUserMessageLink:
-    """用户消息身份映射：服务端条目 id ↔ SDK transcript entry uuid。"""
+    """User message identity mapping: server entry id <-> SDK transcript entry uuid."""
 
     async def test_records_and_finds_mapping(self, log_store: EventLogStore):
         entry = build_user_entry([{"type": "text", "text": "hi"}])
@@ -926,7 +945,7 @@ class TestUserMessageLink:
         assert await log_store.find_user_message_link("s1", appended["uuid"]) == "sdk-entry-1"
 
     async def test_missing_mapping_returns_none(self, log_store: EventLogStore):
-        """没有映射行的会话：查不到即返回 None，不抛错。"""
+        """A session without mapping rows: a miss returns None without raising."""
         assert await log_store.find_user_message_link("s1", "user-unknown") is None
 
     async def test_repeat_record_keeps_first_mapping(self, log_store: EventLogStore):
@@ -1027,7 +1046,7 @@ class TestLazyBackfill:
         assert len(await log_store.list_after("old")) == 1
 
     async def test_backfilled_session_works_without_mapping(self, log_store: EventLogStore):
-        """没有身份映射行的会话：懒生成照常重建，只是条目不可作改写锚点。"""
+        """A session without identity mapping rows: lazy generation rebuilds as usual, the entries just cannot serve as rewrite anchors."""
         adapter = _FakeAdapter([{"type": "user", "content": "hi", "uuid": "t1"}])
         service = EventLogService(log_store, adapter)
 
@@ -1054,9 +1073,10 @@ class TestLazyBackfill:
         assert [e["uuid"] for e in entries] == ["b"]
 
     async def test_backfill_lock_not_leaked_when_transcript_empty(self, log_store: EventLogStore):
-        """空 transcript 不写入：无协程持有/等待时锁对象随弱引用字典自动回收，
-        不会为每个空/无效会话永久驻留内存；转为有内容后并发首访仍只灌入一次
-        （互斥性质不受回收影响——同一 session_id 的并发等待者共享同一锁对象）。"""
+        """An empty transcript writes nothing: when no coroutine holds/waits, the lock object is collected via the weak-ref dict,
+        so no memory stays resident forever for each empty/invalid session; once it has content, concurrent first visits still load only once
+        (mutual exclusion is unaffected by collection: concurrent waiters on the same session_id share the same lock object).
+        """
         adapter = _FakeAdapter([])
         service = EventLogService(log_store, adapter)
 
@@ -1070,7 +1090,7 @@ class TestLazyBackfill:
         assert "old" not in service._backfill_locks
 
     async def test_backfill_skips_message_that_fails_normalization(self, log_store: EventLogStore, monkeypatch):
-        """历史消息规范化单条抛异常时容错跳过，不让整个懒生成因一条脏数据失败。"""
+        """If normalizing a single history message raises, it is skipped tolerantly, so one bad record does not fail the whole lazy generation."""
         adapter = _FakeAdapter(
             [
                 {"type": "user", "content": "ok-1", "uuid": "u1", "timestamp": "2026-01-01T00:00:00Z"},
@@ -1093,7 +1113,7 @@ class TestLazyBackfill:
         assert [e["uuid"] for e in entries] == ["u1", "u2"]
 
     async def test_backfill_produces_typed_entries_for_interrupt_question_and_task(self, log_store: EventLogStore):
-        """懒生成重放与 live 写入点共用定型逻辑：三族事件产出同样的 typed 条目。"""
+        """Lazy-generation replay and the live write point share the typing logic: the three event families produce the same typed entries."""
         xml = (
             "<task-notification>\n<task-id>t1</task-id>\n<tool-use-id>tu-t</tool-use-id>\n"
             "<status>completed</status>\n<summary>done</summary>\n</task-notification>"
@@ -1153,7 +1173,7 @@ class TestLazyBackfill:
         assert [entry["type"] for entry in entries] == ["user"]
 
     async def test_backfill_collapses_adjacent_interrupt_echoes(self, log_store: EventLogStore):
-        """相邻 interrupt echo（SDK 回显 + 竞态副本）在写入点去重，只产出一条。"""
+        """Adjacent interrupt echoes (SDK echo + racing copy) are deduplicated at the write point, producing only one."""
         adapter = _FakeAdapter(
             [
                 {"type": "user", "content": "开始", "uuid": "u1"},
@@ -1218,6 +1238,7 @@ class TestSubagentBackfillMerge:
 
         entries = await service.list_entries("old-session", None)
 
+        # Child entries immediately follow the main-line entry that carries the Task tool_use, before later main-line entries
         uuids = [e["uuid"] for e in entries]
         assert uuids == ["u1", "a1", "s-u1", "s-a1", "s-u2-tr0", "u2-tr0", "a2"]
         sub = [e for e in entries if e.get("parent_tool_use_id")]
@@ -1243,7 +1264,7 @@ class TestSubagentBackfillMerge:
         return outcomes[0]
 
     async def test_unanchored_subagent_that_answered_is_inferred_completed(self, log_store: EventLogStore):
-        """压缩续接后锚点 tool_use 不在主线：描述取子时间线的首条指令（多行合并为一行），结论取最后的回答。"""
+        """After compaction resume the anchor tool_use is not on the main line: the description takes the child timeline's first instruction (multi-line merged into one line), the conclusion takes the last answer."""
         sub = [
             {"type": "user", "content": "审片：检查第 8 集\n逐个镜头核对时长", "uuid": "s-u1"},
             {
@@ -1276,7 +1297,7 @@ class TestSubagentBackfillMerge:
         assert outcome["timestamp"] == "2026-01-01T00:05:00Z"
 
     async def test_unanchored_subagent_prefers_the_description_from_the_raw_call(self, log_store: EventLogStore):
-        """原始载荷里还留着压缩前的调用参数时，描述用父代理写下的 description。"""
+        """When the raw payload still holds the pre-compaction call arguments, the description uses the description written by the parent agent."""
         sub = [
             {"type": "user", "content": "逐个镜头核对第 8 集的时长\n列出超时的镜头", "uuid": "s-u1"},
             {"type": "assistant", "content": [{"type": "text", "text": "全部通过"}], "uuid": "s-a1"},
@@ -1384,10 +1405,10 @@ class TestSubagentBackfillMerge:
 
 
 class TestResolveUserMessageAnchor:
-    """锚点解析两段化：身份映射优先，未命中按恒等性回退。"""
+    """Two-stage anchor resolution: the identity mapping first, falling back to identity on a miss."""
 
     async def test_mapping_wins_and_needs_no_transcript(self, log_store: EventLogStore):
-        """活跃路径 mint 的条目 id 与 SDK uuid 天然不同名，只能靠映射对上。"""
+        """Entry ids minted on the active path naturally differ from the SDK uuid; only the mapping can match them."""
         adapter = _FakeAdapter([{"type": "user", "content": "hi", "uuid": "sdk-1"}])
         service = EventLogService(log_store, adapter)
         await log_store.record_user_message_link("s1", "user-abc", "sdk-1")
@@ -1396,7 +1417,7 @@ class TestResolveUserMessageAnchor:
         assert adapter.read_count == 0
 
     async def test_falls_back_to_identity_for_a_plain_user_entry(self, log_store: EventLogStore):
-        """无映射的历史用户条目：两个域的 uuid 本就相同，取自身即可。"""
+        """Historical user entries without a mapping: the uuids of both domains are the same, so take the entry itself."""
         adapter = _FakeAdapter(
             [
                 {"type": "user", "content": "hi", "uuid": "t1"},
@@ -1414,7 +1435,7 @@ class TestResolveUserMessageAnchor:
         assert await service.resolve_user_message_anchor("s1", "a1", None) is None
 
     async def test_typed_user_subtypes_are_refused(self, log_store: EventLogStore):
-        """问答回复带 subtype、uuid 也是派生的；作锚点没有意义。"""
+        """Q&A replies carry a subtype and their uuid is derived too; they are meaningless as anchors."""
         adapter = _FakeAdapter(
             [
                 {
@@ -1442,8 +1463,9 @@ class TestResolveUserMessageAnchor:
         assert await service.resolve_user_message_anchor("s1", "u-ans", None) is None
 
     async def test_system_shaped_pseudo_user_entries_are_refused(self, log_store: EventLogStore):
-        """transcript 侧的 interrupt 回显与 skill 注入都是 type:"user"，定型后成
-        system 条目：前者原样留用 uuid、后者带 -skill 后缀，两种形状都不作锚点。"""
+        """On the transcript side, the interrupt echo and skill injection are both type:"user" and are typed as
+        system entries: the former keeps its uuid as is, the latter has a -skill suffix; neither shape serves as an anchor.
+        """
         adapter = _FakeAdapter(
             [
                 {"type": "user", "content": "开始", "uuid": "u1"},
@@ -1459,7 +1481,7 @@ class TestResolveUserMessageAnchor:
         assert await service.resolve_user_message_anchor("s1", "u1", None) == "u1"
 
     async def test_subagent_entry_is_refused(self, log_store: EventLogStore):
-        """子时间线里的用户条目带 parent_tool_use_id，不在主线上。"""
+        """User entries in a child timeline carry parent_tool_use_id and are not on the main line."""
         adapter = _FakeAdapter(
             [
                 {

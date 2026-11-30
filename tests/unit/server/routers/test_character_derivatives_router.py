@@ -1,4 +1,4 @@
-"""角色衍生子资源路由：登记、改描述、改名、删除，以及能力未开启的资产类型不暴露该子资源。"""
+"""Character derivative sub-resource routes: register, edit description, rename, delete; asset types without the capability do not expose the sub-resource."""
 
 import json
 from pathlib import Path
@@ -17,6 +17,7 @@ from tests.fakes import FakeProjectAssetMutationMixin
 
 class _FakePM(FakeProjectAssetMutationMixin):
     def __init__(self, project_dir: Path):
+        # The delete path must clean up the derivative's images, versions and manifest entries, so the fake stand-in must also provide a real project directory.
         self.project_dir = project_dir
         self.projects = {
             "demo": {
@@ -138,6 +139,7 @@ class TestCharacterDerivativesRouter:
         assert created.status_code == 422, created.text
         assert "战斗装" in created.json()["detail"]
         assert "phái sinh" in created.json()["detail"]
+        # Renaming to an equivalent form of itself is not a duplicate: after strip + NFC it points to the same entry as the original key.
         assert renamed.status_code == 200, renamed.text
         assert list(_derivatives(pm)) == ["战斗装"]
         assert _derivatives(pm)["战斗装"]["description"] == "重甲"
@@ -219,6 +221,7 @@ class TestCharacterDerivativesRouter:
                 json={"name": "老陈", "description": "老人", "derivatives": {"伪装": {"description": "x"}}},
             )
         assert response.status_code == 200, response.text
+        # The derivative table in the create request body is not persisted: derivatives are only registered via the derivative sub-resource.
         assert response.json()["character"]["derivatives"] == {}
         assert pm.projects["demo"]["characters"]["老陈"]["derivatives"] == {}
 
@@ -240,7 +243,7 @@ class TestCharacterDerivativesRouter:
 
 
 class TestCharacterDerivativesPersistence:
-    """真实 ProjectManager：衍生落在角色条目里，随角色一起进出 project.json。"""
+    """Real ProjectManager: derivatives live inside the character entry and move in and out of project.json with the character."""
 
     def test_derivative_lands_in_project_json_and_passes_validation(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path / "projects")
@@ -266,6 +269,7 @@ class TestCharacterDerivativesPersistence:
                 json={"name": "战斗装", "description": "另一套"},
             )
             assert rejected.status_code == 422, rejected.text
+            # A rejected write is not persisted at all: the mutation raises inside the project lock, and not a single byte of project.json changed.
             unchanged = json.loads((pm.get_project_path("demo") / "project.json").read_text(encoding="utf-8"))
             assert unchanged["characters"]["阿岚"]["derivatives"]["战斗装"]["description"] == "换上黑色重甲"
 

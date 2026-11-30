@@ -1,4 +1,4 @@
-"""FastAPI 启动：数据根布局迁移先于一切遍历项目的步骤，随后跑完项目 schema 迁移与过期备份回收。"""
+"""FastAPI startup: data root layout migration comes before any step that walks projects, then project schema migration and stale backup reclamation run to completion."""
 
 import json
 import os
@@ -20,7 +20,7 @@ async def _noop_async(*args, **kwargs):
 
 
 def _seed_stale_project(projects_root: Path) -> tuple[Path, Path]:
-    """种一个落后版本的项目，外加一份 8 天前的旧版备份。"""
+    """Seed a project at an outdated version, plus an old-version backup from 8 days ago."""
     project_dir = projects_root / "p1"
     project_dir.mkdir(parents=True)
     (project_dir / "project.json").write_text(
@@ -42,6 +42,7 @@ async def test_startup_migrates_projects_and_reaps_stale_backups(tmp_path, monke
 
     from tests.fakes import use_project_manager
 
+    # The data directory points to tmp: migration and backup reclamation both run for real, landing on the project seeded by this case.
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
     use_project_manager(monkeypatch, ProjectManager(data_root))
     stub_lifespan_dependencies(monkeypatch)

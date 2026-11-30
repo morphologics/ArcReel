@@ -1,4 +1,4 @@
-"""MiniMax 跨层集成测试：内置 provider 注册、文本记账 provider、目录计价、env keys。"""
+"""MiniMax cross-layer integration tests: built-in provider registration, text accounting provider, catalog pricing, env keys."""
 
 from __future__ import annotations
 
@@ -123,6 +123,7 @@ class TestVideoRegistry:
         assert models["MiniMax-Hailuo-2.3"].default is False
         assert h3.supported_durations == list(range(4, 16))
         assert h3.resolutions == ["768p", "2k"]
+        # Both resolution tiers share the same duration range, no duration_resolution_constraints gate needed.
         assert h3.duration_resolution_constraints == {}
 
         hailuo = models["MiniMax-Hailuo-2.3"]
@@ -130,6 +131,8 @@ class TestVideoRegistry:
         assert hailuo.supported_durations == [6, 10]
         assert hailuo.duration_resolution_constraints == {"1080p": [6]}
 
+        # The catalog declares no video input modes and neither minimax model has other feature tokens, so capabilities is empty
+        # -- t2v / i2v is decided by the backend.
         assert hailuo.capabilities == []
         assert models["MiniMax-Hailuo-2.3-Fast"].capabilities == []
 

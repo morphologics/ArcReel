@@ -1,8 +1,10 @@
-"""Agent 会话的用量记账：FakeSDKClient 发出 CLI 原始帧，真实 SessionManager、Ledger 与数据库落账。
+"""Usage billing for Agent sessions: FakeSDKClient emits raw CLI frames; real SessionManager, Ledger and DB do the
+booking.
 
-每轮每个模型一条供应商调用记录，按请求从 token 与模型目录计价（docs/adr/0102）。CLI 的累计值语义（``modelUsage``
-在一个连接内跨轮累计、恢复会话时带着此前的花费、会话重置后清零）与「``modelUsage`` 的键是映射后的真实模型名」
-用构造的帧序列固定在这里。
+One provider call record per model per turn, priced per request from tokens and the model catalog (docs/adr/0102).
+The CLI cumulative semantics (``modelUsage`` accumulates across turns within one connection, carries earlier spend on
+resume, resets to zero after a session reset) and 'the keys of ``modelUsage`` are the mapped real model names' are
+pinned here with constructed frame sequences.
 """
 
 from __future__ import annotations
@@ -50,10 +52,11 @@ def _meter(meter: str, *rows: tuple[dict[str, object], float], dims: tuple[str, 
 
 
 def _tiered(meter: str, low: float, high: float) -> Meter:
-    """总输入超过 20 万 token 的请求按高档计价。"""
+    """Requests whose total input exceeds 200k tokens are priced at the high tier."""
     return _meter(meter, ({"context_tier": 0}, low), ({"context_tier": 200_000}, high), dims=_TIER)
 
 
+#: Main model: two tiers by total input of a single request, USD per million tokens.
 _MAIN = CatalogEntry(
     maker="acme",
     name="main-model",
@@ -72,6 +75,7 @@ _MAIN = CatalogEntry(
     ),
 )
 
+#: Subagent model: no tiers.
 _SUB = CatalogEntry(
     maker="acme",
     name="sub-model",
@@ -108,7 +112,9 @@ def _request(
     output: int = 0,
     split: bool = True,
 ) -> dict[str, Any]:
-    """一次 API 请求的 assistant 帧，``usage`` 原样转发 Messages API 的形状。``split`` 为假时只给缓存写的合计。"""
+    """Assistant frame of one API request; ``usage`` forwards the Messages API shape verbatim. When ``split`` is false only
+    the cache-write total is given.
+    """
     usage: dict[str, Any] = {
         "input_tokens": input_tokens,
         "cache_read_input_tokens": cache_read,
@@ -128,7 +134,7 @@ def _request(
 
 
 def _totals(input_tokens: int = 0, output: int = 0, cache_read: int = 0, cache_write: int = 0) -> dict[str, Any]:
-    """``modelUsage`` 的一项：这个连接到本轮为止的累计值。"""
+    """One ``modelUsage`` item: cumulative values for this connection up to this turn."""
     return {
         "inputTokens": input_tokens,
         "outputTokens": output,
@@ -140,6 +146,7 @@ def _totals(input_tokens: int = 0, output: int = 0, cache_read: int = 0, cache_w
 
 
 def _result(uuid: str, model_usage: dict[str, Any], **fields: Any) -> dict[str, Any]:
+    # total_cost_usd and costUSD are deliberately absurd: billing does not use the cost reported by the SDK.
     return result_frame(session_id=SDK_ID, uuid=uuid, modelUsage=model_usage, total_cost_usd=123.0, **fields)
 
 
@@ -148,12 +155,14 @@ def _idle() -> dict[str, Any]:
 
 
 def _started() -> Callable[[FakeSDKClient], dict[str, Any]]:
-    """CLI 开始处理最近送入的那条消息。"""
+    """The CLI starts processing the most recently sent message."""
     return lambda client: command_lifecycle_frame(client.sent_messages[-1]["uuid"], "started", session_id=SDK_ID)
 
 
 class _Harness:
-    """真实 AssistantService + SessionManager；会话连接时经生产的凭证注入读当前生效的 Agent 凭证。"""
+    """Real AssistantService + SessionManager; on connect the session reads the currently effective Agent credential via
+    the production credential injection.
+    """
 
     def __init__(
         self, service: AssistantService, factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
@@ -161,6 +170,7 @@ class _Harness:
         self.service = service
         self.manager = service.session_manager
         self.factory = factory
+        #: CLI stand-in for the next connection; after connecting, the stand-in this session is using.
         self.client: FakeSDKClient | None = None
 
         async def _build_options(*_args: Any, **_kwargs: Any) -> SimpleNamespace:
@@ -170,20 +180,20 @@ class _Harness:
         use_sdk_client(monkeypatch, lambda options: self.client)
 
     async def new_session(self, prompt: str, *frames: ScriptedFrame) -> None:
-        """新建会话并跑完第一轮。"""
+        """Create a new session and run the first turn."""
         self.client = FakeSDKClient(frames=[system_frame("init", session_id=SDK_ID), *frames, _idle()])
         await self.service.send_or_create("demo", prompt)
         await self.wait_settled()
 
     async def resume(self, prompt: str, *frames: ScriptedFrame) -> None:
-        """会话被回收后发消息：冷启动恢复会话，跑完这一轮。"""
+        """Send a message after the session was reclaimed: cold-start resume and run this turn."""
         await self.manager.close_session(SDK_ID)
         self.client = FakeSDKClient(frames=[_started(), *frames, _idle()])
         await self.service.send_or_create("demo", prompt, session_id=SDK_ID)
         await self.wait_settled()
 
     async def turn(self, prompt: str, *frames: ScriptedFrame) -> None:
-        """在已连接的会话上再跑一轮。"""
+        """Run another turn on the already connected session."""
         assert self.client is not None
         await self.service.send_or_create("demo", prompt, session_id=SDK_ID)
         for frame in (_started(), *frames, _idle()):
@@ -225,6 +235,7 @@ class _Harness:
 
 @pytest.fixture
 async def harness(tmp_path, file_db_factory, monkeypatch: pytest.MonkeyPatch) -> Any:
+    # Production credential injection reads credentials via the global factory in lib.db; swap in the test's database here.
     bind_session_factory(monkeypatch, file_db_factory)
     manager = SessionManager(
         project_root=tmp_path,
@@ -254,8 +265,10 @@ class TestPricing:
     async def test_each_model_gets_one_row_and_frames_of_one_request_count_once(self, harness: Any) -> None:
         await harness.new_session(
             "写分镜",
+            # Two frames of the same request: the first frame's output is just a placeholder
             _request("msg-1", input_tokens=1_000, cache_read=10_000, write_5m=2_000, write_1h=1_000, output=1),
             _request("msg-1", input_tokens=1_000, cache_read=10_000, write_5m=2_000, write_1h=1_000, output=500),
+            # Subagent request; the gateway only gives the cache-write total
             _request(
                 "msg-2",
                 model="sub-model",
@@ -266,6 +279,7 @@ class TestPricing:
                 split=False,
             ),
             _request("msg-3", input_tokens=500, cache_read=14_000, output=100),
+            # modelUsage keys are mapped real model names, matching the assistant frame model: cumulative equals the in-stream sum, no difference
             _result(
                 "r-1",
                 {
@@ -280,6 +294,7 @@ class TestPricing:
         main, sub = _by_model(rows)["main-model"], _by_model(rows)["sub-model"]
         assert (main.input_tokens, main.output_tokens, main.cache_read_tokens) == (28_500, 600, 24_000)
         assert (main.cache_write_5m_tokens, main.cache_write_1h_tokens) == (2_000, 1_000)
+        # msg-1: 1000x2 + 10000x0.2 + 2000x2.5 + 1000x4 + 500x10; msg-3: 500x2 + 14000x0.2 + 100x10
         assert main.cost_amount == pytest.approx((18_000 + 4_800) / 1e6)
         assert (sub.input_tokens, sub.output_tokens, sub.cache_write_5m_tokens, sub.cache_write_1h_tokens) == (
             3_400,
@@ -307,6 +322,7 @@ class TestPricing:
         )
 
         (row,) = await harness.rows()
+        # msg-1 total input 150k falls in the low tier; msg-2 total input 210k falls in the high tier
         low = 150_000 * 2 + 1_000 * 10
         high = 50_000 * 4 + 160_000 * 0.4 + 1_000 * 15
         assert row.cost_amount == pytest.approx((low + high) / 1e6)
@@ -315,6 +331,7 @@ class TestPricing:
         await harness.new_session(
             "写分镜",
             _request("msg-1", input_tokens=1_000, output=100),
+            # Out-of-stream calls such as compaction: the main model gains 210k input and 5000 output, plus a model never seen in the stream
             _result(
                 "r-1",
                 {"main-model": _totals(211_000, 5_100), "sub-model": _totals(2_000, 100)},
@@ -324,6 +341,7 @@ class TestPricing:
         rows = _by_model(await harness.rows())
         main, sub = rows["main-model"], rows["sub-model"]
         assert (main.input_tokens, main.output_tokens) == (211_000, 5_100)
+        # The difference is priced as one request; total input 210k falls in the high tier
         assert main.cost_amount == pytest.approx((1_000 * 2 + 100 * 10 + 210_000 * 4 + 5_000 * 15) / 1e6)
         assert (sub.input_tokens, sub.output_tokens) == (2_000, 100)
         assert sub.cost_amount == pytest.approx((2_000 * 1 + 100 * 5) / 1e6)
@@ -355,11 +373,13 @@ class TestDifferentialBaseline:
             _request("msg-1", input_tokens=1_000, output=100),
             _result("r-1", {"main-model": _totals(1_000, 100)}),
         )
+        # The second turn has another 500 input appearing outside the stream
         await harness.turn(
             "第二轮",
             _request("msg-2", input_tokens=2_000, output=200),
             _result("r-2", {"main-model": _totals(3_500, 300)}),
         )
+        # Resumed session: the CLI carries the earlier cumulative values, plus 400 input outside the stream; no difference billed this turn
         await harness.resume(
             "第三轮",
             _request("msg-3", input_tokens=1_000, output=100),
@@ -394,6 +414,7 @@ class TestDifferentialBaseline:
         )
         reset = {"type": "conversation_reset", "new_conversation_id": "conv-2", "uuid": "reset-1", "session_id": SDK_ID}
         harness.client.push_frame(reset)
+        # After a reset the cumulative values start from zero: 1500 input in stream, another 300 outside
         await harness.turn(
             "第二轮",
             _request("msg-2", input_tokens=1_500, output=150),
@@ -414,6 +435,7 @@ class TestDifferentialBaseline:
         assert harness.client is not None
         await harness.service.send_or_create("demo", "第二轮", session_id=SDK_ID)
         await harness.manager.interrupt_session(SDK_ID)
+        # On interrupt this request only received the placeholder output; the CLI adds what was received to the cumulative values
         for frame in (
             _started(),
             _request("msg-2", input_tokens=1_000, output=1),
@@ -438,6 +460,8 @@ class TestDifferentialBaseline:
     async def test_a_retried_stream_bills_both_attempts(self, harness: Any) -> None:
         await harness.new_session(
             "写分镜",
+            # The attempt that failed mid-stream only showed its first frame; the retry is another request. The CLI also adds the 30 outputs
+            # received by the failed attempt to the cumulative values
             _request("msg-1", input_tokens=1_000, output=1),
             _request("msg-2", input_tokens=1_000, output=300),
             _result("r-1", {"main-model": _totals(2_000, 330)}),
@@ -465,6 +489,7 @@ class TestSessionCredential:
             _request("msg-2", input_tokens=1_000, output=100),
             _result("r-2", {"main-model": _totals(2_000, 200)}),
         )
+        # The cold start of a resumed session re-injects env vars; later turns are priced with the new effective credential
         await harness.resume(
             "第三轮",
             _request("msg-3", input_tokens=1_000, output=100),
@@ -473,6 +498,7 @@ class TestSessionCredential:
 
         rows = await harness.rows()
         assert [row.provider for row in rows] == [f"agent-{first}", f"agent-{first}", f"agent-{second}"]
+        # The multiplier is also taken from the credential injected at session connect
         cost = (1_000 * 2 + 100 * 10) / 1e6
         assert [row.cost_amount for row in rows] == pytest.approx([cost, cost, cost * 0.5])
 
@@ -491,6 +517,7 @@ class TestSessionCredential:
             _request("msg-2", input_tokens=1_000, output=100),
             _result("r-2", {"main-model": _totals(2_000, 200)}),
         )
+        # The cold start of a resumed session re-reads the credential; only later turns are priced at the new multiplier
         await harness.resume(
             "第三轮",
             _request("msg-3", input_tokens=1_000, output=100),
@@ -511,6 +538,7 @@ class TestSessionCredential:
         )
 
         rows = _by_model(await harness.rows())
+        # Models without a matching entry are also recorded as 0, not as unpriced; tokens are recorded as usual
         assert {model: (row.cost_amount, row.unpriced_reason, row.input_tokens) for model, row in rows.items()} == {
             "main-model": (0, None, 1_000),
             "mystery-model": (0, None, 1_000),
@@ -528,6 +556,8 @@ class TestSessionCredential:
                 write_1h=1_000,
                 output=500,
             ),
+            # The model name in the response body has a date suffix, the modelUsage key is the alias used in the request: both map to the
+            # same entry and are recorded as one row
             _request(
                 "msg-2", model="claude-haiku-4-5-20251001", parent_tool_use_id="tu-1", input_tokens=1_000, output=100
             ),
@@ -551,7 +581,9 @@ class TestSessionCredential:
 
 
 class TestUsageRecordsView:
-    """记账写出的 Agent 行经使用记录接口读出：写侧与会话视图、汇总之间只靠 ``purpose`` 与 ``session_id`` 衔接。"""
+    """Agent rows written by billing are read back through the usage records API: the write side, session view and
+    summary connect only via ``purpose`` and ``session_id``.
+    """
 
     @pytest.mark.usefixtures("acme_catalog")
     async def test_billed_turns_read_back_as_one_session_with_priced_total_and_unpriced_flag(
@@ -584,6 +616,7 @@ class TestUsageRecordsView:
         assert (row["session_id"], row["session_deleted"], row["project_name"]) == (SDK_ID, False, "demo")
         assert row["models"] == ["main-model", "mystery-model"]
         assert (row["calls"], row["unpriced_calls"]) == (3, 1)
+        # Session usage input is total input: uncached + cache read + both cache-write tiers
         assert (row["input_tokens"], row["output_tokens"]) == (3_500 + 400 + 500, 100 + 50 + 20)
         assert row["cost"] == {"USD": pytest.approx(main_turn_1 + main_turn_2)}
 
@@ -598,6 +631,7 @@ class TestUsageRecordsView:
         assert (first["cache_write_5m_tokens"], first["cache_write_1h_tokens"]) == (300, 200)
         assert (items[1]["cost_amount"], items[1]["unpriced_reason"]) == (None, "no_entry")
 
+        # The total includes Agent; in the breakdown Agent sessions merge into one item; the Agent view's provider options show the credential name
         assert summary["kpi"]["calls"] == 3
         (agent_item,) = summary["breakdown"]["provider"]["rows"]
         assert (agent_item["agent"], agent_item["calls"]) == (True, 3)

@@ -1,4 +1,4 @@
-"""广告/短片剧本生成 prompt 构建器测试。"""
+"""Tests for the ad/short script generation prompt builder."""
 
 import pytest
 
@@ -81,22 +81,23 @@ class TestProductsInjection:
         assert "突出速干卖点，面向通勤人群" in prompt
 
     def test_voiceover_rate_injected_from_single_source(self):
-        """口播字数→时长折算语速由 lib.speech.speech_rate 注入，不写死数字；带货与通用短片两分支同源。"""
+        """The speech rate for converting voiceover character count → duration is injected from lib.speech.speech_rate, not hard-coded; the product promo and generic short branches share the source."""
         default_rate = speech_rate_units_per_second(None)
         for prompt in (_build(), _build(products={})):
             assert f"约 {default_rate:g} 字/秒" in prompt
+        # Speech rate and unit word switch with target_language (en counts words), proving they are injected rather than hard-coded
         en_rate = speech_rate_units_per_second("en")
         assert en_rate != default_rate
         assert f"约 {en_rate:g} 词/秒" in _build(target_language="en")
 
     def test_project_override_wins_over_language_default(self):
-        """项目级语速覆盖生效时注入覆盖值；量词仍随语言。"""
+        """When a project-level speech rate override is in effect, the override value is injected; the unit word still follows the language."""
         assert "约 7.5 字/秒" in _build(speech_rate_override=7.5)
         assert "约 7.5 词/秒" in _build(target_language="en", speech_rate_override=7.5)
 
 
 class TestGenericFallback:
-    """products 为空 → 通用短片 prompt 自动分流（无带货框架，不设显式子模式开关）。"""
+    """Empty products → automatically routed to the generic short prompt (no product promo framework, no explicit sub-mode switch)."""
 
     def test_no_products_drops_selling_framework(self):
         generic_prompt = _build(products={})

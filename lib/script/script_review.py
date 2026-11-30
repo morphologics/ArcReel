@@ -40,23 +40,28 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: Content review status: not_applicable = the episode doesn't use the gate; no_script_plan = applicable but no script_plan produced;
+#: pending_review = script_plan produced but not confirmed (or content changed after confirmation); confirmed = confirmed (converted to the final script).
 ReviewStatus = Literal["not_applicable", "no_script_plan", "pending_review", "confirmed"]
 
+#: Field name of the confirmation record on the episode entry: ``{"fingerprint": str, "confirmed_at": ISO8601}``.
 REVIEW_FIELD = "script_plan_review"
 
 
+#: A stale ledger entry records the content fingerprint of the old script_plan at replan submission; a changed live fingerprint proves script_plan was rebuilt per the new ledger.
 STALE_SCRIPT_PLAN_REVISION_FIELD = "stale_script_plan_revision"
 
+#: Fact that the script_plan of a stale episode finished rebuilding. The fingerprint may equal the old content, so whether a rebuild ran can't be inferred from content change alone.
 STALE_SCRIPT_PLAN_REBUILT_REVISION_FIELD = "stale_script_plan_rebuilt_revision"
 
 
 def script_plan_kind(project: dict[str, Any]) -> ScriptPlanKind | None:
-    """项目的 script_plan 变体；无结构化 script_plan 中间态（如 ad）时返回 None。
+    """The project's script_plan variant; None when there is no structured script_plan intermediate state (e.g. ad).
 
-    reference_video 是 generation_mode 维度、跨 content_mode（narration / drama 均可），按项目
-    生成模式优先判定；否则按 content_mode 落 drama / narration。content_mode 非
-    SCRIPT_PLAN_FILENAMES 成员（ad）即无 script_plan，reference_video 亦不适用。变体由项目两轴唯一决定，
-    不随集号变化。
+    reference_video is a generation_mode dimension across content_mode (narration / drama both possible), decided first
+    by project generation mode; otherwise content_mode falls to drama / narration. A content_mode not in
+    SCRIPT_PLAN_FILENAMES (ad) has no script_plan, and reference_video doesn't apply either. The variant is uniquely
+    determined by the project's two axes and doesn't vary by episode number.
     """
     content_mode = project.get("content_mode")
     if content_mode not in SCRIPT_PLAN_FILENAMES:
@@ -67,12 +72,12 @@ def script_plan_kind(project: dict[str, Any]) -> ScriptPlanKind | None:
 
 
 def is_applicable(project: dict[str, Any]) -> bool:
-    """gate 是否适用于该项目：拥有结构化 script_plan 变体（drama / narration / reference_video）。"""
+    """Whether the gate applies to the project: it has a structured script_plan variant (drama / narration / reference_video)."""
     return script_plan_kind(project) is not None
 
 
 def script_plan_path(project_path: Path, project: dict[str, Any], episode: int) -> Path | None:
-    """该集结构化 script_plan 中间态文件路径；不适用 gate 时返回 None。"""
+    """Path of the episode's structured script_plan intermediate file; None when the gate doesn't apply."""
     kind = script_plan_kind(project)
     if kind is None:
         return None
@@ -81,24 +86,27 @@ def script_plan_path(project_path: Path, project: dict[str, Any], episode: int) 
 
 
 def content_fingerprint_of_data(data: object) -> str:
-    """已解析 JSON 对象的指纹：规范化 dump（键序 / 空白重排不改指纹）的 sha256。
+    """Fingerprint of a parsed JSON object: sha256 of a canonical dump (key order / whitespace changes don't change it).
 
-    供调用方对已读入内存的对象直接取指纹（如迁移前 snapshot），不经二次磁盘读取——指纹须
-    对应调用方手里这份内容本身。与 ``content_fingerprint`` 的 JSON 分支同一套规范化逻辑，
-    仅入参从路径换成已解析对象，故对同一份内容两者取值相同。
+    Lets callers fingerprint an object already in memory (e.g. a pre-migration snapshot) without a second disk read -- the
+    fingerprint must correspond to the very content the caller holds. Same canonicalization as the JSON branch of
+    ``content_fingerprint``, only the input changes from a path to a parsed object, so both give the same value for the
+    same content.
     """
     return canonical_json_digest(data)
 
 
 def content_fingerprint(path: Path) -> str | None:
-    """script_plan 内容指纹：合法 JSON 取规范化 dump 的 sha256（键序 / 空白重排不改指纹、语义变更才改），
-    非 JSON 退化为原始字节 sha256；文件不存在（FileNotFoundError）时 None。
+    """script_plan content fingerprint: valid JSON takes the sha256 of a canonical dump (key order / whitespace changes don't change it, only semantic changes do),
+    non-JSON degrades to the sha256 of raw bytes; None when the file doesn't exist (FileNotFoundError).
 
-    只把「文件不存在」降级为 None（→ no_script_plan、gate 放行）；权限不足、目录占位、短暂 I/O 等其它
-    OSError 一律向上抛，避免把真实文件系统故障静默当成「script_plan 未产出」而误放行 prompt_authoring。
+    Only "file does not exist" degrades to None (-> no_script_plan, gate lets through); other OSErrors such as missing
+    permission, a directory in its place or transient I/O are all raised, so real file system faults aren't silently
+    treated as "script_plan not produced" and wrongly let prompt_authoring through.
 
-    对已读入内存的对象取指纹（如迁移前 snapshot）用 ``content_fingerprint_of_data``，不要对同一
-    文件再调一次本函数——两次独立读取之间的并发写入会被此函数的第二次读取吞掉，见其 docstring。
+    To fingerprint an object already in memory (e.g. a pre-migration snapshot) use ``content_fingerprint_of_data``; don't
+    call this function again on the same file -- a concurrent write between two independent reads would be swallowed by
+    this function's second read, see its docstring.
     """
     try:
         raw = path.read_bytes()
@@ -121,7 +129,7 @@ def published_revision(fingerprint: str | None) -> str | None:
 
 
 def fingerprint_of_revision(revision: str | None) -> str | None:
-    """客户端传回的 revision → 内容指纹：带前缀与裸 hexdigest 两种写法都接受。"""
+    """Revision sent back by the client -> content fingerprint: both the prefixed and bare hexdigest forms are accepted."""
     return unprefixed(revision) if revision is not None else None
 
 
@@ -132,14 +140,16 @@ class _UncheckedFingerprint(enum.Enum):
     TOKEN = 0
 
 
+#: "No baseline comparison" sentinel: passed when the writer has no baseline (re-split overwriting wholesale, read-modify-write in the same critical section).
 UNCHECKED_FINGERPRINT = _UncheckedFingerprint.TOKEN
 
 
 class ScriptPlanWriteConflict(Exception):
-    """正式 script_plan 的乐观并发冲突：写入方的基线指纹与盘上现值不一致。
+    """Optimistic concurrency conflict on the formal script_plan: the writer's baseline fingerprint differs from the value on disk.
 
-    携带盘上现值（``current_content``，非法 JSON 时 None）与两侧指纹，供编辑方渲染冲突报告、
-    对照最新内容合并——单一写盘出口在锁内比对后抛出，后写方收到本异常而非静默覆盖先写方。
+    Carries the value on disk (``current_content``, None for invalid JSON) and both fingerprints, so the editor can render
+    a conflict report and merge against the latest content -- the single write exit compares under the lock and raises, so
+    the later writer gets this exception instead of silently overwriting the earlier one.
     """
 
     def __init__(self, *, expected: str | None, actual: str | None, current_content: dict[str, Any] | None):
@@ -150,9 +160,10 @@ class ScriptPlanWriteConflict(Exception):
 
 
 def mark_ledger_stale(project_path: Path, project: dict[str, Any], entry: dict[str, Any], episode: int) -> None:
-    """把一集的集规划状态标为 stale，以当前 script_plan 的内容指纹为重建基线。
+    """Mark an episode's episode planning status as stale, with the current script_plan content fingerprint as the rebuild baseline.
 
-    已是 stale 的集再次被改动时重设基线，并清掉上一轮的重建完成记录。
+    When an already stale episode is changed again, the baseline is reset and the previous round's rebuild-done record is
+    cleared.
     """
     entry["ledger_status"] = "stale"
     path = script_plan_path(project_path, project, episode)
@@ -203,12 +214,14 @@ def complete_stale_script_plan_rebuild(
 
 
 def assert_base_fingerprint(path: Path, expected: str | _UncheckedFingerprint | None) -> None:
-    """乐观并发比对：``expected`` 与 ``path`` 盘上现值不一致时抛 ``ScriptPlanWriteConflict``、不落盘。
+    """Optimistic concurrency comparison: when ``expected`` differs from the value of ``path`` on disk, raise ``ScriptPlanWriteConflict`` and don't write.
 
-    ``expected`` 是写入方取基线时的文件指纹（``None`` 表示彼时文件不存在），
-    ``UNCHECKED_FINGERPRINT`` 跳过比对。三个 script_plan 变体共用本函数，比对语义只存在这一处。
+    ``expected`` is the file fingerprint when the writer took its baseline (``None`` means the file didn't exist then);
+    ``UNCHECKED_FINGERPRINT`` skips the comparison. All three script_plan variants share this function, so the comparison
+    semantics exist in one place only.
 
-    调用方须已持该路径的排他锁：比对与随后的写盘不在同一临界区内，比对就只是一次过期读。
+    The caller must already hold the exclusive lock on the path: if comparison and the subsequent write aren't in the same
+    critical section, the comparison is just a stale read.
     """
     if isinstance(expected, _UncheckedFingerprint):
         return
@@ -224,10 +237,11 @@ def assert_base_fingerprint(path: Path, expected: str | _UncheckedFingerprint | 
 
 
 def official_reference_script_plan_path(project_path: Path, episode: int) -> Path:
-    """该集参考生视频正式 script_plan 的路径（``drafts/episode_N/script_plan_reference_units.json``）。
+    """Path of the episode's reference-to-video formal script_plan (``drafts/episode_N/script_plan_reference_units.json``).
 
-    与 ``script_plan_path`` 的区别：后者按项目变体判定文件名、不适用时 None；本函数是 rv 写盘出口
-    的路径真相源，不依赖 project dict。"""
+    Difference from ``script_plan_path``: that one decides the file name by project variant and returns None when not
+    applicable; this function is the path source of truth for the rv write exit and doesn't depend on the project dict.
+    """
     return episode_drafts_dir(project_path, episode) / REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME
 
 
@@ -250,7 +264,7 @@ def formal_script_plan_lock(project_path: Path, episode: int, path: Path) -> Gen
 
 @contextmanager
 def script_plan_write_lock(project_path: Path, episode: int) -> Generator[Path]:
-    """参考生视频正式 script_plan 的写临界区（``formal_script_plan_lock`` 绑定该变体路径的具名入口）。"""
+    """Write critical section of the reference-to-video formal script_plan (named entry of ``formal_script_plan_lock`` bound to that variant's path)."""
     with formal_script_plan_lock(
         project_path, episode, official_reference_script_plan_path(project_path, episode)
     ) as path:
@@ -288,6 +302,8 @@ def formal_script_plan_write_transaction(
         )
         from lib.artifacts.artifact_manifest import ArtifactKey
 
+        # A successful no-op write can still repair a missing claim after a
+        # temporarily unavailable source made activation skip this target.
         key = ArtifactKey.episode_script_plan(episode)
         if basis is None:
             register_current_artifact_if_provable(project_path, key)
@@ -305,7 +321,7 @@ def formal_script_plan_write_transaction(
 
 
 def delete_script_plan_file(project_path: Path, episode: int, path: Path) -> bool:
-    """把正式 script_plan 移进项目回收站，并在同一事务里撤掉它的产物登记。"""
+    """Move the formal script_plan into the project trash and remove its artifact registration in the same transaction."""
 
     pm = ProjectManager.for_project_dir(project_path)
     with pm.file_lock(path):
@@ -316,7 +332,7 @@ def delete_script_plan_file(project_path: Path, episode: int, path: Path) -> boo
 
 
 def trash_script_plan_locked(project_path: Path, episode: int, path: Path) -> None:
-    """:func:`delete_script_plan_file` 的锁内主体：调用方已持有该文件的 per-path 锁。"""
+    """Locked body of :func:`delete_script_plan_file`: the caller already holds the file's per-path lock."""
     from lib.script.planning_draft_trash import trash_planning_draft
 
     record = None
@@ -324,6 +340,7 @@ def trash_script_plan_locked(project_path: Path, episode: int, path: Path) -> No
         with formal_script_plan_write_transaction(project_path, episode, path):
             record = trash_planning_draft(project_path, episode, path)
     except BaseException:
+        # If unregistration fails, the transaction has written the file back byte for byte and the record is removed; if the write-back also fails, the record stays and no content is lost.
         if record is not None and path.is_file():
             project_trash.purge(project_path, record.id)
         raise
@@ -429,7 +446,7 @@ def write_script_plan(
 
 
 def stored_review(project: dict[str, Any], episode: int) -> dict[str, Any]:
-    """该集已存的确认记录（``episodes[i].script_plan_review``），缺失或形状坏时返回空 dict。"""
+    """The episode's stored confirmation record (``episodes[i].script_plan_review``); empty dict when missing or malformed."""
     ep = find_episode(project, episode)
     review = ep.get(REVIEW_FIELD) if ep else None
     return review if isinstance(review, dict) else {}
@@ -437,7 +454,7 @@ def stored_review(project: dict[str, Any], episode: int) -> dict[str, Any]:
 
 @dataclass(frozen=True, slots=True)
 class OverwrittenScriptEntry:
-    """覆盖式确认将移除的一条正式脚本条目，及其名下无法在项目内恢复的产物与归属。"""
+    """One final script entry an overwriting confirmation will remove, plus the artifacts and attributions under it that can't be restored within the project."""
 
     entry_id: str
     has_storyboard: bool
@@ -459,11 +476,12 @@ class OverwrittenScriptEntry:
 
 @dataclass(frozen=True, slots=True)
 class FormalScriptOverwrite:
-    """内容确认将覆盖的正式脚本：确认后旧条目全部移除，产物按分镜移除的口径撤登记、连同版本历史移进项目回收站。
+    """The final script content review will overwrite: after confirmation all old entries are removed, artifacts are unregistered the same way as shot removal and moved, with version history, into the project trash.
 
-    ``fingerprint`` 是读取时正式脚本的内容指纹，对外作 ``revision``：调用方认可覆盖时回传它，
-    与确认时读到的正式脚本不符即视为未认可、按新清单重新拒绝；覆盖写入也以它为基线，认可只对应
-    这一份被列出的内容。
+    ``fingerprint`` is the final script content fingerprint at read time, exposed as ``revision``: callers send it back
+    when acknowledging the overwrite; if it doesn't match the final script read at confirmation, it counts as not
+    acknowledged and is rejected again with the new list; the overwrite write also uses it as baseline, so the
+    acknowledgment only covers this one listed content.
     """
 
     fingerprint: str
@@ -482,6 +500,7 @@ class FormalScriptOverwrite:
         }
 
 
+#: Artifact kinds listed per entry in the overwrite list: entry key of ``to_dict`` -> message key. Order is the text order.
 _OVERWRITE_ENTRY_KINDS: tuple[tuple[str, str], ...] = (
     ("has_storyboard", "script_overwrite_kind_storyboard"),
     ("has_video", "script_overwrite_kind_video"),
@@ -500,10 +519,10 @@ _OVERWRITE_LOSS_TOTALS: tuple[tuple[str, str], ...] = (
 
 
 def render_overwrite_loss_text(overwrite: Mapping[str, Any], translate: Callable[..., str]) -> str:
-    """把 ``FormalScriptOverwrite.to_dict()`` 渲染成丢失清单文本。
+    """Render ``FormalScriptOverwrite.to_dict()`` into the loss list text.
 
-    Web 确认框与 Agent 的 ``script_overwrite_required`` 回执都取这一份文本，文案只登记在 i18n key 表里；
-    调用方不再各自拼装清单。
+    The Web confirm dialog and the Agent's ``script_overwrite_required`` receipt both take this one text; messages are
+    only registered in the i18n key table, and callers no longer assemble the list themselves.
     """
     entries: list[Mapping[str, Any]] = list(overwrite.get("entries") or ())
     separator = translate("script_overwrite_separator")
@@ -530,14 +549,14 @@ def render_overwrite_loss_text(overwrite: Mapping[str, Any], translate: Callable
 
 
 def overwrite_with_text(overwrite: Mapping[str, Any] | None, translate: Callable[..., str]) -> dict[str, Any] | None:
-    """覆盖清单附上渲染好的丢失清单文本（``text``）；无覆盖时 None。"""
+    """Overwrite list with the rendered loss list text (``text``) attached; None when nothing is overwritten."""
     if overwrite is None:
         return None
     return {**overwrite, "text": render_overwrite_loss_text(overwrite, translate)}
 
 
 def _bound_script_filename(project: Mapping[str, Any], episode: int) -> str | None:
-    """该集 project.json 绑定的剧本文件名（归一到 ``scripts/`` 下的名字）；未绑定时 None。"""
+    """Script file name bound in project.json for the episode (normalized to the name under ``scripts/``); None when unbound."""
 
     entry = find_episode(project, episode)
     binding = entry.get("script_file") if isinstance(entry, dict) else None
@@ -547,10 +566,10 @@ def _bound_script_filename(project: Mapping[str, Any], episode: int) -> str | No
 
 
 class ForeignFormalScriptError(ValueError):
-    """该集没有可读写的正式脚本位置：绑定不在盘上，而规范路径上那份文件不是本集剧本。
+    """The episode has no readable/writable final script location: the binding isn't on disk, and the file at the canonical path isn't this episode's script.
 
-    携带集 ID 与占位的文件名，供调用方给出可定位的提示。继承 ``ValueError`` 让尚未单独处置这一形态
-    的调用点也按「拒绝」而不是按「成功」收场。
+    Carries the episode ID and the occupying file name so callers can give a locatable hint. Subclasses ``ValueError`` so
+    call sites not yet handling this shape separately end as "reject" rather than "success".
     """
 
     def __init__(self, episode: int, filename: str) -> None:
@@ -563,15 +582,17 @@ class ForeignFormalScriptError(ValueError):
 
 
 def formal_script_filename(project_path: Path, project: Mapping[str, Any], episode: int) -> str:
-    """该集正式脚本在 ``scripts/`` 下的文件名。
+    """File name of the episode's final script under ``scripts/``.
 
-    project.json 绑定的 ``script_file`` 指向盘上文件时取绑定；绑定缺失、越界或文件不存在时回落规范
-    文件名 ``episode_N.json``。内容确认读覆盖清单与写正式脚本都经这里，两者始终是同一份文件。
+    Takes the binding when the ``script_file`` bound in project.json points to a file on disk; falls back to the
+    canonical file name ``episode_N.json`` when the binding is missing, out of bounds or the file doesn't exist. Content
+    review reads the overwrite list and writes the final script through here, so both are always the same file.
 
-    回落只在规范路径空着、或那上面确是本集剧本时成立：迁移跳过的集绑着已消失的旧路径，而规范路径
-    上放着别集剧本，无条件回落会让读拿到别集内容、让写整份重建别集的在世剧本并把本集绑上去。这一
-    形态抛 ``ForeignFormalScriptError``；归属判据（读不成对象或内部集号不符）与 v14→v15 改名前的
-    那次校验一致。
+    The fallback only holds when the canonical path is empty or holds this episode's script: episodes skipped by
+    migration are bound to a vanished old path while the canonical path holds another episode's script, and an
+    unconditional fallback would make reads get another episode's content and writes rebuild another episode's live
+    script wholesale and bind this episode to it. This shape raises ``ForeignFormalScriptError``; the ownership criterion
+    (not readable as an object, or internal episode number mismatch) matches the check before the v14->v15 rename.
     """
     filename = _bound_script_filename(project, episode)
     if filename is not None:
@@ -582,6 +603,8 @@ def formal_script_filename(project_path: Path, project: Mapping[str, Any], episo
     canonical_path = project_path / "scripts" / canonical
     if canonical_path.is_file():
         script = load_json_or_none(canonical_path)
+        # Episode number is checked strictly as a positive integer: the script is read raw, JSON ``true`` becomes Python ``True``, which is both ``int``
+        # and equal to ``1``, so comparing with ``!=`` would let a dirty file pass the ownership check posing as episode 1.
         recorded = script.get("episode") if isinstance(script, dict) else None
         if type(recorded) is not int or recorded != episode:
             raise ForeignFormalScriptError(episode, canonical)
@@ -591,13 +614,15 @@ def formal_script_filename(project_path: Path, project: Mapping[str, Any], episo
 def formal_script_overwrite(
     project_path: Path, project: Mapping[str, Any], episode: int
 ) -> FormalScriptOverwrite | None:
-    """读取内容确认将覆盖的正式脚本；该集尚无正式脚本时返回 None。
+    """Read the final script content review will overwrite; None when the episode has no final script yet.
 
-    读的是 ``formal_script_filename`` 解析出的那份剧本，即确认转换将写入的文件。文件存在但读不成
-    剧本（非法 JSON、条目数组损坏）时照样算已有正式脚本、条目列表为空：覆盖它仍需认可。
+    Reads the script resolved by ``formal_script_filename``, i.e. the file the confirmation conversion will write. If the
+    file exists but can't be read as a script (invalid JSON, broken entry array), it still counts as an existing final
+    script with an empty entry list: overwriting it still needs acknowledgment.
 
-    规范路径上是别集剧本时按无剧本返回 None——那份内容不属本集，不能列进本集的覆盖清单充数；
-    确认转换会在写盘前以 ``ForeignFormalScriptError`` 拒绝。
+    When the canonical path holds another episode's script, return None as if no script -- that content isn't this
+    episode's and can't pad this episode's overwrite list; the confirmation conversion rejects with
+    ``ForeignFormalScriptError`` before writing.
     """
     try:
         filename = formal_script_filename(project_path, project, episode)
@@ -639,11 +664,12 @@ def formal_script_overwrite(
 
 
 def prompt_authoring_generated(project_path: Path, project: dict[str, Any], episode: int) -> bool:
-    """该集 prompt_authoring 产物（生成的剧本 JSON）是否已存在。
+    """Whether the episode's prompt_authoring artifact (the generated script JSON) already exists.
 
-    绑定在场时只认绑定的那份文件，不走 ``formal_script_filename`` 的规范路径回落：绑定文件缺席而
-    规范路径上是别集文件，正是迁移记进报告的跳过形态，不能据那份别集文件判成「已有产出」。未绑定时
-    按规范路径判。
+    When a binding is present only the bound file counts, without the canonical path fallback of
+    ``formal_script_filename``: a missing bound file with another episode's file at the canonical path is exactly the
+    skipped shape migration records in its report, and that other episode's file must not count as "already produced".
+    When unbound, judge by the canonical path.
     """
     filename = _bound_script_filename(project, episode) or episode_script_filename(episode)
     path = try_safe_join(project_path / "scripts", filename)
@@ -651,11 +677,13 @@ def prompt_authoring_generated(project_path: Path, project: dict[str, Any], epis
 
 
 def review_status(project_path: Path, project: dict[str, Any], episode: int) -> ReviewStatus:
-    """派生该集内容确认状态。
+    """Derive the episode's content review status.
 
-    - 无 script_plan（或 gate 不适用）：not_applicable / no_script_plan；
-    - 有确认指纹：与 live script_plan 内容指纹一致 → confirmed，不一致（script_plan 改过）→ pending_review；
-    - 无确认指纹：pending_review。正式脚本在场也一样——没有指纹就无从判断它出自眼前这份规划。
+    - no script_plan (or gate not applicable): not_applicable / no_script_plan;
+    - has a confirmation fingerprint: matches the live script_plan content fingerprint -> confirmed, differs (script_plan
+      changed) -> pending_review;
+    - no confirmation fingerprint: pending_review. Same even with a final script present -- without a fingerprint there's
+      no way to tell it came from the current plan.
     """
     path = script_plan_path(project_path, project, episode)
     if path is None:
@@ -670,11 +698,18 @@ def _formal_script_plan_confirmed(project_path: Path, project: dict[str, Any], e
     stored_fingerprint = stored_review(project, episode).get("fingerprint")
     if stored_fingerprint is not None:
         return stored_fingerprint == live
+    # No confirmation fingerprint: we don't know which plan the final script came from, so the current one was never confirmed. The confirmation baseline of
+    # legacy episodes is backfilled by the v14->v15 migration; when starting from scratch the confirmation record is deleted, which also lands here.
     return False
 
 
 def formal_script_plan_confirmed(project_path: Path, project: dict[str, Any], episode: int) -> bool:
-    """正式脚本规划是否就是已确认的那一份；是则只读，内容修改改在正式脚本上做。"""
+    """Whether the formal script plan is the confirmed one; if so it is read-only, and content edits happen on the final script.
+
+    Same criterion as ``review_status`` but ignoring invalid drafts: while a draft left by rerunning the script plan is
+    present, the formal script plan is still the confirmed one and still read-only; once the rerun writes new content the
+    fingerprint no longer matches and it becomes editable again.
+    """
     path = script_plan_path(project_path, project, episode)
     if path is None:
         return False
@@ -683,10 +718,10 @@ def formal_script_plan_confirmed(project_path: Path, project: dict[str, Any], ep
 
 
 def apply_confirmation(project: dict[str, Any], episode: int, fingerprint: str, confirmed_at: str) -> bool:
-    """就地把确认记录写入 project ``episodes[i].script_plan_review``；集条目不存在返回 False。
+    """Write the confirmation record in place into project ``episodes[i].script_plan_review``; return False when the episode entry doesn't exist.
 
-    供 service 层在 ProjectManager.update_project 的 RMW 回调内调用，确认指纹的持久化 shape
-    单一真相源在此。
+    For the service layer to call inside the RMW callback of ProjectManager.update_project; the single source of truth for
+    the persisted shape of the confirmation fingerprint lives here.
     """
     ep = find_episode(project, episode)
     if ep is None:
@@ -696,20 +731,23 @@ def apply_confirmation(project: dict[str, Any], episode: int, fingerprint: str, 
 
 
 def carry_confirmation_through_migration(project: dict[str, Any], episode: int, before: str, after: str) -> bool:
-    """存量 script_plan 草稿的时长收编迁移是机械格式收编、不是内容编辑，但回写会让内容指纹漂移。
+    """Duration absorption migration of legacy script_plan drafts is mechanical format absorption, not a content edit, but the write-back drifts the content fingerprint.
 
-    若该集确认指纹恰好记的是迁移前内容（``before``），就把它平移到迁移后的值（``after``），
-    避免一个早已确认的分集仅因被迁移回写就重新等待确认；指纹本就对不上（script_plan 在迁移外确实被
-    改过）时不动，返回 False，照常按待确认处理。
+    If the episode's confirmation fingerprint records exactly the pre-migration content (``before``), shift it to the
+    post-migration value (``after``), so a long-confirmed episode doesn't wait for review again just because it was
+    migrated; when the fingerprint doesn't match anyway (script_plan really was changed outside migration), leave it,
+    return False, and treat it as pending review as usual.
 
-    仅适用于迁移无 warnings 的情形（纯格式收编，时长取值未被 clamp 改写）：调用方须在迁移
-    产生 warnings 时跳过本函数，让确认照常失效——那种情形下 ``after`` 携带的时长已不是用户
-    确认时看到的值，平移确认等于替用户默许了一次未经审阅的内容变更。
+    Only applies when migration has no warnings (pure format absorption, durations not rewritten by clamp): callers must
+    skip this function when migration produced warnings and let the confirmation lapse as usual -- in that case the
+    durations in ``after`` are no longer what the user saw when confirming, and shifting the confirmation would tacitly
+    approve an unreviewed content change on the user's behalf.
 
-    供调用方在 ``ProjectManager.update_project`` 的锁内回调中调用（确保比对的是加锁后重读的
-    最新 project）——``server/services/project/script_review.py`` 与 ``lib/script/script_generator.py`` 的两处
-    迁移写回入口共用本函数，不各自重复这段判断。资产改名、衍生改名与合并的级联改写同样只换名字、
-    不改内容，也经本函数平移（``ProjectManager._carry_script_plan_confirmations``）。
+    For callers to call inside the locked callback of ``ProjectManager.update_project`` (so the comparison is against the
+    latest project re-read after locking) -- the two migration write-back entries in
+    ``server/services/project/script_review.py`` and ``lib/script/script_generator.py`` share this function instead of
+    each repeating this check. Cascading rewrites for asset renames, derivative renames and merges likewise only change
+    names, not content, and also shift via this function (``ProjectManager._carry_script_plan_confirmations``).
     """
     stored = stored_review(project, episode)
     if stored.get("fingerprint") != before:
@@ -766,6 +804,8 @@ def migrate_script_plan_draft_in_place(
     if warnings:
 
         def _invalidate_unconfirmed(p: dict[str, Any]) -> None:
+            # Episodes that already stored a fingerprint are left alone: if the confirmed content was pre-migration, the fingerprint already mismatches naturally; if it was
+            # other content, review_status already judges pending_review.
             stored = stored_review(p, episode)
             if not stored.get("fingerprint"):
                 apply_confirmation(p, episode, before, str(stored.get("confirmed_at") or ""))

@@ -1,4 +1,4 @@
-"""Gemini 文本生成后端。"""
+"""Gemini text generation backend."""
 
 from __future__ import annotations
 
@@ -34,32 +34,39 @@ from .streaming import CONNECT_TIMEOUT, NativeSchemaRejected, TextDelta, execute
 
 DEFAULT_MODEL = "gemini-3.8-flash"
 
+# The values of these keywords are "name → sub-schema maps": their keys are property/definition names, not schema keywords.
+# When recursing, each value is a sub-schema (a key might happen to be called ``const`` and must not be recognized as the keyword).
 _SUBSCHEMA_MAP_KEYS = frozenset({"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"})
+# The values of these keywords are "instance data", not sub-schemas: do not recurse into them (content that happens to be called ``const`` is data).
 _INSTANCE_KEYWORDS = frozenset({"const", "enum", "default", "examples"})
+# Schema keywords not recognized by the Gemini Developer API's ``responseSchema``: stripped when they appear as keywords.
 _UNSUPPORTED_KEYWORDS = frozenset({"additionalProperties"})
 
 
 def _const_to_enum(node: object, *, in_subschema_map: bool = False) -> object:
-    """归一 schema 为 ``responseSchema`` 通道可表达的形态。
+    """Normalize the schema into a form the ``responseSchema`` channel can express.
 
-    三步归一（同一次位置感知遍历完成）：
-    1. 「值为标量」的 ``const: X`` → ``enum: [X]``（语义等价）。单值 ``Literal`` 在
-       ``model_json_schema()`` 里渲染为 ``const``，而 ``types.Schema`` 无 ``const`` 字段。
-    2. 含非字符串成员的 ``enum`` → 字符串枚举 + ``type: string``。``types.Schema`` 的
-       ``enum`` 仅支持字符串（proto 定义如此），整数时长枚举 ``[4,6,8]`` 转为 ``["4","6","8"]``
-       后精确集合的约束解码依然成立；解析侧 ``_duration_literal`` 的机械强转恢复 int。
-    3. 剥除 schema 关键字 ``additionalProperties``。严格模型（``extra="forbid"``）的
-       ``model_json_schema()`` 在每层对象都带 ``additionalProperties: false``，google-genai 对假值
-       原样发出 ``additional_properties``，Gemini Developer API 的 ``responseSchema`` 不认识该字段，
-       直接 400 INVALID_ARGUMENT。约束解码本身不会生成 schema 外的属性，剥除不损失约束，
-       下游仍按严格 Pydantic 模型复验。
+    Three normalization steps (done in the same position-aware traversal):
+    1. Scalar-valued ``const: X`` → ``enum: [X]`` (semantically equivalent). Single-value ``Literal`` renders as
+       ``const`` in ``model_json_schema()``, while ``types.Schema`` has no ``const`` field.
+    2. ``enum`` with non-string members → string enum + ``type: string``. ``types.Schema``'s ``enum`` only supports
+       strings (per the proto definition); after the integer duration enum ``[4,6,8]`` becomes ``["4","6","8"]``,
+       constrained decoding to the exact set still holds; the mechanical coercion in ``_duration_literal`` on the
+       parsing side restores int.
+    3. Strip the schema keyword ``additionalProperties``. For strict models (``extra="forbid"``),
+       ``model_json_schema()`` puts ``additionalProperties: false`` on every object level; google-genai sends falsy
+       values as ``additional_properties`` as is, and the Gemini Developer API's ``responseSchema`` does not recognize
+       that field and returns 400 INVALID_ARGUMENT directly. Constrained decoding never generates properties outside the
+       schema anyway, so stripping loses no constraint, and downstream still re-validates with the strict Pydantic model.
 
-    ``const`` 出现的位置有三种，须区分对待（这是正确性的不可约最小状态机）：
-    - **schema 关键字**：归一（仅标量，对齐本仓库唯一的 const 形态——单值时长 Literal）；
-      ``additionalProperties`` 同理仅在此位置剥除；
-    - **字段名**（``_SUBSCHEMA_MAP_KEYS`` 映射的 key）：当前 dict 的 key 是名字，其值仍是子 schema，
-      继续按 schema 递归（里面真正的 const 照常归一；叫 ``additionalProperties`` 的字段保留）；
-    - **实例数据**（``_INSTANCE_KEYWORDS`` 的值）：原样保留、不递归。
+    ``const`` can appear in three kinds of positions that must be treated differently (the irreducible minimal state
+    machine for correctness):
+    - **schema keyword**: normalize (scalars only, matching the only const form in this repo, the single-value duration
+      Literal); ``additionalProperties`` is likewise stripped only in this position;
+    - **field name** (keys of maps under ``_SUBSCHEMA_MAP_KEYS``): the current dict's keys are names and their values are
+      still sub-schemas; keep recursing as schema (real consts inside are normalized as usual; fields named
+      ``additionalProperties`` are kept);
+    - **instance data** (values of ``_INSTANCE_KEYWORDS``): kept as is, not recursed into.
     """
     if isinstance(node, list):
         return [_const_to_enum(item) for item in node]
@@ -84,14 +91,15 @@ def _const_to_enum(node: object, *, in_subschema_map: bool = False) -> object:
 
 
 def _to_response_schema(schema: dict | type) -> dict:
-    """把 response_schema 统一转成 Gemini ``response_schema``（``types.Schema``）可消费的 dict。
+    """Convert response_schema uniformly into a dict consumable by Gemini ``response_schema`` (``types.Schema``).
 
-    Gemini 有两条结构化输出通道：``response_schema``（wire 字段 ``responseSchema``，OpenAPI 子集，
-    上线已久，代理网关普遍能透传给真实上游执行约束解码）与 ``response_json_schema``（wire 字段
-    ``responseJsonSchema``，较新，多数代理网关的请求解析结构体不认识、会静默丢弃——丢弃后上游按
-    无 schema 的纯 JSON 模式自由生成，枚举/必填约束全部失效，线上大面积复现）。统一走前者：
-    先 ``resolve_schema`` 内联 ``$ref``，再经 ``_const_to_enum`` 把 ``const`` 与非字符串 ``enum``
-    归一为 ``types.Schema`` 可表达的字符串枚举，并剥除 ``additionalProperties``。
+    Gemini has two structured output channels: ``response_schema`` (wire field ``responseSchema``, an OpenAPI subset,
+    available for a long time, generally passed through by proxy gateways to the real upstream for constrained decoding)
+    and ``response_json_schema`` (wire field ``responseJsonSchema``, newer; most proxy gateways' request parsing
+    structs do not recognize it and silently drop it; after that the upstream generates freely in schema-less JSON
+    mode and all enum/required constraints are lost, reproduced widely in production). Always use the former: first
+    ``resolve_schema`` inlines ``$ref``, then ``_const_to_enum`` normalizes ``const`` and non-string ``enum`` into string
+    enums that ``types.Schema`` can express, and strips ``additionalProperties``.
     """
     normalized = _const_to_enum(resolve_schema(schema))
     assert isinstance(normalized, dict)
@@ -99,7 +107,7 @@ def _to_response_schema(schema: dict | type) -> dict:
 
 
 class GeminiTextBackend:
-    """Gemini 文本生成后端，支持 AI Studio 和 Vertex AI 两种模式。"""
+    """Gemini text generation backend, supporting both AI Studio and Vertex AI modes."""
 
     def __init__(
         self,
@@ -175,7 +183,7 @@ class GeminiTextBackend:
         system_prompt: str | None,
         max_output_tokens: int | None = None,
     ) -> genai.types.GenerateContentConfigDict:
-        """构建 generate_content 的 config 字典。"""
+        """Build the config dict for generate_content."""
         config: genai.types.GenerateContentConfigDict = {}
         if response_schema:
             config["response_mime_type"] = "application/json"

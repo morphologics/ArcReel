@@ -1,7 +1,7 @@
-"""索引生成器：按目录约定 ``endpoints/<slug>/definition.json`` + 可选 ``icon.<png|webp|svg>`` 投影索引。
+"""Index generator: projects the index from the directory convention ``endpoints/<slug>/definition.json`` + an optional ``icon.<png|webp|svg>``.
 
-条目元数据的唯一手写来源是定义 ``meta``；目录名即 slug。生成器只负责投影与发现，合规与否由
-:func:`arcreel_market_core.market.check_source` 判定——产物必须能过它。
+The only hand-written source of entry metadata is the definition's ``meta``; the directory name is the slug. The generator only does projection and discovery; whether the result is compliant is decided by
+:func:`arcreel_market_core.market.check_source` -- the output must pass it.
 """
 
 from __future__ import annotations
@@ -24,11 +24,12 @@ ICON_STEM = "icon"
 
 _HEADER_FIELDS = ("name", "description", "homepage")
 
+# Detail message in the ``definition_invalid`` diagnostic when an entry definition lacks the ``meta`` object.
 META_NOT_OBJECT_KEY = "val_market_detail_meta_not_object"
 
 
 class GenerateError(Exception):
-    """目录里有生成器无法投影的条目。"""
+    """The directory contains entries the generator cannot project."""
 
     def __init__(self, issues: list[MarketIssue]) -> None:
         super().__init__(f"cannot generate market index ({len(issues)} issues)")
@@ -43,10 +44,10 @@ def build_index(
     homepage: str | None = None,
     default_name: str | None = None,
 ) -> dict[str, Any]:
-    """生成 ``root`` 的索引。
+    """Generate the index for ``root``.
 
-    顶层字段优先取参数，其次沿用既有索引；``name`` 两者都取不到时（无索引、索引不可读或其 ``name``
-    不是字符串）用 ``default_name``，再退到目录名。
+    Top-level fields take the parameter first, then carry over the existing index; if ``name`` cannot be had from either (no index, an unreadable index, or its ``name``
+    not a string), use ``default_name``, then fall back to the directory name.
     """
     header = _existing_header(root)
     for field, value in (("name", name), ("description", description), ("homepage", homepage)):
@@ -81,7 +82,9 @@ def render_index(index: dict[str, Any]) -> str:
 
 def write_index(root: Path, index: dict[str, Any]) -> Path:
     path = root / INDEX_FILENAME
+    # The index is a generated artifact: if it was replaced by a symlink, replace the link itself, otherwise the write lands on the link target and the index file is unchanged in git.
     if path.is_symlink():
+        # When the generated market index has been replaced by a symlink, replace the link itself.
         path.unlink()  # hard-delete: derived -- 生成的市场索引被换成符号链接时替换链接本身
     path.write_text(render_index(index), encoding="utf-8")
     return path
@@ -146,5 +149,5 @@ def _entry_of(directory: Path, issues: list[MarketIssue]) -> dict[str, Any] | No
 
 
 def _symlink_issue(relative: str) -> MarketIssue:
-    """生成器从目录发现的条目与 ``check`` 同口径：市场源里被引用的路径不能是符号链接（见 :func:`_find_symlink`）。"""
+    """Entries the generator discovers from the directory use the same measure as ``check``: a referenced path in a market source must not be a symlink (see :func:`_find_symlink`)."""
     return MarketIssue(relative, ROOT_PATH, MarketIssueCode.SYMLINK_NOT_ALLOWED, {"value": relative})

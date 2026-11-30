@@ -1,4 +1,4 @@
-"""语音合成（TTS）服务层公共 API。"""
+"""Public API of the speech synthesis (TTS) service layer."""
 
 from lib.backends.audio_backends.base import (
     AudioBackend,
@@ -21,6 +21,7 @@ __all__ = [
 ]
 
 from lib.backends.audio_backends.ark_agent_plan import ArkAgentPlanAudioBackend
+# Backend auto-registration
 from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 from lib.backends.audio_backends.dashscope_speech_synthesizer import DashScopeSpeechSynthesizerBackend
 from lib.backends.audio_backends.gemini import GeminiAudioBackend

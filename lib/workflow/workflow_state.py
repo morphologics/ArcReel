@@ -94,11 +94,12 @@ def _decode_episode_cursor(cursor: str, revision: str, total: int) -> int:
 
 
 class WorkflowRequestError(ValueError):
-    """调用方给出的查询参数本身不合法。
+    """The query parameters given by the caller are themselves invalid.
 
-    与之相对的是持久化数据损坏（剧本骨架、content_mode / generation_mode 组合等）：
-    那类问题同样以 ``ValueError`` 家族抛出，但责任在服务端数据而非本次请求，消费方
-    据此区分「回 400 / invalid_request」与「按服务端故障上报」，不把排障方向指向调用方。
+    The counterpart is corrupt persisted data (script skeleton, content_mode / generation_mode combination, etc.): those
+    problems are also raised from the ``ValueError`` family, but the fault lies with server data rather than this
+    request; consumers use this to distinguish "return 400 / invalid_request" from "report as a server fault", so
+    troubleshooting is not pointed at the caller.
     """
 
 
@@ -160,6 +161,7 @@ class WorkflowActionType(StrEnum):
 
     PATCH_EPISODE_SCRIPT = "patch_episode_script"
 
+    # ``GenerationAction`` closed set; batch admission verdicts and task failures hand it back unchanged as next_action
     RETRY = "retry"
     FIX_INPUT = "fix_input"
     GENERATE_DEPENDENCY = "generate_dependency"
@@ -216,9 +218,12 @@ class WorkflowContent(BaseModel):
     script_item_count: int | None = None
     pending_authoring_ids: list[str] = Field(default_factory=list)
     needs_replan_ids: list[str] = Field(default_factory=list)
+    #: Characters / scenes / props (incl. derivatives) referenced by the episode but without a sheet; same verdict as the generation entry point (ADR 0073).
     referenced_assets_without_sheet: list[str] = Field(default_factory=list)
     unregistered_references: list[str] = Field(default_factory=list)
+    #: Assets (incl. derivatives) referenced by the episode with stale sheets. Stated only; not part of the suggested next step.
     referenced_asset_sheets_stale: list[str] = Field(default_factory=list)
+    #: Assets (incl. derivatives) referenced by the episode that lack a description and so cannot get a sheet. Stated only; not part of the suggested next step.
     referenced_assets_without_description: list[str] = Field(default_factory=list)
     episode_complete: bool = False
     project_complete: bool = False
@@ -254,16 +259,19 @@ class WorkflowStatus(BaseModel):
     """上一次迁移调整了什么、没能带入什么，用户尚未确认过时才给出；只作说明，不影响状态与阻断。"""
 
 
+#: Issue code recorded when the edit timeline directory cannot be read or a timeline file cannot be parsed.
 INVALID_EDIT_TIMELINES_CODE = "invalid_edit_timelines"
+#: ``next_action`` reason when an episode is complete and has no other suggested action; the next step is then ``none``.
 EPISODE_COMPLETE_REASON = "episode has an edit timeline"
+#: ``next_action`` reason when every episode in the query range is complete and the source is fully laid out.
 ALL_EPISODES_COMPLETE_REASON = "every episode has an edit timeline"
 
 
 def workflow_finished(status: WorkflowStatus) -> bool:
-    """建议的下一步已走到末尾：集查询里是一集完成且集内没有别的建议动作，项目查询里是全部完成。
+    """The suggested next step has reached the end: for an episode query, the episode is complete with no other suggested action; for a project query, everything is complete.
 
-    这不是「一集完成」的判定：完成的集仍可能有待编写条目等集内建议，那一集的完成看
-    ``content.episode_complete``。
+    This is not the "episode complete" verdict: a complete episode may still have in-episode suggestions such as
+    pending-authoring entries; for that episode's completion see ``content.episode_complete``.
     """
 
     return status.next_action.type is WorkflowActionType.NONE and status.next_action.reason in {
@@ -272,9 +280,11 @@ def workflow_finished(status: WorkflowStatus) -> bool:
     }
 
 
+#: Derived artifact state of each episode's script: generated if a final script is usable, segmented if there is only a script_plan.
 EpisodeScriptStatus = Literal["none", "segmented", "generated"]
 
 EpisodeProductionStatus = Literal["draft", "scripted", "in_production", "completed"]
+#: Artifact counting mode of the project summary: ``verified`` compares each item to its canonical state; ``registered`` only checks manifest registration and file presence.
 ProjectSummaryCurrency = Literal["verified", "registered"]
 
 
@@ -302,10 +312,11 @@ class ArtifactCount(BaseModel):
 
 
 def is_episode_complete(videos: ArtifactCount, *, has_edit_timeline: bool) -> bool:
-    """一集完成：视频齐全（可用 = current ∪ stale），且至少有一条剪辑时间线。
+    """An episode is complete: all videos present (usable = current ∪ stale) and at least one edit timeline.
 
-    这是「一集完成」唯一的判定，集进度、项目卡、制作状态的 ``episode_complete`` 与跨集选择都用它。
-    分镜图、待编写条目、待重新规划的单元与资产图都不参与，它们只作为集内建议的下一步。
+    This is the only "episode complete" verdict; episode progress, project cards, workflow status ``episode_complete``
+    and cross-episode selection all use it. Storyboard images, pending-authoring entries, units needing replan and
+    sheets do not take part; they only appear as suggested in-episode next steps.
     """
 
     return videos.total > 0 and videos.available >= videos.total and has_edit_timeline
@@ -318,6 +329,8 @@ class EpisodeSummary(BaseModel):
     script_status: EpisodeScriptStatus
     status: EpisodeProductionStatus
     needs_replan: int = Field(default=0, exclude=True)
+    # The episode's content size: storyboard mode reports the shot count, reference-to-video the video unit count,
+    # the same measure for all three content modes. Computed on read from script entry counts, not persisted.
     item_count: int
     duration_seconds: int
     storyboards: ArtifactCount
@@ -357,9 +370,11 @@ class ProjectSummary(BaseModel):
     schema_version: Literal[2] = 2
     needs_repair: bool
     repair_reason: str | None
+    #: Sheet counts keyed by ``ASSET_SPECS`` asset type; new asset types enter the projection automatically.
     assets: dict[str, ArtifactCount]
     episodes_summary: EpisodesSummary
     episodes: list[EpisodeSummary]
+    #: The whole source still has unplanned text: even if all existing episodes are complete, the project is not; the next step is to continue episode planning.
     source_remaining: bool
 
 
@@ -369,6 +384,7 @@ class EpisodeNextStep(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     episode: int
+    #: The episode's plan is invalid (its source was replanned); the next step is ``none``, waiting for a rebuild.
     plan_stale: bool
     episode_complete: bool
     next_action: WorkflowNextAction | None
@@ -472,10 +488,10 @@ def _action(
 
 
 def planning_docs(project: Mapping[str, Any], source: SourceRevisionResult | None) -> tuple[SourceDoc, ...]:
-    """把修订号计算那一次读取的原文转成整本源文：按项目登记的文件清单顺序，账本坐标系里的规范化全文。
+    """Turn the source read during revision computation into the whole source: in the project's registered file order, the normalised full text in the ledger coordinate system.
 
-    源文在一次状态查询里只读一遍：``compute_source_revision`` 已经把每份源文读进内存，
-    分集排布所需的归一化全文由那一次读取派生，不再回磁盘重读。
+    Sources are read only once per status query: ``compute_source_revision`` has already read every source into memory,
+    and the normalised full text needed for episode layout is derived from that read instead of re-reading disk.
     """
 
     if source is None or source.blockers:
@@ -504,7 +520,7 @@ def _episode_production_status(
     *,
     has_edit_timeline: bool,
 ) -> EpisodeProductionStatus:
-    """完成按 ``is_episode_complete`` 判定；分镜图或视频有任何一件可用即为制作中。"""
+    """Completion is judged by ``is_episode_complete``; in production if any storyboard image or video is usable."""
 
     if script_status != "generated":
         return "draft"
@@ -727,6 +743,7 @@ class WorkflowStateService:
             issues.append(WorkflowBlocker(code="invalid_project_mode", path="content_mode", reason=str(exc)))
             return {"state": "blocked", "path": path}, [], None
         raw_items, id_field, _kind = resolve_kind_items(script, kind=kind)
+        # An empty final script is valid (see docs/adr/0091): "non-empty" only remains in the output acceptance of each AI generation action.
         if not isinstance(raw_items, list) or not all(isinstance(item, dict) for item in raw_items):
             issues.append(
                 WorkflowBlocker(
@@ -979,14 +996,15 @@ class WorkflowStateService:
         media_paths: set[str] | None = None,
         currency: ProjectSummaryCurrency = "verified",
     ) -> ProjectSummary:
-        """项目在广度视图上的投影（见 ``ProjectSummary``）。
+        """The project's projection in the overview (see ``ProjectSummary``).
 
-        ``preloaded_scripts`` 按 ``episodes[].script_file`` 原值作 key，命中即复用调用方
-        （项目列表把同一份剧本喂给封面解析）已经读过的那份，一次列表请求每集只读一次剧本。
+        ``preloaded_scripts`` is keyed by the raw ``episodes[].script_file`` value; on a hit, reuse the copy the caller
+        already read (the project list feeds the same script to cover resolution), so one list request reads each script once.
 
-        ``currency`` 选产物判定口径：``verified`` 逐件与规范状态比对，代价是每件产物都要
-        重建基线（读清单、哈希分镜图与其引用图）；``registered`` 一次读入清单，只判断登记
-        与在场，不读产物内容（在场检查只探一个字节）。列表页取后者，其余取前者。
+        ``currency`` selects the artifact counting mode: ``verified`` compares each item to its canonical state at the cost
+        of rebuilding the baseline for every artifact (read the manifest, hash storyboard images and their referenced
+        images); ``registered`` reads the manifest once and only checks registration and presence without reading artifact
+        content (the presence check probes only one byte). The list page uses the latter, everything else the former.
         """
 
         project = self.pm.load_project(project_name) if project is None else project
@@ -1012,6 +1030,8 @@ class WorkflowStateService:
                 else ArtifactCurrencyResolver(project_path, project=project)
             )
         except (ArtifactManifestError, OSError, RuntimeError, sqlite3.DatabaseError, TypeError, ValueError):
+            # When the manifest cannot be read, do not fall back to "file exists = artifact exists": this projection always reports
+            # 0 usable, matching how the workbench records it as an artifact_currency_unavailable blocker.
             resolver = None
         assets = self._asset_counts(project_path, project, resolver) if episode_numbers is None else {}
         episode_summaries = []
@@ -1163,6 +1183,8 @@ class WorkflowStateService:
         try:
             return self.pm.load_script_readonly(project_name, script_file)
         except (FileNotFoundError, OSError, ValueError, json.JSONDecodeError):
+            # Listing projects does not fail because one episode's script is corrupt: that episode reports 0 artifacts, and the
+            # corruption itself is reported as an invalid_script blocker by the workbench's workflow status query.
             return None
 
     def _episode_script_status(
@@ -1173,10 +1195,10 @@ class WorkflowStateService:
         entry: dict[str, Any],
         resolver: ArtifactComparer | None,
     ) -> EpisodeScriptStatus:
-        """由 script_plan 与正式脚本的产物态派生该集的脚本进度。
+        """Derive the episode's script progress from the artifact states of script_plan and the final script.
 
-        集规划状态为 stale 且脚本规划尚未重建的集（重新规划后原文范围已失效）回到 none：它的
-        下游要重做。判定与顶栏同用 ``_stale_episode_plan``，重建完成后按常规产物态派生。
+        Episodes whose plan is stale and whose script plan has not been rebuilt (source range invalidated by replanning) go
+        back to none: their downstream must be redone. Uses ``_stale_episode_plan`` like the top bar; after rebuild, derived from the usual artifact state.
         """
 
         if project.get("content_mode") != "ad" and self._stale_episode_plan(project_path, project, number, entry)[0]:
@@ -1201,11 +1223,11 @@ class WorkflowStateService:
         episodes: list[tuple[int, dict[str, Any]]],
         failure: MigrationFailureRecord,
     ) -> ProjectSummary:
-        """升级失败的项目照常列出，但一件产物都不报可用。
+        """Projects whose upgrade failed are still listed, but no artifact is reported as usable.
 
-        产物清单是唯一的产物口径，而它对未升级的数据不可读——报「有几件可用」就要
-        退回按文件是否存在计数，恰是本口径要退场的那一套。用户仍看到项目、集数与
-        待修复原因，只读入口照常打开。
+        The artifact manifest is the only artifact measure and it cannot be read for un-upgraded data; reporting "N usable"
+        would mean falling back to counting by file existence, exactly the approach this measure is retiring. Users still
+        see the project, episode count and the reason to fix; read-only entry points open as usual.
         """
 
         summaries = [
@@ -1237,10 +1259,11 @@ class WorkflowStateService:
         )
 
     def _shared_facts(self, project_path: Path, project: dict[str, Any]) -> _SharedWorkflowFacts:
-        """一次查询内各集共用的事实。
+        """Facts shared by all episodes within one query.
 
-        阻断项只收「项目整体不可用」：创作类型或生成模式读不出（无从判定任何内容），或产物清单读不出。
-        其余数据问题进 ``issues``，只在现状里陈述，不挡其他内容与操作（见 ``docs/adr/0091``）。
+        Blockers only cover "project unusable as a whole": content mode or generation mode unreadable (nothing can be judged),
+        or the artifact manifest unreadable. Other data problems go into ``issues``, only stated in the current state, not
+        blocking other content and operations (see ``docs/adr/0091``).
         """
         mode = project.get("content_mode")
         generation_mode = project.get("generation_mode")
@@ -1281,6 +1304,9 @@ class WorkflowStateService:
                         reason="ad workflow does not support grid storyboards",
                     )
                 )
+        # ``get_status`` refuses an unmigrated project before reaching here, so the
+        # only way to arrive without a resolver is a damaged sidecar — a blocker,
+        # never permission to classify artifacts by filesystem existence instead.
         currency: ArtifactCurrencyResolver | None = None
         try:
             currency = ArtifactCurrencyResolver(project_path, project=project)
@@ -1365,10 +1391,11 @@ class WorkflowStateService:
         project_path: Path,
         shared: _SharedWorkflowFacts,
     ) -> WorkflowStatus:
-        """没有指定集时：取账本顺序中第一个未完成、且集规划状态不是 stale 的集。
+        """Without a given episode: take the first episode in ledger order that is incomplete and whose plan is not stale.
 
-        其余集都完成时回到项目层：整本源文还有未切分的原文就继续分集规划；有 stale 集时停在
-        第一个 stale 集上陈述现状，不给动作；否则全部完成。
+        When all other episodes are complete, return to project level: if the whole source still has unsplit text, continue
+        episode planning; if there are stale episodes, stop at the first stale one and state the situation without an action;
+        otherwise everything is complete.
         """
         if not shared.episodes:
             return self._project_status(project, shared)
@@ -1410,7 +1437,7 @@ class WorkflowStateService:
     def _planning_action(
         self, project: dict[str, Any], shared: _SharedWorkflowFacts, reason: str
     ) -> WorkflowNextAction:
-        """继续分集规划的动作：规划器会拒绝接续时（切出集缺位置记录、源文已改动）改为从头重置。"""
+        """Action to continue episode planning: when the planner would refuse to continue (split episode lacks a position record, source changed), reset from scratch instead."""
         if legacy_cut_episode_ids(project):
             return _action(
                 WorkflowActionType.RESET_EPISODE_PLANNING,
@@ -1456,7 +1483,7 @@ class WorkflowStateService:
         }
 
     def _project_status(self, project: dict[str, Any], shared: _SharedWorkflowFacts) -> WorkflowStatus:
-        """没有集的项目：有整本源文则 AI 分集规划，否则上传原文；两者都可以改为新建一集。"""
+        """Project without episodes: AI episode planning if there is a whole source, otherwise upload source; either can be replaced by creating a new episode."""
         if shared.whole_source:
             next_action = self._planning_action(project, shared, "episode ledger has no episodes")
         else:
@@ -1534,9 +1561,9 @@ class WorkflowStateService:
     def _stale_episode_plan(
         project_path: Path, project: dict[str, Any], number: int, entry: Mapping[str, Any]
     ) -> tuple[bool, str | None]:
-        """集规划状态为 stale 且脚本规划尚未重建：返回 ``(是否 stale, 重建基线 revision)``。
+        """Episode plan is stale and the script plan not yet rebuilt: returns ``(is stale, rebuild baseline revision)``.
 
-        重建完成（正式 script_plan 已不是 stale 时的那一份，或已显式记下重建完成）后按常规内容陈述。
+        After the rebuild (the formal script_plan is no longer the stale one, or rebuild completion was explicitly recorded), content is stated as usual.
         """
         if entry.get("ledger_status") != "stale":
             return False, None
@@ -1576,7 +1603,7 @@ class WorkflowStateService:
 
     @staticmethod
     def _reference_admission(project: dict[str, Any], items: list[dict[str, Any]], kind: str | None) -> Any:
-        """本集条目的引用准入，与生成入口同一判定（ADR 0073）：正文单元从正文派生，分镜条目读引用字段。"""
+        """Reference admission of the episode's entries, same verdict as the generation entry point (ADR 0073): text units derive it from their text, shot entries read the reference fields."""
         catalog = build_reference_catalog(project)
         if kind != "video_units":
             return admit_storyboard_items(catalog, items)
@@ -1748,7 +1775,7 @@ class WorkflowStateService:
         shared: _SharedWorkflowFacts,
         selected: tuple[int, dict[str, Any]],
     ) -> WorkflowStatus:
-        """一集的内容现状、各 AI 操作的准入与建议的下一步（顺序见 ``docs/adr/0091`` 与 Spec）。"""
+        """An episode's current content state, admission of each AI operation and the suggested next step (order: see ``docs/adr/0091`` and the Spec)."""
         number, entry = selected
         mode = project.get("content_mode")
         is_ad = mode == "ad"
@@ -1812,6 +1839,8 @@ class WorkflowStateService:
                 "state": "confirmed" if review == "confirmed" else "pending",
                 "revision": artifacts["script_plan"].get("revision"),
             }
+            # While a final script is in use, an unconfirmed re-run plan is only stated as awaiting confirmation and does not enter
+            # the next step; for episodes whose plan is stale the old script is unusable, and the rebuilt plan must still be confirmed.
             formal_in_use = entry.get("ledger_status") != "stale" and script_review.prompt_authoring_generated(
                 project_path, project, number
             )
@@ -1859,6 +1888,9 @@ class WorkflowStateService:
             )
             issues.extend(facts.video_issues)
             artifacts["videos"] = facts.videos
+            # Narration audio is reported as information only and does not affect the next step: missing TTS does not block
+            # editing, and filling TTS is started explicitly by the user (see generate_narration_audio); post-dubbed projects do
+            # not need TTS and report no gap. Unreadable narration status only lands on the collection's state, not in issues.
             artifacts["audio"] = (
                 self._media_collection(
                     items,

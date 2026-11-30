@@ -40,6 +40,7 @@ from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import add_typed_video_version
 from tests.fakes import use_project_manager
 
+# The artifact manifest is the single source for reading generated artifacts; the restore path only makes sense against a real v8 project directory.
 _MINIMAL_PROJECT = {
     "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
     "title": "Demo",
@@ -71,7 +72,7 @@ _MINIMAL_SCRIPT = {
 
 
 def _write_minimal_project(project_path: Path) -> None:
-    """落一个当前 schema 版本的最小项目：产物清单的取证要读到 project.json 与剧集绑定。"""
+    """Persist a minimal project at the current schema version: the artifact manifest's evidence needs to read project.json and the episode bindings."""
     project_path.mkdir(parents=True, exist_ok=True)
     project_path.joinpath("project.json").write_text(json.dumps(_MINIMAL_PROJECT, ensure_ascii=False), encoding="utf-8")
     scripts_dir = project_path / "scripts"
@@ -194,9 +195,9 @@ def test_non_typed_storyboard_restore_enters_version_commit_from_metadata_transa
 
 
 class _GridPM:
-    """记录剧本侧写回调用的 ProjectManager 替身，供 grids 还原用例断言「不碰剧本」。
+    """ProjectManager stand-in that records script-side write-back calls, so the grids restore cases can assert "the script is not touched".
 
-    ``load_project`` 供还原的宫格写闸门取项目形态，默认返回一个允许宫格写入的项目。
+    ``load_project`` lets the restore's grid write gate get the project shape; by default it returns a project that allows grid writes.
     """
 
     def __init__(self, project_path, project=None):
@@ -817,8 +818,9 @@ class TestVersionsRouter:
             assert unsupported.status_code == 400
 
     def test_grid_restore_resets_split_state_without_touching_scripts(self, tmp_path, monkeypatch):
-        """grids 还原放行：只换回联合图并复位宫格记录的切分态；不同步任何剧本、
-        frame_chain 原样保留，分镜图不被触碰。"""
+        """grids restore is allowed: it only swaps back the composite and resets the grid record's split state; no script is synced,
+        frame_chain is kept as is, and storyboard images are not touched.
+        """
         from lib.script.grid.grid_manager import GridManager
         from lib.script.grid.models import GridGeneration
 
@@ -863,6 +865,8 @@ class TestVersionsRouter:
         assert saved.error_message is None
         assert saved.split_at is None
         assert [c.to_dict() for c in saved.frame_chain] == frame_chain_before
+        # The frozen ratio stays unchanged: the restore swaps back a historical composite whose output ratio was not recorded with the version,
+        # so rewriting it to the project's current ratio would crop the old image by the new ratio. The opposite of manual upload (which rewrites to the current ratio).
         assert saved.video_aspect_ratio == "16:9"
         assert fake_pm.update_calls == []
 
@@ -894,6 +898,8 @@ class TestVersionsRouter:
         image_path.write_bytes(b"historical-grid")
         if record_bytes is not None:
             (grids_dir / f"{grid_id}.json").write_bytes(record_bytes)
+        # Seed a historical invalid sidecar directly. Normal Manifest writers reject
+        # two keys owning one formal path, while restore must still repair old data.
         entries = {}
         for episode in (1, 2):
             entries[ArtifactKey.episode_grid(episode, grid_id).encode()] = {
@@ -948,9 +954,9 @@ class TestVersionsRouter:
         ],
     )
     def test_grid_restore_rejected_when_grid_writes_disabled(self, tmp_path, monkeypatch, project, expected_detail):
-        """还原与重生成/切分/上传共用宫格写闸门：广告项目与关闭宫格开关的项目一律拒绝。
+        """Restore shares the grid write gate with regenerate/split/upload: ad projects and projects with the grid switch off are always refused.
 
-        还原同样会换掉联合图并复位宫格记录，闸门漏在这里就成了改写残留 grid 的绕行路径。
+        Restore also swaps the composite and resets the grid record, so a gap in the gate here would become a detour for rewriting leftover grids.
         """
         from lib.script.grid.grid_manager import GridManager
         from lib.script.grid.models import GridGeneration
@@ -983,23 +989,26 @@ class TestVersionsRouter:
             resp = client.post(f"/api/v1/projects/demo/versions/grids/{grid.id}/restore/1")
 
         assert resp.status_code == 400
+        # Assert the specific message: each of the two gates triggers on its own, not replaced by the other's 400
         assert expected_detail in resp.json()["detail"]
+        # Refusal stops everything: the composite was not replaced, and the grid record's split state is kept as is
         assert (tmp_path / "grids" / f"{grid.id}.png").read_bytes() == b"original-bytes"
         saved = GridManager(tmp_path).get(grid.id)
         assert saved is not None
         assert saved.split_at == "2026-01-01T00:00:00+00:00"
 
     def test_non_grid_restore_unaffected_by_grid_gate(self, monkeypatch, tmp_path):
-        """闸门只作用于 grids：其它资源类型的还原不因项目宫格配置被拦。"""
+        """The gate only applies to grids: restores of other resource types are not blocked by the project's grid config."""
         client, _fake_pm = _client(monkeypatch, tmp_path)
         with client:
             resp = client.post("/api/v1/projects/demo/versions/characters/Alice/restore/1")
         assert resp.status_code == 200
 
     def test_grid_restore_keeps_in_flight_status(self, tmp_path, monkeypatch):
-        """生成在途时还原不把记录复位成 completed：记录一旦谎报空闲，
-        切分/上传的在途闸门就会放行，用户可对着即将被 worker 覆写的联合图落格。
-        切分态仍无条件作废——联合图内容确已换成历史版本。"""
+        """Restoring while generation is in flight does not reset the record to completed: once the record falsely claims to be idle,
+        the in-flight gates of split/upload would let through, and the user could split the composite that the worker is about to overwrite.
+        The split state is still unconditionally invalidated, since the composite content really was swapped for a historical version.
+        """
         from lib.script.grid.grid_manager import GridManager
         from lib.script.grid.models import GridGeneration
 
@@ -1039,7 +1048,7 @@ class TestVersionsRouter:
         assert saved.split_at is None
 
     def test_reference_video_restore_returns_thumbnail_fingerprint(self, tmp_path, monkeypatch):
-        """reference_videos 还原放行：清缩略图并以 fingerprint=0 通知前端失效。"""
+        """reference_videos restore is allowed: clear the thumbnail and notify the frontend of invalidation with fingerprint=0."""
         from lib.project.project_manager import ProjectManager
 
         real_pm = ProjectManager(tmp_path)
@@ -1087,6 +1096,7 @@ class TestVersionsRouter:
             assert body["file_path"] == "reference_videos/E1U1.mp4"
             assert body["asset_fingerprints"]["reference_videos/thumbnails/E1U1.jpg"] == 0
 
+        # The thumbnail file is deleted; unit metadata clears the stale video_uri / video_thumbnail
         assert not thumb.exists()
         script = real_pm.load_script("demo", "episode_1.json")
         ga = script["video_units"][0]["generated_assets"]
@@ -1096,7 +1106,7 @@ class TestVersionsRouter:
         assert ga["status"] == "completed"
 
     def test_ad_reference_video_restore_preserves_inert_legacy_source_signature(self, tmp_path, monkeypatch):
-        """还原只更新成片元数据；遗留来源签名既不读取版本档案，也不清理或覆盖。"""
+        """Restore only updates final-cut metadata; the legacy source signature is neither read from the version archive nor cleaned up or overwritten."""
         from lib.project.project_manager import ProjectManager
 
         real_pm = ProjectManager(tmp_path)
@@ -1143,7 +1153,7 @@ class TestVersionsRouter:
         assert ga["source_signature"] == "signature-of-current-product"
 
     def test_video_restore_clears_stale_uri_and_thumbnail_metadata(self, tmp_path, monkeypatch):
-        """videos 还原同步剧本元数据：还原的是历史本地文件，过期 provider URI 与已删缩略图须清空。"""
+        """videos restore syncs script metadata: what is restored is a historical local file, so the stale provider URI and the deleted thumbnail must be cleared."""
         from lib.project.project_manager import ProjectManager
 
         real_pm = ProjectManager(tmp_path)
@@ -1199,9 +1209,9 @@ class TestVersionsRouter:
         assert ga["status"] == "completed"
 
     def test_resolve_resource_path_rejects_traversal(self):
-        """resource_id 拼出的绝对路径若逃出项目目录，必须 400（路径遍历防护）。
+        """If the absolute path built from resource_id escapes the project directory, it must be 400 (path traversal protection).
 
-        正常路由的 path 参数不会含 `/`，故直接对 helper 断言这道收口防护。
+        Path parameters of normal routes never contain `/`, so this guard is asserted directly against the helper.
         """
         project_path = Path(tempfile.gettempdir()) / "demo"
 
@@ -1222,6 +1232,8 @@ class TestVersionsRouter:
             project_path,
         )
         assert relative == "characters/Alice.png"
+        # The helper returns, via safe_join, an absolute path normalized by realpath (symlinks expanded),
+        # so the assertion joins against the realpath of the same input base.
         expected = Path(os.path.realpath(project_path)) / "characters" / "Alice.png"
         assert current_file == expected
 
@@ -1280,8 +1292,9 @@ class TestVersionsRouter:
         assert updated["segments"][0]["generated_assets"]["storyboard_image"] == "storyboards/scene_E1S01.png"
 
     def test_storyboard_restore_refuses_while_a_sibling_script_is_dirty(self, tmp_path, monkeypatch):
-        """跨集同步会跳过脏 sibling，但产物清单认领要按全部剧集绑定取证：
-        脏 sibling 让认领无法解析，整个还原按 400 拒绝而不是静默放行。"""
+        """Cross-episode sync skips dirty siblings, but the artifact manifest claim takes evidence from all episode bindings:
+        a dirty sibling makes the claim unresolvable, so the whole restore is refused with 400 rather than silently allowed.
+        """
         from lib.project.project_manager import ProjectManager
 
         pm = ProjectManager(tmp_path)
@@ -1311,7 +1324,7 @@ class TestVersionsRouter:
         )
 
     def test_storyboard_restore_unexpected_error_surfaces_as_5xx(self, tmp_path, monkeypatch):
-        """跨集同步遇未预期异常时不再被 except Exception 吞掉，让 router 层 5xx 暴露问题。"""
+        """An unexpected exception during cross-episode sync is no longer swallowed by except Exception, so the router layer exposes the problem as 5xx."""
         project_path = tmp_path / "demo"
         scripts_dir = project_path / "scripts"
         scripts_dir.mkdir(parents=True)
@@ -1420,13 +1433,13 @@ class TestVersionsRouter:
         assert script_path.read_bytes() == before
 
     def test_storyboard_restore_transient_oserror_does_not_5xx(self, tmp_path, monkeypatch):
-        """跨集同步 sibling 集遇到 transient IO 错误(OSError)不应让主集 restore 5xx——
-        restore 主集已成功,housekeeping 性质的 sibling 同步应降级跳过 + warning。
+        """A transient IO error (OSError) in a sibling episode during cross-episode sync should not make the main episode's restore 5xx:
+        the main restore already succeeded, and the housekeeping-style sibling sync should degrade to skip + warning.
         """
         from lib.project.project_manager import ProjectManager
 
         class _TransientIOFailPM(ProjectManager):
-            """只在 sibling 集读取边界注入 transient IO failure。"""
+            """Inject a transient IO failure only at the sibling episode read boundary."""
 
             def __init__(self, projects_root):
                 super().__init__(projects_root)
@@ -1477,7 +1490,7 @@ class TestVersionsRouter:
         assert updated["segments"][0]["generated_assets"]["storyboard_image"] == "storyboards/scene_E1S01.png"
 
     def test_restore_returns_asset_fingerprints(self, monkeypatch, tmp_path):
-        """版本还原应返回受影响文件的 fingerprint"""
+        """Version restore should return the fingerprints of the affected files"""
         fake_pm = _FakePM(tmp_path)
         fake_pm.get_project_path = lambda name: tmp_path
 

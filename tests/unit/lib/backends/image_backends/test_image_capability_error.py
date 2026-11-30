@@ -1,4 +1,4 @@
-"""ImageCapabilityError 携带稳定 code + 上下文 params。"""
+"""ImageCapabilityError carries a stable code + context params."""
 
 from lib.backends.image_backends import ImageCapabilityError
 

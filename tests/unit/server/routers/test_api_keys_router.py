@@ -1,7 +1,7 @@
 """
-API Key 管理路由集成测试
+API Key management router integration tests
 
-通过 TestClient 测试 POST/GET/DELETE /api/v1/api-keys 端点。
+Tests the POST/GET/DELETE /api/v1/api-keys endpoints via TestClient.
 """
 
 from unittest.mock import AsyncMock, patch

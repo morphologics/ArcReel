@@ -1,7 +1,7 @@
 """
-版本管理 API 路由
+Version management API routes
 
-处理版本查询和还原请求。
+Handles version queries and restore requests.
 """
 
 import asyncio
@@ -46,6 +46,10 @@ from server.services.tasks.derivative_sheet_tasks import point_derivative_at_she
 
 router = APIRouter()
 
+# Resource types restorable through this route (API surface policy). Path shapes are delegated to
+# lib.project.resource_paths; this route only allows the types that have a post-restore metadata sync branch.
+# Restoring grids only swaps back the grid composite file and resets the grid record's split state; it does not
+# trigger a split or touch any storyboard image -- grid split is done explicitly by the grid split endpoint.
 _RESTORABLE_RESOURCE_TYPES = frozenset(
     {
         "storyboards",
@@ -63,7 +67,7 @@ _RESTORABLE_RESOURCE_TYPES = frozenset(
 
 
 def get_version_manager(project_name: str) -> VersionManager:
-    """获取项目的版本管理器"""
+    """Get the project's version manager"""
     project_path = get_project_manager().get_project_path(project_name)
     return VersionManager(project_path)
 
@@ -73,7 +77,9 @@ def _resolve_resource_path(
     resource_id: str,
     project_path: Path,
 ) -> tuple[Path, str]:
-    """返回 (current_file_absolute, relative_file_path)；资源类型不可还原或 ID 越界时抛出领域异常。"""
+    """Return (current_file_absolute, relative_file_path); raise a domain exception when the resource type is not
+    restorable or the ID is out of range.
+    """
     if resource_type not in _RESTORABLE_RESOURCE_TYPES:
         raise BadRequestError("unsupported_resource_type", resource_type=resource_type)
     return resolve_media_file(resource_type, resource_id, project_path)
@@ -86,13 +92,16 @@ def _sync_grid_record(
     on_commit: Callable[[], None] | None = None,
     on_miss: Callable[[], None] | None = None,
 ) -> None:
-    """还原联合图后复位宫格记录：内容已换回历史版本，旧的落格结果不再对应当前图。
+    """Reset the grid record after restoring the grid composite: the content has been swapped back to a historical
+    version, so the old grid split results no longer match the current image.
 
-    只动宫格记录自身（split_at / 失败态），不同步剧本或分镜——落格由切分端点显式执行；
-    frame_chain 原样保留。记录缺失/损坏时跳过：联合图文件已还原成功，记录属 best-effort。
+    Only touches the grid record itself (split_at / failure state), without syncing the script or shots -- grid
+    split is done explicitly by the split endpoint; frame_chain is kept as is. Skip when the record is
+    missing/corrupt: the composite file was restored successfully, and the record is best-effort.
 
-    还原本身不设在途闸门（与分镜图还原同口径），复位口径见
-    ``GridGeneration.mark_composite_replaced``：生成在途时保留在途态，否则记录会谎报空闲。
+    Restore itself has no in-flight gate (same as storyboard image restore); for the reset convention see
+    ``GridGeneration.mark_composite_replaced``: while generation is in flight the in-flight state is kept, otherwise
+    the record would falsely report idle.
     """
     from lib.script.grid.grid_manager import GridManager
 
@@ -112,6 +121,8 @@ _RESOURCE_TO_ASSET_TYPE: dict[str, str] = {
     "props": "prop",
     "products": "product",
 }
+# Asset sheets, derivative asset sheets and storyboard images: when restoring to a manual upload record, re-register
+# by the uploaded bytes.
 _UPLOAD_CLAIMED_RESOURCE_TYPES = frozenset(
     {*_RESOURCE_TO_ASSET_TYPE, CHARACTER_DERIVATIVE_RESOURCE_TYPE, "storyboards"}
 )
@@ -142,6 +153,10 @@ def _commit_non_typed_restore_claim(
         return
 
     if resource_type in _UPLOAD_CLAIMED_RESOURCE_TYPES and (record or {}).get("source") == MANUAL_UPLOAD_VERSION_SOURCE:
+        # Restoring to an asset sheet or derivative asset sheet brought in as a finished product (uploaded by the
+        # author or applied from the asset library), or to a storyboard image uploaded by the author: the selected
+        # record is already this manual upload record, so the planner projects the basis from the uploaded bytes, and
+        # forgets it if no projection is possible.
         register_current_resource_artifact(
             project_path,
             resource_type=resource_type,
@@ -317,7 +332,9 @@ async def restore_derivative_version(
 
 
 async def read_resource_versions(project_name: str, resource_type: str, resource_id: str) -> dict[str, Any]:
-    """版本列表的读取实现。资源 id 带层级（角色衍生）的路由不能走单段路径参数，共用此函数。"""
+    """Read implementation of the version list. Routes whose resource id is hierarchical (character derivatives) cannot
+    use a single-segment path parameter, so they share this function.
+    """
     try:
 
         def _sync():
@@ -334,6 +351,7 @@ async def read_resource_versions(project_name: str, resource_type: str, resource
         return result
 
     except ValueError as e:
+        # Bad requests such as an invalid project name / corrupt versions.json; str(e) may contain paths, log only
         logger.warning("invalid version query request: %s", e)
         raise BadRequestError("request_invalid") from e
 
@@ -439,7 +457,9 @@ async def restore_resource_version(
     resource_id: str,
     version: int,
 ) -> dict[str, Any]:
-    """版本还原的实现。资源 id 带层级（角色衍生）的路由不能走单段路径参数，共用此函数。"""
+    """Implementation of version restore. Routes whose resource id is hierarchical (character derivatives) cannot use a
+    single-segment path parameter, so they share this function.
+    """
     try:
         if is_typed_media_restore_resource(resource_type):
             vm = await asyncio.to_thread(get_version_manager, project_name)
@@ -454,6 +474,9 @@ async def restore_resource_version(
                 )
 
         def _sync():
+            # Restore is also a grid composite write path (swap back a historical composite + reset the grid record),
+            # sharing the admission check with regenerate/split/upload; miss it here and a banned project could bypass
+            # via restore.
             if resource_type == "grids":
                 ensure_grid_writable(get_project_manager().load_project(project_name))
 
@@ -495,5 +518,6 @@ async def restore_resource_version(
                 return await run_sync_transaction(_sync)
 
     except ValueError as e:
+        # Bad requests such as an invalid project name / out-of-range resource_id; str(e) may contain paths, log only
         logger.warning("invalid version restore request: %s", e)
         raise BadRequestError("request_invalid") from e

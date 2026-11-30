@@ -23,7 +23,6 @@ import os
 
 # YouReel: the production default locale is English; upstream's tests are written against the Chinese default, so the
 # suite runs with "zh" (set before any lib.i18n import). tests/unit/lib/i18n/test_youreel_default_locale.py checks "en".
-# YouReel：生产默认语言为英文；上游测试按中文默认值编写，测试套件以 "zh" 运行（在 import lib.i18n 之前设置）。
 os.environ.setdefault("ARCREEL_DEFAULT_LOCALE", "zh")
 
 import asyncio
@@ -45,22 +44,24 @@ from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock
 
 import pytest
+# The same entry point pytest uses at collection time to resolve positional command-line arguments and raise
+# UsageError for missing ones; `pytest_sessionstart` below reuses it so session-start validation matches collection.
 from _pytest.main import resolve_collection_argument
 from sqlalchemy import create_mock_engine, event, pool, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from tests.memory_db_guard import install_shared_connection_write_guard
 
-# `lib.db.engine` 的模块级 engine 在 import 期就按 `DATABASE_URL` 绑定，进程内不再重建，
-# 所以覆写必须发生在下方任何会传染到该模块的 import 之前。未显式指定时它落在仓库根的
-# `projects/arcreel.db`：一份文件被 xdist 的多个 worker 共用，且 schema 只由某个先跑到
-# 的用例顺带建出——用例间因此存在隐式顺序依赖。钉到本进程独占的临时库上，schema 由
-# `shared_db_schema` 显式建立。DATABASE_URL 已由外部给定（postgres-compat job、
-# 逐个用例 monkeypatch 的 alembic 用例）时不介入。
+# The module-level engine of `lib.db.engine` binds to `DATABASE_URL` at import time and is never rebuilt in the
+# process, so the override must happen before any import below that reaches that module. If not set explicitly it
+# lands in `projects/arcreel.db` at the repo root: one file shared by several xdist workers, with the schema built
+# only incidentally by whichever test runs first, so tests have hidden ordering dependencies. Pin it to a temp DB
+# owned by this process, with the schema built explicitly by `shared_db_schema`. Stay out of it when DATABASE_URL is
+# given from outside (the postgres-compat job, alembic tests that monkeypatch it per test).
+# xdist workers inherit environ from the controller, including the URL written here;
+# `_OWNED_DB_MARKER` lets a worker recognize "minted by the tests, not given from outside" and mint its own, so each
+# process owns its DB.
 #
-# xdist 的 worker 从 controller 继承 environ，会连这里写下的 URL 一起带过去；
-# `_OWNED_DB_MARKER` 让 worker 认出「这是测试自己铸的、不是外部给的」，各自另铸一份，
-# 从而每个进程都独占一个库。
 _OWNED_DB_MARKER = "ARCREEL_TEST_OWNED_DB"
 _OWNED_TEST_DB_DIR: str | None = None
 _OWNED_TEST_DB_OWNER_PID = os.getpid()
@@ -77,14 +78,15 @@ if not os.environ.get("DATABASE_URL", "").strip() or os.environ.get(_OWNED_DB_MA
     _OWNED_TEST_DB_DIR = tempfile.mkdtemp(prefix="arcreel-test-db-")
     os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_OWNED_TEST_DB_DIR}/arcreel.db"
     os.environ[_OWNED_DB_MARKER] = "1"
-    # 回收挂在 atexit 而非 fixture teardown 上：`--collect-only`（CI 的分类 marker 闸门）
-    # 与收集期中断都只 import conftest、不跑 fixture。
+    # Cleanup hangs off atexit rather than fixture teardown: `--collect-only` (CI's classification marker gate) and
+    # collection-time interruption only import conftest and run no fixtures.
     atexit.register(_remove_owned_test_db_dir)
 
-# 数据根与 Claude SDK 配置目录同理：默认值是仓库根下的 `projects/` 与用户的 `~/.claude`，
-# 布局迁移会在其上挪目录、改会话目录。收集期 import `server.app` 就会建出 Assistant 服务
-# 单例并按当时的数据根固定下来，所以须在任何 import 之前钉到本进程独占的临时目录；
-# 每个用例再由 `isolated_data_root` 换成各自的空数据根。
+# Same for the data root and the Claude SDK config dir: the defaults are `projects/` at the repo root and the user's
+# `~/.claude`, and layout migration moves directories and changes session dirs on them. Importing `server.app` at
+# collection time creates the Assistant service singleton and fixes it to the data root at that moment, so they must
+# be pinned to process-owned temp dirs before any import; each test is then switched to its own empty data root by
+# `isolated_data_root`.
 _OWNED_TEST_HOME_DIR = tempfile.mkdtemp(prefix="arcreel-test-home-")
 os.environ["ARCREEL_DATA_DIR"] = str(Path(_OWNED_TEST_HOME_DIR) / "data")
 os.environ["HYPOTHESIS_STORAGE_DIRECTORY"] = str(Path(_OWNED_TEST_HOME_DIR) / "hypothesis")
@@ -94,27 +96,30 @@ os.environ.pop("AI_ANIME_PROJECTS", None)
 # it set it themselves.
 os.environ.pop("ENGINE_PROXY_TOKEN", None)
 
-# 未设置 AUTH_TOKEN_SECRET 时，签名密钥由 lifespan 在启动期从数据根读出或生成，之后缓存在进程内。
-# 不经 lifespan 直接签发 token 的用例会在事件循环上首次读写密钥文件，缓存又跨用例共享，
-# 哪条用例撞上首次读写取决于执行顺序。钉一个固定值；验证密钥持久化的用例自行 delenv。
+# Without AUTH_TOKEN_SECRET, lifespan reads or generates the signing key from the data root at startup and then caches
+# it in the process. Tests that issue tokens without lifespan read/write the key file on the event loop the first time,
+# and the cache is shared across tests, so which test hits the first read/write depends on execution order. Pin a
+# fixed value; tests that verify key persistence delenv it themselves.
 if not os.environ.get("AUTH_TOKEN_SECRET"):
     os.environ["AUTH_TOKEN_SECRET"] = "arcreel-test-token-secret-0123456789abcdef"
 
-# `import lib` 时 `lib.infra.env_init` 读取 .env：项目根没有 .env 就向上回溯，`.worktrees/` 下的
-# worktree 会读到主检出的 .env，其中的 provider 密钥让走 lifespan 的用例被启动期密钥检查拦下。
-# 测试结果不应依赖 checkout 里外的 .env，故整个测试进程（含其子进程）不读 .env；
-# 验证读取规则的用例自行 delenv。
+# On `import lib`, `lib.infra.env_init` reads .env: with no .env at the project root it walks upward, so a worktree
+# under `.worktrees/` reads the main checkout's .env, whose provider keys make lifespan tests get stopped by the
+# startup key check. Test results should not depend on a .env inside or outside the checkout, so the whole test
+# process (and its children) does not read .env; tests that verify the read rules delenv it themselves.
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"
 
-# lifespan 的 `ensure_auth_password` 在 AUTH_PASSWORD 未设置时生成口令并回写项目根的 .env。
-# 钉一个固定值，未替换该步骤的 lifespan 用例不再改写仓库里的 .env；验证生成与回写的用例
-# 自行清掉 AUTH_PASSWORD 并传入 tmp 下的 env_path。
+# lifespan's `ensure_auth_password` generates a password when AUTH_PASSWORD is unset and writes it back to the project
+# root's .env. Pin a fixed value so lifespan tests that do not replace this step no longer rewrite the repo's .env;
+# tests that verify generation and write-back clear AUTH_PASSWORD themselves and pass an env_path under tmp.
 if not os.environ.get("AUTH_PASSWORD"):
     os.environ["AUTH_PASSWORD"] = "arcreel-test-password"
 
 
 def _remove_owned_test_home_dir() -> None:
-    """只在创建临时目录的进程里回收（pid 守卫的理由同 ``_remove_owned_test_db_dir``）。"""
+    """Clean up only in the process that created the temp dir (pid guard for the same reason as
+    ``_remove_owned_test_db_dir``).
+    """
     if os.getpid() == _OWNED_TEST_DB_OWNER_PID:
         shutil.rmtree(_OWNED_TEST_HOME_DIR, ignore_errors=True)
 
@@ -136,7 +141,7 @@ pytest_plugins = ["tests.blocking_guard", "tests.hang_watchdog", "tests.invarian
 def set_admission_video_request_facts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Callable[[VideoRequestFacts | VideoRequestFactsFailure], None]:
-    """让批量准入消费测试显式提供的视频请求事实。"""
+    """Make batch admission consume the video request facts the test provides explicitly."""
     from server.services.admission import video_batch_admission
 
     def configure(facts: VideoRequestFacts | VideoRequestFactsFailure) -> None:
@@ -157,10 +162,11 @@ type VideoRequestFactsResult = VideoRequestFacts | VideoRequestFactsFailure
 def set_video_request_facts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Callable[[VideoRequestFactsResult | Mapping[str, VideoRequestFactsResult]], None]:
-    """让视频能力消费方读取测试构造的事实结果，求值测试仍使用真实解析器。
+    """Make video-capability consumers read fact results built by the test, while evaluation tests still use the real
+    resolver.
 
-    传单个结果时所有桶同一份；传按任务类型桶（``"i2v"`` / ``"r2v"``）索引的映射时按桶作答，
-    供两桶配置不同的消费方用例。
+    With a single result, every bucket gets the same one; with a mapping keyed by task-type bucket (``"i2v"`` /
+    ``"r2v"``), answer per bucket, for consumer tests where the two buckets are configured differently.
     """
     from lib.generation import video_request_facts as facts_mod
     from lib.script import script_generator
@@ -211,7 +217,7 @@ def set_video_request_facts(
 
 @pytest.fixture
 def video_request_facts(set_video_request_facts) -> None:
-    """为无关时长分支的消费方用例提供确定的 i2v 档位。"""
+    """Provide a fixed i2v tier for consumer tests that do not care about duration branches."""
     from tests.factories import make_video_request_facts
 
     set_video_request_facts(make_video_request_facts(route="reference_video", generation_type="i2v"))
@@ -219,10 +225,10 @@ def video_request_facts(set_video_request_facts) -> None:
 
 @pytest.fixture
 def set_error_handler_sessions(monkeypatch: pytest.MonkeyPatch) -> Callable[[async_sessionmaker[AsyncSession]], None]:
-    """让 app 级错误处理器加载显示名目录时用测试给定的会话工厂。
+    """Make the app-level error handler use the test's session factory when loading the display-name catalog.
 
-    错误处理器拿不到依赖注入，自开会话（见 ``server.i18n.request_display_names``），
-    ``dependency_overrides[get_async_session]`` 管不到它。
+    The error handler gets no dependency injection and opens its own session (see
+    ``server.i18n.request_display_names``), which ``dependency_overrides[get_async_session]`` does not reach.
     """
     from server import i18n
 
@@ -260,11 +266,12 @@ def discard_pooled_connections_after_fork() -> None:
 
 @pytest.fixture(autouse=True)
 def isolated_data_root(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
-    """每个用例默认使用一个空的临时数据根。
+    """Each test uses an empty temp data root by default.
 
-    ``app_data_dir()`` 与 ``get_project_manager()`` 在进程内缓存，用例前后都清掉，
-    用例自己 setenv ``ARCREEL_DATA_DIR`` 后首次调用即按新值解析。会 import 应用模块的
-    autouse fixture 须声明依赖本 fixture，其间触发的解析才落在临时根上。
+    ``app_data_dir()`` and ``get_project_manager()`` are cached in the process; clear them before and after each test,
+    so that after a test setenvs ``ARCREEL_DATA_DIR`` itself, the first call resolves the new value. Autouse fixtures that
+    import app modules must declare a dependency on this fixture so that resolution triggered meanwhile lands on the temp
+    root.
     """
     from lib.infra.app_data_dir import reset_for_tests
     from lib.project.project_manager import reset_project_manager_for_tests
@@ -358,7 +365,7 @@ def app_lifespan_stubs(isolated_data_root, monkeypatch):
     monkeypatch.setattr(app_module, "start_material_maintenance", start_idle_maintenance)
 
 
-#: 测试内主机名统一解析到的地址（TEST-NET-3，公网段、不可路由）。
+#: The address every hostname resolves to in tests (TEST-NET-3, a public, non-routable range).
 _OFFLINE_DNS_ADDRESS = "203.0.113.10"
 
 
@@ -470,10 +477,11 @@ def pytest_runtest_protocol(item: pytest.Item):
 
 @pytest.fixture(autouse=True)
 def offline_dns(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest):
-    """事件循环的 ``getaddrinfo`` 对主机名一律回 ``_OFFLINE_DNS_ADDRESS``，不发真实 DNS 查询。
+    """The event loop's ``getaddrinfo`` answers ``_OFFLINE_DNS_ADDRESS`` for any hostname and sends no real DNS query.
 
-    产物下载入口在每次请求前解析目标主机；出站流量由 respx 在 transport 层拦截，解析这一步
-    却会落到本机解析器上。IP 字面量与 ``localhost``（本地数据库、测试服务器）仍走真实解析。
+    The artifact download entry resolves the target host before each request; outbound traffic is intercepted by respx
+    at the transport layer, but the resolution step would still hit the local resolver. IP literals and ``localhost``
+    (local database, test servers) still resolve for real.
     """
     if request.node.get_closest_marker("e2e") is not None:
         return
@@ -526,12 +534,12 @@ def fd_count():
 
 @pytest.fixture(scope="session", autouse=True)
 def shared_db_schema():
-    """把模块级 engine 所指的库迁到 head，使任何用例都能直接用它。
+    """Migrate the DB the module-level engine points to up to head so any test can use it directly.
 
-    只对本 conftest 自建的临时库执行：外部给定 DATABASE_URL 时（postgres-compat job）
-    schema 由该 job 的 alembic 步骤负责。走 alembic 而非 ``create_all``，因为
-    ``lib.db.init_db()`` 对「有表无 alembic_version」的库会先 stamp base 再 upgrade，
-    预置的 create_all schema 会让它重复建表。
+    Only runs on the temp DB this conftest created: when DATABASE_URL is given from outside (postgres-compat job), that
+    job's alembic step owns the schema. It uses alembic rather than ``create_all`` because ``lib.db.init_db()`` stamps
+    base and then upgrades a DB that "has tables but no alembic_version", and a preset create_all schema would make it
+    create tables twice.
     """
     if _OWNED_TEST_DB_DIR is None:
         return
@@ -573,10 +581,10 @@ async def _seed_pg_users(engine: AsyncEngine) -> None:
 
 
 def _register_models() -> None:
-    """把全部 ORM 模型登记到 ``Base.metadata``。
+    """Register all ORM models in ``Base.metadata``.
 
-    不这么做时建表范围取决于被测模块的 import 链，同一 fixture 在不同文件下建出的
-    schema 不同。
+    Otherwise which tables get created depends on the import chain of the module under test, and the same fixture builds
+    different schemas in different files.
     """
     from lib.agent.agent_session_store.models import register_models as register_agent_session_models
     from lib.db.models import register_models as register_db_models
@@ -603,19 +611,20 @@ def _sqlite_schema_ddl() -> str:
 async def make_test_engine(
     *, dialect_aware: bool = True, file_path: Path | None = None, sqlite_template: Path | None = None
 ) -> AsyncGenerator[AsyncEngine]:
-    """DB fixture 的 engine 构造点，唯一例外是 `async_session` 的 PostgreSQL 分支。
+    """Engine construction point for DB fixtures; the only exception is the PostgreSQL branch of `async_session`.
 
-    那条分支绑定 CI job 已 `alembic upgrade head` 建好的 public schema，隔离原语是外层
-    事务 + SAVEPOINT，与这里的 per-test schema + `create_all` 不同，故自建 engine。
+    That branch binds the public schema the CI job built with `alembic upgrade head`, and its isolation primitive is an
+    outer transaction + SAVEPOINT, unlike the per-test schema + `create_all` here, so it builds its own engine.
 
-    ``dialect_aware`` 且 ``DATABASE_URL`` 指向 PG 时建 per-test schema 并按 search_path
-    建表、播种 FK 依赖的 user 行，退出时 ``DROP SCHEMA CASCADE``——方言相关代码路径
-    （partial unique index + ON CONFLICT、SELECT ... FOR UPDATE）由此被真实覆盖。
+    With ``dialect_aware`` and ``DATABASE_URL`` pointing to PG, create a per-test schema, create tables via search_path,
+    seed the user row the FKs depend on, and ``DROP SCHEMA CASCADE`` on exit; this gives real coverage of
+    dialect-specific code paths (partial unique index + ON CONFLICT, SELECT ... FOR UPDATE).
 
-    其余情况建 SQLite：``file_path`` 为 None 时用内存库；给了路径则用 NullPool 文件库，
-    供必须绕开 StaticPool 串行化的并发用例。内存库挂 ``tests.memory_db_guard`` 的并发写检查：
-    多个任务同时写库时用例失败，提示改用对应的文件库夹具。``dialect_aware=False`` 固定走 SQLite，
-    postgres-compat job 里也不改道——unit 档用例不该被拉去跑 PG。
+    Otherwise build SQLite: an in-memory DB when ``file_path`` is None; with a path, a NullPool file DB for concurrent
+    tests that must avoid StaticPool serialization. The in-memory DB gets the concurrent-write check of
+    ``tests.memory_db_guard``: when several tasks write at once the test fails and suggests the matching file DB fixture.
+    ``dialect_aware=False`` always uses SQLite and is not rerouted even in the postgres-compat job: unit-tier tests
+    should not be pulled into running on PG.
     """
     if sqlite_template is not None:
         if dialect_aware or file_path is None:
@@ -630,6 +639,7 @@ async def make_test_engine(
         async with engine.begin() as conn:
             _register_models()
             await conn.run_sync(Base.metadata.create_all)
+        # PG enforces FK constraints (SQLite tests run with PRAGMA foreign_keys=OFF).
         await _seed_pg_users(engine)
         try:
             yield engine
@@ -642,7 +652,8 @@ async def make_test_engine(
     write_guard = None
     if file_path is None:
         engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-        # 内存库所有 session 共用一个连接，多个任务并发写时直接失败并指向对应的文件库夹具。
+        # All sessions of the in-memory DB share one connection; concurrent writes from several tasks fail right away and point
+        # to the matching file DB fixture.
         write_guard = install_shared_connection_write_guard(
             engine, file_fixture="concurrent_session_factory" if dialect_aware else "file_db_factory"
         )
@@ -689,14 +700,14 @@ async def example_database(tmp_path_factory: pytest.TempPathFactory):
 
 @pytest.fixture
 async def db_engine() -> AsyncIterator[AsyncEngine]:
-    """内存 SQLite engine —— models / repositories 单测的共享入口。"""
+    """In-memory SQLite engine: the shared entry for models / repositories unit tests."""
     async with make_test_engine(dialect_aware=False) as engine:
         yield engine
 
 
 @pytest.fixture
 async def db_session(db_engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
-    """``db_engine`` 上的 AsyncSession。"""
+    """AsyncSession on ``db_engine``."""
     factory = async_sessionmaker(db_engine, expire_on_commit=False)
     async with factory() as session:
         yield session
@@ -704,10 +715,10 @@ async def db_session(db_engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
 
 @pytest.fixture
 async def file_db_factory(tmp_path: Path) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    """文件 SQLite + NullPool 的 factory —— 需要独立连接的并发用例用它。
+    """File SQLite + NullPool factory: for concurrent tests that need independent connections.
 
-    与 ``file_session_factory`` 的差别只在不带 `uses_db`：unit 档的并发用例
-    不该被拉进 postgres-compat 选集。
+    The only difference from ``file_session_factory`` is that it carries no `uses_db`: unit-tier concurrent tests should
+    not be pulled into the postgres-compat selection.
     """
     async with make_test_engine(dialect_aware=False, file_path=tmp_path / "concurrency.db") as engine:
         yield async_sessionmaker(engine, expire_on_commit=False)
@@ -715,23 +726,23 @@ async def file_db_factory(tmp_path: Path) -> AsyncIterator[async_sessionmaker[As
 
 @pytest.fixture
 async def db_factory(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    """``db_engine`` 上的 session factory。"""
+    """Session factory on ``db_engine``."""
     return async_sessionmaker(db_engine, expire_on_commit=False)
 
 
 @pytest.fixture
 async def custom_providers_app_session_factory(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    """``custom_providers_app`` 绑定的 session factory；用例也直接用它预置端点与模型行。"""
+    """The session factory bound by ``custom_providers_app``; tests also use it directly to preset endpoint and model rows."""
     return async_sessionmaker(db_engine, expire_on_commit=False)
 
 
 @pytest.fixture
 def custom_providers_app(custom_providers_app_session_factory):
-    """只挂自定义供应商路由、绑内存库、以管理员身份免鉴权的 FastAPI 应用。
+    """A FastAPI app that mounts only the custom provider routes, binds an in-memory DB and skips auth as admin.
 
-    三个测试文件（协议无关的 CRUD、能力覆盖、ComfyUI 协议）按行为域分文件，共用的是同一个
-    被测应用。import 放在函数体内：根 conftest 由整个测试会话加载，不该为三个文件把 server
-    包拉进每一次收集。
+    Three test files (protocol-agnostic CRUD, capability overrides, ComfyUI protocol) are split by behavior area and
+    share the same app under test. The import sits inside the function body: the root conftest is loaded by the whole
+    test session and should not pull the server package into every collection for three files.
     """
     from fastapi import FastAPI
 
@@ -756,14 +767,14 @@ def custom_providers_app(custom_providers_app_session_factory):
 
 @pytest.fixture
 async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    """方言敏感的 session factory：PG 下走 per-test schema，否则内存 SQLite。"""
+    """Dialect-sensitive session factory: per-test schema under PG, otherwise in-memory SQLite."""
     async with make_test_engine() as engine:
         yield async_sessionmaker(engine, expire_on_commit=False)
 
 
 @pytest.fixture
 async def concurrent_session_factory(tmp_path: Path) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    """方言敏感且允许独立连接：PG 走真实 schema，本地 SQLite 走 WAL 文件库。"""
+    """Dialect-sensitive and allows independent connections: real schema under PG, WAL file DB for local SQLite."""
     async with make_test_engine(file_path=tmp_path / "concurrency-aware.db") as engine:
         yield async_sessionmaker(engine, expire_on_commit=False)
 
@@ -817,11 +828,11 @@ def _tier_from_path(path: Path) -> str | None:
 
 
 def _validate_selection_args(config: pytest.Config) -> None:
-    """把每个命令行位置参数交给 pytest 自身的解析器，缺失的路径或模块抛 UsageError。
+    """Pass every positional command-line argument to pytest's own resolver; missing paths or modules raise UsageError.
 
-    判据完全取自 ``resolve_collection_argument``：路径存在性、``--pyargs`` 的模块解析
-    （含 namespace package 是否按 ``consider_namespace_packages`` 接受）、目录不得带
-    ``::`` 选择段、``[]`` 参数化的位置，都与收集期一致。
+    The criteria come entirely from ``resolve_collection_argument``: path existence, ``--pyargs`` module resolution
+    (including whether a namespace package is accepted per ``consider_namespace_packages``), no ``::`` selection segment
+    on directories, the position of ``[]`` parametrization, all consistent with collection time.
     """
     invocation_path = config.invocation_params.dir
     as_pypath = bool(config.getoption("pyargs"))
@@ -837,23 +848,25 @@ def _validate_selection_args(config: pytest.Config) -> None:
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:
-    """定向选择里有不存在的路径或模块时直接报用法错误。
+    """Raise a usage error right away when a targeted selection contains a nonexistent path or module.
 
-    不带 -n 时 pytest 自己会在收集期报出同样的 UsageError 并以 4 退出；xdist 下
-    controller 只从 worker 汇总结果，缺失选择连同同批的真实文件一起丢掉，只留下
-    「no tests ran」与退出码 5，没有任何错误行。两种模式统一为收集前 fail loud。
+    Without -n, pytest itself reports the same UsageError at collection time and exits with 4; under xdist the
+    controller only aggregates results from workers, drops the missing selection together with the real files in the
+    same batch, and leaves only "no tests ran" and exit code 5, without any error line. Both modes are unified into
+    failing loud before collection.
     """
     _validate_selection_args(session.config)
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """按目录注入分类 marker，再按 fixture 来源注入 `uses_db`，最后跑收集期校验。
+    """Inject classification markers by directory, then inject `uses_db` by fixture origin, and finally run the
+    collection-time checks.
 
-    分类 marker 由用例所在的 `tests/unit|integration|e2e/` 段决定，不手写。
-    `uses_db` 只在用例消费本 conftest 的方言敏感 fixture（`async_session` /
-    `session_factory` / `concurrent_session_factory` / `file_session_factory`）时注入；用例在本地覆写同名 fixture
-    为硬编码 SQLite engine 时不注入，使 postgres-compat job 保持真实的方言信号，
-    而不是把只跑 SQLite 的代码算进 `postgres` 覆盖率标记。
+    The classification marker is decided by the test's `tests/unit|integration|e2e/` segment and is not written by hand.
+    `uses_db` is injected only when the test consumes this conftest's dialect-sensitive fixtures (`async_session` /
+    `session_factory` / `concurrent_session_factory` / `file_session_factory`); when a test locally overrides a fixture
+    of the same name with a hard-coded SQLite engine, it is not injected, so the postgres-compat job keeps a real dialect
+    signal instead of counting SQLite-only code toward the `postgres` coverage flag.
     """
     for item in items:
         tier = _tier_from_path(item.path)
@@ -886,10 +899,10 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 
 def _skip_local_port_tests_without_bind_permission(items: list[pytest.Item]) -> None:
-    """环境禁止绑定 127.0.0.1 时，把 `local_port` 用例标成带原因的 skip。
+    """When the environment forbids binding 127.0.0.1, mark `local_port` tests as skip with a reason.
 
-    Agent 沙箱可能拒绝绑定本地端口；这类用例在那里只会以 `PermissionError` 失败，
-    跳过并注明原因，提示到允许绑定端口的环境里再跑一次。
+    The Agent sandbox may refuse to bind local ports; there such tests would only fail with `PermissionError`, so skip
+    them with a reason, prompting a rerun in an environment that allows binding ports.
     """
     port_items = [item for item in items if item.get_closest_marker("local_port") is not None]
     if not port_items:
@@ -904,11 +917,13 @@ def _skip_local_port_tests_without_bind_permission(items: list[pytest.Item]) -> 
 
 
 def _enforce_classification_markers(items: list[pytest.Item]) -> None:
-    """收集期强制：分类 marker 恰好一个且来自目录，`unit` 档不得触达真实数据库。
+    """Enforced at collection time: exactly one classification marker, coming from the directory, and the `unit` tier must
+    not touch a real database.
 
-    分类 marker 由目录注入，所以「缺失」等价于用例不在三个档位目录之下，「多标」
-    等价于文件里还留着与目录相冲突的手写 marker——两者都拦在收集期，不进 CI。
-    `uses_db` ∧ `unit` 是档位边界本身：unit 档禁真实 DB，命中说明用例放错了目录。
+    Classification markers are injected by directory, so "missing" means the test is not under one of the three tier
+    directories, and "extra" means the file still has a hand-written marker conflicting with the directory; both are
+    stopped at collection time and never reach CI. `uses_db` and `unit` together is the tier boundary itself: the unit
+    tier forbids a real DB, and a hit means the test is in the wrong directory.
     """
     missing = []
     conflicting = []
@@ -960,8 +975,8 @@ async def async_session():
     """
     url = os.environ.get("DATABASE_URL", "")
     if url.startswith("postgresql"):
-        # 唯一不走 `make_test_engine` 的分支：它绑定 CI job 已 alembic 建好的 public schema，
-        # 而 `make_test_engine` 建 per-test schema 并 create_all，两者的隔离原语不同。
+        # The only branch that does not use `make_test_engine`: it binds the public schema the CI job built with alembic,
+        # while `make_test_engine` builds a per-test schema with create_all; the two have different isolation primitives.
         # Per-test engine with NullPool: avoids cross-event-loop reuse of
         # asyncpg connections (each pytest-asyncio test runs on a fresh loop).
         from sqlalchemy.pool import NullPool
@@ -984,6 +999,7 @@ async def async_session():
             await engine.dispose()
         return
 
+    # SQLite in-memory — engine is throwaway, ORM-driven schema.
     async with make_test_engine(dialect_aware=False) as engine:
         factory = async_sessionmaker(engine, expire_on_commit=False)
         async with factory() as session:
@@ -1006,9 +1022,10 @@ async def generation_queue(db_factory: async_sessionmaker[AsyncSession]):
 
 @pytest.fixture
 def poll_clock():
-    """``bounded_poll_clock`` 的 fixture 形态：整条用例的轮询与退避等待都走假表。
+    """Fixture form of ``bounded_poll_clock``: all polling and backoff waits of the whole test use the fake clock.
 
-    压缩语义与超时兜底与上下文管理器形态完全一致，适用于整条用例都需要假表的场景。
+    Compression semantics and the timeout safety net are identical to the context-manager form; suitable when the whole
+    test needs the fake clock.
     """
     from tests.fakes import bounded_poll_clock
 
@@ -1018,7 +1035,9 @@ def poll_clock():
 
 @pytest.fixture
 def timeline_project(tmp_path: Path):
-    """参考生视频模式的项目 ``demo``：第 1 集含 E1U1、E1U2 两个视频单元，尚无视频；返回其 ProjectManager。"""
+    """Project ``demo`` in reference-to-video mode: episode 1 has two video units E1U1 and E1U2, no videos yet; returns its
+    ProjectManager.
+    """
     from lib.project.project_manager import ProjectManager
 
     manager = ProjectManager(tmp_path / "projects")

@@ -221,7 +221,9 @@ class TestResponseSchema:
             "properties": {
                 "duration_seconds": {"const": 8, "type": "integer"},
                 "const": {"type": "string"},
+                # Field named default -> its value is a sub-schema, const normalized as usual
                 "default": {"const": 6, "type": "integer"},
+                # default as a keyword (data) -> untouched
                 "with_default": {"type": "object", "default": {"const": 42}},
                 "obj_const": {"const": {"const": 5}},
             },
@@ -252,12 +254,13 @@ class TestResponseSchema:
         assert schemas, "schema 清单为空时下面的循环形同虚设"
         for schema in schemas:
             config = backend._build_config(schema, None)
+            # Not raising = the converted dict (string enums, no const) is accepted by google-genai types.Schema.
             validated = gtypes.Schema.model_validate(config["response_schema"])
             assert validated.type == gtypes.Type.OBJECT
 
 
 def _keys_anywhere(node: object, names: set[str]) -> list[str]:
-    """递归收集 dict 中任何层级出现的指定 key（含属性名位置，用于断言「完全不含」）。"""
+    """Recursively collect the given key wherever it appears in the dict (including property-name positions, for asserting "contains none at all")."""
     found: list[str] = []
     if isinstance(node, dict):
         for k, v in node.items():
@@ -271,10 +274,10 @@ def _keys_anywhere(node: object, names: set[str]) -> list[str]:
 
 
 class TestAdditionalPropertiesStripped:
-    """Gemini Developer API 的 responseSchema 不认识 additionalProperties，下发即 400 INVALID_ARGUMENT。"""
+    """The Gemini Developer API's responseSchema does not know additionalProperties; sending it gives 400 INVALID_ARGUMENT."""
 
     def test_response_schema_models_carry_additional_properties_before_conversion(self):
-        """前提自检：原始 schema 确实带 additionalProperties，否则下面的参数化断言形同虚设。"""
+        """Precondition self-check: the raw schema really carries additionalProperties, otherwise the parametrized assertions below are meaningless."""
         assert any(_keys_anywhere(m.model_json_schema(), {"additionalProperties"}) for m in response_schema_models())
 
     @pytest.mark.parametrize("model", response_schema_params())
@@ -300,7 +303,7 @@ class TestAdditionalPropertiesStripped:
         assert out["properties"]["either"]["anyOf"][0] == {"type": "object"}
 
     def test_keeps_property_named_additional_properties_and_instance_data(self, backend):
-        """只剥 schema 关键字：同名字段、enum/default/const 实例数据里的同名内容保持原样。"""
+        """Only strip schema keywords: same-named fields and same-named content inside enum/default/const instance data stay as is."""
         schema = {
             "type": "object",
             "additionalProperties": False,

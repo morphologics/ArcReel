@@ -1,4 +1,4 @@
-"""内置供应商的供应商模型在本实例的状态。"""
+"""State on this instance of the provider models of built-in providers."""
 
 from __future__ import annotations
 
@@ -36,6 +36,8 @@ class BuiltinProviderModelState(TimestampMixin, Base):
     user_added: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     media_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
     multiplier: Mapped[float] = mapped_column(Float, nullable=False, default=1.0, server_default=sa_text("1"))
+    # Entry binding (docs/adr/0105): "model vendor/official model name", media type from ``media_type``. NULL = look up by name.
     entry_binding: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Capability overrides (docs/adr/0104), sparse dict; key names match the capability overrides of custom provider models.
     capability_overrides: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
     endpoint: Mapped[str | None] = mapped_column(String(64), nullable=True)

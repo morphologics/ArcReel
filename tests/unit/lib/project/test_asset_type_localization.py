@@ -1,10 +1,17 @@
-"""共享 helper ``lib.project.asset_types.localize_asset_type`` 的映射与降级语义单测。"""
+"""Unit tests for the mapping and fallback semantics of the shared helper
+``lib.project.asset_types.localize_asset_type``.
+"""
 
 import pytest
 
 from lib.i18n import _ as translate_message
 from lib.project.asset_types import ASSET_SPECS, localize_asset_type
 
+# Explicit expected values independent of the helper under test and of translate_message's internals: if some
+# asset_type_*
+# key is missing, translate_message falls back to the key itself, and computing the expectation with it again
+# would make
+# the test blind to missing translations, so literal values are hand-written here as the oracle.
 _EXPECTED_DISPLAY_NAMES = {
     "zh": {"character": "角色", "scene": "场景", "prop": "道具", "product": "商品"},
     "en": {"character": "character", "scene": "scene", "prop": "prop", "product": "merchandise"},
@@ -28,5 +35,7 @@ class TestLocalizeAssetType:
         assert rendered == _EXPECTED_DISPLAY_NAMES[locale][asset_type]
 
     def test_unregistered_type_passes_through_unmapped(self):
-        """未登记值原样透传，不做语义映射，也不回落成 ``asset_type_widget`` 这样的 key。"""
+        """Unregistered values pass through as-is, without semantic mapping and without falling back to a
+        key like ``asset_type_widget``.
+        """
         assert localize_asset_type("widget", _translator("zh")) == "widget"

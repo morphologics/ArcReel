@@ -60,7 +60,7 @@ _POLL_MAX_WAIT_SECONDS = 600.0
 
 
 class KlingImageBackend(KlingBackendBase):
-    """可灵 Kling 图像后端（异步轮询，JWT / Bearer 双模式）。"""
+    """Kling image backend (async polling, JWT"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = None
@@ -90,6 +90,7 @@ class KlingImageBackend(KlingBackendBase):
             http_timeout=http_timeout,
             transport_layer=transport_layer,
         )
+        # Model name sent to the Kling API: passed by the caller after registry decoupling; falls back to the registry key name (for ordinary models the key name is the API name).
         self._api_model_name = api_model_name or self._model
 
     @property
@@ -100,7 +101,7 @@ class KlingImageBackend(KlingBackendBase):
         return self.CHANNEL_REFERENCE_LIMIT
 
     def _build_payload(self, request: ImageGenerationRequest) -> dict:
-        """构建图像请求体。无参考图 → 文生图；有参考图 → 图生图（image 数组）。"""
+        """Build the image request body. No reference images → text-to-image; with reference images → image-to-image (image array)."""
         payload: dict = {
             "model_name": self._api_model_name,
             "prompt": request.prompt,
@@ -120,9 +121,9 @@ class KlingImageBackend(KlingBackendBase):
 
     @staticmethod
     def _safe_log_view(payload: dict) -> dict:
-        """预脱敏标量视图，直接喂 logger（避开 format_kwargs_for_log sink）。
+        """Pre-redacted scalar view, fed directly to the logger (bypassing the format_kwargs_for_log sink).
 
-        base64 参考图 / prompt 一律不展开：仅记是否存在 + 数量 + prompt 长度。
+        base64 reference images / prompt are never expanded: only whether present + count + prompt length are logged.
         """
         prompt = payload.get("prompt")
         images = payload.get("image")
@@ -156,6 +157,7 @@ class KlingImageBackend(KlingBackendBase):
                 poll_interval=_POLL_INTERVAL_SECONDS,
                 max_wait=_POLL_MAX_WAIT_SECONDS,
             )
+            # The image_url valid for 24h must be persisted before it expires: take the first image and store it locally (image sets produce one per image; single output takes [0]).
             download_url = extract_kling_image_urls(final)[0]
 
         await download_image_to_path(download_url, request.output_path)

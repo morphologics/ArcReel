@@ -44,6 +44,7 @@ def test_startup_migration_isolates_project_failures(tmp_path: Path, monkeypatch
     (bad / "project.json").write_text("{}")
     (bad / "source" / "broken.txt").write_bytes(random.Random(42).randbytes(4000))
 
+    # Even if decoding a file in the bad project fails, the migration function itself should not raise (only records to errors.log)
     summary = asyncio.run(_migrate_source_encoding_on_startup(tmp_path))
     assert (good / ".arcreel" / "source_encoding_migrated").exists()
     assert (bad / ".arcreel" / "source_encoding_migrated").exists()

@@ -1,4 +1,4 @@
-"""安装记录的响应投影，供市场与端点 API 共用。"""
+"""Response projection of install records, shared by the market and endpoint APIs."""
 
 from collections.abc import Iterable
 from datetime import UTC
@@ -51,9 +51,11 @@ def _status(record: MarketInstallation, endpoint: CustomEndpoint, entry: MarketI
 async def entry_installations(
     session: AsyncSession, entries: Iterable[SourcedEntry]
 ) -> dict[tuple[str, str], EntryInstallationResponse]:
-    """按条目所在源的 ``(canonical_key, slug)`` 索引给定条目的安装记录；没有记录的条目不出现。
+    """Index the install records of the given entries by ``(canonical_key, slug)`` of the entry's source; entries
+    without records do not appear.
 
-    记录按来源身份归属，源被删除后以大小写不同的 GitHub 地址重新添加仍能接上。
+    Records belong to the source identity, so after a source is deleted, re-adding it with a GitHub address
+    differing in case still links them up.
     """
     by_identity = {
         (source_identity(item.source.canonical_key), item.entry.slug): (item.source.canonical_key, item.entry)
@@ -92,7 +94,9 @@ async def entry_installation(session: AsyncSession, sourced: SourcedEntry) -> En
 async def endpoint_installations(
     session: AsyncSession, where: ColumnElement[bool] | None = None
 ) -> dict[int, EndpointInstallationResponse]:
-    """按端点 id 索引；``where`` 缺省时取全部记录。源被删除时来源字段为空、市场轴为 unavailable。"""
+    """Indexed by endpoint id; when ``where`` is omitted all records are taken. When the source has been deleted the
+    source fields are empty and the market axis is unavailable.
+    """
     rows = (
         await session.execute(
             select(MarketInstallation, CustomEndpoint).join(CustomEndpoint).where(true() if where is None else where)

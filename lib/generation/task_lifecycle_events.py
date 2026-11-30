@@ -63,8 +63,6 @@ _LIFECYCLE_ACTIONS: dict[str, str] = {
 
 #: Task fields copied onto every task change, beside the identity fields. ``source`` is the task's caller label (G3:
 #: ``webui``, ``mcp``, an ``X-Client`` name), not the change origin carried at the top of the ``changes`` payload.
-#: 复制到每条任务变更上的任务字段（身份字段之外）。``source`` 是任务的调用方标签（G3：``webui``、``mcp``、
-#: ``X-Client`` 名），不是 ``changes`` 负载顶层的变更来源。
 TASK_CHANGE_FIELDS: tuple[str, ...] = (
     "batch_id",
     "resource_id",
@@ -86,7 +84,6 @@ def task_failure_code(error_message: object) -> str | None:
         return None
     # Imported here, not at module level: the generation result model pulls in the artifact layer, and this module
     # loads early (the task queue imports it).
-    # 在此导入而非模块顶层：生成结果模型会带入产物层，而本模块加载得早（任务队列引用它）。
     from lib.generation.generation_result import decode_generation_problem
     from lib.generation.task_failure import parse_failure
 

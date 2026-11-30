@@ -43,8 +43,6 @@ logger = logging.getLogger(__name__)
 
 # Default locale. YouReel (owner 2026-11-20): English (upstream: "zh"). ARCREEL_DEFAULT_LOCALE overrides it: the test
 # suite sets "zh" (tests/conftest.py), as upstream's tests are written against the Chinese default.
-# 默认语言。YouReel（所有者 2026-11-20）：英文（上游为 "zh"）。ARCREEL_DEFAULT_LOCALE 可覆盖：测试套件设为 "zh"
-# （tests/conftest.py），因为上游测试按中文默认值编写。
 def default_locale_from(environ: Mapping[str, str]) -> str:
     value = environ.get("ARCREEL_DEFAULT_LOCALE", "").strip().lower()
     return value if value in ("zh", "en", "vi", "ru") else "en"
@@ -53,6 +51,7 @@ def default_locale_from(environ: Mapping[str, str]) -> str:
 DEFAULT_LOCALE = default_locale_from(os.environ)
 SUPPORTED_LOCALES = ["zh", "en", "vi", "ru"]
 
+# Mapping from locale code to human-readable language name
 LOCALE_LANGUAGE_MAP: dict[str, str] = {
     "zh": "中文",
     "en": "English",
@@ -60,6 +59,7 @@ LOCALE_LANGUAGE_MAP: dict[str, str] = {
     "ru": "Русский",
 }
 
+# Merged message dictionary
 MESSAGES: dict[str, dict[str, str]] = {
     "zh": {
         **zh_errors.MESSAGES,
@@ -120,6 +120,7 @@ def _(key: str, locale: str = DEFAULT_LOCALE, **kwargs: Any) -> str:
         return msg
 
 
+#: Generation input gaps of the "semantics not ready" kind: the message names only the target itself; parameter names vary.
 _GENERATION_INPUT_SUBJECT_PARAMS: dict[str, str] = {
     "script_prompt_pending": "segment_id",
     "asset_description_required": "name",
@@ -133,7 +134,7 @@ _GENERATION_INPUT_LIST_CODES = frozenset(
 
 
 def render_message(key: str, params: Mapping[str, Any], translate: Callable[..., str], names: DisplayNames) -> str:
-    """按请求语言渲染一条带参数的失败文案，供应商与模型 ID 换成 ``names`` 里的显示名。"""
+    """Render a parameterised failure message in the request language, replacing provider and model IDs with display names from ``names``."""
     return translate(key, **names.apply(params))
 
 

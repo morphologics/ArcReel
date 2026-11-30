@@ -1,4 +1,4 @@
-"""MiniMaxImageBackend 单元测试（mock httpx，单步同步端点，不打真实 HTTP）。"""
+"""MiniMaxImageBackend unit tests (mock httpx, single-step synchronous endpoint, no real HTTP)."""
 
 from __future__ import annotations
 
@@ -61,10 +61,11 @@ def _error_response(status_code: int) -> httpx.Response:
 
 @contextmanager
 def _generation_route(resp: httpx.Response, download: AsyncMock | None = None) -> Generator[respx.Route]:
-    """成图端点的出站流：走 respx 在 transport 层拦截。
+    """Outbound flow of the image endpoint: intercepted by respx at the transport layer.
 
-    端点派生、请求体字段、鉴权头都是「发出去的请求长什么样」的契约，断言落在路由捕获的
-    真实请求上；``download`` 给出时同时接管落盘（非 base64 分支的独立下载段）。
+    Endpoint derivation, request body fields and auth headers are contracts about "what the outgoing request looks like", so
+    assertions target the real request captured by the route; when ``download`` is given it also takes over the disk write
+    (the separate download section of the non-base64 branch).
     """
     with capture_http() as router:
         route = router.post(url__regex=r"https://[^/]+/v1/image_generation").mock(return_value=resp)
@@ -174,6 +175,7 @@ class TestDimensions:
         assert await self._dims(tmp_path, aspect_ratio="9:16", image_size="1K") == (1008, 1792)
 
     async def test_custom_pixel_strips_embedded_ratio(self, tmp_path: Path):
+        # Custom pixels 1920*1080 (16:9) only contribute min=1080 as the short edge; the ratio is still set by the project aspect_ratio=9:16.
         w, h = await self._dims(tmp_path, aspect_ratio="9:16", image_size="1920*1080")
         assert w * 16 == h * 9
         assert w < h
@@ -187,11 +189,14 @@ class TestDimensions:
         assert h % 8 == 0
 
     async def test_extreme_ratio_short_edge_clamped_to_512(self, tmp_path: Path):
+        # 5:1 exceeds the expressible 4:1 limit; the computed short edge is <512 -> clamped to 512 (still divisible by 8).
         w, h = await self._dims(tmp_path, aspect_ratio="5:1")
         assert h == 512
         assert w == 2040
 
     async def test_small_custom_size_preserves_ratio(self, tmp_path: Path):
+        # Custom small size (short edge <512): clamp the short edge to _MIN_EDGE first, so aspect_size does not produce a <512 edge that
+        # _clamp_edge then clamps independently, breaking the ratio (16:9 landscape degrading to a 1:1 512x512).
         w, h = await self._dims(tmp_path, aspect_ratio="16:9", image_size="320*180")
         assert w >= 512
         assert h >= 512
@@ -292,6 +297,7 @@ class TestResponseHandling:
         b64 = base64.b64encode(raw).decode("ascii")
         download = AsyncMock()
         out = tmp_path / "o.png"
+        # Wire download into the route so the final assert_not_called really proves the base64 path writes on its own without downloading.
         with _generation_route(_b64_response(b64), download):
             from lib.backends.image_backends.minimax import MiniMaxImageBackend
 
@@ -359,6 +365,7 @@ class TestHttpErrors:
             b = MiniMaxImageBackend(api_key="sk")
             with pytest.raises(httpx.HTTPStatusError) as ei:
                 await b.generate(ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png"))
+        # Keep status_code so the choke-point layer recognizes 413 and downgrades; fail fast once.
         assert ei.value.response.status_code == 413
         assert route.call_count == 1
         download.assert_not_called()
@@ -366,6 +373,8 @@ class TestHttpErrors:
 
 class TestRetryScope:
     async def test_download_failure_does_not_retrigger_generation(self, tmp_path: Path, poll_clock):
+        # Transient download failures are retried only at the download layer, never by re-running the non-idempotent generation POST (prevents duplicate images + double billing).
+        # The backoff sleep is stubbed out so download-layer retries do not actually wait seconds of backoff.
         from lib.backends.backend_runtime import VIDEO_POLL_MAX_CONSECUTIVE_FAILURES
 
         download = AsyncMock(side_effect=httpx.ConnectError("conn reset"))
@@ -373,6 +382,7 @@ class TestRetryScope:
             from lib.backends.image_backends.minimax import MiniMaxImageBackend
 
             b = MiniMaxImageBackend(api_key="sk")
+            # After the shared budget is exhausted, a RuntimeError carrying the last original error is raised.
             with pytest.raises(RuntimeError, match="conn reset"):
                 await b.generate(ImageGenerationRequest(prompt="x", output_path=tmp_path / "o.png"))
         assert route.call_count == 1

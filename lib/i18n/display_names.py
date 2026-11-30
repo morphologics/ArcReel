@@ -17,11 +17,12 @@ SUCCESSOR_PARAM = "successor"
 DISPLAY_NAME_PARAMS = frozenset((*PROVIDER_PARAMS, MODEL_PARAM))
 
 
+#: Provider ID prefix of Agent providers: billing records ``provider`` as ``agent-<credential id>``.
 AGENT_PROVIDER_PREFIX = "agent-"
 
 
 def is_agent_provider(provider_id: str) -> bool:
-    """``provider_id`` 是否为 Agent 供应商记账的形态（``agent-<凭证 id>``）。"""
+    """Whether ``provider_id`` has the form used for billing Agent providers (``agent-<credential id>``)."""
     return provider_id.startswith(AGENT_PROVIDER_PREFIX) and provider_id[len(AGENT_PROVIDER_PREFIX) :].isdecimal()
 
 
@@ -47,6 +48,8 @@ class DisplayNames:
     _models_by_id: Mapping[str, str] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        # When the params have only a model ID and no provider, look the name up by model ID; if the same model ID has
+        # different names under different providers, there is no way to tell which is meant, so keep the model ID.
         candidates: dict[str, set[str]] = {}
         for (_, model_id), name in self.models.items():
             candidates.setdefault(model_id, set()).add(name)
@@ -54,7 +57,7 @@ class DisplayNames:
         object.__setattr__(self, "_models_by_id", unique)
 
     def provider(self, provider_id: str) -> str:
-        """供应商名；目录里查不到时返回「已删除的供应商」，Agent 供应商返回「已删除的 Agent 供应商」。"""
+        """Provider name; returns "deleted provider" if not in the catalogue, or "deleted Agent provider" for Agent providers."""
         name = self.providers.get(provider_id)
         if name is not None:
             return name
@@ -63,7 +66,7 @@ class DisplayNames:
         return self.deleted_provider
 
     def model(self, model_id: str, *, provider_id: str | None = None) -> str:
-        """模型名；目录里查不到时返回模型 ID。"""
+        """Model name; returns the model ID if not in the catalogue."""
         if provider_id is not None:
             return self.models.get((provider_id, model_id), model_id)
         return self._models_by_id.get(model_id, model_id)
@@ -73,7 +76,7 @@ class DisplayNames:
         return self.entries.get(ref, ref)
 
     def apply(self, params: Mapping[str, Any]) -> dict[str, Any]:
-        """返回把约定参数名的 ID 换成显示名后的参数副本，其余参数原样保留。"""
+        """Return a copy of the params with the IDs of agreed parameter names replaced by display names; other params unchanged."""
         applied = dict(params)
         owner = next((value for key in ("provider", "provider_id") if isinstance(value := params.get(key), str)), None)
         for key in PROVIDER_PARAMS:

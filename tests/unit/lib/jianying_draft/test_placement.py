@@ -1,4 +1,4 @@
-"""剪辑时间线的片段摆放：截取依据版本、定格、旁白落点与字幕窗口、末尾截断，以及剪映草稿按需分轨。"""
+"""Clip placement on the edit timeline: trimming by basis version, freeze frames, narration placement and subtitle windows, end truncation, and on-demand track splitting for the JianYing draft."""
 
 from __future__ import annotations
 
@@ -53,6 +53,7 @@ def test_trim_applies_only_to_its_basis_version_and_hold_follows_the_clip() -> N
     first, second = placement.clips
     assert (first.start_us, first.source_in_us, first.source_duration_us) == (0, 500_000, 2 * S)
     assert (first.hold_start_us, first.hold_us, first.source_out_us) == (2 * S, 700_000, 2_500_000)
+    # current has switched to version 2, so the trim based on version 1 is void and the whole clip is used
     assert (second.start_us, second.source_in_us, second.source_duration_us) == (2_700_000, 0, 3 * S)
     assert placement.duration_us == 5_700_000
 
@@ -98,6 +99,7 @@ def test_narration_starts_at_its_carrying_clip_keeps_its_overlap_and_is_cut_at_t
     placement = place_timeline(content, units)
 
     assert placement.duration_us == 5 * S
+    # Narration overrun is kept as is: c1's 3-second narration overlaps c2's narration, and c2's narration is cut at the end of the timeline.
     assert placement.narrations == (
         PlacedNarration("c1", "versions/audio/U1_v1.wav", 0, 3 * S),
         PlacedNarration("c2", "versions/audio/U2_v1.wav", 2 * S, 3 * S),
@@ -149,6 +151,7 @@ def test_transitions_stay_on_the_previous_clip_and_only_reach_the_next_exported_
 
     placement = place_timeline(content, {"U1": _unit("U1"), "U3": _unit("U3")})
 
+    # c2's video unit was deleted, so c1's transition joins to c3; no exported clip follows c3, so its transition has no effect.
     assert [(clip.clip_id, clip.transition_to_next) for clip in placement.clips] == [("c1", dissolve), ("c3", None)]
     assert placement.duration_us == 8 * S
 

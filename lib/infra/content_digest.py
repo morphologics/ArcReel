@@ -1,8 +1,9 @@
-"""内容摘要原语：文件字节与规范 JSON 的 sha256 单一实现。
+"""Content digest primitives: the single sha256 implementation for file bytes and canonical JSON.
 
-产物清单、依据、检查点、profile 物化都要对「同一份内容」取同一个摘要，实现分散会让
-口径悄悄漂移（chunk 大小、前缀、是否带长度）。本模块只提供最小原语，语义策略（比如带不带
-``sha256-v1:`` 前缀、要不要连带文件长度）由各薄包装表达，读字节与哈希的循环只此一处。
+Artifact manifests, bases, checkpoints and profile materialization all need the same digest for "the same content";
+scattered implementations let the definition drift silently (chunk size, prefix, whether length is included). This
+module only provides minimal primitives; semantic policy (e.g. with or without the ``sha256-v1:`` prefix, whether to
+include file length) is expressed by thin wrappers; the byte-reading and hashing loop exists only here.
 """
 
 from __future__ import annotations
@@ -19,22 +20,24 @@ from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
 
+# Digest algorithm tag: digest strings with this prefix appear in artifact manifests, bases and project revision numbers, persisted across processes.
 HASH_ALGORITHM = "sha256-v1"
 CONTENT_DIGEST_RE = re.compile(r"[0-9a-f]{64}\Z")
 PREFIXED_DIGEST_RE = re.compile(r"sha256-v1:[0-9a-f]{64}\Z")
 OPTIONAL_PREFIXED_DIGEST_PATTERN = rf"^(?:{HASH_ALGORITHM}:)?[0-9a-f]{{64}}$"
 
+# Streaming read granularity: large files are not loaded into memory whole; the value only affects the number of I/Os, not the digest.
 CHUNK_BYTES = 1024 * 1024
 
 
 def prefixed(hexdigest: str) -> str:
-    """把裸 hexdigest 包成带算法前缀的摘要串。"""
+    """Wrap a bare hexdigest into an algorithm-prefixed digest string."""
 
     return f"{HASH_ALGORITHM}:{hexdigest}"
 
 
 def unprefixed(digest: str) -> str:
-    """去掉合法的算法前缀，得到裸 hexdigest；不带合法前缀的输入原样返回，由调用方的比对判为不一致。"""
+    """Strip a valid algorithm prefix to get the bare hexdigest; input without a valid prefix is returned as is, and the caller's comparison judges it a mismatch."""
 
     if PREFIXED_DIGEST_RE.match(digest):
         return digest[len(HASH_ALGORITHM) + 1 :]
@@ -46,10 +49,10 @@ def digest_stream(
     *,
     collect_content: bool = False,
 ) -> tuple[str, int, bytes | None]:
-    """按块消费 ``read`` 直到 EOF，返回 (hexdigest, 字节数, 可选原字节)。
+    """Consume ``read`` chunk by chunk until EOF, return (hexdigest, byte count, optional raw bytes).
 
-    ``read`` 让调用方自带字节来源——已打开的文件对象、原始 fd 都可以，因此需要在读取期间
-    额外校验（如 fd 版本比对）的调用方不必自己重写哈希循环。
+    ``read`` lets the caller bring its own byte source -- an open file object or a raw fd both work, so callers that need
+    extra checks during the read (e.g. fd version comparison) don't have to rewrite the hashing loop.
     """
 
     digest = hashlib.sha256()
@@ -64,9 +67,10 @@ def digest_stream(
 
 
 class TextModeDigest:
-    """流式复现 Windows C 运行时文本模式读同一份字节得到的 sha256：CRLF 折叠为 LF，读到首个 0x1A 为止。
+    """Streaming reproduction of the sha256 obtained when the Windows C runtime reads the same bytes in text mode: CRLF folds to LF, reading stops at the first 0x1A.
 
-    按块喂入 ``update``，块边界上的 ``\\r`` 会留到下一块再决定是否折叠，结果与整体读取一致。
+    Fed chunk by chunk via ``update``; a ``\\r`` at a chunk boundary is held until the next chunk decides whether to fold,
+    so the result matches a whole read.
     """
 
     def __init__(self) -> None:
@@ -95,12 +99,16 @@ class TextModeDigest:
         return digest.hexdigest()
 
 
+# Capacity limit (entry count) of the file digest cache. Each entry only stores a 64-char digest and size; when full, the least recently used entry is evicted.
+# Estimate: worst-case file count of 90 storyboard-mode episodes × about 250 bytes per entry; 65536 entries is about 16MB, so sequential scans don't keep flushing it.
 FILE_DIGEST_CACHE_CAPACITY = 65536
-# 刚被写过的文件不入缓存：mtime 距「读完」不足此窗口时，同一时间戳下的再次写入可能不改变任何一项
-# stat 标识（粗粒度文件系统的时间戳精度可达数毫秒到 2 秒），缓存会把「写了两次」当成「没变」。
-# 超过窗口之后再哈希的文件才入缓存，窗口内的读取照常哈希。
+# Freshly written files are not cached: when mtime is within this window of "read done", another write at the same
+# timestamp may change no stat identity field (timestamp precision on coarse file systems can be milliseconds to 2
+# seconds), and the cache would treat "written twice" as "unchanged". Only files hashed after the window are cached;
+# reads within the window hash as usual.
 FILE_DIGEST_RACY_WINDOW_NS = 3_000_000_000
 
+# These errno values at stat time mean there is no readable regular file at the path (same errnos ``Path.is_file`` ignores).
 _ABSENT_PATH_ERRNOS = frozenset({errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP})
 
 #: Stat identity of a file: (st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns).
@@ -128,7 +136,7 @@ def file_version(identity: FileIdentity) -> str:
 
 
 class _FileDigestCache:
-    """进程内、有容量上限的文件摘要缓存（LRU）；线程安全，调用方可能在工作线程里取摘要。"""
+    """In-process, capacity-limited file digest cache (LRU); thread-safe, callers may fetch digests in worker threads."""
 
     def __init__(self, capacity: int) -> None:
         self._capacity = capacity
@@ -162,15 +170,16 @@ _FILE_DIGEST_CACHE = _FileDigestCache(FILE_DIGEST_CACHE_CAPACITY)
 
 
 def cached_file_digest(file_stat: os.stat_result) -> str | None:
-    """按 stat 标识取已缓存的内容摘要；标识没见过或已变则返回 ``None``。"""
+    """Get the cached content digest by stat identity; return ``None`` if the identity is unknown or changed."""
 
     return _FILE_DIGEST_CACHE.get(file_identity(file_stat))
 
 
 def remember_file_digest(file_stat: os.stat_result, hexdigest: str) -> None:
-    """登记「读取前后 stat 一致」的那次哈希结果；mtime 过新的文件不入缓存（见 ``FILE_DIGEST_RACY_WINDOW_NS``）。
+    """Record a hash result whose stat was identical before and after the read; files with too recent an mtime are not cached (see ``FILE_DIGEST_RACY_WINDOW_NS``).
 
-    ``file_stat`` 必须是读取开始前取得的，且调用方已确认读取结束后标识未变。
+    ``file_stat`` must be taken before the read starts, and the caller has confirmed the identity is unchanged after the
+    read finished.
     """
 
     if time.time_ns() - file_stat.st_mtime_ns < FILE_DIGEST_RACY_WINDOW_NS:
@@ -179,21 +188,24 @@ def remember_file_digest(file_stat: os.stat_result, hexdigest: str) -> None:
 
 
 def reset_file_digest_cache_for_tests() -> None:
-    """清空文件摘要缓存（测试隔离用）。"""
+    """Clear the file digest cache (for test isolation)."""
 
     _FILE_DIGEST_CACHE.clear()
 
 
 def sha256_file_with_size(path: Path) -> tuple[str, int]:
-    """流式取文件摘要与字节数；路径不是常规文件时抛 ``FileNotFoundError``。
+    """Streaming file digest and byte count; raises ``FileNotFoundError`` when the path is not a regular file.
 
-    摘要按 stat 标识（设备、inode、大小、纳秒 mtime）缓存：标识不变直接复用，变了重新哈希。
-    摘要值始终是内容哈希，复制、导入、恢复改变 mtime 只会触发一次重算，内容相同则摘要相同。
+    The digest is cached by stat identity (device, inode, size, nanosecond mtime): unchanged identity reuses it directly,
+    changed identity rehashes. The digest value is always the content hash; copies, imports and restores that change mtime
+    trigger only one recompute, and the same content gives the same digest.
     """
 
     try:
         file_stat = path.stat()
     except OSError as exc:
+        # Same definition as ``Path.is_file``: path missing, parent not a directory, symlink loop count as absent;
+        # other errors such as missing permission are raised as usual, not disguised as "file does not exist".
         if exc.errno in _ABSENT_PATH_ERRNOS:
             raise FileNotFoundError(path) from None
         raise
@@ -215,42 +227,42 @@ def sha256_file_with_size(path: Path) -> tuple[str, int]:
 
 
 def sha256_file(path: Path) -> str:
-    """文件内容的裸 hexdigest。"""
+    """Bare hexdigest of the file content."""
 
     return sha256_file_with_size(path)[0]
 
 
 def prefixed_sha256_file(path: Path) -> str:
-    """文件内容摘要，带算法前缀。"""
+    """File content digest, with algorithm prefix."""
 
     return prefixed(sha256_file(path))
 
 
 def canonical_json(value: object, *, allow_nan: bool = True) -> str:
-    """规范化 JSON 序列化：键序与空白不影响结果，语义变更才影响。
+    """Canonical JSON serialization: key order and whitespace don't affect the result, only semantic changes do.
 
-    ``allow_nan`` 决定非有限浮点（NaN / Infinity）的待遇：产物依据一类要求输入可被任何
-    JSON 实现原样复现，故拒绝；项目与剧本快照沿用 ``json`` 默认的接受口径，避免一份能被
-    ``json.loads`` 读进来的文件反而算不出修订号。
+    ``allow_nan`` decides how non-finite floats (NaN / Infinity) are treated: artifact bases and the like require input
+    any JSON implementation can reproduce exactly, so they are rejected; project and script snapshots keep the ``json``
+    default of accepting them, so a file ``json.loads`` can read never fails to yield a revision number.
     """
 
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=allow_nan)
 
 
 def canonical_json_bytes(value: object, *, allow_nan: bool = True) -> bytes:
-    """规范化 JSON 的 UTF-8 字节，供既要摘要又要留存原文的调用方使用。"""
+    """UTF-8 bytes of canonical JSON, for callers that need both a digest and the retained original text."""
 
     return canonical_json(value, allow_nan=allow_nan).encode("utf-8")
 
 
 def canonical_json_digest(value: object, *, allow_nan: bool = True) -> str:
-    """规范化 JSON 的裸 hexdigest。"""
+    """Bare hexdigest of canonical JSON."""
 
     return hashlib.sha256(canonical_json_bytes(value, allow_nan=allow_nan)).hexdigest()
 
 
 def prefixed_canonical_json_digest(value: object, *, allow_nan: bool = True) -> str:
-    """规范化 JSON 摘要，带算法前缀。"""
+    """Canonical JSON digest, with algorithm prefix."""
 
     return prefixed(canonical_json_digest(value, allow_nan=allow_nan))
 

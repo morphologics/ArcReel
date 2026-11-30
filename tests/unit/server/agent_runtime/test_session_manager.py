@@ -128,6 +128,7 @@ class TestSessionManager:
         managed.channel.broadcast({"type": "result", "uuid": "r1"})
         assert queue.get_nowait()["type"] == "result"
 
+        # The subscriber cannot keep up at all (queue full of critical messages, nothing evictable): removed per the session stream overflow policy.
         for i in range(120):
             managed.channel.broadcast({"type": "result", "uuid": f"m{i}"})
         assert not managed.channel.has_subscribers
@@ -176,13 +177,16 @@ class TestSessionManager:
             m.setattr("server.agent_runtime.options_assembler.SDK_AVAILABLE", True)
             m.setattr("server.agent_runtime.options_assembler.ClaudeAgentOptions", _FakeOptions)
             managed = await session_manager.get_or_connect(meta.id)
+            # Let the actor enter the async-context (connect).
             await asyncio.sleep(0)
             assert created_clients
             assert created_clients[0].connected
+            # The stand-in CLI exits immediately: reconnecting discards the old session whose actor has exited and rebuilds the connection
             await managed.actor.wait()
             revived = await session_manager.get_or_connect(meta.id)
             assert revived is not managed
             assert len(created_clients) == 2
+            # Graceful teardown so the actor task doesn't leak.
             await session_manager.close_session(meta.id)
 
         assert await session_manager._options_assembler._keep_stream_open_hook({}, None, None) == {"continue_": True}
@@ -208,7 +212,7 @@ class TestSessionManager:
 
     @pytest.mark.asyncio
     async def test_stream_messages_waits_across_eviction_and_revival(self, session_manager, meta_store, monkeypatch):
-        """订阅不复活冷会话；会话之后复活、被驱逐、再复活，同一订阅都照常收到广播。"""
+        """Subscribing does not revive a cold session; when the session later revives, is evicted and revives again, the same subscription keeps receiving broadcasts."""
         (session_manager.layout.projects_dir / "demo").mkdir(parents=True)
         meta = await meta_store.create("demo", "sdk-stream-survives-eviction")
 
@@ -244,6 +248,7 @@ class TestSessionManager:
 
         meta = await meta_store.create("demo", "sdk-send-msg")
 
+        # Build a client whose query explodes — verify send_message flips status to error.
         client = FakeSDKClient()
 
         async def _boom(prompt, session_id: str = "default"):
@@ -266,6 +271,7 @@ class TestSessionManager:
             assert managed.status == "error"
             assert (await meta_store.get(meta.id)).status == "error"
         finally:
+            # send_query failure raised inside actor → actor task already done.
             session_manager.sessions.pop(meta.id, None)
 
         with pytest.raises(FileNotFoundError):
@@ -304,7 +310,7 @@ class TestSessionManager:
         await meta_store.update_status(meta.id, "running")
 
         task = asyncio.create_task(session_manager._process_inbox(managed))
-        await asyncio.sleep(0)
+        await asyncio.sleep(0)  # let the coroutine start and block on inbox
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -312,7 +318,7 @@ class TestSessionManager:
         assert (await meta_store.get(meta.id)).status == "interrupted"
 
     async def test_autonomous_turn_survives_failed_running_persist(self, session_manager, meta_store, monkeypatch):
-        """自主轮次开头写 running 失败：inbox 照常处理到 CLI 报 idle，会话仍能收尾。"""
+        """Writing running at the start of an autonomous turn fails: the inbox still processes until the CLI reports idle, and the session can still settle."""
         meta = await meta_store.create("demo", "sdk-autonomous-persist")
         managed = ManagedSession(session_id=meta.id, actor=_dummy_actor(), status="idle", project_name="demo")
         managed.resolved_sdk_id = meta.id
@@ -340,8 +346,9 @@ class TestSessionManager:
     async def test_autonomous_turn_resumes_running_when_read_and_broadcasts_it(
         self, session_manager, meta_store, monkeypatch
     ):
-        """idle 会话读到主线程 assistant 帧（CLI 未先报 running 就开启的一轮）：读到即回到 running，
-        inbox 随后持久化、在会话通道广播 running 并通知监听方。"""
+        """An idle session reads a main-thread assistant frame (a turn the CLI started without first reporting running): it returns to running on read,
+        then the inbox persists it, broadcasts running on the session channel and notifies listeners.
+        """
         meta = await meta_store.create("demo", "sdk-autonomous-1")
         managed = ManagedSession(session_id=meta.id, actor=_dummy_actor(), status="idle", project_name="demo")
         managed.resolved_sdk_id = meta.id
@@ -365,7 +372,7 @@ class TestSessionManager:
     async def test_turn_read_after_idle_without_running_frame_makes_that_idle_stale(
         self, session_manager, meta_store, monkeypatch
     ):
-        """CLI 报 idle 后未先报 running 就开启新一轮：读出时已登记的 idle 过时，会话不落终态。"""
+        """The CLI starts a new turn after reporting idle without first reporting running: the registered idle is stale when read, and the session does not settle to a terminal state."""
         meta = await meta_store.create("demo", "sdk-autonomous-stale-idle")
         managed = ManagedSession(session_id=meta.id, actor=_dummy_actor(), status="running", project_name="demo")
         managed.resolved_sdk_id = meta.id
@@ -392,7 +399,7 @@ class TestSessionManager:
     async def test_cli_work_read_while_idle_persists_does_not_broadcast_the_stale_terminal(
         self, session_manager, meta_store, monkeypatch
     ):
-        """idle 落库期间读到 CLI 开始工作：会话回到 running，不向订阅者广播过时的终态。"""
+        """CLI starting work is read while idle is being persisted: the session returns to running and does not broadcast the stale terminal state to subscribers."""
         meta = await meta_store.create("demo", "sdk-idle-persist-race")
         managed = ManagedSession(session_id=meta.id, actor=_dummy_actor(), status="running", project_name="demo")
         managed.resolved_sdk_id = meta.id
@@ -421,7 +428,7 @@ class TestSessionManager:
     async def test_send_accepted_while_idle_persists_leaves_running_persisted(
         self, session_manager, meta_store, monkeypatch
     ):
-        """idle 落库期间新消息送达、且它的 running 先落库：会话最终持久化为 running，而不是过时的终态。"""
+        """A new message arrives while idle is being persisted, and its running is persisted first: the session ends up persisted as running, not the stale terminal state."""
         meta = await meta_store.create("demo", "sdk-idle-send-race")
         managed = ManagedSession(session_id=meta.id, actor=_dummy_actor(), status="running", project_name="demo")
         managed.resolved_sdk_id = meta.id
@@ -431,6 +438,7 @@ class TestSessionManager:
 
         async def _send_lands_first(session_id, status):
             if status == "completed":
+                # The send path accepts after seeing non-running: write running first, then deliver to the CLI
                 await real_update(session_id, "running")
                 managed.enter_running()
             await real_update(session_id, status)
@@ -480,7 +488,7 @@ class TestSessionManager:
     async def test_cli_work_read_keeps_the_session_running_until_cli_idle(
         self, session_manager, meta_store, frames_read
     ):
-        """CLI 报告开始工作的帧一读出就切入 running，不必等 inbox；result 不让它离开 running。"""
+        """A frame where the CLI reports starting work switches to running as soon as it is read, without waiting for the inbox; result does not make it leave running."""
         meta = await meta_store.create("demo", "sdk-autonomous-busy")
         managed = ManagedSession(session_id=meta.id, actor=_dummy_actor(), status="idle", project_name="demo")
         managed.resolved_sdk_id = meta.id
@@ -524,7 +532,7 @@ class TestSessionManager:
     async def test_cli_work_read_after_the_inbox_stopped_does_not_protect_the_session(
         self, session_manager, meta_store
     ):
-        """finalize 失败后 inbox 不再处理帧：读到 CLI 开始工作仍切 running 的话，再也没人收尾，会话一直受保护。"""
+        """After finalize fails the inbox no longer processes frames: if reading CLI work still switched to running, nobody would ever settle it and the session would stay protected forever."""
         meta = await meta_store.create("demo", "sdk-inbox-stopped")
         managed = ManagedSession(session_id=meta.id, actor=_dummy_actor(), status="idle", project_name="demo")
         managed.resolved_sdk_id = meta.id
@@ -546,7 +554,7 @@ class TestSessionManager:
         assert managed.status == "error"
 
     async def test_question_is_answerable_before_the_cli_running_frame_is_read(self, session_manager):
-        """提问经 SDK 控制请求到达，可能先于 actor 读到 CLI 报告 running 的帧。"""
+        """A question arrives via an SDK control request, possibly before the actor reads the frame where the CLI reports running."""
         managed = ManagedSession(session_id="s1", actor=_dummy_actor(), status="idle", project_name="demo")
         session_manager.sessions["s1"] = managed
         pending = managed.add_pending_question({"questions": []})
@@ -561,9 +569,11 @@ class TestSessionManager:
         monkeypatch.setattr(sm_mod, "PermissionResultDeny", _FakeDeny)
 
         allow_cb = await session_manager._build_can_use_tool_callback("unknown-session")
+        # Non-AskUserQuestion tools should be denied (whitelist fallback)
         result = await allow_cb("Read", {"x": 1}, None)
         assert isinstance(result, _FakeDeny)
         assert "unauthorized tool call" in result.message
+        # AskUserQuestion still handled
         result2 = await allow_cb("AskUserQuestion", {"questions": []}, None)
         assert result2.updated_input == {"questions": []}
 
@@ -743,7 +753,7 @@ class TestSessionManager:
 
     @pytest.mark.asyncio
     async def test_stream_messages_event_sequence(self, session_manager, meta_store):
-        """事件序列：订阅屏障 → 逐条直播 → 心跳 → 溢出以流结束表达。"""
+        """Event sequence: subscription barrier, then live entries one by one, then heartbeat, then overflow expressed as end of stream."""
         from tests.fakes import build_managed_with_actor
 
         meta = await meta_store.create("demo", "sdk-stream-seq")
@@ -762,6 +772,7 @@ class TestSessionManager:
             assert isinstance(live, LiveMessage)
             assert live.message["uuid"] == "live-1"
             assert isinstance(await anext(stream), Heartbeat)
+            # Overflow the subscriber queue: filled with critical messages + nothing evictable, so the queue is cleared and the stream ends.
             for i in range(120):
                 managed.channel.broadcast({"type": "result", "uuid": f"m{i}"})
             tail = [event async for event in stream]
@@ -817,6 +828,7 @@ class TestSessionManager:
 
         hook = mgr._options_assembler._build_file_access_hook(own_project)
 
+        # Read own project file — allowed (within project_cwd)
         result = await hook(
             {"tool_name": "Read", "tool_input": {"file_path": str(own_project / "script.json")}},
             None,
@@ -831,6 +843,7 @@ class TestSessionManager:
         )
         assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
 
+        # Read docs dir: allowed (outside cwd and not under projects/, as reference material)
         result = await hook(
             {"tool_name": "Read", "tool_input": {"file_path": str(docs_dir / "guide.md")}},
             None,
@@ -853,6 +866,7 @@ class TestSessionManager:
 
         hook = mgr._options_assembler._build_file_access_hook(own_project)
 
+        # Write own project file — allowed
         result = await hook(
             {"tool_name": "Write", "tool_input": {"file_path": str(own_project / "output.txt")}},
             None,
@@ -860,6 +874,7 @@ class TestSessionManager:
         )
         assert result.get("continue_") is True
 
+        # Write to lib/ (readonly) — denied
         result = await hook(
             {"tool_name": "Write", "tool_input": {"file_path": str(lib_dir / "hack.py")}},
             None,
@@ -880,6 +895,7 @@ class TestSessionManager:
 
         hook = mgr._options_assembler._build_file_access_hook(own_project)
 
+        # Bash — not a path tool, hook continues
         result = await hook(
             {"tool_name": "Bash", "tool_input": {"command": "ls /etc"}},
             None,
@@ -904,6 +920,7 @@ class TestSessionManager:
 
         hook = mgr._options_assembler._build_file_access_hook(own_project)
 
+        # Write .py in project dir — denied (code extension)
         result = await hook(
             {"tool_name": "Write", "tool_input": {"file_path": str(own_project / "helper.py")}},
             None,
@@ -912,6 +929,7 @@ class TestSessionManager:
         assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
         assert ".py" in result["hookSpecificOutput"]["permissionDecisionReason"]
 
+        # Edit .sh in project dir — denied (code extension)
         result = await hook(
             {"tool_name": "Edit", "tool_input": {"file_path": str(own_project / "run.sh")}},
             None,
@@ -919,6 +937,7 @@ class TestSessionManager:
         )
         assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
 
+        # Write a plain .json: allowed (project.json / scripts/*.json are covered by a dedicated deny)
         result = await hook(
             {"tool_name": "Write", "tool_input": {"file_path": str(own_project / "notes.json")}},
             None,
@@ -926,6 +945,7 @@ class TestSessionManager:
         )
         assert result.get("continue_") is True
 
+        # Write .md — allowed
         result = await hook(
             {"tool_name": "Write", "tool_input": {"file_path": str(own_project / "notes.md")}},
             None,
@@ -933,6 +953,7 @@ class TestSessionManager:
         )
         assert result.get("continue_") is True
 
+        # Write .txt — allowed
         result = await hook(
             {"tool_name": "Write", "tool_input": {"file_path": str(own_project / "episode.txt")}},
             None,
@@ -940,6 +961,7 @@ class TestSessionManager:
         )
         assert result.get("continue_") is True
 
+        # Read .py — allowed (only write is restricted)
         result = await hook(
             {"tool_name": "Read", "tool_input": {"file_path": str(own_project / "helper.py")}},
             None,
@@ -947,6 +969,7 @@ class TestSessionManager:
         )
         assert result.get("continue_") is True
 
+        # Write file without extension (e.g. Makefile) — allowed (not in code blacklist)
         result = await hook(
             {"tool_name": "Write", "tool_input": {"file_path": str(own_project / "Makefile")}},
             None,
@@ -954,6 +977,7 @@ class TestSessionManager:
         )
         assert result.get("continue_") is True
 
+        # Write .JSON (uppercase) — allowed (case-insensitive check)
         result = await hook(
             {"tool_name": "Write", "tool_input": {"file_path": str(own_project / "data.JSON")}},
             None,
@@ -978,6 +1002,7 @@ class TestSessionManager:
 
         hook = mgr._options_assembler._build_file_access_hook(own_project)
 
+        # Read agent_runtime_profile/CLAUDE.md — allowed (readonly dir)
         result = await hook(
             {"tool_name": "Read", "tool_input": {"file_path": str(profile_md)}},
             None,
@@ -998,6 +1023,7 @@ class TestSessionManager:
             project_root=app_root,
             meta_store=meta_store,
         )
+        # The SDK session data base directory is a policy constructor argument: a new policy injects the test location
         mgr.access_policy = replace(mgr.access_policy, claude_projects_dir=claude_home)
 
         hook = mgr._options_assembler._build_file_access_hook(own_project)
@@ -1007,8 +1033,10 @@ class TestSessionManager:
     async def test_file_access_hook_allows_read_sdk_tool_results(self, tmp_path, meta_store):
         """Hook allows Read for SDK tool-results of the CURRENT project.
 
-        New policy: cwd-external non-projects paths (含 SDK 目录) 默认放行；
-        Write 仍受 cwd 内限制约束。
+        New policy: cwd-external non-projects paths (including the SDK directory) are allowed by default;
+        Write is still restricted to within cwd.
+
+        Hook allows Read for SDK tool-results of the CURRENT project.
         """
         hook, own_project, claude_home = await self._make_sdk_hook_env(tmp_path, meta_store)
 
@@ -1018,6 +1046,7 @@ class TestSessionManager:
         result_file = tool_results_dir / "toolu_01Abc.txt"
         result_file.write_text("full bash output here")
 
+        # Read own project's SDK tool-results — allowed
         result = await hook(
             {"tool_name": "Read", "tool_input": {"file_path": str(result_file)}},
             None,
@@ -1025,6 +1054,7 @@ class TestSessionManager:
         )
         assert result.get("continue_") is True
 
+        # Write to SDK tool-results — still denied (write tools only allow project_cwd)
         result = await hook(
             {"tool_name": "Write", "tool_input": {"file_path": str(result_file)}},
             None,
@@ -1036,8 +1066,10 @@ class TestSessionManager:
     async def test_file_access_hook_denies_read_other_project_dir(self, tmp_path, meta_store):
         """Hook denies Read for ANOTHER project's directory under projects/.
 
-        New policy: 跨项目隔离基于 project_root/projects/<other>/ 的物理位置，
-        而非 SDK 编码路径。
+        New policy: cross-project isolation is based on the physical location project_root/projects/<other>/,
+        not the SDK-encoded path.
+
+        Hook denies Read for ANOTHER project's directory under projects/.
         """
         hook, _, _ = await self._make_sdk_hook_env(tmp_path, meta_store)
 
@@ -1046,6 +1078,7 @@ class TestSessionManager:
         other_file = other_project / "secret.json"
         other_file.write_text("{}")
 
+        # Read OTHER project directly — denied (cross-project isolation)
         result = await hook(
             {"tool_name": "Read", "tool_input": {"file_path": str(other_file)}},
             None,
@@ -1057,10 +1090,13 @@ class TestSessionManager:
     async def test_file_access_hook_denies_write_outside_cwd(self, tmp_path, meta_store):
         """Hook denies Write to any path outside project_cwd.
 
-        New policy: 写工具一律拒绝 cwd 外路径；Read 已放宽至 cwd 外非 projects/ 路径。
+        New policy: write tools always deny paths outside cwd; Read has been relaxed to non-projects/ paths outside cwd.
+
+        Hook denies Write to any path outside project_cwd.
         """
         hook, _, _ = await self._make_sdk_hook_env(tmp_path, meta_store)
 
+        # Write outside cwd — denied
         result = await hook(
             {"tool_name": "Write", "tool_input": {"file_path": "/tmp/escape.json"}},
             None,
@@ -1072,11 +1108,14 @@ class TestSessionManager:
     async def test_file_access_hook_allows_read_sdk_task_output(self, tmp_path, meta_store):
         """Hook allows Read for SDK task output files under /tmp/claude-*.
 
-        New policy: cwd-external non-projects 路径默认放行（含 SDK 后台任务输出），
-        写工具仍受 cwd 内限制约束。
+        New policy: cwd-external non-projects paths are allowed by default (including SDK background task output);
+        write tools are still restricted to within cwd.
+
+        Hook allows Read for SDK task output files under /tmp/claude-*.
         """
         hook, _, _ = await self._make_sdk_hook_env(tmp_path, meta_store)
 
+        # SDK task output path pattern: /tmp/claude-{N}/{encoded}/tasks/{id}.output
         task_output = "/tmp/claude-0/-app-projects-alpha-abc123/tasks/bdgaof0ba.output"
         result = await hook(
             {"tool_name": "Read", "tool_input": {"file_path": task_output}},
@@ -1085,6 +1124,7 @@ class TestSessionManager:
         )
         assert result.get("continue_") is True
 
+        # Write to task output — denied (write tools only allow project_cwd)
         result = await hook(
             {"tool_name": "Write", "tool_input": {"file_path": task_output}},
             None,
@@ -1152,7 +1192,7 @@ class TestJsonValidationHook:
             {
                 "file_path": str(json_file),
                 "old_string": '"old value"',
-                "new_string": '"has "quotes" inside"',
+                "new_string": '"has "quotes" inside"',  # unescaped quotes
             },
         )
         assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
@@ -1172,7 +1212,7 @@ class TestJsonValidationHook:
             {
                 "file_path": str(json_file),
                 "old_string": '"x"',
-                "new_string": '"y",',
+                "new_string": '"y",',  # trailing comma on last occurrence
                 "replace_all": True,
             },
         )
@@ -1266,6 +1306,8 @@ class TestJsonValidationHook:
         json_file.write_text('{"segment_break": true, "title": "test"}')
         manager = self._make_manager(tmp_path)
 
+        # old_string uses curly quotes (won't match file via Python str `in`),
+        # but new_string also has curly quotes → must be blocked.
         result = await self._call_hook(
             manager,
             {
@@ -1292,6 +1334,7 @@ class TestJsonValidationHook:
                 "new_string": '"segment_break": false',
             },
         )
+        # old_string not in file → hook skips → allowed
         assert result == {}
 
     async def test_edit_curly_quotes_in_new_string_straight_old_denies(self, tmp_path):
@@ -1365,9 +1408,11 @@ class TestJsonPostValidationHook:
         json_file = tmp_path / "ep.json"
         original_content = '{"title": "original"}'
 
+        # Simulate: file was corrupted by edit
         json_file.write_text('{"title": "broken",,}')
         manager = self._make_manager(tmp_path)
 
+        # Provide backup
         backups: dict = {
             "test-tool-use-id": (json_file, original_content),
         }
@@ -1379,11 +1424,14 @@ class TestJsonPostValidationHook:
             json_backups=backups,
         )
 
+        # Should report the issue via additionalContext
         assert "additionalContext" in result.get("hookSpecificOutput", {})
         assert "rolled back" in result["hookSpecificOutput"]["additionalContext"]
 
+        # File should be restored
         assert json_file.read_text() == original_content
 
+        # Backup should be consumed (popped)
         assert "test-tool-use-id" not in backups
 
     async def test_invalid_json_no_backup_reports_error(self, tmp_path):
@@ -1433,11 +1481,12 @@ class TestJsonPostValidationHook:
         )
 
         assert result == {}
+        # Backup should be consumed to prevent memory leaks
         assert "test-tool-use-id" not in backups
 
 
 def _make_managed_for_state_test():
-    """构造一个 ManagedSession 用于状态机测试，actor 字段用 None 占位。"""
+    """Build a ManagedSession for state machine tests, with None as a placeholder for the actor field."""
     from server.agent_runtime.session_manager import ManagedSession
 
     return ManagedSession(
@@ -1449,7 +1498,7 @@ def _make_managed_for_state_test():
 
 
 def test_interrupt_marker_applies_only_to_the_first_result_after_it(session_manager):
-    """被中断那一轮的 result 记为中断；排队消息开启的下一轮在收尾之前结束，也按自身结果判定。"""
+    """The result of the interrupted turn counts as interrupted; the next turn opened by a queued message ends before settling and is judged by its own result."""
     managed = _make_managed_for_state_test()
     managed.interrupt_requested = True
     interrupted = result_frame("error_during_execution", is_error=True)
@@ -1463,7 +1512,7 @@ def test_interrupt_marker_applies_only_to_the_first_result_after_it(session_mana
 
 
 def test_on_actor_message_result_does_not_change_status():
-    """P1 race 防护：sync 回调不再改 status；由 _finalize_turn 统一设置。"""
+    """P1 race guard: the sync callback no longer changes status; _finalize_turn sets it uniformly."""
     for subtype in ("success", "error_during_execution", "error_max_turns"):
         managed = _make_managed_for_state_test()
         managed.status = "running"
@@ -1504,6 +1553,7 @@ async def test_send_query_sets_running_and_awaits_done():
     await actor.start()
     await managed.send_query(_user_message("hi", "u-1"))
     assert [m["uuid"] for m in client.sent_messages] == ["u-1"]
+    # send_query returns once the message is written to the CLI; leaving running is governed by the CLI reporting idle (this unit test has no inbox attached)
     assert managed.status == "running"
 
     await managed.send_disconnect()
@@ -1530,7 +1580,7 @@ async def test_send_query_raises_on_cmd_error():
 
 @pytest.mark.asyncio
 async def test_send_interrupt_is_idempotent_via_flag():
-    """_interrupting 标志防止重入。"""
+    """The _interrupting flag prevents reentry."""
     from server.agent_runtime.session_actor import SessionActor, SessionCommand
     from server.agent_runtime.session_manager import ManagedSession
     from tests.fakes import FakeSDKClient
@@ -1544,8 +1594,9 @@ async def test_send_interrupt_is_idempotent_via_flag():
     await actor.enqueue(q)
     await q.done.wait()
 
+    # Two concurrent send_interrupt calls; the second should take the _interrupting fast-return
     await asyncio.gather(managed.send_interrupt(), managed.send_interrupt())
-    # client.interrupt 至少被调一次（具体次数视 asyncio 调度，允许 1 或 2）
+    # client.interrupt is called at least once (exact count depends on asyncio scheduling; 1 or 2 allowed)
     assert client.interrupted
 
     await managed.send_disconnect()

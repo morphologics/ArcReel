@@ -25,24 +25,28 @@ if TYPE_CHECKING:
 
 
 _NO_SDK_MESSAGES: tuple[dict[str, Any], ...] = ()
+# Stream end marker injected by close_stream: after reading it the raw frame stream ends, and further reads end at once
 _STREAM_EOF = object()
 
-#: 带真实文件头的产物替身字节。取件路径按文件头判容器（见
-#: ``lib.custom_provider.comfyui.artifacts.container_matches``），裸占位字节会被判容器不符。
+#: Artifact stand-in bytes with a real file header. The fetch path decides the container by file header (see
+#: ``lib.custom_provider.comfyui.artifacts.container_matches``); bare placeholder bytes would be judged a container
+#: mismatch.
 MP4_BYTES = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00mp4-bytes"
 PNG_BYTES = b"\x89PNG\r\n\x1a\npng-bytes"
 
 
 @contextmanager
 def captured_vertex_credentials() -> Generator[MagicMock]:
-    """替换服务账号私钥解析，保留凭证路径与 scopes 供装配测试断言。"""
+    """Replace service-account private key parsing, keeping the credential path and scopes for assembly tests to assert."""
     with patch("google.oauth2.service_account.Credentials.from_service_account_file", autospec=True) as load:
         yield load
 
 
 @contextmanager
 def failing_manifest_replace(error: BaseException) -> Generator[None]:
-    """让清单的条件替换（迁移改写登记的提交点）抛出 *error*：模拟写入失败，或进程在提交点被杀。"""
+    """Make the manifest's conditional replace (the commit point where migration rewrites the registry) raise *error*: it
+    simulates a write failure, or the process being killed at the commit point.
+    """
 
     from lib.artifacts.artifact_manifest import ProjectArtifactManifestAdapter
 
@@ -51,7 +55,9 @@ def failing_manifest_replace(error: BaseException) -> Generator[None]:
 
 
 async def write_backend_output(path: Path, data: bytes) -> None:
-    """后端替身落产物：生产后端在工作线程里写产物文件，替身照同一契约放进线程，不占事件循环。"""
+    """Backend double writes its output: production backends write artifact files on a worker thread, and the double puts
+    it on a thread under the same contract, keeping the event loop free.
+    """
 
     def _write() -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -61,10 +67,10 @@ async def write_backend_output(path: Path, data: bytes) -> None:
 
 
 async def empty_sdk_response_stream() -> AsyncIterator[dict[str, Any]]:
-    """不产出任何消息即结束的 SDK 响应流。
+    """An SDK response stream that ends without yielding any message.
 
-    fake client 需要「空响应流」时返回本函数的结果；直接写 ``if False: yield`` 会留下
-    静态不可达的分支。
+    Return this function's result when a fake client needs an "empty response stream"; writing ``if False: yield``
+    directly would leave a statically unreachable branch.
     """
     for message in _NO_SDK_MESSAGES:
         yield message
@@ -82,6 +88,8 @@ class FakeProjectAssetMutationMixin:
         raise NotImplementedError
 
     def get_project_path(self, project_name: str) -> Path:
+        # By default the double has no project directory: give it a nonexistent location, so looking up the project trash when
+        # creating an asset finds nothing.
         return Path("/nonexistent-arcreel-fake-projects") / project_name
 
     def update_asset_entry(
@@ -110,8 +118,8 @@ class FakeProjectAssetMutationMixin:
 
         self.update_project(project_name, _mutate)
         if on_commit is not None:
-            # 生产契约给的是 project.json 的路径，不是项目名：替身给同一形状，
-            # 否则用到该入参的 on_commit 在用例里拿到的是一段相对名字。
+            # The production contract passes the path of project.json, not the project name: the double passes the same shape,
+            # otherwise an on_commit that uses this argument would get a relative name in tests.
             on_commit(self.get_project_path(project_name) / "project.json")
         return result
 
@@ -123,7 +131,9 @@ class FakeProjectAssetMutationMixin:
         old_name: str,
         new_name: str,
     ) -> dict[str, Any]:
-        """衍生改名的项目侧结果；剧本引用的级联改写由 ProjectManager 的用例覆盖。"""
+        """Project-side result of a derivative rename; the cascading rewrite of script references is covered by the
+        ProjectManager tests.
+        """
         from lib.project.asset_derivatives import find_derivative_name
         from lib.project.asset_rename import AssetRenameConflictError, AssetRenameNotFoundError
         from lib.project.asset_types import (
@@ -175,9 +185,10 @@ def persist_fake_script(project_path: Path, script_file: object, script: object)
 def write_generation_targets(
     project_path: Path, *, segments: tuple[str, ...] = (), video_units: tuple[str, ...] = ()
 ) -> None:
-    """写一份最小项目数据，让第 1 集剧本里有这些分镜条目与视频单元。
+    """Write minimal project data so that the episode 1 script contains these shot entries and video units.
 
-    队列任务的产物提交前会复核目标资源仍在项目中，目标不在时产物进项目回收站。
+    Before a queued task commits its output, it rechecks that the target resource is still in the project; when the
+    target is gone the output goes to the project trash.
     """
     (project_path / "project.json").write_text(
         json.dumps({"episodes": [{"episode": 1, "script_file": "scripts/episode_1.json"}]}), encoding="utf-8"
@@ -219,18 +230,20 @@ def select_formal_video(
 
 
 class FakeTextGenerator:
-    """文本模型替身：按顺序回放预置的回复文本，并记下每次收到的请求。
+    """Text model double: replays preset reply texts in order and records each request it receives.
 
-    以 ``use_text_generator(monkeypatch, fake.create)`` 接入；回复为异常实例时在
-    ``generate`` 抛出，模拟供应商调用失败。
+    Hook it in with ``use_text_generator(monkeypatch, fake.create)``; when a reply is an exception instance it is raised
+    in ``generate``, simulating a failed provider call.
     """
 
     planning_output_budget = 64000
+    #: Same name as ``TextGenerator.model``: the model name the caller writes into metadata.
     model = "fake-text"
 
     def __init__(self, *responses: str | BaseException):
         self._responses = list(responses)
         self.requests: list[Any] = []
+        #: The ``require_complete`` passed on each call, one-to-one with ``requests``.
         self.require_complete: list[bool] = []
 
     async def create(self, _task_type: object, _project_name: str | None = None, **_kwargs: Any) -> FakeTextGenerator:
@@ -256,7 +269,7 @@ def assistant_frame(
     message_id: str | None = None,
     usage: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """CLI 输出的 assistant 原始帧；``content`` 是若干 content block。"""
+    """Raw assistant frame from the CLI output; ``content`` is a list of content blocks."""
     message: dict[str, Any] = {"role": "assistant", "content": list(content), "model": model}
     if message_id is not None:
         message["id"] = message_id
@@ -272,15 +285,18 @@ def assistant_frame(
 
 
 def system_frame(subtype: str, **fields: Any) -> dict[str, Any]:
-    """CLI 输出的 system 原始帧，字段平铺在顶层（SDK 解析后整帧放进 ``SystemMessage.data``）。"""
+    """Raw system frame from the CLI output, with fields flat at the top level (after SDK parsing the whole frame goes into
+    ``SystemMessage.data``).
+    """
     return {"type": "system", "subtype": subtype, **fields}
 
 
 def session_state_message(state: str) -> dict[str, Any]:
-    """CLI 的 ``session_state_changed`` 帧经 SDK 解析、序列化后交给会话层的形状（状态在 ``data`` 里）。
+    """The shape of the CLI's ``session_state_changed`` frame after SDK parsing and serialization, as handed to the session
+    layer (the state is in ``data``).
 
-    直接喂给 ``SessionManager._make_actor_message_callback`` 返回的读取回调；经替身发帧用
-    ``system_frame("session_state_changed", state=...)``。
+    Feed it directly to the read callback returned by ``SessionManager._make_actor_message_callback``; to send the frame
+    through the double use ``system_frame("session_state_changed", state=...)``.
     """
     return {
         "type": "system",
@@ -313,7 +329,9 @@ def result_frame(
     uuid: str | None = None,
     **fields: Any,
 ) -> dict[str, Any]:
-    """CLI 输出的 result 原始帧；``fields`` 补充 ``stop_reason``、``terminal_reason``、``usage`` 等字段。"""
+    """Raw result frame from the CLI output; ``fields`` adds fields such as ``stop_reason``, ``terminal_reason`` and
+    ``usage``.
+    """
     return {
         "type": "result",
         "subtype": subtype,
@@ -328,7 +346,9 @@ def result_frame(
 
 
 def command_lifecycle_frame(command_uuid: str, state: str, *, session_id: str = "default") -> dict[str, Any]:
-    """CLI 报告一条带 uuid 送入的用户消息的去向（``queued`` / ``started`` / ``completed`` / ``cancelled`` 等）。"""
+    """The CLI reports what happened to a user message sent with a uuid (``queued`` / ``started`` / ``completed`` /
+    ``cancelled`` etc.).
+    """
     return {
         "type": "command_lifecycle",
         "command_uuid": command_uuid,
@@ -343,7 +363,7 @@ ScriptedFrame = dict[str, Any] | Callable[["FakeSDKClient"], dict[str, Any]]
 
 
 def replay_frame(index: int = -1, *, session_id: str = "default") -> Callable[[FakeSDKClient], dict[str, Any]]:
-    """CLI 回放第 ``index`` 条送入的用户消息，保留送入时的 uuid。"""
+    """The CLI replays the ``index``-th user message sent, keeping the uuid it was sent with."""
 
     def _build(client: FakeSDKClient) -> dict[str, Any]:
         sent = client.sent_messages[index]
@@ -363,7 +383,7 @@ _ControlResponse = dict[str, Any] | BaseException | Callable[[dict[str, Any]], d
 
 
 class _FakeQuery:
-    """``ClaudeSDKClient._query`` 的替身：原始帧流与控制请求入口。"""
+    """Double for ``ClaudeSDKClient._query``: the raw frame stream and the control request entry."""
 
     def __init__(self, client: FakeSDKClient):
         self._client = client
@@ -455,6 +475,7 @@ class FakeSDKClient:
             async for message in prompt:
                 self.sent_messages.append(message)
                 self.sent_queries.append(message["message"]["content"])
+        # As with the real CLI: the first-turn reply is produced only after the prompt is received
         for frame in self._initial_frames:
             await self._frames.put(frame(self) if callable(frame) else frame)
         self._initial_frames.clear()
@@ -466,17 +487,18 @@ class FakeSDKClient:
             await self._frames.put(self._interrupt_frame)
 
     def push_frame(self, frame: ScriptedFrame) -> None:
-        """测试辅助：运行中让 CLI 发出一条原始帧。"""
+        """Test helper: make the CLI emit one raw frame while running."""
         self._frames.put_nowait(frame(self) if callable(frame) else frame)
 
     def respond_control(self, subtype: str, response: _ControlResponse) -> None:
-        """测试辅助：指定之后该 subtype 控制请求的应答。"""
+        """Test helper: set the reply for later control requests of this subtype."""
         self._control_responses[subtype] = response
 
     def close_stream(self) -> None:
-        """测试辅助：模拟 CLI 退出，已发出的帧读完后原始帧流终止。"""
+        """Test helper: simulate the CLI exiting; the raw frame stream ends after the emitted frames are read."""
         self._frames.put_nowait(_STREAM_EOF)
 
+    # Backward compatibility: keep the original method signatures (old tests still use `await client.connect()` / `await client.disconnect()`)
     async def connect(self) -> None:
         self._record("connect")
         if self._connect_error is not None:
@@ -495,10 +517,10 @@ async def build_managed_with_actor(
     frames: list[dict] | None = None,
     on_message_hook=None,
 ):
-    """测试辅助：围绕 FakeSDKClient 创建 SessionActor + ManagedSession，并启动 actor。
+    """Test helper: create SessionActor + ManagedSession around FakeSDKClient and start the actor.
 
-    返回 (managed, actor, client)。测试完成后调用 `await managed.send_disconnect()`
-    清理，或由调用方自行管理生命周期。
+    Returns (managed, actor, client). After the test, call `await managed.send_disconnect()` to clean up, or let the
+    caller manage the lifecycle.
     """
     from contextlib import asynccontextmanager
 
@@ -519,6 +541,7 @@ async def build_managed_with_actor(
         m = managed_ref[0]
         if m is None:
             return
+        # As with the production callback: the actor hands over SDK messages, and the session layer handles their serialized dict
         msg = message_to_dict(raw_msg)
         if on_message_hook is not None:
             on_message_hook(m, msg)
@@ -543,10 +566,10 @@ def fake_reference_request_facts(
     failures: Mapping[str, Any] | None = None,
     **overrides: Any,
 ):
-    """参考路线请求投影的视频请求事实查找：按桶返回构造好的结果对象。
+    """Video request facts lookup for the reference-route request projection: returns prebuilt result objects per bucket.
 
-    ``failures`` 按桶给出 ``VideoRequestFactsFailure``，命中的桶原样返回失败对象；其余桶按
-    ``durations`` 与 ``overrides`` 构造成功事实（``tests.factories.make_video_request_facts``）。
+    ``failures`` gives a ``VideoRequestFactsFailure`` per bucket, returned as-is for matching buckets; other buckets get
+    successful facts built from ``durations`` and ``overrides`` (``tests.factories.make_video_request_facts``).
     """
 
     from tests.factories import make_video_request_facts
@@ -580,10 +603,11 @@ def fake_reference_request_projector(
     text_to_video: bool = True,
     request_facts=None,
 ):
-    """构造使用真实资产水合与投影规则、仅替换视频请求事实的 async 测试入口。
+    """Build an async test entry that uses the real asset hydration and projection rules and only replaces the video request
+    facts.
 
-    ``request_facts`` 给定时原样作为按桶查找（见 :func:`fake_reference_request_facts`），
-    否则按其余参数构造。
+    When ``request_facts`` is given it is used as-is as the per-bucket lookup (see
+    :func:`fake_reference_request_facts`), otherwise it is built from the other arguments.
     """
 
     from lib.script.reference_video.request_projection import (
@@ -639,16 +663,20 @@ def fake_reference_request_projector(
 
 
 class FakeConfigResolver:
-    """能力解析器 seam 的手写替身：按桶回答视频能力，不触碰配置库。
+    """Hand-written double for the capability resolver seam: answers video capabilities per bucket without touching the
+    config DB.
 
-    Agent 工具测试装配 ``ToolHarness`` 与生产侧凡接 ``config_resolver`` 关键字的入口（``MediaGenerator``、
-    ``project_video_caps`` 等能力 dict 取值器）都可注入本类，替代对这些取值器本身的整体替换——被替换掉的取值器里有软回退与
-    声音档派生，那些才是用例要保护的行为。本类不实现执行模型解析与逐模型能力合成，视频请求事实的
-    消费方测试改用 ``tests/conftest.py`` 的 ``set_video_request_facts`` 直接供给事实结果。
+    Agent tool tests assembling ``ToolHarness`` and any production entry that takes a ``config_resolver`` keyword
+    (``MediaGenerator``, capability-dict getters like ``project_video_caps``) can inject this class, instead of replacing
+    those getters wholesale: the replaced getters contain the soft fallbacks and audio-tier derivation, which are exactly
+    the behavior tests must protect. This class does not implement execution model resolution or per-model capability
+    synthesis; consumer tests of video request facts use ``set_video_request_facts`` from ``tests/conftest.py`` to supply
+    fact results directly.
 
-    ``by_generation_type`` 给按桶分叉的路径用（参考生视频的无引用 unit 走 i2v 桶）：键是
-    ``VideoGenerationType`` 字面量，值是覆盖在基础能力上的字段。``error`` / ``generate_audio_error``
-    让软回退分支不必再 patch 就能触发。``image_resolution`` 是图像分辨率档，宫格档位门控按它取档。
+    ``by_generation_type`` is for paths that branch per bucket (reference-to-video units without references go to the
+    i2v bucket): keys are ``VideoGenerationType`` literals, values are fields overlaid on the base capabilities.
+    ``error`` / ``generate_audio_error`` trigger the soft-fallback branches without further patching.
+    ``image_resolution`` is the image resolution tier, which the grid tier gate reads.
     """
 
     def __init__(
@@ -710,7 +738,9 @@ class FakeConfigResolver:
         yield self
 
     def caps_for(self, generation_type: str | None = None) -> dict[str, Any]:
-        """该桶的能力 dict（与生产返回同形），供用例直接对照期望。"""
+        """That bucket's capability dict (same shape as production returns), for tests to compare against expectations
+        directly.
+        """
         caps = dict(self._base)
         caps.update(self._by_generation_type.get(generation_type or "", {}))
         durations = caps.get("supported_durations") or []
@@ -774,10 +804,12 @@ class FakeConfigResolver:
         return bool(self._base["requested_generate_audio"])
 
     async def video_generate_audio(self, project_name: str | None = None) -> bool:
-        """生产同名读点（按项目名）：与 ``video_generate_audio_for_project`` 共享同一份配置值。
+        """Production read point of the same name (by project name): shares one config value with
+        ``video_generate_audio_for_project``.
 
-        两个读点各记各的入参（本读点收项目名、按 project 的那个收 project dict），
-        record 列表不合并，免得用例的等值断言被另一条路径的调用串味。
+        The two read points each record their own arguments (this one takes the project name, the per-project one takes the
+        project dict); the record lists are not merged, so a test's equality assertions are not polluted by calls from the
+        other path.
         """
         self.generate_audio_project_names.append(project_name)
         if self._generate_audio_error is not None:
@@ -785,7 +817,9 @@ class FakeConfigResolver:
         return bool(self._base["requested_generate_audio"])
 
     async def reference_payload_limits(self, provider_id: str | None = None) -> tuple[int, int]:
-        """参考图载荷限额（总量, 单张）；未显式配置时与生产同取 service 层保守默认。"""
+        """Reference image payload limits (total, per image); when not configured explicitly, the same conservative service-layer
+        defaults as production.
+        """
         self.reference_limits_calls.append(provider_id)
         if self._reference_payload_limits is not None:
             return self._reference_payload_limits
@@ -807,7 +841,7 @@ class FakeConfigResolver:
 
 
 class _SteppingClock:
-    """``AsyncClock`` 替身：每读一次 ``monotonic`` 推进 ``step`` 秒，``sleep`` 只让出事件循环。"""
+    """``AsyncClock`` double: each read of ``monotonic`` advances ``step`` seconds, and ``sleep`` only yields the event loop."""
 
     def __init__(self, step: float) -> None:
         self._ticks = itertools.count(0.0, step)
@@ -821,15 +855,16 @@ class _SteppingClock:
 
 @contextmanager
 def bounded_poll_clock(step: float = 30.0) -> Generator[None]:
-    """轮询与重试等待的唯一替身入口：sleep 不真等，每读一次表推进 step 秒。
+    """The single double entry for polling and retry waits: sleep does not really wait, and each clock read advances step
+    seconds.
 
-    经 ``lib.infra.retry.bind_clock`` 把步进假表绑到当前上下文，``retry_async`` 的退避与
-    ``poll_with_retry`` 的轮询间隔都改走它；绑定只作用于本上下文及其派生任务，同进程里其他用例的
-    等待与事件循环计时不受影响。
+    It binds the stepping fake clock to the current context via ``lib.infra.retry.bind_clock``, so the backoff of
+    ``retry_async`` and the poll interval of ``poll_with_retry`` both use it; the binding only affects this context and
+    its derived tasks, leaving waits and event-loop timing of other tests in the same process alone.
 
-    终态判定失灵时（把已就绪的任务当成"仍在跑"），不真等的轮询会以近乎为零的真实耗时空转到
-    天荒地老——测试表现为挂起而不是失败。假表让这类缺陷在几十次轮询内撞上 ``max_wait`` 抛
-    ``TimeoutError``，红得快且可读。
+    When terminal-state detection breaks (treating a ready task as "still running"), a poll that does not really wait
+    would spin forever with near-zero real time, so the test hangs instead of failing. The fake clock makes such bugs hit
+    ``max_wait`` and raise ``TimeoutError`` within a few dozen polls: red fast and readable.
     """
     from lib.infra.retry import bind_clock
 
@@ -839,12 +874,12 @@ def bounded_poll_clock(step: float = 30.0) -> Generator[None]:
 
 @contextmanager
 def captured_provider_job_ids(fail: Exception | None = None) -> Generator[list[dict[str, Any]]]:
-    """provider_job_id 写回的手写替身：收下写回参数，不落 DB。
+    """Hand-written double for the provider_job_id write-back: takes the write-back arguments without touching the DB.
 
-    ``persist_provider_job_id`` 是 backend 的 DB 边界，各提交-轮询型 backend 的测试只关心
-    「写回了什么」。产出按参数名归档的记录列表，断言落在记录内容上而不是替身的调用对象上；
-    非 worker 路径（``task_id=None``）跳过写回时列表保持为空。给了 ``fail`` 时写回改为抛出它，
-    用来模拟落库失败。
+    ``persist_provider_job_id`` is the backend's DB boundary, and tests of each submit-poll backend only care about "what
+    was written back". It yields a list of records filed by argument name, so assertions are on record contents rather
+    than the double's call object; when a non-worker path (``task_id=None``) skips the write-back the list stays empty.
+    With ``fail`` given, the write-back raises it instead, to simulate a DB write failure.
     """
     records: list[dict[str, Any]] = []
 
@@ -874,10 +909,12 @@ def captured_provider_job_ids(fail: Exception | None = None) -> Generator[list[d
 
 @contextmanager
 def captured_ark_clients(module: str, client: Any = None) -> Generator[list[dict[str, Any]]]:
-    """create_ark_client 的记录器：收下建客户端的参数，回给定（或空）客户端替身。
+    """Recorder for create_ark_client: takes the client construction arguments and returns the given (or an empty) client
+    double.
 
-    Ark 系三个后端（文本 / 图像 / 视频）各自从自己的模块引用这个工厂，模块路径由调用方给出。
-    base_url 归一化、鉴权透传的断言落在记录的构造参数上，而不是替身的调用对象。
+    The three Ark backends (text / image / video) each reference this factory from their own module, whose path the
+    caller provides. Assertions on base_url normalization and auth pass-through are on the recorded construction
+    arguments, not on the double's call object.
     """
     from unittest.mock import MagicMock
 
@@ -894,11 +931,13 @@ def captured_ark_clients(module: str, client: Any = None) -> Generator[list[dict
 
 @contextmanager
 def captured_openai_clients(client: Any = None) -> Generator[list[dict[str, Any]]]:
-    """AsyncOpenAI 构造的记录器：收下建客户端的参数，回给定（或空）客户端替身。
+    """Recorder for AsyncOpenAI construction: takes the client construction arguments and returns the given (or an empty)
+    client double.
 
-    OpenAI 兼容族（openai / agnes 文本、openai 图像与视频、openai TTS、dashscope 与 minimax
-    视频）都经 ``lib.backends.openai_shared`` 取这个 SDK 入口，构造参数就是该边界上的契约：鉴权、
-    base_url 归一化、超时。断言落在记录的构造参数上，而不是替身的调用对象。
+    The OpenAI-compatible family (openai / agnes text, openai image and video, openai TTS, dashscope and minimax video)
+    all get this SDK entry via ``lib.backends.openai_shared``, and the construction arguments are the contract at that
+    boundary: auth, base_url normalization, timeout. Assertions are on the recorded construction arguments, not on the
+    double's call object.
     """
     from unittest.mock import AsyncMock
 
@@ -923,12 +962,14 @@ def patched_genai_client(client: Any = None, *, error: Exception | None = None) 
 
 
 class _BlockingFileReadGate:
-    """把某个路径的同步读挡在闸门后，观测 async 生产路径是否把该读卸载到线程。
+    """Hold the sync read of a given path behind a gate, to observe whether the async production path offloads that read to
+    a thread.
 
-    读若仍在事件循环线程上跑，循环就停在闸门里，测试协程推进不到 ``release()``，闸门
-    等放行超时后记下 ``event_loop_blocked`` 并照常读完（不抛异常，理由见 ``enter_read``）；
-    读卸载到线程后循环照常推进，放行即读完。裁决由 ``assert_read_was_offloaded()`` 给出，
-    断言的是循环的可推进性，不看调用记录。
+    If the read still runs on the event-loop thread, the loop stops inside the gate, the test coroutine cannot advance to
+    ``release()``, and after waiting for release times out the gate records ``event_loop_blocked`` and finishes the read
+    as usual (no exception; see ``enter_read`` for why). Once the read is offloaded to a thread the loop advances
+    normally and the read finishes on release. The verdict comes from ``assert_read_was_offloaded()``, asserting that the
+    loop can advance, not looking at call records.
     """
 
     TIMEOUT_SECONDS = 5.0
@@ -941,17 +982,20 @@ class _BlockingFileReadGate:
         self._release = threading.Event()
 
     def enter_read(self) -> None:
-        """在闸门内被调用：登记读已开始，等待测试放行。
+        """Called inside the gate: register that the read has started and wait for the test to release it.
 
-        放行等不到只记 ``event_loop_blocked`` 后照常读完，不抛异常——被测路径多带重试
-        装饰器，抛出来会被重试吞掉、第二次穿过已放行的闸门，把红测变绿。
+        If release never comes, only record ``event_loop_blocked`` and finish the read as usual without raising: the path
+        under test often has a retry decorator, and a raise would be swallowed by the retry, pass through the already
+        released gate the second time, and turn a red test green.
         """
         self._started.set()
         if not self._release.wait(self.TIMEOUT_SECONDS):
             self.event_loop_blocked = True
 
     async def wait_until_read_started(self) -> None:
-        """等到闸门内的读开始。读没卸载时事件循环被堵住，本 await 无法返回。"""
+        """Wait until the read inside the gate starts. If the read is not offloaded the event loop is blocked and this await
+        cannot return.
+        """
         started = await asyncio.to_thread(self._started.wait, self.TIMEOUT_SECONDS)
         assert started, f"{self.path.name} 的 {self.method} 未在 {self.TIMEOUT_SECONDS} 秒内开始"
 
@@ -969,7 +1013,7 @@ def blocking_file_read_gate(
     *,
     method: str = "read_bytes",
 ) -> Generator[_BlockingFileReadGate]:
-    """在文件系统边界上给 *path* 的 ``Path.<method>`` 读装一道闸门。"""
+    """Install a gate on the ``Path.<method>`` read of *path* at the file-system boundary."""
     gate = _BlockingFileReadGate(path, method)
     original = getattr(Path, method)
     target = path.resolve()
@@ -987,10 +1031,12 @@ def blocking_file_read_gate(
 
 
 def hook_claim_recheck(monkeypatch, *, before=None, after_first_pass=None) -> None:
-    """在正式图像任务提交前的 claim 复核处插入一次产物变更，再放行真实复核。
+    """Insert an artifact change at the claim recheck before a canonical image task is submitted, then let the real recheck
+    run.
 
-    ``before`` 在每次复核之前执行（参考图冻结之后、发给供应商之前的变更）；
-    ``after_first_pass`` 只在首次复核通过后执行一次，用于验证进供应商调用前的第二道 checkpoint。
+    ``before`` runs before every recheck (a change after reference images are frozen and before sending to the provider);
+    ``after_first_pass`` runs only once after the first recheck passes, to verify the second checkpoint before the
+    provider call.
     """
 
     from server.services.tasks import generation_tasks
@@ -1012,24 +1058,27 @@ def hook_claim_recheck(monkeypatch, *, before=None, after_first_pass=None) -> No
 
 
 async def refuse_resume_execution(task: dict[str, Any], *, job_id: str) -> dict[str, Any]:
-    """生成 worker 的续跑执行器替身：用例不该走到续跑，走到即判失败。"""
+    """Double for the generation worker's resume executor: tests should never reach resume; reaching it fails the test."""
     raise AssertionError(f"unexpected resume execution: {task.get('task_id')}")
 
 
 def bind_safe_session_factory(monkeypatch, factory) -> None:
-    """把生成 worker 自开 session 用的 ``safe_session_factory`` 指向给定的 session 工厂。
+    """Point the ``safe_session_factory`` the generation worker uses to open its own sessions at the given session factory.
 
-    worker 的 ``_requeue_single_task`` 与 ``CapacityTable.from_db`` 经模块级导入的这个名字绕开注入的
-    队列自己开 session，派发时读全局轮询超时的 ``lib.config.service.read_video_poll_timeout_seconds``
-    则在函数内晚导入 ``lib.db`` 上的全局名字，两处一起换。工厂由调用方给，可以是真库的
-    ``async_sessionmaker``，也可以是只出一个假 session 的上下文管理器。
+    The worker's ``_requeue_single_task`` and ``CapacityTable.from_db`` open their own sessions through this name, imported
+    at module level, bypassing the injected queue; at dispatch, ``lib.config.service.read_video_poll_timeout_seconds``,
+    which reads the global poll timeout, imports the global name on ``lib.db`` late inside the function, so both are
+    replaced together. The factory is given by the caller: a real-DB ``async_sessionmaker``, or a context manager that
+    yields only a fake session.
     """
     monkeypatch.setattr("lib.db.safe_session_factory", factory)
     monkeypatch.setattr("lib.generation.generation_worker.safe_session_factory", factory)
 
 
 class HangingProcess:
-    """永不自行退出的子进程替身（asyncio Process 形状）；可配置是否响应 terminate。"""
+    """Subprocess double that never exits on its own (asyncio Process shape); whether it responds to terminate is
+    configurable.
+    """
 
     def __init__(self, *, honors_terminate: bool) -> None:
         self._honors_terminate = honors_terminate
@@ -1090,10 +1139,11 @@ def observe_file_lock_contention(monkeypatch) -> asyncio.Event:
 
 
 def use_project_manager(monkeypatch, pm: Any) -> None:
-    """让读 ``get_project_manager()`` 的项目入口、路由与任务执行模块都拿到 *pm*。
+    """Make the project entries, routes and task execution modules that read ``get_project_manager()`` all get *pm*.
 
-    生产里这些模块共用同一个进程级单例；用例按同一形状把替身装到所有调用方，而不是只换被测
-    模块那一处。真实 ``ProjectManager`` 与只实现用到方法的替身都可以传。
+    In production these modules share one process-level singleton; tests install the double into all callers in the same
+    shape, rather than only replacing the one in the module under test. Both a real ``ProjectManager`` and a double that
+    only implements the methods used can be passed.
     """
     for_pm = lambda: pm  # noqa: E731 -- 同一个工厂装到下列每个调用方
     monkeypatch.setattr("lib.asset_library.ingest.get_project_manager", for_pm)
@@ -1156,13 +1206,17 @@ def use_image_admission_context(monkeypatch, resolve: Callable[..., Any]) -> Non
 
 
 def use_video_thumbnail_extractor(monkeypatch, extract: Callable[..., Any]) -> None:
-    """视频任务与参考视频任务的缩略图抽帧都换成 *extract*，用例不调真实 ffmpeg。"""
+    """Replace thumbnail frame extraction of video tasks and reference video tasks with *extract*, so tests do not call real
+    ffmpeg.
+    """
     monkeypatch.setattr("server.services.tasks.generation_tasks.extract_video_thumbnail", extract)
     monkeypatch.setattr("server.services.tasks.reference_video_tasks.extract_video_thumbnail", extract)
 
 
 def use_text_generator(monkeypatch, create: Callable[..., Any]) -> None:
-    """``TextGenerator.create`` 换成 *create*：所有经它取文本模型的调用方都拿到替身生成器。"""
+    """Replace ``TextGenerator.create`` with *create*: every caller that gets a text model through it gets the double
+    generator.
+    """
     monkeypatch.setattr("lib.backends.text_generator.TextGenerator.create", create)
 
 
@@ -1172,10 +1226,10 @@ def use_text_backend_sessions(monkeypatch, factory) -> None:
 
 
 def bind_session_factory(monkeypatch, factory) -> None:
-    """把 ``lib.db.async_session_factory`` 指向给定的 session 工厂（通常是 conftest 的 ``db_factory``）。
+    """Point ``lib.db.async_session_factory`` at the given session factory (usually conftest's ``db_factory``).
 
-    只对在函数内晚导入 ``from lib.db import async_session_factory`` 的生产代码生效；模块顶部绑定了
-    这个名字的模块要另外替换。
+    Only effective for production code that imports ``from lib.db import async_session_factory`` late inside a function;
+    modules that bind the name at module top must be replaced separately.
     """
     monkeypatch.setattr("lib.db.async_session_factory", factory)
 
@@ -1208,14 +1262,18 @@ def use_object_storage_sdk(monkeypatch, factory: Callable[..., Any]) -> None:
 
 
 def use_sdk_client(monkeypatch, factory: Callable[..., Any]) -> None:
-    """``SessionManager`` 建 SDK 客户端时改调 *factory*（收 ``options``，通常返回 :class:`FakeSDKClient`）。"""
+    """Make ``SessionManager`` call *factory* when building the SDK client (takes ``options``, usually returns
+    :class:`FakeSDKClient`).
+    """
     monkeypatch.setattr("server.agent_runtime.session_manager.ClaudeSDKClient", factory)
 
 
 def use_artifact_registration(monkeypatch, register: Callable[..., Any]) -> None:
-    """正式产物登记改调 *register*（收 ``project_path, key``），用来记录登记了什么或注入登记失败。
+    """Make canonical artifact registration call *register* (takes ``project_path, key``), to record what was registered or
+    inject a registration failure.
 
-    写盘出口在函数内晚导入 ``register_current_artifact_if_provable``，替换 ``artifact_activation`` 上的名字即生效。
+    The disk-write exit imports ``register_current_artifact_if_provable`` late inside the function, so replacing the name
+    on ``artifact_activation`` takes effect.
     """
     monkeypatch.setattr("lib.artifacts.artifact_activation.register_current_artifact_if_provable", register)
 
@@ -1229,25 +1287,33 @@ def use_upload_claim_registration(monkeypatch, register: Callable[..., Any]) -> 
 
 
 def use_provider_env(monkeypatch, load: Callable[..., Any]) -> None:
-    """Agent 会话组装选项时读供应商环境变量改调 *load*（async，返回要注入的环境变量），不读库。"""
+    """Make Agent session option assembly call *load* (async, returns the env vars to inject) for provider env vars instead
+    of reading the DB.
+    """
     monkeypatch.setattr("server.agent_runtime.options_assembler.load_provider_env_overrides", load)
 
 
 def use_reference_projection(monkeypatch, project: Callable[..., Any]) -> None:
-    """参考视频路由与视频批量准入的单元请求投影都换成 *project*（与 ``project_reference_unit_request`` 同签名）。"""
+    """Replace the unit request projection of the reference video route and video batch admission with *project* (same
+    signature as ``project_reference_unit_request``).
+    """
     monkeypatch.setattr("server.routers.reference_videos.project_reference_unit_request", project)
     monkeypatch.setattr("server.services.admission.video_batch_admission.project_reference_unit_request", project)
 
 
 def use_active_tasks_lookup(monkeypatch, lookup: Callable[..., Any]) -> None:
-    """视频批量准入查在途任务改调 *lookup*（async，返回在途任务列表），不走生成队列。"""
+    """Make video batch admission call *lookup* (async, returns the in-flight task list) for in-flight tasks instead of
+    going through the generation queue.
+    """
     monkeypatch.setattr("server.services.admission.video_batch_admission.get_active_tasks_for_resources", lookup)
 
 
 def fail_project_json_write(monkeypatch, project_file: Path, *, after_write: bool = False) -> None:
-    """``ProjectManager`` 写 *project_file* 时抛 ``OSError("injected project write failure")``，其余文件照常写。
+    """Make ``ProjectManager`` raise ``OSError("injected project write failure")`` when writing *project_file*; other files
+    are written as usual.
 
-    文件系统边界上的失败注入：用来验证 project.json 写失败时清单与磁盘文件保持一致。
+    Failure injection at the file-system boundary: verifies that the manifest and disk files stay consistent when the
+    project.json write fails.
     """
     import lib.project.project_manager as project_manager_module
 
@@ -1297,10 +1363,10 @@ def use_image_assembler(monkeypatch, assemble: Callable[..., Any]) -> None:
 
 
 async def stage_and_commit(commit_formal_output, staged: Path, current: Path, content: bytes, metadata: dict) -> int:
-    """替身生成器落盘产出并提交正式版本。
+    """The double generator writes its output and commits the canonical version.
 
-    与 MediaGenerator 一样在工作线程里写 staging 产物、调正式提交回调：后端在线程里落盘，
-    提交回调经 ``run_noninterruptible_sync`` 执行。
+    Like MediaGenerator, it writes staging output and calls the canonical commit callback on a worker thread: the backend
+    writes on the thread, and the commit callback runs via ``run_noninterruptible_sync``.
     """
 
     def _run() -> int:

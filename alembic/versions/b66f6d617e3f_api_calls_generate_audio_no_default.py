@@ -19,6 +19,8 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    # generate_audio is only meaningful for video calls; the server-side default of true would fill non-video rows the caller did not declare as
+    # "with sound". With the default removed, undeclared means NULL, and non-video rows historically filled by the default are cleared.
     with op.batch_alter_table("api_calls") as batch_op:
         batch_op.alter_column("generate_audio", server_default=None)
     op.execute(sa.text("UPDATE api_calls SET generate_audio = NULL WHERE call_type != 'video'"))

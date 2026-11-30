@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse
+# fastapi only re-exports the plural BackgroundTasks; the singular version has to come from starlette.
 from starlette.background import BackgroundTask
 
 from lib.infra.api_errors import ApiError

@@ -1,9 +1,9 @@
-"""OpenAIChatImageBackend — 经 Chat Completions 出图（``modalities`` 含 ``image``）的图片后端。
+"""OpenAIChatImageBackend — image backend that generates images via Chat Completions (``modalities`` includes ``image``).
 
-与文本的 ``openai-chat`` 打同一个 API：提示词与参考图作为一条多段 user 消息发出，参考图是
-``image_url`` 内容段（data URI）。出图位置各中转站不一：OpenRouter 约定在
-``choices[0].message.images[].image_url.url``，也有中转站把图以 Markdown 内联在 ``content`` 里，
-两处都认；图片本身可以是 data URI 或可下载的 URL。
+Hits the same API as the text ``openai-chat``: the prompt and reference images are sent as one multi-part user
+message, with reference images as ``image_url`` content parts (data URI). Where the image comes back differs across
+relays: OpenRouter uses ``choices[0].message.images[].image_url.url``, while some relays inline the image as
+Markdown in ``content``; both are accepted. The image itself may be a data URI or a downloadable URL.
 """
 
 from __future__ import annotations
@@ -37,7 +37,9 @@ from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
+#: image_config.image_size only sends tier words (1K / 2K / 4K …); a custom WxH has no matching value and is not sent.
 _IMAGE_SIZE_TIERS = {k.lower(): k for k in IMAGE_TIER_SHORT_EDGE}
+#: Markdown image inlined in content: ``![alt](url)``, where url may be a data URI or an http(s) address.
 _MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\(\s*([^)\s]+)\s*\)")
 
 
@@ -50,7 +52,7 @@ def _image_config(request: ImageGenerationRequest | ImageRequestFacts) -> dict[s
 
 
 def _extract_image_url(message: Any) -> str | None:
-    """从 assistant 消息里取第一张图的地址：先看 ``images``，再看 ``content`` 里的 Markdown 图片。"""
+    """Take the address of the first image from the assistant message: look at ``images`` first, then Markdown images in ``content``."""
     for item in getattr(message, "images", None) or []:
         image_url = item.get("image_url") if isinstance(item, dict) else getattr(item, "image_url", None)
         url = image_url.get("url") if isinstance(image_url, dict) else getattr(image_url, "url", None)
@@ -66,6 +68,7 @@ def _extract_image_url(message: Any) -> str | None:
 
 async def _save_image(url: str, output_path: Path) -> None:
     if not url.startswith("data:"):
+        # Fetch failures are retried only at the download layer, never falling back to rerunning the already billed image request
         await with_artifact_retry(lambda: download_image_to_path(url, output_path), label="Chat Completions image")
         return
 
@@ -78,7 +81,7 @@ async def _save_image(url: str, output_path: Path) -> None:
 
 
 class OpenAIChatImageBackend:
-    """经 Chat Completions 出图，支持文生图与图生图。"""
+    """Generates images via Chat Completions; supports text-to-image and image-to-image."""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = None
@@ -133,6 +136,7 @@ class OpenAIChatImageBackend:
         await _save_image(url, request.output_path)
         logger.info("Chat Completions image output complete: %s", request.output_path)
 
+        # Report total input and total output with the existing fields (the read side adds the two kinds together, see usage_repo).
         usage = response.usage
         return ImageGenerationResult(
             image_path=request.output_path,

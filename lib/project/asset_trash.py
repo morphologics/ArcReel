@@ -1,11 +1,16 @@
-"""资产与衍生进出项目回收站：删除成为一条带结构快照的删除记录，恢复按落地规则加回。
+"""Assets and derivatives moving into and out of the project trash: deletion becomes one deletion record with a
+structure snapshot, restore adds back by the landing rules.
 
-一条资产记录收资产按名命名的文件（资产图、原图、参考音频）、它与名下衍生的版本快照和衍生图；资产条目、
-版本记录与清单登记留在快照里。删除资产、资产合并清掉被并方、删除衍生都经这里。
+One asset record holds the asset's files named after it (sheet, original image, reference audio), version
+snapshots of it and its derivatives, and derivative images; the asset entry, version records and manifest
+registrations stay in the snapshot. Deleting an asset, clearing the merged-away side in an asset merge, and
+deleting a derivative all go through here.
 
-恢复时原名空闲（没有按资产名归一规则重名的资产、没有残留的同名版本历史、文件落点空闲）就沿用，
-剧本里原有的引用自然接上；被占用则加「 (n)」后缀，后缀在迁移后的临时项目里走完整的改名级联
-（文件、版本历史、衍生、清单键一并改名），再整体加回。合并清掉的资产恢复后可以再走资产合并。
+On restore the original name is kept if free (no asset with the same name under the asset-name normalization
+rule, no leftover version history of the same name, destination free), so existing references in scripts
+reconnect naturally; if taken, a " (n)" suffix is added, applied in the migrated temporary project via the full
+rename cascade (files, version history, derivatives, manifest keys renamed together), then added back as a whole.
+An asset cleared by a merge can be merged again after restore.
 """
 
 from __future__ import annotations
@@ -73,6 +78,8 @@ ASSET_KIND = "asset"
 ASSET_DERIVATIVE_KIND = "asset_derivative"
 
 _VERSIONS_FILE = "versions/versions.json"
+#: Structure files rewritten in the same critical section when deleting an asset: asset entry, version records and
+#: manifest registrations.
 _STATE_FILES = ("project.json", _VERSIONS_FILE, MANIFEST_FILENAME)
 _MAX_SUFFIX = 1000
 _NAME_TAKEN = (
@@ -84,12 +91,16 @@ _NAME_TAKEN = (
 
 
 def state_paths(project_dir: Path) -> tuple[Path, ...]:
-    """删除资产会改写的结构文件；调用方把它们放进同一个正式写入事务，删除记录建不成时一起回到删除前。"""
+    """Structure files rewritten by deleting an asset; the caller puts them in the same formal write transaction, so they
+    all revert to pre-deletion when the deletion record can't be created.
+    """
     return tuple(project_dir / rel for rel in _STATE_FILES)
 
 
 def state_before(project_dir: Path) -> dict[str, bytes]:
-    """在改写之前（持项目锁）读下 :func:`state_paths` 的内容，供删除记录的结构快照用。"""
+    """Before rewriting (holding the project lock), read the content of :func:`state_paths` for the deletion record's
+    structure snapshot.
+    """
     return {
         rel: path.read_bytes()
         for rel in _STATE_FILES
@@ -105,10 +116,12 @@ def trash_asset(
     before: Mapping[str, bytes],
     **details: Any,
 ) -> project_trash.TrashRecord:
-    """把已从 project.json 去掉的资产 ``name`` 的文件、版本历史与名下衍生移进一条删除记录。
+    """Move the files, version history and derivatives of asset ``name``, already removed from project.json, into one
+    deletion record.
 
-    调用方持项目锁，``before`` 是改写 project.json 之前读下的 :func:`state_before`，并在包住
-    :func:`state_paths` 的正式写入事务里调用：记录建不成时清单与版本记录随之回滚。``details`` 记进对象描述。
+    The caller holds the project lock; ``before`` is the :func:`state_before` read before rewriting project.json, and
+    it is called inside the formal write transaction wrapping :func:`state_paths`: when the record can't be created,
+    the manifest and version records roll back with it. ``details`` goes into the object descriptor.
     """
     derivatives = list(derivative_table(entry)) if spec.supports_derivatives else []
     return _record(
@@ -127,7 +140,9 @@ def trash_asset(
 def trash_asset_derivative(
     project_dir: Path, owner: str, name: str, before: Mapping[str, bytes]
 ) -> project_trash.TrashRecord:
-    """把已从本体衍生表去掉的衍生 ``owner/name`` 的图与版本历史移进一条删除记录；前提同 :func:`trash_asset`。"""
+    """Move the image and version history of derivative ``owner/name``, already removed from the base look's derivative
+    table, into one deletion record; same preconditions as :func:`trash_asset`.
+    """
     return _record(
         project_dir,
         {"kind": ASSET_DERIVATIVE_KIND, "asset_type": "character", "owner": owner, "name": name},
@@ -147,7 +162,9 @@ def _record(
     files: Sequence[str],
     before: Mapping[str, bytes],
 ) -> project_trash.TrashRecord:
-    """解除这些资源的清单登记与版本记录，把文件与版本快照记成一条删除记录，最后收掉空掉的衍生目录。"""
+    """Remove these resources' manifest registrations and version records, record the files and version snapshots as
+    one deletion record, finally remove emptied derivative directories.
+    """
     for resource_type, resource_id in resources:
         forget_current_resource_artifact(project_dir, resource_type=resource_type, resource_id=resource_id)
     histories = _histories(project_dir, resources)
@@ -157,13 +174,18 @@ def _record(
         project_dir, obj, [*files, *snapshots], snapshot=True, before=before, histories=histories
     )
     for directory in (derivative_sheet_dir(owner), derivative_version_dir(owner)):
+        # Non-empty, nonexistent or no permission are not errors: the directory is only a container, leaving it affects no
+        # registration.
         with contextlib.suppress(OSError):
+            # empty directory after derivative images moved into the trash
             (project_dir / directory).rmdir()  # hard-delete: infra -- 衍生图移进回收站后的空目录
     return record
 
 
 def deleted_asset_record(project_dir: Path, asset_type: str, name: str) -> str | None:
-    """回收站里同类型、按资产名归一规则同名的资产删除记录（最新的一条）的 ID；没有时为 ``None``。"""
+    """ID of the (latest) asset deletion record in the trash with the same type and the same name under the asset-name
+    normalization rule; ``None`` when there is none.
+    """
     key = asset_name_namespace_key(name)
     return next(
         (
@@ -179,11 +201,15 @@ def deleted_asset_record(project_dir: Path, asset_type: str, name: str) -> str |
 
 
 def take_asset(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restoration:
-    """按资产名从迁移后的临时项目取出资产；落地时名字被占用就在临时项目里改名后再加回。"""
+    """Take the asset by name from the migrated temporary project; if the name is taken at landing, rename it in the
+    temporary project before adding it back.
+    """
     spec = ASSET_SPECS[str(obj.get("asset_type"))]
     original = resolve_asset_key(_read_project(staged).get(spec.bucket_key), str(obj.get("name")))
     if original is None:
         raise ConflictError("trash_restore_failed", id=str(obj.get("name")))
+    #: Derivatives moved under the kept asset during a merge belong to the kept asset and are not added back with the
+    #: merged-away asset.
     moved = {str(item) for item in obj.get("derivatives_moved") or ()}
     projects = ProjectManager.for_project_dir(project_dir)
     staged_projects = ProjectManager.for_project_dir(staged)
@@ -228,6 +254,8 @@ def take_asset(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Resto
         landed = _land_name(original, landing, free=free, rename=rename, files=files)
         entry = copy.deepcopy(_read_project(staged)[spec.bucket_key][landed])
         if landed != original and ALIASES_FIELD in entry:
+            # The rename cascade records the original name as an alias; that name currently belongs to another asset in the
+            # project, so the added-back asset doesn't claim it.
             entry[ALIASES_FIELD] = copy.deepcopy(aliases) if isinstance(aliases, list) else []
         if spec.supports_derivatives:
             table = ensure_derivative_table(entry)
@@ -249,10 +277,12 @@ def take_asset(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Resto
 
 
 def take_asset_derivative(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restoration:
-    """按本体名与衍生名从临时项目取出衍生；名字被占用时在临时项目里改名后加回。
+    """Take a derivative by base name and derivative name from the temporary project; if the name is taken, rename it in
+    the temporary project before adding it back.
 
-    本体也在项目回收站里时抛 :class:`RestoreBlocked`：先恢复本体、再恢复衍生，记录不降级。
-    本体已彻底删除时无法按原结构恢复，按取不出对象降级。
+    When the base look is also in the project trash, raise :class:`RestoreBlocked`: restore the base look first, then
+    the derivative; the record doesn't degrade. When the base look has been permanently deleted it can't be restored
+    in its original structure and degrades as an object that can't be taken.
     """
     spec = ASSET_SPECS["character"]
     owner = resolve_asset_key(_read_project(staged).get(spec.bucket_key), str(obj.get("owner")))
@@ -275,6 +305,8 @@ def take_asset_derivative(project_dir: Path, staged: Path, obj: Mapping[str, Any
             raise ConflictError("trash_restore_failed", id=str(obj.get("name")))
         return key, bucket[key]
 
+    # Here an object that can't be taken degrades (base look permanently deleted) or is refused (base look is in the
+    # trash); it is re-checked under the lock at write time.
     current_owner()
 
     def free(name: str) -> bool:
@@ -325,7 +357,9 @@ def _land_name(
     rename: Callable[[str, str], None],
     files: Callable[[str], list[str]],
 ) -> str:
-    """原名空闲就沿用，否则依次试「 (n)」后缀；换名在临时项目里走改名级联，返回落地的名字。"""
+    """Keep the original name if free, otherwise try " (n)" suffixes in turn; renaming runs the rename cascade in the
+    temporary project; return the landed name.
+    """
     current = original
     for n in range(_MAX_SUFFIX):
         candidate = original if n == 0 else f"{original} ({n})"
@@ -352,7 +386,9 @@ def _lift(
     projects: ProjectManager,
     add: Callable[[dict], None],
 ) -> None:
-    """把文件、版本记录、清单登记与结构条目从临时项目加回当前项目；任一步失败时结构文件回到之前。"""
+    """Add files, version records, manifest registrations and structure entries back from the temporary project into
+    the current project; if any step fails, the structure files revert.
+    """
     histories = _histories(staged, resources)
     staged_manifest = ProjectArtifactManifestAdapter(staged)
     with formal_write_transaction(*state_paths(project_dir)):
@@ -362,6 +398,8 @@ def _lift(
         projects.update_project_locked(project_dir.name, add)
         entries = {key: entry for key in claims if (entry := staged_manifest.get_entry(key)) is not None}
         if entries:
+            # Back-fill: registrations come from the pre-deletion (migrated) manifest with unchanged basis digests; inputs that
+            # changed since read as stale as usual.
             register_artifact_entries_atomically(
                 project_dir,
                 {key: ArtifactManifestEntry(entry.artifact_path, entry.basis_digest) for key, entry in entries.items()},
@@ -369,7 +407,9 @@ def _lift(
 
 
 def _history_keys(project_dir: Path, resource_type: str) -> set[str]:
-    """当前项目里该资源类型已有版本记录的资源 ID（按资产名归一规则），包括早先删除资产时留下的历史。"""
+    """Resource IDs of this resource type that already have version records in the current project (by the asset-name
+    normalization rule), including history left by earlier asset deletions.
+    """
     store = VersionManager(project_dir).sqlite
     if store.path.is_file():
         return {asset_name_namespace_key(name) for _, name in store.resource_keys(resource_type)}
@@ -388,7 +428,9 @@ def _derivative_sheets(root: Path, owner: str, derivatives: Sequence[str]) -> li
 
 
 def _histories(root: Path, resources: Sequence[tuple[str, str]]) -> dict[str, dict[str, Any]]:
-    """这些资源的版本记录；资源 ID 按 NFC 解析到落盘的真实 key（存量记录可能是 NFD）。"""
+    """Version records of these resources; resource IDs are resolved via NFC to the real on-disk key (existing records may
+    be NFD).
+    """
     store = VersionManager(root).sqlite
     if store.path.is_file():
         resolved = []

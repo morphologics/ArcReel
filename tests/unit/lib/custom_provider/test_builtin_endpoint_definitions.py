@@ -1,8 +1,10 @@
-"""随版声明式定义的装载闸门：随包分发的每份定义都过共享校验器，非法定义 import 期即失败。
+"""Load gate for bundled declarative definitions: every definition shipped in the package passes the shared
+validator, and an invalid definition fails at import time.
 
-遍历用例是随版定义的常驻回归：定义文件是代码的一部分，改坏了要在 CI 里当场暴露，而不是等某个
-用户挑中该端点发起生成。前端的示例模板同样随版分发，故一并跨层纳入遍历（沿 i18n 一致性测试
-读前端源码的先例）。
+The iteration cases are a standing regression for bundled definitions: definition files are part of the
+code, and breaking one must surface in CI right away rather than when some user picks that endpoint to
+generate. The frontend example templates ship with the release too, so they are included across layers
+(following the precedent of the i18n consistency test reading frontend source).
 """
 
 from __future__ import annotations
@@ -40,7 +42,7 @@ EXAMPLE_TEMPLATES_DIR = REPO_ROOT / "frontend" / "src" / "data" / "example-templ
 
 
 def _shipped_definition_files() -> list[Path]:
-    """随包分发的全部定义：内置端点 + 前端示例模板。"""
+    """All definitions shipped in the package: built-in endpoints + frontend example templates."""
     return sorted(BUILTIN_DEFINITIONS_DIR.glob("*.json")) + sorted(EXAMPLE_TEMPLATES_DIR.glob("*.json"))
 
 
@@ -61,7 +63,9 @@ def test_shipped_definition_passes_the_shared_validator(path: Path):
 
 
 def test_example_templates_ship_one_video_and_one_image_skeleton():
-    """示例模板每种媒体类型一份「通用提交+轮询」，新建表单的模板选择器逐份列出。"""
+    """One generic "submit + poll" example template per media type; the new-definition form's template
+    picker lists them one by one.
+    """
     assert [p.name for p in sorted(EXAMPLE_TEMPLATES_DIR.glob("*.json"))] == [
         "generic-image-submit-poll.json",
         "generic-submit-poll.json",
@@ -109,7 +113,9 @@ def test_missing_directory_fails_loading(tmp_path: Path):
 
 
 def test_key_colliding_with_a_python_endpoint_fails_merging(tmp_path: Path):
-    """同键换实现是 Python→声明式收编那一刻的迁移动作，不能靠往目录里丢一份文件悄悄发生。"""
+    """Swapping the implementation under the same key is the migration step at the moment a Python endpoint
+    is folded into declarative form; it must not happen quietly by dropping a file into the directory.
+    """
     _write(tmp_path, "newapi-video", _example_template())
     registry: dict[str, EndpointSpec] = {"newapi-video": ENDPOINT_REGISTRY["newapi-video"]}
     with pytest.raises(BuiltinDefinitionError, match="duplicates an existing endpoint"):
@@ -158,7 +164,9 @@ def test_minimax_s2v_endpoint_does_not_suggest_a_retired_model():
 
 
 def test_spec_kind_is_read_from_the_definition():
-    """``kind`` 读定义本体，不由「有没有定义」推断——第二种 kind 的端点同样持有一份定义。"""
+    """``kind`` is read from the definition itself, not inferred from "whether there is a definition";
+    endpoints of the second kind hold a definition too.
+    """
     from lib.custom_provider.endpoints import comfyui_endpoint_spec
     from tests.factories import comfyui_endpoint_definition
 
@@ -191,8 +199,11 @@ def test_declarative_capabilities_follow_the_definition():
     [(True, False), (False, True)],
 )
 def test_text_to_video_is_derived_from_required_image_inputs(required: bool, expected_text_to_video: bool):
-    """该位不取 schema 缺省：定义可以合法地只声明必需图输入而不声明 ``text_to_video``，
-    照缺省取值会让 spec 宣称支持纯文生，准入闸据此放行一个渲染不出来的请求形状。"""
+    """This bit does not take the schema default: a definition may legally declare only required image
+    inputs without declaring ``text_to_video``, and taking the default would make the spec claim pure
+    text-to-video support, so the admission gate would let through a request shape that cannot be
+    rendered.
+    """
     document = _example_template()
     document["inputs"]["start_image"]["required"] = required
     document["capabilities"].pop("text_to_video", None)
@@ -204,7 +215,9 @@ def test_text_to_video_is_derived_from_required_image_inputs(required: bool, exp
 
 
 def test_undeclared_capabilities_take_the_schema_defaults_not_the_dataclass_ones():
-    """格式契约是「能力全显式声明」：省略 capabilities 即无素材输入，不是 dataclass 的首帧默认开。"""
+    """The format contract is "all capabilities declared explicitly": omitting capabilities means no media
+    inputs, not the dataclass default of first frame on.
+    """
     document = _example_template()
     del document["capabilities"]
     del document["inputs"]

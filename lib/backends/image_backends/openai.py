@@ -1,4 +1,4 @@
-"""OpenAIImageBackend — OpenAI 图片生成后端。"""
+"""OpenAIImageBackend — OpenAI image generation backend."""
 
 from __future__ import annotations
 
@@ -45,10 +45,14 @@ DEFAULT_MODEL = "gpt-image-2.6-flare"
 _MAX_REFERENCE_IMAGES = 16
 ImageBackendMode = Literal["both", "generations_only", "edits_only"]
 
+# gpt-image-2 / gpt-image-2-2026-04-21: size accepts any WxH with width and height divisible by 16, ratio 1:3 to 3:1;
+# ≤2560x1440 is stable, ~3840x2160 experimental, max 3840x2160 (4K).
 _GPT_IMAGE_MAX_LONG_EDGE = 3840
 _GPT_IMAGE_STABLE_LONG_EDGE = 2560
 _GPT_IMAGE_MAX_RATIO = 3.0
 
+# Tier → quality is case-insensitive (same rule as resolution_to_short_edge): user-defined tier words may be written
+# "2k"/"4K "; without normalizing, size would parse but quality would be silently lost. Custom WxH (no tier) → None.
 _QUALITY_MAP_CI = {k.lower(): v for k, v in _QUALITY_MAP.items()}
 
 
@@ -143,9 +147,9 @@ def _token_usage(
     text_output: int | None,
     dimensions: dict[str, object],
 ) -> Usage:
-    """按 token 计价的用量：提示词文字、参考图（图片输入 token）与输出图片各一项，没有的项不报。
+    """Token-priced usage: one item each for prompt text, reference images (image input tokens) and output images; absent items are not reported.
 
-    Images API 不走缓存（官方：缓存价只适用于 Responses API），不报缓存读。
+    The Images API does not use caching (official: cached pricing only applies to the Responses API), so no cache reads are reported.
     """
     quantities = {
         meter: value
@@ -161,7 +165,7 @@ def _token_usage(
 
 
 def _dimensions(params: dict[str, str]) -> dict[str, object]:
-    """请求里的 ``size`` 与 ``quality`` 作为选择维度；没发 ``quality`` 时不报。"""
+    """``size`` and ``quality`` in the request as selection dimensions; ``quality`` is not reported when not sent."""
     dims: dict[str, object] = {"resolution": params["size"]}
     if "quality" in params:
         dims["quality"] = params["quality"]
@@ -169,8 +173,9 @@ def _dimensions(params: dict[str, str]) -> dict[str, object]:
 
 
 class OpenAIImageBackend:
-    """OpenAI 图片生成后端，按 mode 决定支持 T2I / I2I / 两者。"""
+    """OpenAI image generation backend; mode decides T2I"""
 
+    #: The built-in provider is constructed with the default ``both``; custom endpoints narrow it by mode, and channel facts are declared by the endpoint.
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = _MAX_REFERENCE_IMAGES
     CHANNEL_ACCEPTS_QUALITY: ClassVar[bool] = True
@@ -262,6 +267,7 @@ class OpenAIImageBackend:
             read_reference_images, (ref.path for ref in request.reference_images), self.model
         )
         image_files = [image.multipart() for image in images]
+        # I2I passes size/quality symmetrically with T2I: without size, images.edit lets the upstream default decide the ratio, and the project aspect_ratio has no effect
         edit_kwargs: dict = {
             "model": self._model,
             "image": image_files,
@@ -277,6 +283,7 @@ class OpenAIImageBackend:
         try:
             response = await self._client.images.edit(**edit_kwargs)
         except openai.NotFoundError as exc:
+            # Seedream reference image requests need the Ark endpoint; only hint at it when edits does not exist, to stay compatible with relays that support edits.
             if "seedream" in self._model.lower():
                 raise ImageCapabilityError("image_seedream_edits_unavailable", model=self._model) from exc
             raise
@@ -287,6 +294,7 @@ class OpenAIImageBackend:
     ) -> ImageGenerationResult:
         data = getattr(response, "data", None) or []
         if not data:
+            # Empty data usually means a content safety filter hit or an upstream gateway error; give a clear error to ease troubleshooting
             raise RuntimeError(
                 f"OpenAI image generation response has empty data (model={self._model}); possibly a content safety filter or an upstream service error"
             )
@@ -298,6 +306,8 @@ class OpenAIImageBackend:
         if usage is not None:
             try:
                 in_details = getattr(usage, "input_tokens_details", None)
+                # The input breakdown must be available (at least one of image_tokens / text_tokens has a value), otherwise keep None,
+                # to avoid under-billing input when some fields are missing
                 in_image = getattr(in_details, "image_tokens", None) if in_details is not None else None
                 in_text = getattr(in_details, "text_tokens", None) if in_details is not None else None
                 if in_image is not None or in_text is not None:
@@ -308,13 +318,18 @@ class OpenAIImageBackend:
                         img_out = getattr(out_details, "image_tokens", None)
                         txt_out = getattr(out_details, "text_tokens", None)
                     if img_out is None:
+                        # Some models only expose output_tokens at the top level (GPT Image output is basically image tokens)
                         img_out = getattr(usage, "output_tokens", None)
+                    # Input breakdown is available but output is missing entirely → incomplete data, withdraw it and treat as no usage
                     if img_out is None and txt_out is None:
                         img_in = txt_in = None
             except Exception:
                 logger.warning("failed to parse OpenAI image usage", exc_info=True)
                 img_in = img_out = txt_in = txt_out = None
 
+        # With usage, report by token (reference images are already counted in image input tokens, no image count); without
+        # usage only the output image count is reported; the price table is token-based, so this charge is recorded as
+        # unpriced rather than billed at an estimate.
         usage = (
             _token_usage(
                 text_input=txt_in,

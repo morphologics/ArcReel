@@ -91,12 +91,12 @@ class TestScenesRouter:
 
 
 class TestScenesRouterDoesNotCollideWithProjects:
-    """Path 模板冲突回归保护。
+    """Regression guard against path template collisions.
 
-    projects.router 与 scenes.router 都在同一 ``/api/v1`` 前缀下注册，且历史上
-    都使用过 ``PATCH /projects/{name}/scenes/{*}`` 路径。FastAPI 按注册顺序匹配
-    path 模板，drama 端点（必填字段 ``script_file`` / ``updates``）若优先匹配
-    会让 SceneCard "保存" 请求收到 422 "Field required; Field required"。
+    projects.router and scenes.router are both registered under the same ``/api/v1`` prefix, and historically
+    both used the ``PATCH /projects/{name}/scenes/{*}`` path. FastAPI matches path templates in registration order;
+    if the drama endpoint (required fields ``script_file`` / ``updates``) matched first,
+    SceneCard's "Save" request would get 422 "Field required; Field required".
     """
 
     def test_patch_scene_with_description_only_body_hits_asset_router(self, monkeypatch):

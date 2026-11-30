@@ -55,7 +55,9 @@ class TestExtractImageDesc:
         assert result == ""
 
     def test_pending_image_prompt_refused(self):
-        """机械转换后 image_prompt 为 None：不能渲染成字面量 "None"，投影拒绝。"""
+        """image_prompt is None after the mechanical conversion: it must not render as the literal "None",
+        so the projection refuses.
+        """
         with pytest.raises(ValueError, match="pending"):
             project_grid_image_prompt(None)
         with pytest.raises(ValueError, match="pending"):
@@ -233,7 +235,9 @@ class TestBuildGridPrompt:
             assert dropped not in prompt
 
     def test_avoid_line_still_closes_the_prompt_when_a_cell_repeats_it(self):
-        """宫格没有纯文本回贴形态，模版不开启判重：画格正文里的同形行不吞掉收尾的 Avoid 行。"""
+        """Grids have no plain-text paste-back form, so the template does not enable dedup: an identical
+        line in a cell's body does not swallow the closing Avoid line.
+        """
         avoid = "Avoid: 水印、多余文字、Logo、边框、画格间隙或留白、合并 / 缺失 / 错位的画格、连续全景（非分格）"
         scenes = [{"scene_id": "S1", "image_prompt": f"主体描述\n{avoid}", "video_prompt": "a1"}]
 
@@ -273,6 +277,7 @@ class TestBuildGridPrompt:
         assert "- 格1~格2 是相邻场景的过渡帧" in prompt
 
     def test_no_placeholders_when_exact_fit(self):
+        # 4 scenes, 2x2 grid -> no placeholders needed (4 content cells: open, trans, trans, close)
         scenes = [self._scene(f"S{i}", f"s{i}", f"a{i}") for i in range(1, 5)]
         prompt = build_grid_prompt(
             scenes=scenes, id_field="scene_id", rows=2, cols=2, style="realistic", style_description=""
@@ -327,6 +332,8 @@ class TestBuildGridPrompt:
         assert prompt.count("空占位") == total - n_scenes
 
     def test_more_scenes_than_cells_fails_loud(self):
+        # Overflowing scenes have no matching cell in the composite; callers should chunk by max_cell_count
+        # first
         scenes = [self._scene(f"S{i}", f"s{i}", f"a{i}") for i in range(1, 13)]
         with pytest.raises(ValueError, match="chunk the group"):
             build_grid_prompt(

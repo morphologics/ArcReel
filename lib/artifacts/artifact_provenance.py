@@ -22,10 +22,7 @@ from lib.speech.speech_rate import project_speech_rate_override, speech_rate_uni
 _STRUCTURED_CONTENT_MODES = frozenset({"narration", "drama"})
 _GENERATION_MODES = frozenset({"storyboard", "reference_video"})
 # YouReel (owner 2026-11-20): a project without source_language writes in the default locale's language: English in
-# production (upstream: always "中文"; the test suite runs the zh default). The script generator and the overview use
 # the same value, so provenance and generation agree.
-# YouReel：未设 source_language 的项目按默认语言写作：生产为英文（上游恒为「中文」；测试套件以 zh 默认运行）。
-# 脚本生成器与概览用同一个值，出处指纹与生成一致。
 DEFAULT_SOURCE_LANGUAGE = LOCALE_LANGUAGE_MAP[DEFAULT_LOCALE]
 _DEFAULT_SOURCE_LANGUAGE = DEFAULT_SOURCE_LANGUAGE
 _AD_OVERVIEW_FIELDS = ("synopsis", "genre", "theme")
@@ -88,9 +85,16 @@ def build_script_plan_request(
     return prompt_inputs, basis
 
 
+#: Kind of the script plan basis, and its key name when used as input to final script basis v2. Both values take
+#: part in the digest, while the on-disk ``.arcreel_artifacts.json`` keeps only the digest, not the inputs, so changing
+#: a value makes it impossible to recompute: existing script plan artifacts would all be judged stale and block
+#: downstream generation. **The values are a persisted format, compatible with manifest digests, and must not be
+#: renamed along with terminology.** Final script basis v3 does not take the script plan as input; the input key is
+#: only for the v14→v15 migration to recompute existing registrations.
 SCRIPT_PLAN_BASIS_KIND = "structured-content/step1"
 SCRIPT_PLAN_BASIS_INPUT_KEY = "step1_content"
 
+#: Kind of the non-ad final script basis. Also a persisted format: the v14→v15 migration recognizes existing registrations by its historical version.
 EPISODE_SCRIPT_BASIS_KIND = "structured-content/episode-script"
 
 
@@ -147,6 +151,10 @@ def project_script_plan_prompt_inputs(
         "scenes": _project_script_plan_asset_mapping(project.get("scenes")),
         "props": _project_script_plan_asset_mapping(project.get("props")),
         "target_language": source_language,
+        # The per-episode target duration is a persisted project preference shared by the three script_plan variants: when
+        # set it enters the basis, and changing it invalidates the frozen output baseline because it changes the splitting
+        # rule sent to the model. When unset it is None and _freeze_script_plan_prompt_inputs drops it from the basis
+        # (the prompt is then the same as without that parameter).
         "episode_target_duration": project_episode_target_duration(project),
     }
 
@@ -177,6 +185,9 @@ def project_script_plan_prompt_inputs(
             }
         )
     elif variant == "reference_video":
+        # For novels the prompt is word for word the same as without the type and does not enter the basis, so the basis of
+        # existing reference-to-video script plans is unchanged. For screenplays the prompt takes the extraction branch and
+        # the frozen baseline differs accordingly.
         inputs["source_kind"] = source_kind if source_kind != DEFAULT_SOURCE_KIND else None
 
     return inputs
@@ -218,6 +229,10 @@ def _freeze_script_plan_prompt_inputs(
         for field in ("episode_outline", "next_episode_outline"):
             frozen[field] = _freeze_reference_outline(prompt_inputs.get(field))
 
+    # When no per-episode target duration is set, the key does not enter the basis: the prompt is then word for word the
+    # same as without the parameter, and writing None into the digest would mark the script plan and script artifacts of
+    # every existing project that never used the setting as stale. Only when a target is set does it enter the basis;
+    # then the prompt really changed and the frozen baseline should be invalidated.
     if frozen.get("episode_target_duration") is None:
         frozen.pop("episode_target_duration", None)
     if generation_mode == "reference_video" and frozen.get("source_kind") is None:

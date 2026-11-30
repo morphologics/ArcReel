@@ -84,6 +84,10 @@ class _BackendCache:
         spec: object = None,
     ) -> Any:
         if generation is None:
+            # The generation must be captured before waiting for the lock: if it queued for the lock before the
+            # invalidation boundary, even if it gets the lock after the invalidation, the old generation from queueing
+            # time must be treated as not matching the current generation after invalidation, to avoid an instance built
+            # with the old resolver polluting the new generation's cache.
             generation = self._generation
         if generation != self._generation:
             return await factory()
@@ -146,7 +150,9 @@ async def _audio_backend_for_target(target: AudioTarget):
 
 @dataclass(frozen=True)
 class ImageLaneRequest:
-    """声明当前任务需要 image lane。``generation_type`` 决定 t2i / i2i 默认槽（``docs/adr/0001``）。"""
+    """Declare that the current task needs the image lane. ``generation_type`` decides the t2i / i2i default slot
+    (``docs/adr/0001``).
+    """
 
     generation_type: Literal["t2i", "i2i"] = "t2i"
     references: tuple[ReferenceImageSlot, ...] = ()
@@ -154,16 +160,19 @@ class ImageLaneRequest:
 
 @dataclass(frozen=True)
 class VideoLaneRequest:
-    """声明当前任务需要 video lane。
+    """Declare that the current task needs the video lane.
 
-    ``generation_type`` 决定 i2v / r2v 任务类型桶（``docs/adr/0054``）：图生视频 / 宫格 → i2v；
-    参考生视频按视频单元解析后的实际参考图分流——有参考图 → r2v，无参考图的视频单元降级
-    → i2v（由 executor 判定后声明，见 ``lib.script.reference_video.units``）。两字段均为 None 时
-    不定桶，走三级解析且不过能力闸，供按 payload 排空、不承诺能力的路径使用。
+    ``generation_type`` decides the i2v / r2v task type bucket (``docs/adr/0054``): image-to-video / grid -> i2v;
+    reference-to-video is split by the actual reference images after resolving the video unit -- with reference
+    images -> r2v, a video unit without reference images is downgraded -> i2v (decided by the executor before
+    declaring, see ``lib.script.reference_video.units``). When both fields are None no bucket is set; it goes
+    through three-level resolution without the capability gate, for paths that drain by payload and promise no
+    capabilities.
 
-    ``route`` 声明时 lane 附带该路线的执行侧视频请求事实（``docs/adr/0086``），能力只经它读取；
-    未显式定桶时按项目生成模式定桶解析身份与求值。不声明路线的 lane（续跑按检查点排空）不求值能力。
-
+    When ``route`` is declared, the lane carries the execution-side video request facts of that route
+    (``docs/adr/0086``), and capabilities are only read through them; when no bucket is set explicitly, the bucket
+    is set by the project's generation mode to resolve the identity and evaluate. Lanes without a declared route
+    (resume draining by checkpoint) do not evaluate capabilities.
     """
 
     generation_type: VideoGenerationType | None = None
@@ -181,7 +190,7 @@ class SubmittedVideoLaneRequest:
 
 @dataclass(frozen=True)
 class AudioLaneRequest:
-    """声明当前任务需要 audio lane（旁白配音）。"""
+    """Declare that the current task needs the audio lane (narration voiceover)."""
 
 
 @dataclass(frozen=True)
@@ -207,12 +216,13 @@ class ImageLaneResult:
 
 @dataclass(frozen=True)
 class VideoLaneResult:
-    """video lane 解析产物。
+    """Video lane resolution result.
 
-    能力事实只在 ``request_facts``：以实际构造的 backend 身份求值的执行侧视频请求事实，解析不出
-    时是带类型的失败、不降级；lane 请求未声明路线时为 None。``resolution`` 是按实际身份解析的
-    请求分辨率，None 表示调用时不传该参数（``docs/adr/0019``），其余身份字段语义同
-    :class:`ImageLaneResult`。
+    Capability facts are only in ``request_facts``: the execution-side video request facts evaluated with the
+    identity of the actually constructed backend; when they cannot be resolved it is a typed failure, not a
+    degradation; None when the lane request declares no route. ``resolution`` is the request resolution resolved by
+    the actual identity, None meaning the parameter is not passed at call time (``docs/adr/0019``); the other
+    identity fields have the same semantics as :class:`ImageLaneResult`.
     """
 
     provider_model: ProviderModel
@@ -220,6 +230,9 @@ class VideoLaneResult:
     backend_model: str
     resolution: str | None
     request_facts: VideoRequestFacts | VideoRequestFactsFailure | None = None
+    # Protocol identifier resolved for a custom provider (endpoint key, together with the path override if there is
+    # one, see CustomVideoBackend.endpoint_guard); built-in providers have no such dimension and it is None. Resume
+    # compares it with the identifier frozen in the execution checkpoint, see server.services.tasks.resume_executor.
     endpoint: str | None = None
 
     @property
@@ -254,10 +267,11 @@ def _lane_not_declared(lane: str, request_hint: str) -> RuntimeError:
 
 @dataclass(frozen=True)
 class GenerationContext:
-    """单次解析交付的全部产物：MediaGenerator + 各声明 lane 的结果值对象。
+    """All results delivered by one resolution: MediaGenerator + result value objects of each declared lane.
 
-    lane 字段为 None 表示该 lane 未声明；经同名 property 访问未声明 lane 直接抛
-    RuntimeError（fail-loud，返回类型非 Optional）。测试可用本 dataclass 直接拼装假 context。
+    A lane field of None means that lane was not declared; accessing an undeclared lane through the same-named
+    property raises RuntimeError directly (fail-loud, the return type is not Optional). Tests can assemble a fake
+    context directly with this dataclass.
     """
 
     generator: MediaGenerator
@@ -295,17 +309,22 @@ async def resolve_generation_context(
     video: VideoLaneRequest | SubmittedVideoLaneRequest | None = None,
     audio: AudioLaneRequest | None = None,
 ) -> GenerationContext:
-    """在单个 ConfigResolver session 内解析全部声明 lane、构造 backend 并组装 MediaGenerator。
+    """Resolve all declared lanes, construct backends and assemble the MediaGenerator within a single ConfigResolver
+    session.
 
-    lane 传即声明、None 跳过，任务只为用到的 lane 付出配置要求与构造成本。任一声明 lane
-    的解析或构造失败即原样上抛、整次调用失败——无部分结果、无跨 provider 兜底；视频请求事实
-    求值失败以失败对象交给执行器按阶段处理。``project`` 是调用方已加载的项目快照；``project_path`` 可由已经
-    持有项目路径的事务传入，避免同步事务解析当前配置时嵌套占用默认线程池。本函数不读项目。
+    Passing a lane declares it and None skips it, so a task only pays the config requirements and construction cost
+    for the lanes it uses. If resolving or constructing any declared lane fails, the error is raised as is and the
+    whole call fails -- no partial results, no cross-provider fallback; a failure evaluating video request facts is
+    handed to the executor as a failure object to handle by stage. ``project`` is the project snapshot the caller
+    has already loaded; ``project_path`` can be passed by a transaction that already holds the project path, to
+    avoid nested use of the default thread pool when a synchronous transaction resolves the current config. This
+    function does not read the project.
 
-    video lane 的定桶随 ``VideoLaneRequest.generation_type``：None 时按项目生成模式解析（见
-    ``lib.config.resolver.caps_generation_mode``）——生成模式创建即定、整个项目按同一种模式生成，
-    声音一致性等二维派生值因此不需要集号；显式给定时按指定桶解析（参考生视频内按视频单元分流的
-    调用方自带判定结果）。
+    The video lane's bucket follows ``VideoLaneRequest.generation_type``: when None it is resolved by the project's
+    generation mode (see ``lib.config.resolver.caps_generation_mode``) -- the generation mode is fixed at creation
+    and the whole project generates in the same mode, so two-dimensional derived values such as voice consistency do
+    not need an episode number; when given explicitly it is resolved by the given bucket (callers splitting by video
+    unit within reference-to-video bring their own decision).
     """
     from lib.db import async_session_factory
 
@@ -449,6 +468,8 @@ async def resolve_generation_context(
     # a Director call has no image target: its snapshot rides on the backend (lib/director_hook)
     image_snapshot = image_target.snapshot if image_target is not None else getattr(image_backend, "snapshot", None)
     if image_snapshot is not None and image_provider_model is not None:
+        # The reference image limit may require querying the provider's model catalog (e.g. OpenRouter), so it is done
+        # outside the resolver session, to keep an external request from holding a database connection.
         image_result = ImageLaneResult(
             provider_model=image_provider_model,
             backend_name=image_backend.name,

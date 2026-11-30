@@ -1,4 +1,4 @@
-"""lib.backends.agnes_shared 纯函数单元测试（不打真实 HTTP）。"""
+"""Unit tests for the pure functions of lib.backends.agnes_shared (no real HTTP)."""
 
 from __future__ import annotations
 
@@ -32,12 +32,15 @@ class TestBaseUrlDerivation:
         assert agnes_base_url("https://relay.example.com") == "https://relay.example.com/v1"
 
     def test_whitespace_falls_back_to_default(self):
+        # A whitespace-only base_url is truthy and would bypass `or`; it must be stripped and fall back to the default host,
+        # not be stripped to an empty string that derives an invalid relative URL like "/v1".
         assert agnes_base_url("   ") == AGNES_BASE_URL
 
 
 class TestHostDerivation:
-    """agnes_host 与 agnes_base_url 同源归一化，差别只在不带 /v1——网关的成片查询端点
-    /agnesapi 挂在 host 根下，拼接需要这个形态。"""
+    """agnes_host shares normalization with agnes_base_url; the only difference is no /v1 -- the gateway's final-video
+    query endpoint /agnesapi sits under the host root, and joining needs that form.
+    """
 
     def test_default_host(self):
         assert agnes_host(None) == "https://apihub.agnes-ai.com"
@@ -74,8 +77,10 @@ class TestHeaders:
         assert h["Content-Type"] == "application/json"
 
     def test_strips_whitespace_key(self):
+        # Reuses resolve_agnes_api_key: normalize before building the header so no leading/trailing whitespace goes into Bearer.
         assert agnes_headers("  sk-abc  ")["Authorization"] == "Bearer sk-abc"
 
     def test_blank_key_raises(self):
+        # A blank key raises locally instead of building "Bearer " and getting a 401 only at request time.
         with pytest.raises(ValueError, match=r"Enter the Agnes API Key on the settings page"):
             agnes_headers("   ")

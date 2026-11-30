@@ -1,8 +1,8 @@
-"""DashScopeImageBackend — 阿里百炼 Qwen-Image / 万相图像生成后端（同步）。
+"""DashScopeImageBackend — Alibaba Bailian Qwen-Image / Wanxiang image generation backend (synchronous).
 
-走原生 multimodal-generation/generation 同步端点，T2I 与 I2I 共用同一请求体，
-只差 content 是否含 image 元素。覆盖 qwen-image-2.0 融合系列、qwen-image-edit
-编辑系列与 wan2.7-image 系列。schema 依据 docs/api-docs/providers/dashscope.md 所列一手官方文档。
+Uses the native multimodal-generation/generation synchronous endpoint; T2I and I2I share the same request body, differing
+only in whether content includes an image element. Covers the qwen-image-2.0 fusion series, the qwen-image-edit editing
+series and the wan2.7-image series. The schema follows the first-hand official docs listed in docs/api-docs/providers/dashscope.md.
 """
 
 from __future__ import annotations
@@ -43,20 +43,25 @@ DEFAULT_MODEL = "qwen-image-2.1-pro"
 
 _IMAGE_ENDPOINT = "/services/aigc/multimodal-generation/generation"
 
+# Default short edge per family when resolution is missing. The ratio always comes from aspect_ratio; arcreel_market_core.aspect_size computes the exact ratio
+# within each family's pixel constraints (see docs/adr/0011), rather than static pixel tables with ratio deviations:
+#   - qwen fusion series native default 2048²; wan defaults to the 2K tier; the editing series is naturally capped by max_long_edge.
 _DEFAULT_WAN_BUDGET = "2K"
 _DEFAULT_SHORT_FUSION = 2048
 _DEFAULT_SHORT_WAN = 1440
 _DEFAULT_SHORT_EDIT = 2048
 
+# Standard tier total pixel budget (non-pro / non-text-to-image limit) = 2048×2048; beyond that requires wan2.7-image-pro text-to-image (4K=4096×4096)
 _STANDARD_PIXEL_BUDGET = 2048 * 2048
 _FOURK_PIXEL_BUDGET = 4096 * 4096
 _EDIT_MAX_LONG_EDGE = 2048
 _DASHSCOPE_MAX_RATIO = 8.0
+# Since the editing series has width and height both ∈ [512, 2048], the max expressible ratio is 2048/512 = 4:1 (narrower than the generation series)
 _EDIT_MAX_RATIO = 4.0
 
 
 class DashScopeImageBackend:
-    """阿里百炼图像后端（同步 multimodal 端点）。"""
+    """Alibaba Bailian image backend (synchronous multimodal endpoint)."""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = None
@@ -78,12 +83,12 @@ class DashScopeImageBackend:
 
     @staticmethod
     def _exceeds_standard_budget(size: str) -> bool:
-        """size 是否超出标准档总像素预算（2048×2048）。
+        """Whether size exceeds the standard tier total pixel budget (2048×2048).
 
-        docs 口径：超出 2048×2048 的输出仅 wan2.7-image-pro 文生图支持（4K 档=4096×4096）。
-        档位 "1K"/"2K" 在预算内、"4K" 超预算；像素值按"总像素 > 预算"判定，避免只认 "4K"
-        字面而让 "4096*4096" / "3000*3000" 等数字写法绕过门控（这是按比例算总像素，
-        故 "4096*512" 这类窄幅合法尺寸不会被误拒）。
+        Per the docs: output beyond 2048×2048 is only supported by wan2.7-image-pro text-to-image (4K tier = 4096×4096). Tiers
+        "1K"/"2K" are within budget, "4K" exceeds it; pixel values are judged by "total pixels > budget", so number forms like
+        "4096*4096" / "3000*3000" can't bypass the gate by only recognizing the literal "4K" (this computes total pixels from
+        the ratio, so legitimate narrow sizes like "4096*512" aren't wrongly rejected).
         """
         normalized = size.strip().upper()
         if normalized in ("1K", "2K"):
@@ -116,7 +121,7 @@ class DashScopeImageBackend:
 
     @staticmethod
     def estimate_usage(facts: ImageRequestFacts) -> Usage:
-        """预估只报张数：百炼图片按张统一价，尺寸不影响费用。"""
+        """The estimate only reports the image count: Bailian images have a uniform per-image price, and size doesn't affect cost."""
         return per_image_usage(output_images=1, input_images=facts.reference_count)
 
     @with_retry_async(retry_if=should_retry_submit)
@@ -128,6 +133,7 @@ class DashScopeImageBackend:
         parameters: dict = {
             "n": 1,
             "watermark": False,
+            # ArcReel script prompts are already LLM-refined descriptions; disable smart rewriting to keep the original intent
             "prompt_extend": False,
             "size": size,
         }
@@ -147,6 +153,10 @@ class DashScopeImageBackend:
             format_kwargs_for_log(safe_body_for_log(payload)),
         )
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
+            # Synchronous image generation is a non-idempotent "create image + bill" POST: submit_post turns ambiguous transport errors (request may have arrived
+            # but the response was lost in transit) into a terminal AmbiguousSubmitError, avoiding double billing from automatic retries; >=400 logs the body
+            # + raises HTTPStatusError (keeping status_code so the choke point can recognize 413 for downgrade), for should_retry_submit
+            # to route by status code -- 4xx fail-fast, 5xx/429 retried.
             resp = await submit_post(
                 lambda: client.post(
                     f"{self._base_url}{_IMAGE_ENDPOINT}",
@@ -174,16 +184,17 @@ class DashScopeImageBackend:
         )
 
     def _resolve_size(self, request: ImageGenerationRequest, has_refs: bool) -> str:
-        """按「比例优先、清晰度其次」算出 宽*高。
+        """Compute width*height with "ratio first, resolution second".
 
-        比例永远来自 aspect_ratio；image_size（档位词 / 自定义 宽*高 / None）只决定清晰度短边，
-        自定义值剥离其自带比例（取 min）。各族按自身像素约束精确收口：
-          - wan 系：方式二像素值（接受任意、对齐 16），总像素 ≤ 标准 2048² / 4K 4096²；
-            绝不下传档位词（wan 文生图会被强制输出正方形、丢比例）。
-          - qwen-image-2.0 融合系列：总像素 ∈ [512², 2048²]，自由设宽高。
-          - qwen-image-edit-plus / -max 编辑系列：宽高均 ∈ [512, 2048]。
-        经典系列（qwen-image / -plus / -max）仅 5 固定档、不接受任意像素，未注册预设、不推荐，
-        不在本机制覆盖内（见 docs/adr/0011）。
+        The ratio always comes from aspect_ratio; image_size (tier word / custom width*height / None) only decides the
+        resolution's short edge, and a custom value has its own ratio stripped (taking min). Each family is capped precisely by
+        its own pixel constraints:
+          - wan family: method-2 pixel values (any accepted, aligned to 16), total pixels ≤ standard 2048² / 4K 4096²;
+            never pass a tier word down (wan text-to-image would be forced to output a square, losing the ratio).
+          - qwen-image-2.0 fusion series: total pixels ∈ [512², 2048²], width and height freely set.
+          - qwen-image-edit-plus / -max editing series: width and height both ∈ [512, 2048].
+        The classic series (qwen-image / -plus / -max) only has 5 fixed tiers and doesn't accept arbitrary pixels; it has no
+        registered preset, isn't recommended, and isn't covered by this mechanism (see docs/adr/0011).
         """
         explicit = (request.image_size or "").strip()
         aspect = request.aspect_ratio

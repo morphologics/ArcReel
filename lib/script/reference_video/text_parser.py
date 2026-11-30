@@ -18,28 +18,31 @@ from lib.references.reference_catalog import (
 )
 from lib.script.script_models import ReferenceResource
 
-#: BOM / ZWNBSP。前端按 JS 的 ``\s`` 判行首空白，U+FEFF 属之；Python 的 ``str.strip()``
-#: 不认它（``"﻿".isspace()`` 为 False）。不归一会让带 BOM 的记号在前端认、
-#: 在后端不认——同一份正文在编辑器与执行期派生出不同的参考图。
-#: BOM 在正文里没有语义，解析入口一次性去掉，两条派生路径回到同一口径。
+#: BOM / ZWNBSP. The frontend checks leading whitespace with JS ``\s``, which includes U+FEFF; Python's
+#: ``str.strip()`` does not (``"\ufeff".isspace()`` is False). Without normalization a marker with a BOM is recognized on
+#: the frontend but not on the backend -- the same text derives different reference images in the editor and at
+#: execution. A BOM has no meaning in the text, so it is removed once at the parser entry, bringing both derivation
+#: paths back to the same convention.
 _BOM = "﻿"
 
+#: Separator colons allowed between the speaker mention and ``{`` (one Chinese, one English). Only one is allowed: a
+#: silently degrade into voiceover.
 _SPEAKER_SEPARATORS = "：:"
 
 
 def _normalize_source(text: str) -> str:
-    """引用语法文本的入口归一：去掉全部 U+FEFF，并把编码形式收敛到 Unicode NFC。
+    """Entry normalization of writing-syntax text: remove all U+FEFF and converge the encoding form to Unicode NFC.
 
-    两者同一性质——屏幕上看不见的字节差异，却让按字节走的判定分叉，故合并在一个入口处理。
-    BOM 不止出现在文档开头：粘贴拼接会把它带到任意行首，而分叉是按行发生的。NFC 则是
-    资产名比对的坐标系（见 :func:`lib.project.asset_types.asset_name_comparison_key`）：说话人位与
-    ``@[名称]`` 引用都要与资产表的 key 判等，正文以 NFD 落盘、资产表以 NFC 登记时两者
-    肉眼同字却判不相等。
+    Both are the same kind of thing -- byte differences invisible on screen that make byte-wise checks diverge -- so they
+    are handled at one entry. A BOM doesn't only appear at document start: pasting and concatenating can bring it to
+    any line start, and the divergence happens per line. NFC is the coordinate system of asset-name comparison (see
+    compare equal to asset table keys, and when the text is stored as NFD and the asset table registered as NFC, they
+    look identical but compare unequal.
 
-    归一落在三个行级原语（``split_speech_line`` / ``leading_mention_before_colon`` /
-    ``find_malformed_mention``）上——它们各自与前端同名函数互为镜像，单独调用时也须同判。
-    名字提取出口再经比对 helper 去除两端空白；因此说话人名与 mention 名一律已 strip + NFC，
-    台词文本已是 NFC。
+    Normalization sits in three line-level primitives (``split_speech_line`` / ``leading_mention_before_colon`` /
+    ``find_malformed_mention``) -- each mirrors the frontend function of the same name and must judge the same when
+    called alone. Name extraction outputs additionally go through the comparison helper to strip surrounding
+    whitespace; so speaker names and mention names are always strip + NFC, and dialogue text is already NFC.
     """
     stripped = text.replace(_BOM, "") if _BOM in text else text
     return unicodedata.normalize("NFC", stripped)
@@ -108,17 +111,17 @@ def _iter_mentions(text: str) -> Iterator[tuple[int, int, str]]:
 
 @dataclass(frozen=True)
 class SpeechMark:
-    """行内一段发声记号的解析结果。
+    """Parse result of one inline utterance marker.
 
-    ``speaker`` 为空串即画外音（``{台词}``），非空即该角色说这句话（``@[角色]{台词}``）；
-    名称已归一到资产名比对坐标系。``text`` 是花括号内的逐字台词。
+    the verbatim dialogue inside the braces.
 
-    ``raw`` 是该记号在归一后原行里占据的整段原文（含说话人 mention 与其后的空白 / 冒号）：
-    「从不删字」的渲染路径（未登记说话人）据此原样回填，无须再回原行按偏移取。
+    ``raw`` is the whole original span the marker occupies in the normalized line (including the speaker mention and
+    the whitespace / colon after it): the "never delete characters" rendering path (unregistered speakers) fills it back
+    as-is from this, without going back to the original line by offset.
 
-    说话人位写 ``@[角色/衍生]`` 时 ``speaker`` 仍是本体名、``derivative`` 记下那个衍生名
-    （见 ``docs/adr/0072``）：声音属于身份，衍生共享本体的参考音频与音色；写下的那套外观
-    由 :attr:`speaker_reference` 承载，供登记判定与级联改名使用。
+    records that derivative name (see ``docs/adr/0072``): the voice belongs to the identity, and a derivative shares the
+    base look's reference audio and voice; the written appearance is carried by :attr:`speaker_reference`, used for
+    registration checks and cascading renames.
     """
 
     speaker: str
@@ -133,25 +136,23 @@ class SpeechMark:
 
 
 def split_speech_line(line: str) -> list[str | SpeechMark]:
-    """把一行拆成「画面描述片段」与「发声记号」的有序序列（记号可出现在行内任意位置）。
+    """Split a line into an ordered sequence of "visual description pieces" and "utterance markers" (markers may appear
+    anywhere in the line).
 
-    发声记号有两种，语言无关：``{台词}`` 是画外音；紧接在 ``@[角色]`` 之后（中间允许空白
-    或一个中英冒号）的 ``{台词}`` 是该角色说这句话。``@[角色]：{台词}`` 独占一行是后者的
-    一个特例，同样合法。
 
-    说话人只认「紧贴花括号之前的那个 mention」，不做「行内最近 mention 猜 speaker」式
-    启发式——推断错误会把台词静默绑到错误角色的参考音频上。以下三种一律不成记号，花括号
-    留在描述片段里，由调用侧按各自严格度出 warning 或判违约：
+    The speaker is only "the mention right before the brace", with no "guess the speaker from the nearest mention in
+    the line" heuristic -- a wrong guess would silently bind the line to the wrong character's reference audio. The
+    following three never form markers; the braces stay in the description piece, and callers emit a warning or flag a
+    violation according to their own strictness:
 
-    - 空台词（``{}`` / ``{   }``）：``Utterance`` 要求 text 非空，放行会派生出没有内容的发声。
-    - 说话人位为空白（``@[ ]{台词}``）或只写了衍生（``@[/劲装]{台词}``）：dialogue 要求非空
-      speaker，而声音绑的是本体，本体名缺席时没有可绑的身份。
-    - 说话人位写坏（``@[]{台词}``、``@[李明{台词}``、``@[张三]：：{台词}``）：花括号前是 ``]``
-      或又一个分隔冒号、却没有可用 mention 时不降级成画外音——作者写的是「某人说」，静默改成
-      画外音比不识别更难发现。
+    - Empty dialogue (``{}`` / ``{   }``): ``Utterance`` requires non-empty text, and letting it through would derive
+      an utterance with no content.
+      non-empty speaker, and the voice binds to the base look, so without a base look name there is no identity to bind.
+      or another separator colon but there is no usable mention, it does not degrade into voiceover -- the author wrote
+      "someone says", and silently turning it into voiceover is harder to notice than not recognizing it.
 
-    拼接结果（描述片段 + 各记号的 ``raw``）逐字等于归一后的原行，故 ``strip_speech_marks``
-    是无损切分的另一半，不会吞字。
+    The concatenation (description pieces + each marker's ``raw``) equals the normalized line verbatim, so
+    ``strip_speech_marks`` is the other half of a lossless split and never swallows characters.
     """
     text = _normalize_source(line)
     mentions = list(_iter_mentions(text))
@@ -209,24 +210,25 @@ def split_speech_line(line: str) -> list[str | SpeechMark]:
 
 
 def line_speech_marks(line: str) -> list[SpeechMark]:
-    """一行里按出现顺序排列的发声记号。"""
+    """Utterance markers in a line, in order of appearance."""
     return [part for part in split_speech_line(line) if isinstance(part, SpeechMark)]
 
 
 def speech_line_description(parts: Iterable[str | SpeechMark]) -> str:
-    """``split_speech_line`` 结果里记号之外的残余文本，即这一行的画面描述。
+    """Residual text outside the markers in the ``split_speech_line`` result, i.e. this line's visual description.
 
-    收在此处而不是各调用侧就地 join：同时要记号与残余的调用方（预览派生、发声准入、草稿
-    校验）只能切一次再各取一半，否则「什么算描述」会在三处各写一遍、日后随记号语法一起漂移。
+    Kept here rather than joined in place at each call site: callers that need both markers and residue (preview
+    derivation, utterance admission, draft validation) can only split once and take each half, otherwise "what counts as
+    description" would be written three times and drift later along with the marker syntax.
     """
     return "".join(part for part in parts if isinstance(part, str))
 
 
 def strip_speech_marks(line: str) -> str:
-    """去掉全部发声记号后剩下的画面描述文本（归一形）。
+    """The visual description text left after removing all utterance markers (normalized form).
 
-    参考图派生与产物依据都按此文本判定：只在花括号前出现的角色只绑声音、不进画面参考，
-    而同一行里写在记号之外的 ``@[名称]`` 照常进参考图。
+    Reference image derivation and artifact basis both decide on this text: a character that appears only before a brace
+    line enters reference images as usual.
     """
     return speech_line_description(split_speech_line(line))
 
@@ -277,14 +279,14 @@ def find_malformed_mention(line: str) -> str | None:
 
 
 def extract_mentions(text: str) -> list[str]:
-    """提取正文中的 ``@`` 引用名（保持首次出现顺序、去重）。
+    """Extract ``@`` reference names from the text (first-appearance order, deduplicated).
 
-    顺序即执行期参考图的编号顺序：正文是唯一真相，没有另一份可以与它分叉的引用列表。
+    The order is the execution-time reference image numbering order: the text is the single source of truth, with no
+    other reference list that could diverge from it.
 
-    **发声记号内的说话人位不计入**：给画外说话的角色附参考图会诱导模型把他画进画面，故
-    ``@[角色]{台词}`` 的 speaker 位只驱动音色声明与 utterance 派生，不进参考图。只在记号前
-    出现过的角色因此没有参考图，但台词与音色声明照常；同一行写在记号之外的 ``@[名称]``
-    照常进参考图。
+    **Speaker slots inside utterance markers are not counted**: attaching a reference image to an off-screen speaker
+    declaration and utterance derivation, not reference images. A character that only appears before markers therefore
+    markers on the same line enters reference images as usual.
     """
     seen: set[str] = set()
     result: list[str] = []
@@ -299,11 +301,13 @@ def extract_mentions(text: str) -> list[str]:
 
 
 def mention_names(text: str) -> list[str]:
-    """正文里出现的全部 ``@`` 引用名（保持首次出现顺序、去重），**含发声记号的说话人位**。
+    """All ``@`` reference names in the text (first-appearance order, deduplicated), **including speaker slots of utterance
+    markers**.
 
-    与 :func:`extract_mentions` 问的是两个问题：那个函数问「哪些名字要进参考图」，故排除
-    说话人位；本函数问「这份正文里写下了哪些引用名」，级联改名（:func:`rewrite_mentions`
-    改的正是这一集合）与「这条资产/衍生被脚本引用了吗」的判定据此成立。
+    It answers a different question than :func:`extract_mentions`: that function asks "which names go into reference
+    images", so it excludes speaker slots; this function asks "which reference names are written in this text", which
+    is what cascading renames (:func:`rewrite_mentions` rewrites exactly this set) and the check "is this
+    asset/derivative referenced by a script" rely on.
     """
     seen: set[str] = set()
     result: list[str] = []
@@ -317,10 +321,11 @@ def mention_names(text: str) -> list[str]:
 
 
 def speech_speaker_references(text: str) -> list[str]:
-    """台词记号的说话人位写下的引用名（保持首现顺序、去重），可能是 ``本体名/衍生名``。
+    """Reference names written in the speaker slots of dialogue markers (first-appearance order, deduplicated); may be
 
-    与 ``dialogue_speakers`` 的本体名列表互补：那一份回答「这句台词绑谁的声音」，本函数
-    回答「作者在说话人位写下的是哪套外观」，衍生是否登记据此判定。
+    Complements the base look name list of ``dialogue_speakers``: that one answers "whose voice does this line bind
+    to", this function answers "which look the author wrote in the speaker slot", from which derivative registration is
+    checked.
     """
     seen: set[str] = set()
     result: list[str] = []
@@ -334,17 +339,18 @@ def speech_speaker_references(text: str) -> list[str]:
 
 
 def rewrite_mentions(text: str, old_name: str, new_name: str) -> tuple[str, int]:
-    """把文本中指向 *old_name* 的 @ 引用改写为 ``@[new_name]``，返回 ``(新文本, 改写数)``。
+    """Rewrite @ references in the text pointing to *old_name* as ``@[new_name]``, returning ``(new text, rewrite count)``.
 
-    资产重命名的正文改写原语：与 ``_iter_mentions`` 同口径识别 mention（含旧式裸 ``@名字``，
-    改写时一并升格为包裹形式），命中与改写后的名字都由
-    :func:`lib.references.reference_catalog.renamed_reference` 判定——角色改名连带改写 ``@[旧角色/衍生]``，
-    衍生改名（*old_name* 传 ``角色/旧衍生``）只动该角色下的那一套。名字判等走比对坐标系
-    （NFC），正文以 NFD 落盘的同名 mention 也会被命中改写。不做其他归一（不去 BOM、不整体
-    NFC），未命中的字符原样保留：重命名只该改名字本身，不该顺带改写正文的编码形式。已经是
-    目标形式的 mention 不计入改写数。
+    The text rewriting primitive for asset renames: recognizes mentions the same way as ``_iter_mentions`` (including
+    legacy bare ``@name``, upgraded to the wrapped form when rewritten); both the match and the rewritten name are
+    decided by :func:`lib.references.reference_catalog.renamed_reference` -- a character rename also rewrites
+    character/old derivative) only touches that look under that character. Name equality uses the comparison coordinate
+    system (NFC), so same-name mentions stored as NFD are also matched and rewritten. No other normalization (no BOM
+    removal, no whole-text NFC); unmatched characters are kept as-is: a rename should only change the name itself, not
+    incidentally rewrite the text's encoding form. Mentions already in the target form don't count toward the rewrite
+    count.
 
-    说话人位的 mention 一并改写：``@[旧角色/衍生]{台词}`` 里的旧名同样是这次改名的引用。
+    covered by this rename.
     """
     pieces: list[str] = []
     last = 0
@@ -367,11 +373,12 @@ def rewrite_mentions(text: str, old_name: str, new_name: str) -> tuple[str, int]
 
 
 def remap_mentions(text: str, remap: Callable[[str, bool], str | None]) -> str:
-    """按 *remap* 一次改写正文里的 ``@`` 引用，返回新正文。
+    """Rewrite ``@`` references in the text in one pass according to *remap*, returning the new text.
 
-    *remap* 收到引用名（比对坐标系）与「是否在发声记号的说话人位」，返回替换这个引用的整段文本
-    （如 ``@[新名]``，或退为纯文本的名字），返回 ``None`` 保持原样。多个名字在一次遍历里同时改写，
-    互不串改。只重建有改动的行：重建的行经解析器入口归一，未改动的行逐字保留。
+    *remap* receives the reference name (comparison coordinate system) and "whether it is in the speaker slot of an
+    plain text), or ``None`` to keep it as-is. Multiple names are rewritten simultaneously in one pass without
+    cross-contamination. Only changed lines are rebuilt: rebuilt lines go through the parser entry normalization,
+    unchanged lines are kept verbatim.
     """
     pieces: list[str] = []
     for raw_line in text.splitlines(keepends=True):
@@ -411,27 +418,28 @@ def _remap_line(line: str, remap: Callable[[str, bool], str | None]) -> str | No
 def derive_references_from_text(
     text: str, project: dict, *, catalog: ReferenceCatalog | None = None
 ) -> tuple[list[ReferenceResource], list[str]]:
-    """引用语法正文 → ``(references, missing)`` 的唯一派生入口。
+    """The single derivation entry point for writing-syntax text → ``(references, missing)``.
 
-    参考图是纯派生物、不落盘：机器产物校验（``lib.script.reference_video.draft_validation
-    .validate_unit_text``）、编辑器预览与执行期请求投影都经本函数从同一份正文派生。三者的
-    **严格度**按「产物来源是否有作者意图可保护」分流——机器产物对 ``missing`` 与能力上限一律拒，
-    人写产物只警告、照常生成——但**派生本身**必须同一套：分成多处各自 ``extract_mentions`` +
-    ``resolve_references`` 时，任一侧的口径调整（如台词记号的说话人位不计入参考图）都会让同一份
-    正文在编辑器与生成侧派生出不同的 ``图N`` 编号。
+    Reference images are purely derived and not saved: machine output validation
+    (``lib.script.reference_video.draft_validation.validate_unit_text``), editor preview and the execution-time request
+    projection all derive from the same text through this function. Their **strictness** differs by "whether the
+    artifact's source has author intent to protect" -- machine output always rejects ``missing`` and over-limit, human
+    output only warns and generates as usual -- but **the derivation itself** must be one implementation: if each
+    place did its own ``extract_mentions`` + ``resolve_references``, any convention change on one side (such as dialogue
+    numbers in the editor and on the generation side.
 
-    ``catalog`` 是调用方已从同一份 ``project`` 构造的引用目录，批量派生时传入以免逐条重建。
+    ``catalog`` is the reference catalog the caller already built from the same ``project``; passed in for batch
+    derivation to avoid rebuilding per item.
     """
     return resolve_references(extract_mentions(text), project, catalog=catalog)
 
 
 def render_mentions(text: str, render: Callable[[str], str]) -> str:
-    """把正文中每个 ``@[X]`` / ``@X`` 就地换成 ``render(X)`` 的返回值。
+    """Replace each ``@[X]`` / ``@X`` in the text in place with the return value of ``render(X)``.
 
-    名字先归一到比对坐标系再交给 ``render``（NFD 落盘的 ``@[名称]`` 与 NFC 登记的同一个
-    名字因此同判）；mention 之外的文本一个字节都不动——没有记号的正文原样返回，格式写坏而
-    解析不出的记号也原样保留。分镜图 / 宫格图路线用它把 ``@[名称]`` 换成参考图编号，
-    :func:`render_mentions_as_subjects` 则是参考生视频路线的主体记号形态。
+    Names are first normalized into the comparison coordinate system before being passed to ``render`` (so an
+    touched by a single byte -- text without markers is returned as-is, and broken markers that can't be parsed are kept
+    while :func:`render_mentions_as_subjects` is the subject marker form for the reference-to-video route.
     """
     if "@" not in text:
         return text
@@ -448,7 +456,7 @@ def render_mentions(text: str, render: Callable[[str], str]) -> str:
 
 
 def render_matched_mentions(text: str, render: Callable[[str], str | None]) -> str:
-    """同 :func:`render_mentions`，但 ``render`` 返回 ``None`` 的 mention 原样保留（含 ``@`` 与括号）。"""
+    """Same as :func:`render_mentions`, but mentions for which ``render`` returns ``None`` are kept as-is (including ``@`` and brackets)."""
     if "@" not in text:
         return text
     parts: list[str] = []
@@ -467,15 +475,14 @@ def render_matched_mentions(text: str, render: Callable[[str], str | None]) -> s
 
 
 def render_mentions_as_subjects(text: str, names: Collection[str]) -> str:
-    """把 prompt 中的 ``@[X]`` / ``@X`` 替换为三段论的主体记号 ``<X>``。
+    """Replace ``@[X]`` / ``@X`` in the prompt with the three-part subject marker ``<X>``.
 
-    ``names`` 是资产表里已登记的名字——``<X>`` 是画面主体记号、不指向参考图编号，故不随
-    能力上限裁剪收窄。不在其中的 mention 原样保留、从不删字（据此「拼接文本去空白后为空」
-    等价于「渲染后为空」，空提示词校验可在入队侧无损完成）。
+    ``names`` are the names registered in the asset table -- ``<X>`` is a visual subject marker that doesn't point to a
+    reference image number, so it is not narrowed by capability limit trimming. Mentions not among them are kept as-is
+    and characters are never deleted (so "concatenated text is empty after stripping whitespace" is equivalent to "empty
+    after rendering", and the empty prompt check can be done losslessly on the enqueue side).
 
-    正文与 ``names`` 都归一到比对坐标系后再判成员：不归一时，NFD 落盘的 ``@[名称]`` 与 NFC
-    登记的同一个名字判不相等，该 mention 会被当成未登记而原样保留，``@[名称]`` 这个引用语法
-    记号就直接漏进了供应商请求。
+    Both the text and ``names`` are normalized into the comparison coordinate system before checking membership:
     """
     normalized_names = {asset_name_comparison_key(name) for name in names}
     text = _normalize_source(text)
@@ -497,19 +504,26 @@ def resolve_references(
     *,
     catalog: ReferenceCatalog | None = None,
 ) -> tuple[list[ReferenceResource], list[str]]:
-    """按引用目录把 mention 名字分派成 ReferenceResource。
+    """Dispatch mention names into ReferenceResource according to the reference catalog.
 
-    已登记判定与归属决议（含新项目共享名称空间之前的存量重复名，按商品→角色→场景→道具）
-    都由 :func:`lib.references.reference_catalog.build_reference_catalog` 定义，本函数只做顺序与去重。
+    The registration check and ownership resolution (including legacy duplicate names from before new projects shared a
+    namespace, resolved product → character → scene → prop) are both defined by
+    :func:`lib.references.reference_catalog.build_reference_catalog`; this function only handles order and dedup.
 
-    产出的 ``ReferenceResource.name`` 与 ``missing`` 一律是比对坐标系
-    （:func:`lib.project.asset_types.asset_name_comparison_key`）下的形式：下游拿它回查资产表、
-    与说话人判等、在正文里替换成主体记号 ``<X>``，三处都要与这里的判定同形，否则「这里判已
-    登记、下游查不到」。入参 ``names`` 通常已出自本模块的解析器（已归一），归一是幂等的补齐，
-    覆盖直接传外部名字的调用方。
+    The produced ``ReferenceResource.name`` and ``missing`` are always in the comparison coordinate system form
+    (:func:`lib.project.asset_types.asset_name_comparison_key`): downstream uses them to look up the asset table,
+    compare with speakers, and replace them with the subject marker ``<X>`` in the text, and all three must have the
+    same form as the decision here, otherwise "registered here, not found downstream". The ``names`` input usually
+    already comes from this module's parser (normalized); normalizing again is an idempotent safeguard covering callers
+    that pass external names directly.
 
     Returns:
-        (refs, missing): refs 保持入参顺序；missing 是目录里没有的名字
+        (refs, missing): refs keep input order; missing are the names not in the catalog
+
+
+
+
+    Returns:
     """
     if catalog is None:
         catalog = build_reference_catalog(project)
@@ -523,6 +537,7 @@ def resolve_references(
         seen.add(name)
         entry = catalog.resolve(name)
         if entry is not None:
+            # the catalog entry's asset_type comes from the keys of ASSET_SPECS and is always one of the four asset types, but is carried as str
             refs.append(ReferenceResource(type=entry.asset_type, name=name))  # type: ignore[arg-type]  # 目录条目的 asset_type 取自 ASSET_SPECS 的键，恒为四种资产类型之一，但以 str 承载
         else:
             missing.append(name)

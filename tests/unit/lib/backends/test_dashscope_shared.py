@@ -1,4 +1,4 @@
-"""lib.backends.dashscope_shared 纯函数单元测试（不打真实 HTTP）。"""
+"""Unit tests for the pure functions of lib.backends.dashscope_shared (no real HTTP)."""
 
 from __future__ import annotations
 
@@ -50,6 +50,8 @@ class TestBaseUrlDerivation:
         assert dashscope_native_base_url("https://dashscope.aliyuncs.com/") == f"{DASHSCOPE_BASE_URL}/api/v1"
 
     def test_whitespace_configured_falls_back_to_default(self):
+        # A whitespace-only base_url ("   ") is truthy and would bypass `or`; it must be stripped and fall back to the default host,
+        # not be stripped to an empty string that derives invalid relative URLs like "/api/v1" / "/compatible-mode/v1".
         assert dashscope_native_base_url("   ") == f"{DASHSCOPE_BASE_URL}/api/v1"
         assert dashscope_text_base_url("  ") == f"{DASHSCOPE_BASE_URL}/compatible-mode/v1"
 
@@ -94,6 +96,7 @@ class TestStatusHelpers:
         assert not is_dashscope_expired({"output": {"task_status": "SUCCEEDED"}})
 
     def test_non_dict_output_does_not_crash(self):
+        # When output is a truthy non-dict (malformed upstream), status checks / failure reason do not raise AttributeError.
         assert not is_dashscope_terminal({"output": ["weird"]})
         assert not is_dashscope_succeeded({"output": "weird"})
         assert dashscope_failure_reason({"output": ["weird"]}) is None
@@ -147,6 +150,7 @@ class TestExtractors:
         assert extract_billing_duration({"usage": {"duration": "10"}}) == 10
 
     def test_extract_billing_duration_half_up_not_bankers(self):
+        # The .5 boundary must round half-up (4.5->5 / 2.5->3), not round()'s banker's rounding (which gives 4 / 2 and under-bills).
         assert extract_billing_duration({"usage": {"duration": 4.5}}) == 5
         assert extract_billing_duration({"usage": {"duration": 2.5}}) == 3
         assert extract_billing_duration({"usage": {"duration": "7.5"}}) == 8
@@ -157,17 +161,21 @@ class TestExtractors:
         assert extract_billing_duration({"usage": {"duration": "abc"}}) is None
 
     def test_extract_billing_duration_non_positive_falls_back(self):
+        # 0 / negative values are not billed; return None so the caller falls back to the requested duration; (0, 0.5) rounds to 0, also not billed.
         assert extract_billing_duration({"usage": {"duration": 0}}) is None
         assert extract_billing_duration({"usage": {"duration": -3}}) is None
         assert extract_billing_duration({"usage": {"duration": 0.3}}) is None
 
     def test_extract_billing_duration_over_limit_falls_back(self):
+        # Above a reasonable cap (24h) counts as an abnormal provider report: return None, preventing a huge value from overflowing the DB
+        # Integer column; the cap applies to the raw value before rounding: 86400.4 is already over 24h and must not be accepted by rounding back under it.
         assert extract_billing_duration({"usage": {"duration": 86401}}) is None
         assert extract_billing_duration({"usage": {"duration": 1e100}}) is None
         assert extract_billing_duration({"usage": {"duration": 86400.4}}) is None
         assert extract_billing_duration({"usage": {"duration": 86400}}) == 86400
 
     def test_extract_billing_duration_non_dict_usage(self):
+        # usage is a truthy non-dict (malformed upstream) -> normalized to empty, returns None, no AttributeError.
         assert extract_billing_duration({"usage": [1, 2]}) is None
         assert extract_billing_duration({"usage": "oops"}) is None
 
@@ -182,18 +190,21 @@ class TestExtractors:
             extract_image_url({"output": {}})
 
     def test_extract_image_url_malformed_choice_raises_runtime_not_attribute(self):
+        # Abnormal upstream structure (choices[0] not a dict / message not a dict) must raise RuntimeError, not leak AttributeError.
         with pytest.raises(RuntimeError):
             extract_image_url({"output": {"choices": [None]}})
         with pytest.raises(RuntimeError):
             extract_image_url({"output": {"choices": [{"message": "oops"}]}})
 
     def test_extract_image_url_non_dict_output_or_non_list_choices(self):
+        # output not a dict / choices a truthy non-list (malformed upstream) -> RuntimeError, no leaked AttributeError/TypeError.
         with pytest.raises(RuntimeError):
             extract_image_url({"output": "oops"})
         with pytest.raises(RuntimeError):
             extract_image_url({"output": {"choices": "not-a-list"}})
 
     def test_extract_image_url_truthy_non_list_content_raises_runtime(self):
+        # When content is a truthy non-list (int/bool/dict), the for loop must not raise TypeError; it must end in RuntimeError.
         for content in (5, True, {"image": "x"}):
             payload = {"output": {"choices": [{"message": {"content": content}}]}}
             with pytest.raises(RuntimeError):
@@ -241,12 +252,15 @@ class TestSafeBodyForLog:
         assert view["size"] == "2048*2048"
 
     def test_non_dict_first_message_does_not_crash(self):
+        # The logging helper must never raise AttributeError on a malformed messages[0] (not a dict).
         body = {"model": "qwen-image-2.0", "input": {"messages": ["oops"]}, "parameters": {}}
         view = safe_body_for_log(body)
         assert view["model"] == "qwen-image-2.0"
         assert "content" not in view
 
     def test_non_dict_params_or_input_does_not_crash(self):
+        # When parameters / input are truthy non-dicts (list / str, malformed upstream), the fail-safe logging helper
+        # must not raise AttributeError/TypeError; it must normalize them to empty and return only model.
         for body in (
             {"model": "wan2.7-r2v", "parameters": [1, 2], "input": "oops"},
             {"model": "wan2.7-r2v", "parameters": "seed", "input": ["x"]},

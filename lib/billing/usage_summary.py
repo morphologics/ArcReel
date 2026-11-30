@@ -1,8 +1,9 @@
-"""`GET /usage/summary` 的纯聚合：轻投影调用行 → KPI、日桶、构成与需要关注。
+"""Pure aggregation for `GET /usage/summary`: light-projection call rows → KPIs, daily buckets, breakdown and attention items.
 
-仓储只负责按筛选取回行，切天、补零桶、主币种与两类异常判定都在这里完成——聚合不碰数据库
-也不碰 HTTP，因此边界（时区跨日、并列币种、Wilson 下界、末尾连续失败）可直接以行列表驱动。
-在 Python 侧聚合还回避了 SQLite 与 PostgreSQL 日期函数的方言差异。
+The repository only fetches rows by filter; day splitting, zero-filled buckets, primary currency and both anomaly checks
+are all done here -- the aggregation touches neither the database nor HTTP, so edge cases (time zones crossing days,
+tied currencies, Wilson lower bound, trailing consecutive failures) can be driven directly by row lists. Aggregating in
+Python also avoids the dialect differences of SQLite and PostgreSQL date functions.
 """
 
 from __future__ import annotations
@@ -15,22 +16,25 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 
 from lib.backends.providers import CallStatus
 
+# Max rows listed per dimension in the breakdown table; the remainder is merged into an "other" outside the list.
 MAX_BREAKDOWN_ROWS = 50
 MAX_ATTENTION_ITEMS = 20
 MIN_ATTENTION_FAILED = 2
 WILSON_Z_95 = 1.959963984540054
 MEDIA_TYPES = ("image", "video", "text", "audio")
+# Max daily buckets laid out in one response (about ten years). The window is determined by the caller's since / until; with no
+# upper bound, a pair of instants spanning thousands of years would make the server synchronously build millions of buckets; for the "all" range since is the earliest record date and not subject to this.
 MAX_DAILY_BUCKETS = 3660
 _ROUND_DIGITS = 6
 
 
 class UsageWindowTooWideError(ValueError):
-    """请求的 since / until 展开的日桶数超过 ``MAX_DAILY_BUCKETS``。"""
+    """The daily buckets spanned by the requested since / until exceed ``MAX_DAILY_BUCKETS``."""
 
 
 @dataclass(frozen=True, slots=True)
 class UsageSummaryRow:
-    """一次调用在汇总里用得到的全部字段；仓储的轻投影按此形状取行。"""
+    """All fields of a call used in the summary; the repository's light projection fetches rows in this shape."""
 
     id: int
     project_name: str
@@ -43,12 +47,13 @@ class UsageSummaryRow:
     currency: str
     segment_id: str | None
     error_code: str | None
+    # Agent session records (source assistant_session): counted in totals and breakdown, not in "attention".
     agent: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class UsageFilterOptions:
-    """筛选候选值：取全表 distinct，不随本次筛选变化。"""
+    """Filter candidate values: distinct over the whole table, not affected by the current filter."""
 
     projects: list[str]
     providers: list[tuple[str, str]]
@@ -56,10 +61,10 @@ class UsageFilterOptions:
 
 
 def wilson_lower_bound(failures: int, total: int, z: float = WILSON_Z_95) -> float:
-    """失败率的 Wilson 置信下界。
+    """Wilson lower confidence bound of the failure rate.
 
-    小样本上比裸失败率保守得多——3 次里失败 2 次的下界只有 0.2 左右，不会因为一两次失败就
-    把一个刚开始用的模型报成异常。
+    Much more conservative than the raw failure rate on small samples -- 2 failures out of 3 has a lower bound of only
+    about 0.2, so a newly used model isn't reported as anomalous after one or two failures.
     """
     if total <= 0:
         return 0.0
@@ -71,7 +76,7 @@ def wilson_lower_bound(failures: int, total: int, z: float = WILSON_Z_95) -> flo
 
 
 def _as_utc(value: datetime) -> datetime:
-    """无时区的时刻按 UTC 解释：SQLite 取回的 DateTime 列不带 tzinfo。"""
+    """Naive instants are interpreted as UTC: DateTime columns fetched from SQLite carry no tzinfo."""
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
@@ -85,11 +90,12 @@ def _iso_utc(value: datetime) -> str:
 
 @dataclass
 class _StatsAccumulator:
-    """一个分组的计数与分币种金额；pending 行在取行时已被排除，这里不再判。"""
+    """Counts and per-currency amounts for one group; pending rows were already excluded when fetching, not checked again here."""
 
     success: int = 0
     failed: int = 0
     cancelled: int = 0
+    # Count of unpriced calls (cost_amount NULL): not added to cost, counted separately, so it isn't misread as "0".
     unpriced: int = 0
     cost: dict[str, float] = field(default_factory=dict)
 
@@ -100,6 +106,8 @@ class _StatsAccumulator:
             self.failed += 1
         elif row.status == CallStatus.CANCELLED:
             self.cancelled += 1
+        # Reference cost sums all terminal rows with cost_amount > 0 regardless of status -- failed calls may be billed too.
+        # NULL means unpriced: no amount, counted separately.
         if row.cost_amount is None:
             self.unpriced += 1
         elif row.cost_amount > 0:
@@ -116,6 +124,7 @@ class _StatsAccumulator:
             "success": self.success,
             "failed": self.failed,
             "cancelled": self.cancelled,
+            # The success rate denominator only counts decided calls; user cancellations are neither success nor failure.
             "success_rate": round(self.success / decided, _ROUND_DIGITS) if decided else None,
             "cost": {currency: round(amount, _ROUND_DIGITS) for currency, amount in sorted(self.cost.items())},
             "unpriced_calls": self.unpriced,
@@ -123,7 +132,7 @@ class _StatsAccumulator:
 
 
 def _primary_currency(cost: dict[str, float]) -> str | None:
-    """汇总金额最大的币种；并列时优先 USD，再按字母序。"""
+    """The currency with the largest total amount; on a tie prefer USD, then alphabetical."""
     if not cost:
         return None
     top = max(cost.values())
@@ -138,12 +147,14 @@ def _window(
     since: datetime | None,
     until: datetime | None,
 ) -> tuple[date, date] | None:
-    """本地日窗口 [首日, 末日]（两端含）；期间内没有可聚合的行时为 None。
+    """Local day window [first day, last day] (both inclusive); None when there are no aggregatable rows in the period.
 
-    窗口超过 ``MAX_DAILY_BUCKETS`` 天抛 ``UsageWindowTooWideError``：桶数由调用方的两个时刻
-    直接决定，不能让它无上界地摊开。两端都显式给定时先于行校验，结果不随数据有无而变。
+    A window over ``MAX_DAILY_BUCKETS`` days raises ``UsageWindowTooWideError``: the bucket count is determined directly
+    by the caller's two instants and must not spread out unbounded. When both ends are explicit this is checked before
+    rows, so the result doesn't depend on whether there is data.
     """
     since_day = _local_date(since, tz) if since else None
+    # until is the right end of a half-open interval: landing exactly on local midnight produces no bucket for that day.
     until_day = _local_date(until - timedelta(microseconds=1), tz) if until else None
     if since_day and until_day:
         _check_bucket_count(since_day, until_day)
@@ -176,6 +187,7 @@ def _daily_buckets(
         day = _local_date(row.started_at, tz)
         if row.status in counts[day]:
             counts[day][row.status] += 1
+        # Stacked bars can only use one currency, the primary currency; other currencies' amounts are not mixed in, and no exchange-rate conversion is done.
         if (
             row.cost_amount is not None
             and row.cost_amount > 0
@@ -215,6 +227,7 @@ def _breakdown_dimension(
     for row in rows:
         grouped.setdefault(key_of(row), _StatsAccumulator()).add(row)
 
+    # Call count descending; ties sorted by group key so pagination boundaries and the choice of "other" are stable and reproducible.
     ordered = sorted(grouped.items(), key=lambda item: (-item[1].calls, item[0]))
     listed = ordered[:MAX_BREAKDOWN_ROWS]
     overflow = ordered[MAX_BREAKDOWN_ROWS:]
@@ -240,11 +253,12 @@ _GENERATION_MARK = "0"
 
 
 def _breakdown(rows: list[UsageSummaryRow]) -> dict[str, object]:
-    """三个维度的构成。
+    """Breakdown in three dimensions.
 
-    供应商与模型两个维度里，Agent 记录各合并成一项（``agent=True``，不带具体的供应商）：它们的
-    供应商是每条 Agent 凭证一个 ``agent-<凭证 id>``，逐个列出会与生成调用的供应商混在一起，而这里
-    关心的是 Agent 整体的占比；按凭证拆开看在「Agent 会话」视图里筛选。
+    In the provider and model dimensions, Agent records are each merged into one item (``agent=True``, without a specific
+    provider): their provider is one ``agent-<credential id>`` per Agent credential, and listing them individually would
+    mix them with generation call providers, whereas what matters here is the Agent share overall; breakdown by credential
+    is available by filtering in the "Agent sessions" view.
     """
     return {
         "project": _breakdown_dimension(
@@ -268,7 +282,7 @@ def _breakdown(rows: list[UsageSummaryRow]) -> dict[str, object]:
 
 
 def _failure_rate_attention(rows: list[UsageSummaryRow]) -> list[dict[str, object]]:
-    """失败率偏高：分组失败率的 Wilson 95% 下界高于总体失败率，且分组失败 ≥ 2 次。"""
+    """High failure rate: the group's Wilson 95% lower bound of failure rate exceeds the overall failure rate, and the group has ≥ 2 failures."""
     by_provider: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     by_model: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])
     total_success = 0
@@ -321,10 +335,11 @@ def _failure_rate_attention(rows: list[UsageSummaryRow]) -> list[dict[str, objec
 
 
 def _consecutive_failure_attention(rows: list[UsageSummaryRow]) -> list[dict[str, object]]:
-    """同一目标连续失败：期间内末尾连续失败 ≥ 2 次且之后没有成功。
+    """Repeated failures on the same target: ≥ 2 trailing consecutive failures in the period with no success after.
 
-    目标键是 (项目, 媒体类型, 分镜)，没有分镜的调用不参与——「同一个分镜反复生成不出来」才是
-    用户要看的信号。已取消的调用既不计数也不打断连续段：那是用户自己的操作，不是失败证据。
+    The target key is (project, media type, shot); calls without a shot don't take part -- "the same shot repeatedly fails
+    to generate" is the signal the user wants. Cancelled calls neither count nor break the streak: those are the user's
+    own actions, not evidence of failure.
     """
     grouped: dict[tuple[str, str, str], list[UsageSummaryRow]] = defaultdict(list)
     for row in rows:
@@ -364,9 +379,11 @@ def _failure_count(item: dict[str, object]) -> int:
 
 
 def _attention(rows: list[UsageSummaryRow]) -> list[dict[str, object]]:
+    # Failure rate and consecutive failures only count generation calls: Agent turns don't raise or lower the failure rate.
     rows = [row for row in rows if not row.agent]
     items = _failure_rate_attention(rows) + _consecutive_failure_attention(rows)
 
+    # Both anomaly kinds are sorted together by their failure counts; ties are ordered by item content so the output for the same data is stable.
     return sorted(items, key=lambda item: (-_failure_count(item), repr(item)))[:MAX_ATTENTION_ITEMS]
 
 
@@ -378,9 +395,9 @@ def build_summary(
     until: datetime | None,
     filter_options: UsageFilterOptions,
 ) -> dict[str, object]:
-    """把期间内的轻投影行聚成一份 `/usage/summary` 响应体。
+    """Aggregate the light-projection rows in the period into one `/usage/summary` response body.
 
-    ``rows`` 已按筛选与期间取好且不含 pending；``filter_options`` 取自全表，不随筛选变化。
+    ``rows`` are already fetched by filter and period and contain no pending rows; ``filter_options`` come from the whole table, not affected by the filter.
     """
     kpi = _StatsAccumulator()
     for row in rows:

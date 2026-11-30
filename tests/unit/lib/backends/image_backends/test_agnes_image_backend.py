@@ -1,4 +1,4 @@
-"""AgnesImageBackend 单元测试（respx 捕获出站请求，单步同步 OpenAI 兼容端点）。"""
+"""AgnesImageBackend unit tests (respx captures outbound requests; single-step synchronous OpenAI-compatible endpoint)."""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def _make_ref(tmp_path: Path, name: str) -> ReferenceImage:
 
 @contextmanager
 def _generate_route(response: httpx.Response, download: AsyncMock | None = None) -> Generator[respx.Route]:
-    """拦截建图 POST 并（可选）挡住产物下载，产出该路由供断言真实请求。"""
+    """Intercept the image-creation POST and (optionally) block the artifact download; yields the route for asserting the real request."""
     with capture_http() as router:
         route = router.post(_ENDPOINT).mock(return_value=response)
         if download is None:
@@ -94,6 +94,7 @@ class TestTextToImage:
         assert body["model"] == "agnes-image-2.1-flash"
         assert body["prompt"] == "a fox"
         assert body["n"] == 1
+        # The upstream litellm gateway rejects response_format (UnsupportedParamsError) -- must not be sent.
         assert "response_format" not in body
         assert "image" not in body
         assert body["size"] == "1152x2048"
@@ -187,6 +188,7 @@ class TestDimensions:
         assert await self._size(tmp_path, aspect_ratio="9:16", image_size="1K") == "1008x1792"
 
     async def test_custom_pixel_strips_embedded_ratio(self, tmp_path: Path):
+        # Custom pixels 1920*1080 (16:9) only contribute min=1080 as the short edge; the ratio is still set by the project aspect_ratio=9:16.
         size = await self._size(tmp_path, aspect_ratio="9:16", image_size="1920*1080")
         w, h = (int(v) for v in size.split("x"))
         assert w * 16 == h * 9
@@ -300,6 +302,7 @@ class TestResponseHandling:
                 await b.generate(ImageGenerationRequest(prompt="x", output_path=tmp_path / "o.png"))
 
     async def test_url_download_failure_falls_back_to_b64(self, tmp_path: Path):
+        # URL download fails but the same response carries b64_json: fall back to writing it, not discarding a billed successful generation.
         raw = b"\x89PNG\r\nfallback"
         b64 = base64.b64encode(raw).decode("ascii")
         response = httpx.Response(200, json={"created": 1, "data": [{"url": "https://x/out.png", "b64_json": b64}]})
@@ -325,6 +328,7 @@ class TestResponseHandling:
                 await b.generate(ImageGenerationRequest(prompt="x", output_path=tmp_path / "o.png"))
 
     async def test_missing_url_b64_log_redacts_body(self, tmp_path: Path, caplog):
+        # When the response lacks url/b64, only key names and the data count are logged; sensitive field values are not.
         response = httpx.Response(
             200,
             json={
@@ -363,6 +367,7 @@ class TestHttpErrors:
 
 class TestRetryScope:
     async def test_download_failure_does_not_retrigger_generation(self, tmp_path: Path):
+        # Transient download failures are retried only at the download layer, never by re-running the non-idempotent generation POST (prevents duplicate images + double billing).
         from lib.backends.backend_runtime import VIDEO_POLL_MAX_CONSECUTIVE_FAILURES
 
         download = AsyncMock(side_effect=httpx.ConnectError("conn reset"))
@@ -370,6 +375,7 @@ class TestRetryScope:
             from lib.backends.image_backends.agnes import AgnesImageBackend
 
             b = AgnesImageBackend(api_key="sk")
+            # After the shared budget is exhausted, a RuntimeError carrying the last original error is raised.
             with pytest.raises(RuntimeError, match="conn reset"):
                 await b.generate(ImageGenerationRequest(prompt="x", output_path=tmp_path / "o.png"))
         assert route.call_count == 1

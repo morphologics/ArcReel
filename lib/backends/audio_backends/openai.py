@@ -1,9 +1,9 @@
-"""OpenAIAudioBackend — OpenAI 兼容语音合成后端（同步 ``/v1/audio/speech``）。
+"""OpenAIAudioBackend — OpenAI-compatible speech synthesis backend (synchronous ``/v1/audio/speech``).
 
-请求体携带 ``model`` / ``input`` / ``voice``（必填）与可选 ``response_format`` / ``speed``，
-响应直接返回音频字节（无需二段下载）。schema 依据 OpenAI 官方 API 参考核实。
-主要服务自定义供应商通路：任意 OpenAI 兼容 TTS（Fish Audio、自托管 shim、中转站）
-经 ``openai-tts`` endpoint 包装为 ``CustomAudioBackend`` 后接入。
+The request body carries ``model`` / ``input`` / ``voice`` (required) and optional ``response_format`` / ``speed``; the
+response returns the audio bytes directly (no second download step). Schema verified against the official OpenAI API
+reference. Mainly serves the custom provider path: any OpenAI-compatible TTS (Fish Audio, self-hosted shims, relays) is
+connected via the ``openai-tts`` endpoint wrapped as ``CustomAudioBackend``.
 """
 
 from __future__ import annotations
@@ -28,18 +28,19 @@ from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
+# Output formats supported by /v1/audio/speech (official schema), used to pick response_format by on-disk extension.
 _SUPPORTED_RESPONSE_FORMATS = frozenset({"mp3", "opus", "aac", "flac", "wav", "pcm"})
 _FALLBACK_RESPONSE_FORMAT = "wav"
 
 
 def _response_format_for(output_path: Path) -> str:
-    """按落盘扩展名选输出格式，保证文件内容与扩展名一致（资源路径约定 .wav）。"""
+    """Pick the output format by on-disk extension so file content matches the extension (resource paths use .wav by convention)."""
     suffix = output_path.suffix.lstrip(".").lower()
     return suffix if suffix in _SUPPORTED_RESPONSE_FORMATS else _FALLBACK_RESPONSE_FORMAT
 
 
 class OpenAIAudioBackend:
-    """OpenAI 兼容语音合成后端（同步 ``/v1/audio/speech``）。"""
+    """OpenAI-compatible speech synthesis backend (synchronous ``/v1/audio/speech``)."""
 
     def __init__(
         self,
@@ -50,11 +51,13 @@ class OpenAIAudioBackend:
         model: str,
         provider_name: str = PROVIDER_OPENAI,
     ) -> None:
+        # Disable the SDK's built-in retries; this layer's synthesize() manages the retry policy uniformly
         self._client = create_openai_client(
             api_key=api_key, base_url=base_url, max_retries=0, transport_layer=transport_layer
         )
         self._official_host = is_official_openai_base_url(base_url)
         self._model = model
+        # Providers reusing the OpenAI-compatible protocol (the custom provider wrapper overrides name) must bill with the real provider
         self._provider_name = provider_name
 
     @property
@@ -77,6 +80,8 @@ class OpenAIAudioBackend:
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
         self._profile().validate(request.voice, request.speed)
+        # language_type is a DashScope-specific field; /v1/audio/speech has no matching parameter (language follows the input text), so it isn't sent.
+        # The billed call is separate from writing to disk: retries only wrap the API call, and a transient disk write failure never reruns the synthesis request that would bill again.
         audio_bytes = await self._request_speech(request)
         await run_noninterruptible_sync(request.output_path.write_bytes, audio_bytes)
 
@@ -91,7 +96,7 @@ class OpenAIAudioBackend:
 
     @with_retry_async(retryable_errors=OPENAI_RETRYABLE_ERRORS)
     async def _request_speech(self, request: AudioSynthesisRequest) -> bytes:
-        """提交合成请求（计费段），返回音频字节。"""
+        """Submit the synthesis request (billed stage), returning the audio bytes."""
         kwargs: dict = {
             "model": self._model,
             "input": request.text,
@@ -112,5 +117,7 @@ class OpenAIAudioBackend:
         async with self._client.audio.speech.with_streaming_response.create(**kwargs) as response:
             content = await read_body_capped(response.http_response, max_bytes=AUDIO_ARTIFACT_MAX_BYTES)
         if not content:
+            # A lenient shim may return 200 + empty body; don't write a 0-byte file or count it as success. This synthesis already happened on the provider side,
+            # and retrying would bill again, so raise directly and let the task layer fail it (regeneration is cheap).
             raise RuntimeError("OpenAI-compatible speech synthesis returned an empty response body")
         return content

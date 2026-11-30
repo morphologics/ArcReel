@@ -94,6 +94,12 @@ from server.tool_runtime import (
 
 logger = logging.getLogger(__name__)
 
+#: Retired parameter name -> how to write it now. The keys are all spellings that once really existed or share names
+#: with the old video-unit structure: the first three are old id parameters for naming targets, ``shots`` and the
+#: reference lists are fields deleted from video units, and ``narration_delivery`` is the deleted per-request delivery
+#: method. Video units now only hold ``text`` and ``duration_seconds``; reference images are derived at execution time
+#: from the first-mention order of ``@[name]`` in the body; the narration delivery method is project config and does
+#: not affect the video request.
 _RETIRED_PARAMS: dict[str, str] = {
     "resume": "query the durable batch, then resend only the unsuccessful IDs with selected scope and force=false",
     "shot_ids": "use target.ids instead, with scene (single) or selected (batch) scope",
@@ -107,10 +113,13 @@ _RETIRED_PARAMS: dict[str, str] = {
 
 
 def _reject_retired_params(args: Mapping[str, Any]) -> None:
-    """入参里出现已退役的参数名时 fail loud，并指明当下该怎么写。
+    """Fail loud when a retired parameter name appears in the input, and state how to write it now.
 
     Raises:
-        ValueError: 命中 :data:`_RETIRED_PARAMS`。
+        ValueError: hit :data:`_RETIRED_PARAMS`.
+
+
+    Raises:
     """
     for name, guidance in _RETIRED_PARAMS.items():
         if name in args:
@@ -206,11 +215,12 @@ class GenerateVideosRequest(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class _VideoCall:
-    """一次视频工具调用：目标项目、调用方与协作者。"""
+    """One video tool call: target project, caller and collaborators."""
 
     scope: ProjectScope
     caller: CallerContext
     services: Services
+    #: Pre-check only, no enqueue: go as far as whole-batch admission and return the conclusion folded into a quote.
     preview: bool = False
 
     @property
@@ -226,7 +236,7 @@ class _VideoCall:
         return self.services.projects.get_project_path(self.scope.project_name)
 
     def stop_on_failure_caller(self) -> CallerContext:
-        """等待器在批次内任一任务失败即停止等待其余任务的调用方。"""
+        """Callers for which the waiter stops waiting for the remaining tasks as soon as any task in the batch fails."""
         return self.caller.waiting_with(stop_on_failure=True)
 
 
@@ -254,16 +264,20 @@ def _state_for(states: dict[str, GenerationTargetState], unit_id: str) -> Genera
 
 
 def _missing_only_reusable_ids(states: dict[str, GenerationTargetState]) -> list[str]:
-    """Missing-only 下原样保留的分镜：Manifest 认定 current / stale（含已登记的上传视频）。"""
+    """Shots kept as-is under missing-only: the Manifest judges them current / stale (including registered uploaded
+    videos).
+    """
 
     return [unit_id for unit_id, state in states.items() if artifact_is_reusable(state)]
 
 
 def _sole_speech_admission(result: GenerationBatchResult) -> dict[str, Any]:
-    """整个请求只卡在一个单元的发声准入上时，把准入载荷原样带回响应顶层。
+    """When the whole request is blocked only on one unit's utterance admission, carry the admission payload as-is to
+    the top level of the response.
 
-    单元级的定位信息（哪一句台词、哪条路径）比逐 ID 契约细一层，点名单个单元的调用方
-    需要它才能一步定位到要改的地方；批量请求没有「这一个」单元可指，就不带。
+    Unit-level location info (which dialogue line, which path) is one level finer than the per-ID contract; callers
+    naming a single unit need it to get to the spot to fix in one step; batch requests have no "this one" unit to
+    point at, so it is not included.
     """
 
     admissions = [
@@ -277,7 +291,7 @@ def _sole_speech_admission(result: GenerationBatchResult) -> dict[str, Any]:
 
 
 def _reference_request_options(request: GenerateVideosRequest) -> ReferenceRequestOptions:
-    """把工具入参折成一次参考生视频请求的投影选项。"""
+    """Fold the tool input into the projection options of one reference-to-video request."""
 
     return ReferenceRequestOptions(confirmed_request_duration_seconds=request.confirmed_request_duration_seconds)
 
@@ -292,7 +306,7 @@ def _speech_admission_error(name: str, exc: SpeechAdmissionError, log: list[str]
 
 @dataclass(frozen=True)
 class ReferenceGenerationComplete:
-    """参考单元生成结果与入队前 current-state 投影。"""
+    """Reference unit generation result and the pre-enqueue current-state projection."""
 
     projections: list[dict[str, object]]
     batch: GenerationBatchReadModel | None = None
@@ -300,14 +314,14 @@ class ReferenceGenerationComplete:
 
 @dataclass(frozen=True)
 class BatchAdmissionRefused:
-    """整批准入未通过：本次调用不产生任何任务。"""
+    """Whole-batch admission failed: this call produces no tasks."""
 
     admission: BatchAdmission
 
 
 @dataclass(frozen=True)
 class ReferenceGenerationPreview:
-    """预检：参考单元的整批准入结论，未入队。"""
+    """Pre-check: whole-batch admission conclusion for reference units, not enqueued."""
 
     admission: BatchAdmission
 
@@ -320,7 +334,7 @@ def _preview_outcome(
     storyboard_durations: Mapping[str, object] | None = None,
     storyboard_costs: Mapping[str, Mapping[str, object] | None] | None = None,
 ) -> ToolOutcome[Any]:
-    """把预检的准入结论与复用记名折成报价单响应。"""
+    """Fold the pre-check admission conclusion and reuse records into a quote response."""
 
     sheet = quote_sheet(
         admission,
@@ -334,6 +348,8 @@ def _preview_outcome(
 def _confirmation_lines(admission: BatchAdmission) -> list[str]:
     lines = ["The following units would use a different video duration option and need user confirmation first; no tasks were queued this time:"]
     for tier in admission.confirmation_tiers():
+        # When the duration option cannot be resolved, this group has no confirmable seconds; say so plainly.
+        # Interpolating "None s option" would make the caller think there is an option called None.
         tier_label = (
             f"{tier.request_duration_seconds}s option" if tier.request_duration_seconds is not None else "option undetermined"
         )
@@ -349,6 +365,8 @@ def _confirmation_lines(admission: BatchAdmission) -> list[str]:
             continue
         planned = ticket.problems[0].params.get("script_duration")
         requested = ticket.request_duration_seconds
+        # Give the difference from the script's planned duration directly: the option number itself does not say
+        # whether the final cut gets longer or shorter.
         delta = ""
         if isinstance(planned, int) and isinstance(requested, int) and requested != planned:
             direction = "longer" if requested > planned else "shorter"
@@ -383,10 +401,11 @@ def _batch_admission_response(
     builder: GenerationResultBuilder,
     states: dict[str, GenerationTargetState] | None = None,
 ) -> ToolOutcome[Any]:
-    """转述整批拒绝：零任务入队，每个目标都带自己的机器可读结论。
+    """Relay a whole-batch refusal: zero tasks enqueued, each target with its own machine-readable conclusion.
 
-    待确认档位是入队前的正常拦截点，不是异常——``is_error`` 不跟着 blocked 走，
-    这批 unit 仍等待用户决定，不代表请求失败。
+    A duration option awaiting confirmation is a normal interception point before enqueueing, not an error;
+    ``is_error`` does not follow blocked, since this batch of units is still waiting for the user's decision and
+    does not mean the request failed.
     """
 
     admission = refusal.admission
@@ -444,14 +463,19 @@ async def _admit_storyboard_specs(
 
 
 def _resolve_reference_route(call: _VideoCall, script: dict[str, Any]) -> str | None:
-    """定生成模式并把守骨架闸门。
+    """Decide the generation mode and guard the skeleton gate.
 
-    项目走参考生视频时返回 ``"reference"``，分镜图生视频返回 ``None``。
-    生成模式以 project.json 的 ``generation_mode`` 为唯一真相源；所有创作类型共用
-    同一份 ``video_units`` 骨架。
+    Returns ``"reference"`` when the project uses reference-to-video, ``None`` for storyboard mode.
+    The generation mode takes ``generation_mode`` in project.json as the single source of truth; all content modes
+    share the same ``video_units`` skeleton.
 
     Raises:
-        SkeletonRouteMismatchError: 剧本骨架与项目生成模式失配，生成被拒。
+        SkeletonRouteMismatchError: the script skeleton does not match the project generation mode, and generation
+                                    is refused.
+
+
+
+    Raises:
     """
     project = call.projects.load_project(call.project_name)
     content_mode = resolve_content_mode(script, project)
@@ -472,10 +496,15 @@ def _build_reference_specs(
     skip_set = set(skip_ids or [])
     specs: list[TaskSpec] = []
     refused: list[UnitAdmissionTicket] = []
+    # Units reaching here have been screened / selected by name, so unit_id is always a non-empty scalar: no fallback
+    # name is kept for records anymore.
     for unit in units:
         unit_id = str(unit["unit_id"])
         if unit_id in skip_set:
             continue
+        # Any invalid unit (no shots, empty prompt, or a bare ValueError raised by from_request for an empty
+        # resource_id) is recorded as blocked, so one bad unit does not abort the whole batch. TaskSpecValidationError
+        # is a ValueError subclass, so catching ValueError covers both.
         try:
             spec = reference_unit_task_spec(unit, script_filename)
         except SpeechAdmissionError as exc:
@@ -521,25 +550,28 @@ async def _generate_reference_units(
     selection: GenerationSelectionMode,
     extra_tickets: list[UnitAdmissionTicket] | None = None,
 ) -> ReferenceGenerationComplete | ReferenceGenerationPreview | BatchAdmissionRefused:
-    """unit 批量生成的共享骨架：时长确认 + 已产出扫描 + durable 批次提交。
+    """Shared skeleton for unit batch generation: duration confirmation + produced-output scan + durable batch commit.
 
-    所有创作类型的 ``video_units`` 共用同一构造路径。``build_specs`` 是本批唯一的
-    可入队性口径：它先于准入运行，构造不出 TaskSpec 的 unit 直接带着自己的问题码
-    进入准入结论，不再被解析或报价。
+    The ``video_units`` of all content modes share the same construction path. ``build_specs`` is this batch's only
+    enqueueability rule: it runs before admission, and units that cannot build a TaskSpec go straight into the
+    admission conclusion with their own issue codes, without being resolved or quoted.
 
-    ``reuse_existing`` 决定磁盘上已存在的 ``{unit_id}.mp4`` 能否当作该 unit 的
-    现行产物复用。调用方必须用持久化资产归属判定，不能只凭同名文件存在猜测；共享
-    骨架还会先应用重规划闸门，迁移保留的旧产物不能让 ``needs_replan`` 单元绕过修复。
+    ``reuse_existing`` decides whether an existing ``{unit_id}.mp4`` on disk can be reused as the unit's current
+    artifact. Callers must judge by persisted asset ownership, not guess from the existence of a same-named file;
+    the shared skeleton also applies the replan gate first, so old artifacts kept by migration cannot let
+    ``needs_replan`` units bypass repair.
 
-    准入是一次性的：全部目标由 :func:`admit_reference_video_batch` 一起评估，任一目标
-    有问题就返回 :class:`BatchAdmissionRefused`，本次调用不产生任何任务（与 Web 批量入口
-    共用同一份判定）。跨档 unit 的申请档位没有与 ``confirmed_request_duration_seconds``
-    精确相等时同样属于未通过，用户同意后调用方带对应档位重新调用完成入队。
-
+    Admission is one-shot: all targets are evaluated together by :func:`admit_reference_video_batch`; if any target
+    has a problem, :class:`BatchAdmissionRefused` is returned and this call produces no tasks (sharing the same
+    determination as the Web batch entry). Cross-option units whose requested option does not exactly equal
+    ``confirmed_request_duration_seconds`` also fail; after the user agrees, the caller calls again with the
+    corresponding option to complete enqueueing.
     """
 
     def scan_existing() -> tuple[Path, list[UnitAdmissionTicket], list[TaskSpec], list[UnitAdmissionTicket]]:
-        """读项目目录与产物时效，记下已有可用成片的复用，并构造本批 TaskSpec。"""
+        """Read the project directory and artifact freshness, record reuse of existing usable final cuts, and build
+        this batch's TaskSpecs.
+        """
 
         project_dir = call.project_path
         output_dir = project_dir / "reference_videos"
@@ -560,6 +592,11 @@ async def _generate_reference_units(
                 try:
                     reusable = reuse_existing(unit)
                 except ArtifactManifestError:
+                    # Reuse check (the ``reuse_existing`` passed by the name-forced route is always False and never
+                    # reaches ``artifact_is_usable``; only the whole-episode route's reuse check consults the
+                    # Manifest) fails loud on the BLOCKED state: if an existing final cut cannot be compared, it must
+                    # not turn the whole batch into a tool_error; instead each unit is recorded as blocked and handed
+                    # back to the repair sidecar.
                     refused.append(
                         refused_ticket(
                             unit_id,
@@ -580,6 +617,8 @@ async def _generate_reference_units(
                     artifact_status=state.status,
                 )
 
+        # Enqueueability is checked first: whether a TaskSpec can be built is the boundary of this batch's target set;
+        # non-enqueueable units enter admission with their own issue codes, neither resolved nor silently dropped.
         specs, spec_refused = build_specs(units, [*already_done, *manifest_blocked])
         return project_dir, refused, specs, spec_refused
 
@@ -645,7 +684,9 @@ async def _generate_reference_units(
 
 
 def _reference_episode(project: dict[str, Any], script: dict[str, Any], script_filename: str) -> int:
-    """参考生视频的集号：绑定身份优先，取不到时回落到剧本 / 文件名推断。"""
+    """Episode number for reference-to-video: the bound identity first, falling back to inference from the script /
+    file name.
+    """
 
     return resolve_artifact_episode(
         project=project,
@@ -670,10 +711,11 @@ async def _run_reference_batch(
     log: list[str],
     operation: str,
 ) -> ToolOutcome[Any]:
-    """参考生视频的共享收尾：目标状态 → 批量生成 → 准入拒绝或结果响应。
+    """Shared finishing for reference-to-video: target state -> batch generation -> admission refusal or result
+    response.
 
-    ``reuse_existing`` 收 currency 解析器与 unit，让整集路线的复用判定与点名路线的
-    「一律不复用」共用同一条缝。
+    ``reuse_existing`` takes the currency resolver and the unit, so the whole-episode route's reuse check and the
+    named route's "never reuse" share the same seam.
     """
 
     def load_states() -> tuple[ArtifactCurrencyResolver, dict[str, GenerationTargetState]]:
@@ -735,6 +777,9 @@ async def _run_reference_episode(
     episode = _reference_episode(project, script, script_filename)
     units = script.get("video_units")
     if "video_units" in script and not isinstance(units, list):
+        # The generation-mode gate only asks whether the key exists, not the value's type, so container validation
+        # lands here: otherwise dirty values (dicts, strings produced by import / external edits) would be passed all
+        # the way down to unit iteration and raise an untraceable TypeError.
         logger.debug("episode %d video_units has an invalid type: %s (%s)", episode, type(units).__name__, script_filename)
         raise ValueError(f"video_units of {describe_episode_for_agent(project, episode)} must be an array: {script_filename}")
     if not units:
@@ -765,11 +810,12 @@ async def _run_reference_episode(
 def _select_reference_units(
     script: dict[str, Any], unit_ids: list[str]
 ) -> tuple[list[dict[str, Any]], list[str], list[str]]:
-    """按 unit_id 从 ``video_units`` 点名取 unit。
+    """Pick units by unit_id from ``video_units``.
 
-    返回 ``(selected, unmatched_ids, duplicated_ids)``——不存在的 ID 由调用方作为 blocked
-    逐项报告，不在此静默丢弃，也不因此中断其余 unit；点到的 ID 在剧本里有多份时无从判定
-    要做哪一条，它不进目标集合、交调用方拒收整批，而不是默默拿第一份去入队计费。
+    Returns ``(selected, unmatched_ids, duplicated_ids)``: nonexistent IDs are reported by the caller as blocked one
+    by one, not silently dropped here, and they do not abort the remaining units; when a named ID appears more than
+    once in the script it cannot be decided which to use, so it does not enter the target set and the caller refuses
+    the whole batch, rather than quietly enqueueing and billing the first one.
     """
     indexed = script.get("video_units")
     by_id: dict[str, dict[str, Any]] = {}
@@ -807,7 +853,7 @@ async def _run_reference_units(
     operation: str,
     force: bool = True,
 ) -> ToolOutcome[Any]:
-    """生成点名的参考生视频 unit；统一入口默认复用已有可用成片。"""
+    """Generate named reference-to-video units; the unified entry reuses existing usable final cuts by default."""
 
     def load_inputs() -> tuple[dict[str, Any], dict[str, Any]]:
         return (
@@ -869,7 +915,7 @@ async def _run_reference_units(
 
 @dataclass(frozen=True)
 class _VideoRequestContext:
-    """视频工具的请求前导：入参投影、剧本与生成模式判定。"""
+    """Request prelude of the video tool: input projection, script and generation mode determination."""
 
     script_filename: str
     request_options: ReferenceRequestOptions
@@ -880,7 +926,7 @@ class _VideoRequestContext:
 
 
 def _video_request_context(call: _VideoCall, request: GenerateVideosRequest) -> _VideoRequestContext:
-    """把入参折成本次请求的投影选项、载入剧本，并定下走哪条生成模式。"""
+    """Fold the input into this request's projection options, load the script, and decide which generation mode to use."""
 
     script = call.projects.load_script(call.project_name, request.script)
     return _VideoRequestContext(
@@ -895,7 +941,7 @@ def _video_request_context(call: _VideoCall, request: GenerateVideosRequest) -> 
 
 @dataclass(frozen=True)
 class _StoryboardScreening:
-    """分镜图生视频的目标条目、ID 字段、骨架种类与筛查记名。"""
+    """Target entries, ID field, skeleton kind and screening records for storyboard mode."""
 
     items: list[dict[str, Any]]
     id_field: str
@@ -908,10 +954,11 @@ def _screen_script_targets(
     *,
     requested_ids: Collection[str] | None,
 ) -> _StoryboardScreening:
-    """取分镜条目并筛掉成不了目标的脏条目。
+    """Fetch shot entries and filter out dirty entries that cannot be targets.
 
-    骨架种类取剧本实际形态（与生成模式闸门同一份判别），族内历史形态才不会被按创作类型
-    反推的种类误判成解析失败。
+    The skeleton kind is taken from the script's actual shape (the same determination as the generation-mode gate),
+    so historical shapes within the family are not misjudged as parse failures by a kind inferred from the content
+    mode.
     """
 
     items, id_field, _chars, _scenes, _props = get_storyboard_items(script)
@@ -927,7 +974,7 @@ def _screen_script_targets(
 
 @dataclass(frozen=True)
 class _StoryboardContext:
-    """分镜图生视频的项目侧上下文：项目、集号与创作类型。"""
+    """Project-side context for storyboard mode: project, episode number and content mode."""
 
     project: dict[str, Any]
     episode: int
@@ -950,10 +997,11 @@ def _storyboard_context(call: _VideoCall, request: _VideoRequestContext) -> _Sto
 
 @dataclass(frozen=True)
 class _StoryboardBatch:
-    """分镜图生视频一次请求的批次上下文：目标口径、准入身份与结果构造器。
+    """Batch context of one storyboard-mode request: target rules, admission identity and result builder.
 
-    四种 scope 的目标集合与提交方式各不相同，但构造 TaskSpec、整批准入与逐目标记录
-    结论这三步共用同一份口径——集中在这里，改一处判定不会只改到其中一个入口。
+    The four scopes differ in target set and submission method, but building TaskSpecs, whole-batch admission and
+    recording per-target conclusions share one set of rules; centralizing them here means changing a check never
+    updates only one of the entries.
     """
 
     call: _VideoCall
@@ -968,7 +1016,7 @@ class _StoryboardBatch:
     log: list[str]
 
     def result(self) -> ToolOutcome[Any]:
-        """把已记录的逐目标结论折成响应；预检时折成报价单。"""
+        """Fold the recorded per-target conclusions into a response; into a quote during pre-check."""
 
         if self.call.preview:
             return _preview_outcome(None, self.builder, self.log)
@@ -980,9 +1028,11 @@ class _StoryboardBatch:
         items: list[dict[str, Any]],
         skip_ids: list[str] | None,
     ) -> tuple[list[TaskSpec], list[UnitAdmissionTicket]]:
-        """按本次请求的目标条目构造分镜图生视频的 TaskSpec。"""
+        """Build storyboard-mode TaskSpecs for this request's target entries."""
 
         voice_characters = await resolve_voice_context(self.sb.project, self.sb.content_mode)
+        # Freshness of shot reference images and first/last frames is judged by file content, which is synchronous
+        # file I/O and hashing
         return await asyncio.to_thread(
             build_storyboard_video_specs,
             items=items,
@@ -1015,7 +1065,9 @@ class _StoryboardBatch:
         specs: list[TaskSpec],
         extra_tickets: list[UnitAdmissionTicket],
     ) -> ToolOutcome[Any]:
-        """整批准入后提交；准入未通过则零任务入队地转述拒绝，预检则只报价。"""
+        """Submit after whole-batch admission; if admission fails, relay the refusal with zero tasks enqueued; for
+        pre-check, only quote.
+        """
 
         items_by_id = {str(storyboard_item_id(item, self.screening.id_field) or ""): item for item in items}
         facts, end_frame_facts = (
@@ -1079,7 +1131,9 @@ class _StoryboardBatch:
 
 
 def _check_target_episode(call: _VideoCall, request: _VideoRequestContext, episode: int) -> None:
-    """整集选择器点名的集 ID 必须就是剧本所属的那一集：点错集不能按剧本那一集花钱。"""
+    """The episode ID named by the whole-episode selector must be the episode the script belongs to: naming the wrong
+    episode must not spend money on the script's episode.
+    """
 
     project = call.projects.load_project(call.project_name)
     actual_episode = resolve_artifact_episode(
@@ -1117,6 +1171,8 @@ async def _generate_episode(call: _VideoCall, request: _VideoRequestContext, log
         return resolver, video_target_states(items, id_field, episode=episode, resolver=resolver)
 
     currency, states = await asyncio.to_thread(load_states)
+    # Whole-episode generation only fills in missing ones and never forces regeneration: still-usable old shots
+    # (including stale and uploaded videos) are kept as-is.
     already_done = _missing_only_reusable_ids(states)
     builder = GenerationResultBuilder(_OPERATION, GenerationSelectionMode.MISSING_ONLY)
     batch = _StoryboardBatch(
@@ -1135,6 +1191,11 @@ async def _generate_episode(call: _VideoCall, request: _VideoRequestContext, log
         state = _state_for(states, str(done_id))
         builder.skip(state)
 
+    # A third state besides currency: the Manifest cannot read the shot's artifact state (BLOCKED); it can neither be
+    # judged reusable (into already_done) nor safely treated as missing and enqueued, since unreadable does not mean
+    # absent, and paying to regenerate might overwrite a shot that is actually still usable. The all scope, via
+    # select_generation_targets, already folds this state into selection.unavailable; this is another hand-written leg
+    # of the same check and must handle it in sync.
     already_done_set = set(already_done)
     blocked_states = [
         state
@@ -1186,6 +1247,8 @@ async def _generate_all(call: _VideoCall, request: _VideoRequestContext, log: li
         return resolver, states, selection
 
     currency, states, selection = await asyncio.to_thread(select_targets)
+    # Targets whose artifact state is unreadable are reported by admission (folded into admission tickets) and not
+    # recorded again in the result contract: recording the same unit twice would make the result builder fail loud.
     unavailable_tickets = artifact_state_tickets(selection.unavailable)
     builder = GenerationResultBuilder.from_selection(_OPERATION, replace(selection, unavailable=()))
     batch = _StoryboardBatch(
@@ -1221,9 +1284,15 @@ async def _generate_all(call: _VideoCall, request: _VideoRequestContext, log: li
             batch_id=submitted.batch.batch_id,
         )
 
+    # Uses the same ID fallback rules as ``_video_target_states``: if an entry lacks ``id_field`` but has
+    # ``scene_id``/``segment_id``, selection has already recorded it as a target by the fallback ID; recognizing only
+    # ``id_field`` here would filter it out, so it would be in requested but never enqueued.
     target_id_set = set(selection.target_ids)
     pending = [item for item in items if str(storyboard_item_id(item, id_field) or "") in target_id_set]
     specs, refused = await batch.build_specs(items=pending, skip_ids=None)
+    # Shots with an unreadable artifact state are excluded from targets by the target selection step, but they belong
+    # to this request: if not brought into admission, the healthy shots of the same batch would be enqueued and billed
+    # as usual, and this one would be silently skipped.
     refused.extend(unavailable_tickets)
     refused.extend(screen_refused)
     if not specs and not refused:
@@ -1266,6 +1335,9 @@ async def _generate_selected(
 
     items_by_id: dict[str, dict[str, Any]] = {}
     for item in items:
+        # Build the index on the same "spellings that can address it": using the raw value directly as a key, list /
+        # dict aliases in a dirty script would raise TypeError, and per-target conclusions would collapse into one
+        # generic error.
         for alias in storyboard_item_aliases(item, id_field):
             items_by_id[alias] = item
 
@@ -1273,9 +1345,13 @@ async def _generate_selected(
     selected: list[dict[str, Any]] = []
     refused: list[UnitAdmissionTicket] = []
     seen_canonical: set[str] = set()
+    # ``items_by_id`` indexes the same item by both ``id_field`` and ``scene_id``; if the caller lists both values in
+    # ``scene_ids``, the same shot would be enqueued twice, so dedupe again by the canonical ``id_field``.
     screened_ids = {ticket.unit_id for ticket in screen_refused}
     for sid in scene_ids:
         if sid in screened_ids:
+            # Screening already recorded a conclusion under this name; recording it again would hit the result
+            # contract's uniqueness.
             continue
         if sid not in items_by_id:
             refused.append(
@@ -1349,6 +1425,7 @@ async def generate_videos(
             return await _generate_episode(call, context, log)
         if isinstance(target, AllTarget):
             return await _generate_all(call, context, log)
+        # Dedupe to avoid enqueueing the same ID twice; keep first-occurrence order for human-readable logs.
         scene_ids = normalize_requested_ids(target.ids, field="target.ids") or []
         return await _generate_selected(call, context, log, scene_ids=scene_ids, force=args.force)
     except SpeechAdmissionError as exc:

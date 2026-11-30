@@ -216,10 +216,11 @@ def image_model_capabilities(
     overrides: object | None = None,
     entry_binding: str | None = None,
 ) -> frozenset[ImageCapability] | None:
-    """模型事实一侧允许的文生图 / 图生图；两维都不加约束时为 ``None``。
+    """Text-to-image / image-to-image allowed on the model-fact side; ``None`` when neither dimension is constrained.
 
-    ``builtin_provider`` 是内置供应商 id，按清单取条目；自定义供应商的模型传 ``None``，按模型名现查，
-    ``overrides`` 是它的能力覆盖（整维替换条目的值），``entry_binding`` 是它的条目绑定。不加约束的那一维按允许算。
+    ``builtin_provider`` is the built-in provider id, with the entry taken from the list; for custom provider models pass
+    ``None`` and it is looked up by model name, ``overrides`` being its capability overrides (replacing the entry's value
+    per whole dimension) and ``entry_binding`` its entry binding. An unconstrained dimension counts as allowed.
     """
     if builtin_provider is not None:
         model = catalog.get_model(builtin_provider, model_id, media_type="image")
@@ -239,7 +240,7 @@ def image_model_capabilities(
 def custom_image_model_capabilities(
     model_id: str, *, overrides: object | None, endpoint_kind: str, entry_binding: str | None = None
 ) -> frozenset[ImageCapability] | None:
-    """自定义供应商图片模型的模型事实一侧；ComfyUI 端点只看节点绑定，恒为 ``None``（不加约束）。"""
+    """Model-fact side of a custom provider image model; ComfyUI endpoints only look at node bindings, always ``None`` (unconstrained)."""
     if endpoint_kind == COMFYUI_KIND:
         return None
     return image_model_capabilities(model_id, builtin_provider=None, overrides=overrides, entry_binding=entry_binding)
@@ -248,7 +249,7 @@ def custom_image_model_capabilities(
 def intersect_image_capabilities(
     channel: Iterable[ImageCapability], model: frozenset[ImageCapability] | None
 ) -> frozenset[ImageCapability]:
-    """调用通道实现了、且模型事实一侧允许的部分；``model`` 为 ``None`` 时就是通道事实。"""
+    """The part implemented by the backend and allowed by the model-fact side; when ``model`` is ``None`` it is just the backend facts."""
     implemented = frozenset(channel)
     return implemented if model is None else implemented & model
 
@@ -256,7 +257,7 @@ def intersect_image_capabilities(
 def effective_image_capabilities(
     channel: Iterable[ImageCapability], *, model_id: str, builtin_provider: str | None
 ) -> frozenset[ImageCapability]:
-    """调用通道实现了、且模型条目接受的文生图 / 图生图。参数含义同 :func:`image_model_capabilities`。"""
+    """Text-to-image / image-to-image implemented by the backend and accepted by the model entry. Parameters as in :func:`image_model_capabilities`."""
     return intersect_image_capabilities(channel, image_model_capabilities(model_id, builtin_provider=builtin_provider))
 
 

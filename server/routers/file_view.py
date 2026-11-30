@@ -86,18 +86,22 @@ async def read_file_view_content(project_name: str, path: str = Query(...), down
 
 
 def content_media_type(name: str) -> str:
-    """文本类文件按 UTF-8 文本返回，便于预览；其余按扩展名推断（首次调用读系统 mime 表，放进工作线程）。"""
+    """Text-like files are returned as UTF-8 text for easy preview; others are inferred from the extension (the first
+    call reads the system mime table, so it goes into a worker thread).
+    """
     return "text/plain; charset=utf-8" if Path(name).suffix.lower() in _TEXT_SUFFIXES else guess_media_type(name)
 
 
 def stream_file(handle: BinaryIO, size: int, name: str, media_type: str, *, download: bool) -> StreamingResponse:
-    """把已打开的文件流式返回；项目回收站的下载共用。"""
+    """Stream an already opened file back; shared by project trash downloads."""
     disposition = "attachment" if download else "inline"
     headers = {
         "Content-Length": str(size),
         "Content-Disposition": f"{disposition}; filename*=utf-8''{quote(name)}",
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
+        # The project may contain HTML / SVG written by the Agent; when opened directly, scripts in them must not run
+        # with this site's identity.
         "Content-Security-Policy": "sandbox",
     }
     return StreamingResponse(iter_file_chunks(handle), media_type=media_type, headers=headers)

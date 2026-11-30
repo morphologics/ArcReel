@@ -1,4 +1,7 @@
-"""参考生视频 CRUD + 生成路由。
+"""Reference-to-video CRUD + generation routes.
+
+Mount prefix: /api/v1/projects/{project_name}/reference-videos
+
 
 Mount prefix: /api/v1/projects/{project_name}/reference-videos
 """
@@ -92,7 +95,6 @@ from server.services.tasks.video_caps import (
 logger = logging.getLogger(__name__)
 
 #: Operation name of the whole-episode / selected reference units batch (admission and the durable batch record).
-#: 整集 / 选中参考单元批量的操作名（准入与持久批次记录共用）。
 REFERENCE_UNITS_BATCH_OPERATION = "generate_reference_videos_batch"
 
 router = APIRouter(
@@ -106,6 +108,9 @@ class ScriptPreviewRequest(BaseModel):
 
 
 class AddUnitRequest(BaseModel):
+    # extra="forbid": the body is the unit's single source of truth, and reference images are only derived at
+    # execution time. Old clients still calling with ``references`` must get a 422 rather than have it silently
+    # dropped -- if dropped, they would believe the reference images they specified took effect.
     model_config = ConfigDict(extra="forbid")
 
     prompt: str
@@ -115,6 +120,8 @@ class AddUnitRequest(BaseModel):
 
 
 class GenerateUnitRequest(BaseModel):
+    # Narration delivery is a project setting and does not affect video requests; the removed per-request delivery
+    # field is rejected as an unknown field.
     model_config = ConfigDict(extra="forbid")
 
     confirmed_request_duration_seconds: int | None = Field(default=None, gt=0)
@@ -139,7 +146,7 @@ class GenerateUnitsBatchRequest(BaseModel):
 def _load_episode_script(
     project_name: str, episode: int, _t: Translator, *, readonly: bool = False
 ) -> tuple[dict, dict, str]:
-    """加载 project.json + 指定集的剧本。返回 (project, script, script_file)。"""
+    """Load project.json + the given episode's script. Returns (project, script, script_file)."""
     try:
         project = get_project_manager().load_project(project_name)
     except FileNotFoundError as exc:
@@ -161,9 +168,10 @@ def _load_episode_script(
 
 
 async def _read_episode_script(project_name: str, episode: int, _t: Translator) -> tuple[dict, dict, str]:
-    """``_load_episode_script`` 的异步入口：读盘、解析与等锁都放进工作线程。
+    """Async entry of ``_load_episode_script``: disk reads, parsing and lock waits all go into a worker thread.
 
-    读剧本可能顺带在剧本锁内落盘存量迁移，所以按写正式文件走 ``run_sync_transaction``。
+    Reading the script may persist a legacy migration inside the script lock, so it goes through
+    ``run_sync_transaction`` like a write to a final file.
     """
     return await run_sync_transaction(_load_episode_script, project_name, episode, _t)
 
@@ -173,7 +181,7 @@ async def _project_path(project_name: str) -> Path:
 
 
 async def _read_script(project_name: str, script_file: str) -> dict:
-    """编辑提交后回读剧本；与 ``_read_episode_script`` 同理可能落盘迁移。"""
+    """Read the script back after an edit commit; like ``_read_episode_script`` it may persist a migration."""
     return await run_sync_transaction(get_project_manager().load_script, project_name, script_file)
 
 
@@ -184,10 +192,12 @@ async def _commit_episode_edit(
     current: dict,
     operations: list[dict[str, Any]],
 ) -> ScriptBatchEditResult:
-    """在工作线程里执行一次剧本编辑：等项目文件锁、写回剧本都不占事件循环。
+    """Run one script edit in a worker thread: waiting for the project file lock and writing the script back do not
+    block the event loop.
 
-    编辑一旦开始就跑完再传播取消，调用方拿到的结论与落盘结果一致。写入按 ``webui`` 广播，
-    删除单元时移入回收站的产物也记为用户删除。
+    Once an edit starts it runs to completion before cancellation propagates, so the caller's conclusion matches
+    what was written to disk. Writes are broadcast as ``webui``, and artifacts moved to the trash when deleting a
+    unit are also recorded as user deletions.
     """
     with project_change_source("webui"):
         return await run_sync_transaction(
@@ -273,7 +283,9 @@ async def _unit_capabilities(
     units: list[dict],
     request_facts: ReferenceRequestFactsLookup | None = None,
 ) -> dict[str, dict[str, object]]:
-    """逐单元按可用参考图定桶的服务端结论，随单元一起回给画布。"""
+    """Server-side verdict, per unit, of the bucket set by usable reference images, returned to the canvas along with
+    the units.
+    """
     return await reference_unit_capabilities(
         project,
         await _project_path(project_name),
@@ -305,6 +317,10 @@ async def add_unit(
     project, current, script_file = await _read_episode_script(project_name, episode, _t)
     request_facts = reference_request_facts_lookup(project)
 
+    # Duration is a single unit-level truth: when the request does not give one, take the default option of the bucket
+    # this unit falls into (async IO stays out of the project lock's critical section). The bucket is decided by
+    # usable reference images, the same criterion as the per-unit verdict in the response and the execution-time
+    # projection.
     duration_seconds = req.duration_seconds
     if duration_seconds is None:
         (hydration,) = await asyncio.to_thread(
@@ -315,6 +331,8 @@ async def add_unit(
     units = current.get("video_units") if isinstance(current.get("video_units"), list) else []
     if req.after_unit_id is not None:
         _find_unit(current, req.after_unit_id, _t)
+    # The number is only a placeholder: on batch edit commit the server issues a number never used in this episode,
+    # and the read-back takes the number from the result.
     unit = _build_unit_dict(
         unit_id=new_item_id(current),
         prompt=req.prompt,
@@ -581,7 +599,7 @@ async def generate_unit(
     req: GenerateUnitRequest | None = None,
 ) -> dict[str, Any]:
     project, script, script_file = await _read_episode_script(project_name, episode, _t)
-    unit = _find_unit(script, unit_id, _t)
+    unit = _find_unit(script, unit_id, _t)  # raises 404 if missing
     _require_unit_ready(unit)
     guard_prompt = str(unit.get("text") or "")
     request_options = (req or GenerateUnitRequest()).projection_options()
@@ -595,6 +613,8 @@ async def generate_unit(
     )
     _raise_projection_blocker(projection, _t, names, allow_duration_confirmation=False)
 
+    # Constructed through the unified guard point: the structural check for an empty prompt rejects on the spot (400),
+    # consistent with the SDK enqueue path, instead of leaking through to fail at the execution layer (see ADR-0001).
     try:
         spec = TaskSpec.from_request(
             task_type="reference_video",
@@ -645,6 +665,11 @@ async def _admit_units_batch(
     except ValueError as exc:
         raise BadRequestError("ref_batch_empty_selection") from exc
 
+    # Hand the container to screening as is: `or []` would turn falsy values (false / 0 / "") into a valid empty
+    # array, and that request would be reported as "passed with zero tasks" instead of honestly saying the script's
+    # video_units is broken. Entries that cannot become targets (non-objects, missing unit_id, non-scalar id,
+    # duplicate id, from external edits or raw Agent writes) belong to this request in the "generate missing" target
+    # set: quietly skipping them would let the healthy units of the same batch enqueue and bill alone.
     units, malformed = screen_script_entries(script.get("video_units", []), requested_ids=requested_ids)
 
     project_path = await _project_path(project_name)
@@ -652,6 +677,8 @@ async def _admit_units_batch(
     currency = await asyncio.to_thread(active_artifact_currency_resolver, project_path, project)
 
     def _resolve_targets() -> tuple[list[dict[str, Any]], GenerationSelection]:
+        # Reading the artifact manifest (including waiting for the manifest lock) and content digests is read-only;
+        # put it in a worker thread.
         artifact_episode = (
             resolve_artifact_episode(project=project, script=script, script_filename=script_file) or episode
         )
@@ -690,6 +717,9 @@ async def _admit_units_batch(
         ),
         confirmed_request_durations=body.confirmed_request_durations,
         spec_check=lambda unit: reference_unit_task_spec(unit, script_file),
+        # Units whose artifact state is unreadable are excluded at target selection, but they belong to this request:
+        # if not brought into admission, the healthy units of the same batch enqueue as usual and this one is silently
+        # skipped.
         extra_tickets=[*unmatched, *malformed, *artifact_state_tickets(selection.unavailable)],
         user_id=user_id,
         queue=get_generation_queue(),
@@ -764,8 +794,6 @@ async def generate_units_batch(
         # Record the confirmed duration option per unit in the request facts: it is part of this request, not one
         # value shared across the batch. Reuse the derivation used by admission; computing it separately in two places
         # is exactly how conventions diverge.
-        # 确认过的档位按 unit 记进请求事实：它是本次请求的一部分，而不是全批共用的一个值。
-        # 复用准入用的那份推导，两处各算一遍才是口径分叉的来源。
         options = request_options_for_unit(
             ReferenceRequestOptions(),
             spec.resource_id,
@@ -777,8 +805,6 @@ async def generate_units_batch(
         }
     # YouReel (G2): the admitted units become one durable generation batch, readable and cancellable over REST
     # (GET /batches/{batch_id}) like the storyboard and video batches. No targets, no batch.
-    # YouReel（G2）：准入通过的单元成为一个持久生成批次，与分镜图、视频批次一样可经 REST 读取与取消
-    # （GET /batches/{batch_id}）。没有目标就不建批次。
     batch_id: str | None = None
     if specs:
         for spec in specs:
@@ -809,10 +835,10 @@ async def generate_units_batch(
     # An enqueue interruption does not undo tasks already created: they are complete paid units that passed admission
     # and run as usual. Targets not reached are reported per ID, so the UI releases the optimistic busy markers, and
     # the next "generate missing" fills only these.
-    # 入队中断不撤销已创建的任务：它们是准入通过的完整付费单元，照常执行。没轮到的目标
-    # 逐 ID 报出来，界面据此释放乐观占用标记，下次「缺失即生成」只补这些。
     payload["enqueue_failures"] = [enqueue_failure_payload(failure, _t) for failure in enqueue_failures]
     payload["task_ids"] = [item.task_id for item in enqueued]
+    # Give each unit its own task row: the caller's optimistic busy markers must each wait for their own; handing over
+    # the whole batch list would make every unit wait until the whole batch is persisted.
     payload["task_ids_by_unit"] = {item.resource_id: item.task_id for item in enqueued}
     payload["deduped"] = bool(enqueued) and all(item.deduped for item in enqueued)
     return payload
@@ -838,8 +864,10 @@ async def upload_unit_video(
 
         def _validate_unit() -> tuple[Path, VersionManager, str]:
             project, script, script_file = _load_episode_script(project_name, episode, _t)
-            _find_unit_for_project(project, script, unit_id, _t)
+            _find_unit_for_project(project, script, unit_id, _t)  # raises 404 if missing
             project_path = get_project_manager().get_project_path(project_name)
+            # Path traversal guard: the absolute path built from unit_id must not escape the project directory
+            # (aligned with versions.py)
             try:
                 safe_join(project_path, relative_path)
             except PathTraversalError as exc:
@@ -852,6 +880,9 @@ async def upload_unit_video(
         with project_change_source("webui"):
             staged_video = await stage_uploaded_video_stream(file.file, target, max_bytes=max_bytes)
 
+            # The upload stream can reach hundreds of MB and take seconds, during which the episode→script binding may
+            # be concurrently rebound (PATCH / agent script sync). Re-resolve the binding after staging so metadata is
+            # written into the currently effective script.
             def _recheck_binding() -> str:
                 project2, script2, script_file2 = _load_episode_script(project_name, episode, _t)
                 _find_unit_for_project(project2, script2, unit_id, _t)
@@ -885,6 +916,9 @@ async def upload_unit_video(
                 )
             finally:
                 await asyncio.to_thread(staged_video.unlink, missing_ok=True)  # hard-delete: temp -- 上传暂存文件
+            # emit internally reads the script to resolve the episode and computes the fingerprint; run it in the
+            # thread pool to avoid blocking the event loop. The returned fingerprint is reused directly in the
+            # response body, avoiding a second computation
             fingerprints = await run_sync_transaction(
                 emit_generation_success_batch,
                 task_type="reference_video",
@@ -904,11 +938,17 @@ async def upload_unit_video(
     except FileNotFoundError as exc:
         raise NotFoundError("ref_script_missing") from exc
     except KeyError as exc:
+        # The unit was concurrently deleted by the time finalize writes back (narrow race between re-checking the
+        # binding after writing to disk and the write-back inside the lock)
         raise HTTPException(status_code=404, detail=_t("ref_unit_not_found", unit_id=unit_id)) from exc
     except ScriptEditError as exc:
         raise HTTPException(status_code=400, detail=script_edit_detail(exc, _t)) from exc
     except (HTTPException, ApiError):
+        # ApiError alongside HTTPException: the NotFoundError raised by _load_episode_script is not an HTTPException
+        # subclass, and if not included here it would be swallowed into a 500 by the except Exception below
         raise
     except Exception as exc:
+        # Do not return str(exc): messages of unexpected exceptions may contain internal details such as server paths;
+        # the stack in the log is enough
         logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc

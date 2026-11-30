@@ -1,4 +1,4 @@
-"""文本生成服务层公共 API。"""
+"""Public API of the text generation service layer."""
 
 from lib.backends.text_backends.base import (
     TEXT_TASK_TIERS,
@@ -28,6 +28,7 @@ __all__ = [
     "register_backend",
 ]
 
+# Backend auto-registration
 from lib.backends.providers import PROVIDER_GEMINI
 from lib.backends.text_backends.gemini import GeminiTextBackend
 
@@ -45,4 +46,5 @@ register_backend(PROVIDER_OPENAI, OpenAITextBackend)
 
 from lib.backends.text_backends.openai_responses import OpenAIResponsesTextBackend
 
+# Built-in openai text goes through Responses; named by call channel rather than provider, the provider name is still set by the constructor argument.
 register_backend("openai-responses", OpenAIResponsesTextBackend)

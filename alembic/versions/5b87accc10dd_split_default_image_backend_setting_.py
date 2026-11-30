@@ -14,6 +14,7 @@ import sqlalchemy as sa
 
 from alembic import op
 
+# revision identifiers, used by Alembic.
 revision: str = "5b87accc10dd"
 down_revision: str | Sequence[str] | None = "eedf0aa985e6"
 branch_labels: str | Sequence[str] | None = None
@@ -21,7 +22,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    """把已有 default_image_backend 的值复制到 _t2i / _i2i 两条新 key（若新 key 已存在则跳过该条）。"""
+    """Copy the value of the existing default_image_backend to the two new keys _t2i / _i2i (skip that key if it already exists)."""
     bind = op.get_bind()
     legacy_row = bind.execute(
         sa.text("SELECT value FROM system_setting WHERE key = 'default_image_backend'")
@@ -43,5 +44,5 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """回滚仅删除新 key；旧 key 始终保留。"""
+    """Rollback only deletes the new keys; the old key is always kept."""
     op.execute("DELETE FROM system_setting WHERE key IN ('default_image_backend_t2i', 'default_image_backend_i2i')")

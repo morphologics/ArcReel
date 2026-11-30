@@ -95,7 +95,7 @@ class _ProjectManager:
 
 
 def _project_dir(tmp_path: Path) -> Path:
-    """真实的 v8 项目目录：计划按产物清单读取产物，纸面路径不成立。"""
+    """A real v8 project directory: the plan reads artifacts via the artifact manifest; paper paths do not hold."""
     pm = ProjectManager(tmp_path / "projects")
     pm.create_project("demo")
     pm.create_project_metadata(
@@ -271,7 +271,9 @@ async def test_planner_uses_shared_admission_and_never_reads_the_real_task_singl
 
 
 async def test_reference_plan_selects_targets_from_the_real_artifact_manifest(tmp_path: Path, db_factory) -> None:
-    """真实计划只对缺视频且不在生成中的 unit 做准入；读清单与产物不占用事件循环。"""
+    """The real plan admits only units missing a video and not being generated; reading the manifest and artifacts
+    does not occupy the event loop.
+    """
     pm = ProjectManager(tmp_path / "projects")
     pm.create_project("demo")
     pm.create_project_metadata(
@@ -660,7 +662,9 @@ async def test_status_read_is_idempotent_and_does_not_touch_project_files(
 async def test_planner_refuses_a_unit_whose_video_input_is_unusable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """计划走的是提交侧同一条 spec 构造缝：分镜图不可用的条目在计划里就被逐 ID 拒绝。"""
+    """The plan uses the same spec-building seam as the submit side: entries with an unusable storyboard image are
+    rejected by ID already in the plan.
+    """
 
     pm = _ProjectManager(_project_dir(tmp_path), _script())
     monkeypatch.setattr(workflow_planner.WorkflowStateService, "read_status", lambda *_args: pm.read(_status()))
@@ -674,6 +678,8 @@ async def test_planner_refuses_a_unit_whose_video_input_is_unusable(
     before = sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*"))  # noqa: ASYNC240 -- 测试内本地小文件读写/断言，不在生产事件循环上
     plan = await workflow_planner.WorkflowPlanner(pm).get_plan("demo", WorkflowPlanRequest())
 
+    # Going through the submit-side seam reads the Manifest and storyboard images; nothing it reads may leave a
+    # trace in the project directory.
     assert sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*")) == before  # noqa: ASYNC240 -- 测试内本地小文件读写/断言，不在生产事件循环上
 
     video = next(step for step in plan.steps if step.id == "video")
@@ -686,7 +692,9 @@ async def test_planner_refuses_a_unit_whose_video_input_is_unusable(
 async def test_planner_folds_a_video_request_facts_failure_into_each_target(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, set_admission_video_request_facts
 ) -> None:
-    """制作计划与提交入口同一道准入：事实解析不出时每个目标都带问题码、参数与修复指引。"""
+    """The workflow plan and the submit entry share the same admission: when facts cannot be resolved, every target
+    carries the problem code, params and fix guidance.
+    """
 
     pm = _ProjectManager(_project_dir(tmp_path), _script())
     monkeypatch.setattr(workflow_planner.WorkflowStateService, "read_status", lambda *_args: pm.read(_status()))
@@ -728,7 +736,9 @@ async def test_planner_folds_a_video_request_facts_failure_into_each_target(
 async def test_planner_reports_the_audio_switch_conflict_before_any_task_exists(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, set_admission_video_request_facts
 ) -> None:
-    """音频闸门与入队入口同一道：计划预告的准入结论包含它，用户不必提交后才撞见。"""
+    """The audio gate is the same as the enqueue entry: the admission conclusion previewed by the plan includes it,
+    so the user does not hit it only after submitting.
+    """
 
     pm = _ProjectManager(_project_dir(tmp_path), _script())
     monkeypatch.setattr(workflow_planner.WorkflowStateService, "read_status", lambda *_args: pm.read(_status()))
@@ -763,7 +773,9 @@ async def test_planner_reports_the_audio_switch_conflict_before_any_task_exists(
 async def test_running_task_is_progress_not_a_problem_and_exposes_no_provider_handles(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """正在生成的单元只陈述为进行中的任务：不进整批准入、不成为问题，计划里也不露供应商 ID 与作业号。"""
+    """A unit being generated is only stated as an in-progress task: not in batch admission, not a problem, and
+    the plan exposes no provider IDs or job numbers.
+    """
 
     script = _script()
     script["segments"].append({**script["segments"][0], "segment_id": "E1S02"})

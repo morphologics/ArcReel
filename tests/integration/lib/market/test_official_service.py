@@ -1,4 +1,4 @@
-"""官方服务实例标识在并发首次请求之间保持一致。"""
+"""The official service instance ID stays consistent across concurrent first requests."""
 
 import asyncio
 from types import TracebackType
@@ -26,6 +26,7 @@ async def test_concurrent_first_requests_keep_the_first_committed_instance_id(
         ) -> None:
             await super().__aexit__(exc_type, exc_val, exc_tb)
             if asyncio.current_task() is first_open and not read_finished.is_set():
+                # Pause after the read session that saw an empty ID closes, so the other request commits its ID first.
                 read_finished.set()
                 await resume.wait()
 
@@ -72,12 +73,15 @@ async def test_first_request_regenerates_when_the_winning_instance_id_is_reset_m
         ) -> None:
             await super().__aexit__(exc_type, exc_val, exc_tb)
             if asyncio.current_task() is first_open and not read_finished.is_set():
+                # Pause after the read session that saw an empty ID closes, so the other request commits its ID first.
                 read_finished.set()
                 await resume_insert.wait()
 
         async def rollback(self) -> None:
             await super().rollback()
             if asyncio.current_task() is first_open and not rolled_back.is_set():
+                # Pause after the insert-conflict rollback and before the re-read, so the ID committed first gets deleted by a
+                # reset.
                 rolled_back.set()
                 await resume_reread.wait()
 

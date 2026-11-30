@@ -1,28 +1,42 @@
-"""重新规划：AI 从某一集起产出候选规划，分集账本不动；创作者看过候选与变更摘要后采纳或放弃（ADR 0032）。
+"""Replan: AI produces a candidate plan from a given episode on, without touching the episode ledger; the creator adopts or discards it after viewing the candidate and the change summary (ADR 0032).
 
-候选存放在 ``project.json`` 的 :data:`REPLAN_CANDIDATE_KEY` 下，同一项目同时最多一份。它记下：
+The candidate is stored in ``project.json`` under :data:`REPLAN_CANDIDATE_KEY`, at most one per project at a time.
+It records:
 
-- 重新规划的起点：发起的那一集的原文开头。账本里有旧拆分流程的存量集，或源文与账本记录的指纹不一致（源文已替换）
-  时，只能从第一个切出集起重新规划，起点是整本源文开头。
-- 生成时账本的切分结构（:func:`ledger_layout_revision`）与整本源文各文件的指纹。采纳时在项目锁内校验两者，
-  任一不符就拒绝，提示重新生成。
-- 候选集：标题、钩子、原文范围（剧情演绎另含分集大纲），按源文位置排列，尚未分配集 ID。生成由
-  :meth:`lib.episode.episode_planner.EpisodePlanner.plan_candidate` 逐窗追加。
+- The replan start: the start of the source of the episode it was started from. When the ledger has leftover
+  episodes from the old split flow, or the source does not match the fingerprints recorded in the ledger (the
+  source was replaced), replanning can only start from the first cut episode, and the start is the beginning of the
+  whole source.
+- The ledger's cut structure at generation time (:func:`ledger_layout_revision`) and the fingerprints of each file of
+  the whole source. On adoption both are checked under the project lock; if either differs it is rejected with a
+  prompt to regenerate.
+- Candidate episodes: title, hook, source range (drama also gets an episode outline), ordered by source position,
+  with no episode ID allocated yet. Generation is appended window by window by
+  :meth:`lib.episode.episode_planner.EpisodePlanner.plan_candidate`.
 
-生成可能在中途停止（创作者主动停止、AI 找不到切分点、模型出错），已生成的部分仍是候选：可以接着生成
-（:func:`resume_replan_candidate`，沿用发起时的附加指令）、采纳或放弃。找不到切分点与模型出错时，候选记下中断原因
-（:func:`record_replan_interruption`）。
+Generation may stop midway (the creator stops it, AI finds no cut point, the model errors); what has been generated
+is still a candidate: it can continue generating (:func:`resume_replan_candidate`, reusing the instructions from when
+it was started), be adopted or be discarded. When no cut point is found or the model errors, the candidate records
+the interruption reason (:func:`record_replan_interruption`).
 
-采纳时替换起点及以后的全部切出集，候选没有覆盖到的也一样：
+Adoption replaces all cut episodes from the start on, including those the candidate does not cover:
 
-- 候选集一律分配新集 ID。被替换下来的旧切出集（含原文超出候选覆盖范围的）有产物的转为无原文的集、标 stale，产物仍归它，按原相对顺序移到
-  播出顺序末尾；勾选「一并删除」时，这些集在采纳后按删除一集的口径硬删除。没有产物的直接移除。
-- 夹在范围里的其他来源的集按锚点落位：锚点是播出顺序中它前面最近的切出集的原文结尾。锚点不在起点之后时排在全部
-  候选集之前，否则排在第一个原文结尾不早于锚点的候选集之后（候选没有覆盖到锚点时排在最后一个候选集之后）。
-  锚点所在的集没有原文范围或源文已替换时，锚点失效，这些集按原相对顺序排到全部候选集之后。
+- Candidate episodes always get new episode IDs. Replaced old cut episodes (including those whose source extends
+  beyond the candidate's coverage) that have artifacts become episodes without source, are marked stale, keep their
+  artifacts, and move to the end of the episode order in their original relative order; when "delete them too" is
+  checked, these episodes are hard-deleted after adoption the same way as deleting an episode. Those without
+  artifacts are removed outright.
+- Episodes from other sources inside the range are placed by anchor: the anchor is the source end of the nearest
+  cut episode before it in episode order. When the anchor is not after the start, they go before all candidate
+  episodes; otherwise after the first candidate episode whose source end is not earlier than the anchor (after the
+  last candidate episode when the candidate does not reach the anchor).
+  When the anchor's episode has no source range or the source was replaced, the anchor is invalid and these episodes
+  go after all candidate episodes in their original relative order.
 
-采纳前先返回确认清单（:class:`ReplanConfirmationRequired`），确认文本由 :func:`render_replan_adoption_text` 成文；
-创作者确认后带上清单的 ``revision`` 重新调用，锁内复核出的清单变了时退回确认，不写入。
+Before adoption a confirmation list is returned first (:class:`ReplanConfirmationRequired`), with the confirmation
+text written by :func:`render_replan_adoption_text`; after the creator confirms, the call is repeated with the
+list's ``revision``; if the list re-checked under the lock has changed, it goes back to confirmation and nothing is
+written.
 """
 
 from __future__ import annotations
@@ -85,11 +99,12 @@ logger = logging.getLogger(__name__)
 
 REPLAN_CANDIDATE_KEY = "episode_replan"
 
+#: Reason generation stopped midway: AI found no cut point in the window, or a model or other error. No reason is recorded when the creator stops it.
 REPLAN_INTERRUPTIONS = ("no_cut_point", "failed")
 
 
 class ReplanError(ValueError):
-    """重新规划被拒；``code`` 是稳定的原因码，入口据此映射状态码与文案。账本与候选都不被改动。"""
+    """Replan rejected; ``code`` is a stable reason code that entry points map to status codes and copy. Neither the ledger nor the candidate is changed."""
 
     def __init__(self, code: str, message: str):
         super().__init__(message)
@@ -97,13 +112,13 @@ class ReplanError(ValueError):
 
 
 def replan_candidate(project: Mapping[str, Any]) -> dict[str, Any] | None:
-    """项目里悬而未决的候选；没有时返回 None。"""
+    """The pending candidate in the project; returns None when there is none."""
     raw = project.get(REPLAN_CANDIDATE_KEY)
     return raw if isinstance(raw, dict) and isinstance(raw.get("id"), str) else None
 
 
 def candidate_episodes(candidate: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """候选集，按源文位置。"""
+    """Candidate episodes, by source position."""
     raw = candidate.get("episodes")
     return [episode for episode in raw if isinstance(episode, dict)] if isinstance(raw, list) else []
 
@@ -119,7 +134,7 @@ def candidate_start(candidate: Mapping[str, Any]) -> tuple[str, int]:
 
 
 def candidate_cursor(candidate: Mapping[str, Any]) -> tuple[str, int]:
-    """候选接着生成的起点：最后一个候选集的原文结尾；还没有候选集时是重新规划的起点。"""
+    """Where the candidate continues generating: the source end of the last candidate episode; the replan start when there are no candidate episodes yet."""
     episodes = candidate_episodes(candidate)
     if episodes:
         span = parse_source_range(episodes[-1])
@@ -130,9 +145,10 @@ def candidate_cursor(candidate: Mapping[str, Any]) -> tuple[str, int]:
 
 
 def ledger_layout_revision(project: Mapping[str, Any]) -> str:
-    """账本切分结构的指纹：各集的集 ID、播出顺序、原文来源与原文范围。
+    """Fingerprint of the ledger's cut structure: each episode's episode ID, episode order, source origin and source range.
 
-    标题、钩子与集规划状态不计入：它们变了不影响候选与现有分集的对应关系。
+    Titles, hooks and episode planning status are not included: changes to them do not affect how the candidate maps
+    to existing episodes.
     """
     raw = project.get("episodes")
     layout = [
@@ -145,7 +161,7 @@ def ledger_layout_revision(project: Mapping[str, Any]) -> str:
 
 
 def candidate_staleness(project: Mapping[str, Any], candidate: Mapping[str, Any], docs: list[SourceDoc]) -> str | None:
-    """候选是否已过时：账本的切分结构变了为 ``ledger_changed``，整本源文变了为 ``source_changed``，否则为 None。"""
+    """Whether the candidate is outdated: ``ledger_changed`` when the ledger's cut structure changed, ``source_changed`` when the whole source changed, otherwise None."""
     if candidate.get("ledger_revision") != ledger_layout_revision(project):
         return "ledger_changed"
     if candidate.get("source_fingerprints") != compute_source_fingerprints(docs):
@@ -155,12 +171,14 @@ def candidate_staleness(project: Mapping[str, Any], candidate: Mapping[str, Any]
 
 @dataclass(frozen=True)
 class ReplanScope:
-    """从某一集起重新规划的范围。"""
+    """The range of a replan from a given episode."""
 
     episode: int
     source_file: str
     offset: int
+    #: Replan from the start of the whole source (there are leftover episodes from the old split flow, or the source was replaced).
     from_beginning: bool
+    #: The source does not match the fingerprints recorded in the ledger: existing episodes' source ranges no longer match the current source.
     source_replaced: bool
     replaced: list[int] = field(default_factory=list)
     started: list[int] = field(default_factory=list)
@@ -181,7 +199,7 @@ def _replaced_ids(
     start: tuple[int, int],
     from_beginning: bool,
 ) -> list[int]:
-    """起点及以后的切出集：落位在起点之后的，以及播出顺序在发起集之后、落不了位的。"""
+    """Cut episodes from the start on: those placed after the start, plus those after the starting episode in episode order that cannot be placed."""
     replaced: list[int] = []
     seen_from = False
     for entry in entries:
@@ -196,7 +214,7 @@ def _replaced_ids(
 
 
 def replan_scope(project_dir: Path, project: Mapping[str, Any], episode: int) -> ReplanScope:
-    """从 ``episode`` 起重新规划的范围；不能从这一集起重新规划时抛 :class:`ReplanError`。"""
+    """The range of a replan from ``episode``; raises :class:`ReplanError` when replanning cannot start from this episode."""
     if replan_candidate(project) is not None:
         raise ReplanError("candidate_pending", "A new episode plan is already waiting to be adopted or discarded")
     entries = _entries(project)
@@ -236,7 +254,7 @@ def replan_scope(project_dir: Path, project: Mapping[str, Any], episode: int) ->
 
 
 def create_replan_candidate(project_path: str | Path, *, episode: int, instructions: str | None) -> str:
-    """登记一份空候选，返回候选 ID；候选集由逐窗生成追加。已有候选或不能从这一集起重新规划时拒绝。"""
+    """Register an empty candidate and return the candidate ID; candidate episodes are appended by window-by-window generation. Rejected when a candidate already exists or replanning cannot start from this episode."""
     project_dir = Path(project_path)
     pm = ProjectManager.for_project_dir(project_dir)
     candidate_id = uuid.uuid4().hex
@@ -262,7 +280,7 @@ def create_replan_candidate(project_path: str | Path, *, episode: int, instructi
 
 
 def discard_replan_candidate(project_path: str | Path, candidate_id: str) -> None:
-    """放弃候选：分集账本什么都不变。"""
+    """Discard the candidate: nothing in the episode ledger changes."""
     project_dir = Path(project_path)
     pm = ProjectManager.for_project_dir(project_dir)
 
@@ -275,7 +293,7 @@ def discard_replan_candidate(project_path: str | Path, candidate_id: str) -> Non
 
 
 def record_replan_interruption(project_path: str | Path, candidate_id: str, reason: str) -> None:
-    """记下候选生成中途停止的原因；候选已不在（已采纳或放弃）时什么都不做。"""
+    """Record why candidate generation stopped midway; does nothing when the candidate is gone (adopted or discarded)."""
     if reason not in REPLAN_INTERRUPTIONS:
         raise ValueError(f"Unknown interruption reason: {reason}")
     project_dir = Path(project_path)
@@ -296,9 +314,10 @@ def record_replan_interruption(project_path: str | Path, candidate_id: str, reas
 
 
 def resume_replan_candidate(project_path: str | Path, candidate_id: str) -> str | None:
-    """接着生成中途停止的候选：清掉中断原因，返回发起时的附加指令。
+    """Continue generating a candidate that stopped midway: clear the interruption reason and return the instructions from when it was started.
 
-    候选已覆盖到整本源文结尾（``candidate_complete``）或已过时（``ledger_changed`` / ``source_changed``）时拒绝。
+    Rejected when the candidate already covers the end of the whole source (``candidate_complete``) or is outdated
+    (``ledger_changed`` / ``source_changed``).
     """
     project_dir = Path(project_path)
     resumed: dict[str, str | None] = {}
@@ -328,19 +347,21 @@ def _require_candidate(project: Mapping[str, Any], candidate_id: str) -> dict[st
 
 @dataclass(frozen=True)
 class _Adoption:
-    """一次采纳对账本的改动，由候选与当前账本推出。"""
+    """The ledger changes of one adoption, derived from the candidate and the current ledger."""
 
     replaced: list[int]
     retired: list[int]
     removed: list[int]
     needs_review: list[int]
+    #: Replaced episodes whose source extends beyond the candidate's coverage (when the candidate was not generated to the end of the whole source).
     uncovered: list[int]
     moved: list[tuple[int, int, int]]
+    #: Episode order after adoption: ``("old", episode ID)`` or ``("new", candidate episode index)``; retired episodes at the end.
     order: list[tuple[str, int]]
 
 
 def _source_position(order: Mapping[str, int], source_range: Mapping[str, Any]) -> tuple[int, int, int] | None:
-    """候选集的原文范围（分集规划逐个文件取窗口，候选集不跨文件）落到（文件下标，起点，结尾）。"""
+    """Map a candidate episode's source range (episode planning takes windows file by file, so candidate episodes do not span files) to (file index, start, end)."""
     rel, start, end = source_range.get("source_file"), source_range.get("start"), source_range.get("end")
     if not isinstance(rel, str) or rel not in order or not isinstance(start, int) or not isinstance(end, int):
         return None
@@ -350,7 +371,7 @@ def _source_position(order: Mapping[str, int], source_range: Mapping[str, Any]) 
 
 
 def _candidate_positions(candidate: Mapping[str, Any], docs: list[SourceDoc]) -> list[tuple[int, int, int]]:
-    """候选集的源文位置：（文件下标，起点，结尾）。"""
+    """Source positions of candidate episodes: (file index, start, end)."""
     order = {doc.rel_path: index for index, doc in enumerate(docs)}
     positions: list[tuple[int, int, int]] = []
     for episode in candidate_episodes(candidate):
@@ -409,6 +430,7 @@ def _plan_adoption(project_dir: Path, project: Mapping[str, Any], candidate: Map
             num for num in replaced if (placement := placements.get(num)) is None or placement.end_position > cursor
         ]
 
+    # Episodes from other sources are placed by anchor; entries before the first replaced episode stay in place
     first = min((index for index, num in enumerate(ids) if num in replaced_set), default=len(entries))
     before: list[int] = []
     attached: list[list[int]] = [[] for _ in positions]
@@ -463,17 +485,20 @@ def _plan_adoption(project_dir: Path, project: Mapping[str, Any], candidate: Map
 
 @dataclass(frozen=True)
 class ReplanAdoptionImpact:
-    """采纳一份候选的变更清单。``revision`` 是这份清单的指纹，确认时回传。"""
+    """The change list for adopting a candidate. ``revision`` is the fingerprint of this list, sent back on confirmation."""
 
     candidate: str
     episode: int
     old_count: int
     new_count: int
+    #: Already in production: becomes an episode without source, marked stale, moved to the end of the episode order.
     retired: list[int]
     removed: list[int]
     needs_review: list[int]
+    #: Episodes whose source extends beyond the new plan's coverage, likewise handled as replaced (when the new plan was not generated to the end of the whole source).
     uncovered: list[int]
     moved: list[tuple[int, int, int]]
+    #: What the retired episodes lose when "delete them too" is checked: episode ID → the loss list of deleting an episode.
     losses: dict[int, dict[str, Any]]
 
     @property
@@ -511,7 +536,7 @@ def _adoption_impact(
 
 @dataclass(frozen=True)
 class ReplanConfirmationRequired:
-    """等待确认；返回本对象时没有发生任何写入。"""
+    """Awaiting confirmation; when this object is returned, nothing has been written."""
 
     impact: ReplanAdoptionImpact
 
@@ -543,9 +568,11 @@ def _apply_adoption(
     *,
     delete_retired: bool = False,
 ) -> list[int]:
-    """按推演改写 ``project`` 并落盘集文件与快照，返回候选集的新集 ID。
+    """Rewrite ``project`` according to the derivation and write episode files and snapshots to disk; returns the new episode IDs of the candidate episodes.
 
-    ``delete_retired`` 时退下的集留着集文件、转为自带原文的集：随后删除时集原文进删除记录，恢复后仍是这一集的源文。
+    With ``delete_retired``, retired episodes keep their episode files and become episodes with their own source: when
+    deleted afterwards, the episode source goes into the deletion record, and after restore it is still this episode's
+    source.
     """
     docs = discover_sources(project_dir, project)
     texts = {doc.rel_path: doc.text for doc in docs}
@@ -566,6 +593,7 @@ def _apply_adoption(
         }
         if isinstance(draft.get("outline"), Mapping):
             entry["outline"] = dict(draft["outline"])
+        # When a new episode ID already has artifacts on disk (manual leftovers beyond the historical highest number), mark it stale; artifacts are not deleted
         if has_downstream_products(project_dir, num, entry):
             script_review.mark_ledger_stale(project_dir, project, entry, num)
         new_entries.append(entry)
@@ -585,7 +613,7 @@ def _apply_adoption(
         path = episode_source_path(project_dir, num)
         if delete_retired and num in adoption.retired:
             continue
-        # hard-delete: derived -- 重新规划采纳时替换掉的派生集原文，可由分集账本重新生成
+        # derived episode source replaced on replan adoption; can be regenerated from the episode ledger
         path.unlink(missing_ok=True)
     for num, entry in zip(new_ids, new_entries, strict=True):
         source_range = entry["source_range"]
@@ -599,10 +627,10 @@ def _apply_adoption(
 def adopt_replan_candidate(
     project_path: str | Path, candidate_id: str, *, revision: str | None = None, delete_retired: bool = False
 ) -> ReplanAdoptionResult | ReplanConfirmationRequired:
-    """采纳候选。``revision`` 与当前变更清单的指纹不符（含未传）时只返回清单，不写入。
+    """Adopt the candidate. When ``revision`` does not match the fingerprint of the current change list (including when not passed), only return the list and write nothing.
 
-    ``delete_retired`` 为 True 时，退下的集在采纳提交后逐个按删除一集的口径移进项目回收站；删除失败的集保留为
-    自带原文的集。
+    When ``delete_retired`` is True, retired episodes are moved one by one into the project trash after the adoption
+    commit, the same way as deleting an episode; episodes whose deletion fails remain as episodes with their own source.
     """
     project_dir = Path(project_path)
     pm = ProjectManager.for_project_dir(project_dir)
@@ -672,9 +700,10 @@ def _delete_retired(pm: ProjectManager, project_name: str, episodes: Iterable[in
 
 
 def replan_candidate_summary(project_dir: Path, project: Mapping[str, Any]) -> dict[str, Any] | None:
-    """「新的分集方案」的摘要与逐集变化；没有候选时返回 None。
+    """Summary and per-episode changes of the "new episode plan"; returns None when there is no candidate.
 
-    ``stale`` 不为 None 时候选已过时，只给出候选本身的内容，不推演采纳。
+    When ``stale`` is not None the candidate is outdated: only the candidate's own content is given, and adoption is not
+    derived.
     """
     candidate = replan_candidate(project)
     if candidate is None:
@@ -761,9 +790,10 @@ def replan_candidate_summary(project_dir: Path, project: Mapping[str, Any]) -> d
 def render_replan_adoption_text(
     impact: Mapping[str, Any] | ReplanAdoptionImpact, project: Mapping[str, Any], translate: Callable[..., str]
 ) -> dict[str, str]:
-    """把变更清单渲染成确认文本：``text`` 是采纳的后果，``delete_text`` 是勾选「一并删除」时会丢失的内容。
+    """Render the change list as confirmation text: ``text`` is the consequence of adoption, ``delete_text`` is what is lost when "delete them too" is checked.
 
-    集以标题或采纳前的播出位置指称。Web 确认框只呈现这两份文本。
+    Episodes are referred to by title or by their episode position before adoption. The Web confirmation dialog only
+    shows these two texts.
     """
     data = impact.to_dict() if isinstance(impact, ReplanAdoptionImpact) else dict(impact)
 

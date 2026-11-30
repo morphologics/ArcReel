@@ -1,4 +1,4 @@
-"""GrokVideoBackend — xAI Grok 视频生成后端。"""
+"""GrokVideoBackend — xAI Grok video generation backend."""
 
 from __future__ import annotations
 
@@ -29,12 +29,15 @@ from lib.infra.logging_utils import format_kwargs_for_log
 logger = logging.getLogger(__name__)
 
 
+# Resolution cap for reference-to-video across the series (with reference images, or with an end frame): "Reference-to-video is capped at 720p", and a first frame combined with
+# last_frame is reference-to-video (https://docs.x.ai/developers/model-capabilities/video/generation).
+# In the SDK's resolution enum the only value above that cap is 1080p.
 _REFERENCE_ROUTE_MAX_RESOLUTION = "720p"
 _REFERENCE_ROUTE_BLOCKED_RESOLUTION = "1080p"
 
 
 class GrokVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
-    """xAI Grok 视频生成后端。"""
+    """xAI Grok video generation backend."""
 
     endpoint_key = "grok-video-classic"
     mixed_frames_and_references = False
@@ -103,29 +106,41 @@ class GrokVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
         )
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
+        # Grok is a synchronous API with no job_id to resume; the orphan handler marks [resume_unsupported] on NotImplementedError
         raise NotImplementedError("GrokVideoBackend does not support resume_video (synchronous API)")
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """生成视频；黑盒生成不重试，只有已取得 URL 后的下载可以独立重试。"""
+        """Generate video; black-box generation is not retried, only the download after the URL is obtained can retry independently."""
+        # The request body has no reference audio field; even when the user overrides capabilities to loosen it, it cannot be sent, so reject before paying instead of silently dropping it.
         if request.reference_audio_files:
             raise VideoCapabilityError("video_reference_audio_unsupported", provider=self.name, model=self._model)
         self._check_reference_route_resolution(request)
         self._check_classic_first_frame_with_references(request)
+        # The SDK combines submit and provider-side waiting in one opaque call. Once it starts, an exception
+        # cannot prove the provider rejected the request before accepting a paid job, so close MediaGenerator's
+        # reference-payload compression retry window before entering it.
         if request.on_provider_resubmit_unsafe is not None:
             request.on_provider_resubmit_unsafe()
         response = await self._create_video(request)
 
         video_url = response.url
+        # SDK response fields are untyped; narrow to int so it can go into the ledger's Integer column as the actual billed
+        # duration; go through float first to accept float strings like "15.0". Missing / unparsable (including inf/nan) /
+        # non-positive / beyond a sane upper bound values fall back to the request duration, so the result is always positive and storable.
         raw_duration = getattr(response, "duration", None)
         actual_duration = request.duration_seconds
         try:
             if raw_duration is not None:
                 parsed = float(raw_duration)
+                # Bounds are checked on the raw value before rounding: 86400.9 already exceeds 24h and must not be accepted by rounding back within the limit
                 if 0 < parsed <= MAX_BILLED_DURATION_SECONDS:
+                    # half-up rounding, same as dashscope extract_billing_duration, to avoid truncation under-billing seconds;
+                    # (0, 0.5) rounding to 0 also falls back, keeping the result always positive
                     rounded = int(parsed + 0.5)
                     if rounded > 0:
                         actual_duration = rounded
         except (TypeError, ValueError, OverflowError):
+            # A parse failure is an expected fallback (SDK fields are untyped); keeping the request duration is enough, no need to raise
             logger.debug("Cannot parse the duration Grok reported: %r, falling back to the requested %s seconds", raw_duration, actual_duration)
 
         await download_video(video_url, request.output_path, label="Grok")
@@ -141,7 +156,7 @@ class GrokVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
         )
 
     def _check_reference_route_resolution(self, request: VideoGenerationRequest) -> None:
-        """参考生视频路径超出 720p 上限时在付费调用前拒绝，不交给供应商报错或静默降档。"""
+        """Reject before the paid call when the reference-to-video path exceeds the 720p cap, rather than leaving it to a provider error or silent downgrade."""
         resolution = (request.resolution or "").strip().lower()
         if resolution != _REFERENCE_ROUTE_BLOCKED_RESOLUTION:
             return
@@ -162,19 +177,21 @@ class GrokVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
             raise VideoCapabilityError("video_reference_images_with_frames_unsupported", model=self._model)
 
     async def _create_video(self, request: VideoGenerationRequest):
-        """通过不可判定收单边界的 SDK 调用生成视频。"""
+        """Generate video through an SDK call whose acceptance boundary cannot be determined."""
         generate_kwargs = {
             "prompt": request.prompt,
             "model": self._model,
             "duration": request.duration_seconds,
             "aspect_ratio": request.aspect_ratio,
             "generate_audio": request.generate_audio,
+            # Polling happens inside the SDK; still bound it by the global timeout in the request snapshot, otherwise that setting alone would not apply to Grok.
             "timeout": timedelta(seconds=request.poll_timeout_seconds),
             "interval": timedelta(seconds=5),
         }
         if request.resolution is not None:
             generate_kwargs["resolution"] = request.resolution
 
+        # Existence checks and reading images into data URIs are blocking I/O; offload the whole thing to a thread
         generate_kwargs.update(await asyncio.to_thread(self._encode_image_inputs, request))
 
         logger.info("Grok video generation started: model=%s, duration=%ds", self._model, request.duration_seconds)
@@ -182,7 +199,7 @@ class GrokVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
         return await self._client.video.generate(**generate_kwargs)
 
     def _encode_image_inputs(self, request: VideoGenerationRequest) -> dict[str, Any]:
-        """首帧 / 尾帧 / 参考图 → SDK 的 data URI 参数（同步：读本地图片，调用方放线程里跑）。"""
+        """First frame / end frame / reference images → the SDK's data URI parameters (synchronous: reads local images, caller runs it in a thread)."""
         images = read_video_images(request, self._model)
         kwargs: dict[str, Any] = {}
         if request.start_image:

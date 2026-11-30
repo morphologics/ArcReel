@@ -1,8 +1,9 @@
-"""AgnesImageBackend — Agnes 图像生成后端（单步同步，OpenAI 兼容）。
+"""AgnesImageBackend — Agnes image generation backend (single-step synchronous, OpenAI compatible).
 
-走 apihub 网关上的 OpenAI 兼容 ``/images/generations`` 同步端点：单次 POST 直接返回图片
-URL 或 base64，立即落地为本地资产。T2I 与 I2I 共用同一端点，I2I 把参考图随请求体下发。
-2.1 按 ADR 0011 aspect_size 精确算出并显式下发 ``size: WxH``；2.5 改发 ``size`` 档位 + ``ratio``。
+Uses the OpenAI-compatible ``/images/generations`` synchronous endpoint on the apihub gateway: a single POST returns the
+image URL or base64 directly, which is immediately persisted as a local asset. T2I and I2I share the same endpoint; I2I
+sends the reference images in the request body. 2.1 computes ``size: WxH`` precisely per ADR 0011 aspect_size and sends
+it explicitly; 2.5 sends a ``size`` tier + ``ratio`` instead.
 """
 
 from __future__ import annotations
@@ -38,15 +39,18 @@ DEFAULT_MODEL = "agnes-image-2.5-flash"
 
 _IMAGE_ENDPOINT = "/images/generations"
 
+# Size constraints: width and height divisible by 8, long edge capped at 2048 (conservative, covering common flash image tiers). Without image_size
+# it falls back to the 2K short edge, giving 1152x2048 in portrait after the long-edge cap.
 _ROUND_TO = 8
 _MAX_LONG_EDGE = 2048
 _DEFAULT_SHORT = 1440
 
+# Allowlist of scalar fields allowed into logs; prompt only logs its length, image is only counted, base64/URLs never go into logs.
 _SAFE_LOG_KEYS = ("model", "size", "n")
 
 
 def _extract_first_str(payload: object, key: str) -> str | None:
-    """从 OpenAI 兼容响应 ``data[].<key>`` 取首个非空字符串（url / b64_json 共用）；无则 None。"""
+    """Take the first non-empty string from ``data[].<key>`` of an OpenAI-compatible response (shared by url / b64_json); None if absent."""
     data = payload.get("data") if isinstance(payload, dict) else None
     if isinstance(data, list):
         for item in data:
@@ -58,7 +62,7 @@ def _extract_first_str(payload: object, key: str) -> str | None:
 
 
 def _safe_body_for_log(body: dict) -> dict:
-    """生成安全日志视图：白名单标量 + prompt 仅长度 + image 仅计数。"""
+    """Produce a safe log view: allowlisted scalars + prompt length only + image count only."""
     view: dict = {key: body[key] for key in _SAFE_LOG_KEYS if key in body}
     prompt = body.get("prompt")
     if isinstance(prompt, str):
@@ -135,6 +139,10 @@ class AgnesImageBackend:
         )
 
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
+        # The orchestration layer has no retries: the non-idempotent "create image + bill" submit and the idempotent result download are isolated
+        # in their own retry scopes (_submit / _download_result), so a download failure doesn't fall back to rerunning the generation POST and double billing.
+        # response_format is not sent: the upstream litellm gateway raises UnsupportedParamsError for it;
+        # the response carries both url and b64_json by default, and _persist_image prefers url.
         payload: dict = {
             "model": self._model,
             "prompt": request.prompt,
@@ -144,6 +152,8 @@ class AgnesImageBackend:
         if self.SENDS_RATIO:
             payload["ratio"] = request.aspect_ratio
         if request.reference_images:
+            # I2I reference images are sent in the same request body as a list of data URIs (image field). Reading from disk + base64 encoding
+            # (possibly several MB) is offloaded to a thread to avoid blocking the event loop.
             payload["image"] = await asyncio.to_thread(self._build_reference_images, request)
 
         data = await self._submit(payload)
@@ -164,11 +174,12 @@ class AgnesImageBackend:
 
     @with_retry_async(retry_if=should_retry_submit)
     async def _submit(self, payload: dict) -> dict:
-        """单步图像生成 POST（非幂等「建图 + 计费」），返回解析后的响应体。
+        """Single-step image generation POST (non-idempotent "create image + bill"), returning the parsed response body.
 
-        重试范围严格限定在本方法内、不含下载——下载失败不会触发整流程重试导致重复建图与
-        重复计费。submit_post 把歧义传输错误转 AmbiguousSubmitError 终态失败避免重复计费；
-        >=400 落 body 日志 + 抛 HTTPStatusError，交 should_retry_submit 按状态码分流。
+        The retry scope is strictly limited to this method, excluding the download -- a download failure never triggers a retry
+        of the whole flow causing duplicate images and double billing. submit_post turns ambiguous transport errors into a
+        terminal AmbiguousSubmitError to avoid double billing; >=400 logs the body + raises HTTPStatusError, for
+        should_retry_submit to route by status code.
         """
         logger.info(
             "Calling %s image API model=%s body=%s",
@@ -188,10 +199,10 @@ class AgnesImageBackend:
             return resp.json()
 
     def _build_reference_images(self, request: ImageGenerationRequest) -> list[str]:
-        """构建 I2I 参考图列表（data-URI base64）。
+        """Build the I2I reference image list (data-URI base64).
 
-        任一参考图缺失 / 读取失败即 fail-loud，报 image_reference_images_unreadable，让用户
-        感知有图未被使用而非静默丢弃后照常计费。
+        If any reference image is missing / fails to read it fails loud with image_reference_images_unreadable, so the user
+        notices an image wasn't used rather than it being silently dropped and billed as usual.
         """
         return [
             image.data_uri()
@@ -199,10 +210,11 @@ class AgnesImageBackend:
         ]
 
     async def _persist_image(self, data: dict, output_path: Path) -> str | None:
-        """把 images/generations 响应落地为本地文件，返回远端 URL（base64 路径返回 None）。
+        """Persist the images/generations response as a local file, returning the remote URL (None for the base64 path).
 
-        优先 URL（立即下载）；URL 缺失或下载失败时降级到同响应内 base64 解码写盘，
-        避免一次已计费的成功生成因下载环节失败而无法落盘；两者皆空即报错。
+        Prefer the URL (download immediately); when the URL is missing or the download fails, degrade to decoding the base64 in
+        the same response and writing it, so a successful, already-billed generation isn't lost because of the download step;
+        error if both are empty.
         """
         url = _extract_first_str(data, "url")
         b64 = _extract_first_str(data, "b64_json")
@@ -219,6 +231,9 @@ class AgnesImageBackend:
             await _write_base64_image(b64, output_path)
             return None
 
+        # The full response body may contain sensitive fields like prompt / signed URLs; consistent with the request log redaction policy, only key names and
+        # the data count are logged, not the whole body; exception messages don't embed the body either -- so "503"/"timeout" substrings aren't misjudged
+        # as retryable by the default should_retry (the repo has established retry decisions by status code rather than strings).
         data_items = data.get("data")
         logger.error(
             "Agnes image response is missing url/b64_json: keys=%s data_count=%s",
@@ -228,18 +243,19 @@ class AgnesImageBackend:
         raise RuntimeError("Agnes image response is missing url/b64_json")
 
     async def _download_result(self, url: str, output_path: Path) -> None:
-        """下载已签发的结果图 URL（幂等 GET），走共用的产物下载预算。
+        """Download the issued result image URL (idempotent GET), using the shared artifact download budget.
 
-        瞬态失败在本层重试，绝不回退到重跑非幂等的生成 POST。共用谓词把 403/404 也算作
-        可重试：终态刚签发的产物地址可能尚未在对象存储侧传播。其余 4xx 确定性失败。
+        Transient failures are retried at this layer, never falling back to rerunning the non-idempotent generation POST. The
+        shared predicate also counts 403/404 as retryable: an artifact URL just issued at the terminal state may not have
+        propagated on the object storage side yet. Other 4xx are deterministic failures.
         """
         await with_artifact_retry(lambda: download_image_to_path(url, output_path), label="Agnes image")
 
 
 async def _write_base64_image(b64: str, output_path: Path) -> None:
-    """解码 base64 图片并写盘（解码 + 写盘 offload 到线程）。
+    """Decode a base64 image and write it to disk (decoding + writing offloaded to a thread).
 
-    容忍少数中转返回 data URI（``data:image/...;base64,<payload>``）：剥前缀后再解码。
+    Tolerates a few relays returning a data URI (``data:image/...;base64,<payload>``): the prefix is stripped before decoding.
     """
     payload = b64
     if payload.startswith("data:") and "," in payload:

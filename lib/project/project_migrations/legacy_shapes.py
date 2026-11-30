@@ -84,18 +84,25 @@ from lib.script.script_editor import ScriptEditError, new_item_id, resolve_items
 
 logger = logging.getLogger(__name__)
 
+#: From this version on, the ledger and the asset name space are in place; normalization runs before v6->v7 (which
+#: rewrites scripts episode by episode from the ledger) and before every later artifact target-state plan.
 NORMALIZE_FROM_SCHEMA_VERSION = 6
 _CANONICAL_BINDING_SCHEMA_VERSION = 15
 _DRAFT_RENAME_SCHEMA_VERSION = 10
+#: On-disk names before the v9->v10 rename: script plan draft new name -> old name, plus the confirmation record fields
+#: on episode entries.
 _LEGACY_DRAFT_NAMES = {new: old for old, new in DRAFT_FILE_RENAMES.items()}
 _LEGACY_REVIEW_FIELD = "step1_review"
 _DERIVATIVE_SHEET_FIELD = ASSET_SPECS[DERIVATIVE_ASSET_TYPE].sheet_field
 
+#: Entry artifact field -> resource type; reference-to-video unit videos are under ``reference_videos``.
 _MEDIA_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("storyboard_image", "storyboards", "storyboards"),
     ("video_clip", "videos", "reference_videos"),
     ("narration_audio", "audio", "audio"),
 )
+#: Only describe the generation state of some main media: when the main media is gone, there's nothing for them to
+#: describe.
 _MEDIA_COMPANION_FIELDS: dict[str, tuple[str, ...]] = {
     "storyboard_image": ("storyboard_last_image", "grid_id", "grid_cell_index"),
     "video_clip": ("video_thumbnail", "video_uri", "video_generated_at"),
@@ -109,7 +116,11 @@ class _Work:
     project: dict[str, Any]
     lexical_project_dir: Path = field(init=False)
     project_changed: bool = False
+    #: Normalizations already on disk: a rerun can't detect them, so they must be recorded even on a mid-way failure.
+    #: Normalizations changing ``project.json`` come first.
     adjusted: list[MigrationAdjustment] = field(default_factory=list)
+    #: Normalizations changing ``project.json``; moved into ``adjusted`` only after writing, since the kept copy path is
+    #: only known at the first write.
     project_adjustments: list[MigrationAdjustment] = field(default_factory=list)
     project_recorded: int = 0
     project_committed: bool = False
@@ -188,8 +199,10 @@ def _drop_duplicate_episodes(work: _Work) -> None:
 
 
 def _split_shared_bindings(work: _Work) -> None:
-    """不同集号绑到同一份剧本时，剧本留给它自己声明的那一集（都不是时留给账本里靠前的那一集），
-    其余各集改绑到自己的规范路径；那里没有文件时该集就是还没有剧本。"""
+    """When different episode numbers bind to the same script, the script goes to the episode it declares itself (if none,
+    to the earliest in the ledger), and the other episodes are rebound to their own canonical paths; with no file there,
+    that episode simply has no script yet.
+    """
 
     groups: dict[Path, list[tuple[int, dict[str, Any]]]] = {}
     for episode, entry in _episode_entries(work.project):
@@ -201,6 +214,8 @@ def _split_shared_bindings(work: _Work) -> None:
             continue
         script = _load_object(path) if path.is_file() and not path.is_symlink() else None
         if script is None and path.is_file():
+            # Unreadable scripts aren't normalized: the binding is left as-is and later migration steps still refuse the whole
+            # project.
             continue
         claimed = script.get("episode") if script is not None else None
         owner = next((sharer for sharer in sharers if sharer[0] == claimed), sharers[0])
@@ -222,7 +237,9 @@ def _split_shared_bindings(work: _Work) -> None:
 
 
 def _correct_script_episodes(work: _Work) -> None:
-    """剧本顶层的集号以账本绑定为准：缺了就补上，与绑定不符就改成绑定的集号。"""
+    """The script's top-level episode number follows the ledger binding: fill it in when missing, change it to the bound
+    episode number when it doesn't match.
+    """
 
     for episode, entry in _episode_entries(work.project):
         path = _bound_path(work.project_dir, entry.get("script_file"))
@@ -248,10 +265,12 @@ def _correct_script_episodes(work: _Work) -> None:
 
 
 def _commit_project(work: _Work, *, keep_copy: bool = False) -> None:
-    """把内存里的 ``project`` 写回盘上，写过的 ``project.json`` 规整项随之记进 ``adjusted``。
+    """Write the in-memory ``project`` back to disk; the ``project.json`` normalizations written are recorded into
+    ``adjusted``.
 
-    第一次写之前留备份：有改动 ``project.json`` 的规整项时留保留副本（报告指向它），否则留版本化备份。
-    ``keep_copy`` 用于规整项尚未登记就要先提交的情形，让之后的规整项仍能指向改前的那份。
+    Before the first write leave a backup: a kept copy when there are normalizations changing ``project.json`` (the
+    report points to it), otherwise a versioned backup. ``keep_copy`` is for cases that must commit before the
+    normalization is registered, so later normalizations can still point to the pre-change copy.
     """
 
     project_file = work.project_dir / "project.json"
@@ -273,10 +292,10 @@ def _commit_project(work: _Work, *, keep_copy: bool = False) -> None:
 
 @dataclass
 class _Rebind:
-    """一集从非规范绑定改到规范路径。
+    """One episode rebound from a non-canonical binding to the canonical path.
 
-    ``source`` 是要挪过去的剧本文件，没有可挪的文件时为 ``None``；``old_paths`` 是版本记录与宫格记录里
-    可能指向它的旧写法。
+    ``source`` is the script file to move, ``None`` when there's no file to move; ``old_paths`` are old spellings in
+    version records and grid records that may point to it.
     """
 
     episode: int
@@ -291,13 +310,17 @@ class _Rebind:
 
 
 def _staged_path(bound: Path, episode: int) -> Path:
-    """交叉绑定成环时剧本的临时名。由原绑定与集号确定，中断后重跑据此认回。"""
+    """Temporary name of a script when cross-bindings form a cycle. Determined by the original binding and episode number,
+    so a rerun after interruption recognizes it.
+    """
 
     return bound.with_name(f".{bound.name}.rebind-{episode}")
 
 
 def _unstaged_path(path: Path, episode: int) -> Path | None:
-    """``path`` 是这一集成环时的临时名时，返回挪到临时名之前的原绑定。"""
+    """When ``path`` is this episode's temporary name for a cycle, return the original binding from before the move to the
+    temporary name.
+    """
 
     prefix, suffix = ".", f".rebind-{episode}"
     if not (path.name.startswith(prefix) and path.name.endswith(suffix)):
@@ -307,9 +330,10 @@ def _unstaged_path(path: Path, episode: int) -> Path | None:
 
 
 def _rewrite_script_references(work: _Work, episode: int, old_paths: set[str], target_rel: str) -> None:
-    """让版本记录与宫格记录里指向该集旧剧本的引用改到 ``target_rel``。
+    """Make references to the episode's old script in version records and grid records point to ``target_rel``.
 
-    写入的是不带目录的文件名，与生成任务、宫格请求写下的形态一致（宫格按字面比对剧本）。
+    Writes the file name without directory, matching the form written by generation tasks and grid requests (grids
+    compare scripts literally).
     """
 
     target = target_rel.removeprefix("scripts/")
@@ -363,10 +387,12 @@ def _rebind_manifest_entry(work: _Work, episode: int, canonical: str) -> None:
 
 
 def _relocate(work: _Work, rebind: _Rebind, target_rel: str) -> None:
-    """把一集剧本的引用与绑定改到 ``target_rel`` 并立即提交 ``project.json``。
+    """Change an episode script's references and binding to ``target_rel`` and commit ``project.json`` immediately.
 
-    调用前剧本文件已经挪到位。每挪一次就提交一次：中断后重跑时，账本已改绑的集按新绑定处理，
-    没改绑的集原绑定上已没有文件（或留有临时名），不会把别集挪进来的剧本认成自己的。
+    The script file has already been moved into place before the call. Commit after every move: on a rerun after
+    interruption, episodes already rebound in the ledger are handled by the new binding, and episodes not yet rebound
+    have no file at the original binding (or a temporary name remains), so a script moved in by another episode isn't
+    mistaken for their own.
     """
 
     _rewrite_script_references(work, rebind.episode, rebind.old_paths, target_rel)
@@ -377,11 +403,13 @@ def _relocate(work: _Work, rebind: _Rebind, target_rel: str) -> None:
 
 
 def _canonicalize_bindings(work: _Work) -> None:
-    """集绑定不是 ``scripts/episode_N.json`` 时，剧本挪到规范路径并改绑。
+    """When an episode binding isn't ``scripts/episode_N.json``, move the script to the canonical path and rebind.
 
-    一集的规范路径可能正是另一集还没挪走的剧本（旧版按剧本自报的集号建绑定，文件名与集号可以交叉），
-    所以先挪规范路径没被占用的那些；彼此占用成环时，先把其中一份挪到临时名断开。规范路径上剩下的是
-    不归任何一集的文件，内容不同时挪成保留副本。
+    An episode's canonical path may be exactly another episode's not-yet-moved script (old versions built bindings from
+    the episode number the script reported, so file names and episode numbers could cross), so those whose canonical
+    path is free are moved first; when they occupy each other in a cycle, first move one of them to a temporary name to
+    break it. What remains on canonical paths are files belonging to no episode, moved to kept copies when their
+    content differs.
     """
 
     if work.schema_version >= _CANONICAL_BINDING_SCHEMA_VERSION:
@@ -400,17 +428,26 @@ def _canonicalize_bindings(work: _Work) -> None:
             old_paths.add(work.rel(bound))
             original = _unstaged_path(bound, episode)
             if original is not None:
+                # Last time it was interrupted after rebinding to the temporary name in a cycle: the report still records the original
+                # binding.
                 raw = work.rel(original)
             staged = _staged_path(bound, episode)
             if staged.is_file():
+                # Last time it was interrupted at the cycle: this episode's script is under the temporary name, and any file at the
+                # original binding was moved in by another episode.
                 source = staged
                 old_paths.add(work.rel(staged))
             elif bound != canonical and bound.is_file():
                 source = bound
         if source is not None and _load_object(source) is None:
+            # Unreadable scripts aren't normalized, and later migration steps still refuse the whole project; in that case no
+            # episode's script is moved, so it isn't moved to a kept copy by another episode, and the refusal still names the
+            # original file on disk.
             return
         rebinds.append(_Rebind(episode=episode, entry=entry, raw=raw, old_paths=old_paths, source=source))
 
+    # Episodes with no file to move are included too: if their canonical path is exactly another episode's script waiting
+    # to move, change their references after that episode has moved.
     pending = rebinds
     while pending:
         sources = {rebind.source for rebind in pending if rebind.source is not None}
@@ -437,6 +474,9 @@ def _canonicalize_bindings(work: _Work) -> None:
             _relocate(work, ready, ready.canonical_rel)
         except BaseException:
             if backup is not None:
+                # The kept copy has already been moved out and a rerun can't detect it: make the report point to it even on a mid-way
+                # failure. The record made when a rerun completes the same rebinding carries no kept copy; the same change is recorded
+                # only once.
                 work.adjusted.append(_binding_canonicalized(ready, backup))
             raise
         work.adjusted.append(_binding_canonicalized(ready, backup))
@@ -454,7 +494,9 @@ def _binding_canonicalized(rebind: _Rebind, backup: str | None) -> MigrationAdju
 
 @dataclass(frozen=True)
 class _AssetDrop:
-    """资产表里要去掉的一条重名资产，以及它并向的保留条目（归一后为空时 ``kept`` 为空串）。"""
+    """One duplicate-name asset to remove from the asset table, and the kept entry it merges into (``kept`` is an empty
+    string when empty after normalization).
+    """
 
     asset_type: str
     name: str
@@ -463,7 +505,9 @@ class _AssetDrop:
 
     @property
     def renames_references(self) -> bool:
-        """引用要不要改写：只差大小写时要；只差空白与 Unicode 形态的引用本就按比对坐标解析到保留条目。"""
+        """Whether references need rewriting: yes when differing only in case; references differing only in whitespace and
+        Unicode form already resolve to the kept entry by comparison coordinates.
+        """
         return bool(self.kept) and asset_name_comparison_key(self.name) != asset_name_comparison_key(self.kept)
 
     def params(self) -> dict[str, str]:
@@ -471,10 +515,12 @@ class _AssetDrop:
 
 
 def _drop_duplicate_assets(work: _Work) -> None:
-    """资产表里归一后重名的资产留第一条，其余并进它：衍生迁过去，指向它们的引用改写为保留名。
+    """For assets whose names are equal after normalization in the asset table, keep the first and merge the rest into it:
+    derivatives move over, and references to them are rewritten to the kept name.
 
-    落盘顺序保证中途失败后重跑能收敛：引用、产物清单与版本历史先改，删资产的 ``project.json``
-    最后才提交；提交前失败时重跑仍能发现这些重名资产，已改过的引用与登记不再变动。
+    The write order ensures a rerun after a mid-way failure converges: references, artifact manifest and version history
+    change first, and the ``project.json`` that deletes the assets is committed last; on failure before that commit, a
+    rerun still finds these duplicate assets, and already changed references and registrations don't change again.
     """
 
     drops: list[_AssetDrop] = []
@@ -483,6 +529,8 @@ def _drop_duplicate_assets(work: _Work) -> None:
         if not isinstance(bucket, dict):
             continue
         seen: dict[str, str] = {}
+        # The kept entry's derivative table plus derivatives moved in from earlier duplicate assets: one kept entry may absorb
+        # several duplicate assets.
         kept_tables: dict[str, dict[str, Any]] = {}
         for name in list(bucket):
             if not isinstance(name, str):
@@ -528,16 +576,20 @@ def _drop_duplicate_assets(work: _Work) -> None:
 
 
 def _rewrite_dropped_asset_references(work: _Work, drops: list[_AssetDrop]) -> None:
-    """把各集剧本与草稿里指向被去掉资产的引用改写为保留名，规则同资产合并（并为本体）。
+    """Rewrite references in episode scripts and drafts to removed assets to the kept name, by the same rules as asset
+    merge (merge as base look).
 
-    改写的是已确认的正式脚本规划时，确认指纹随之平移，且先于草稿落盘提交：草稿已改写、确认还没
-    平移时失败，重跑就再也认不出那份确认了。v10 之前的项目按当时的草稿名与确认记录字段认这份规划，
-    确认不平移的话，v14→v15 也不会把只有确认规划的集转出正式脚本。
+    When rewriting a confirmed formal script plan, the confirmation fingerprint is carried over and committed before the
+    draft is written: if it failed after the draft was rewritten but before the confirmation was carried over, a rerun
+    would never recognize that confirmation again. Projects before v10 recognize this plan by the draft name and
+    confirmation record fields of that time; without carrying the confirmation over, v14->v15 wouldn't convert episodes
+    with only a confirmed plan into a final script.
     """
 
     renaming = [drop for drop in drops if drop.renames_references]
     if not renaming:
         return
+    # script_review depends on the migration chain indirectly via project_manager; import lazily to break the cycle.
     from lib.script.script_review import (
         carry_confirmation_through_migration,
         content_fingerprint_of_data,
@@ -595,6 +647,8 @@ def _rewrite_dropped_asset_references(work: _Work, drops: list[_AssetDrop]) -> N
     if carried:
         work.project_changed = True
         _commit_project(work, keep_copy=True)
+    # Record each file's rewrite as soon as it's written: on a mid-way failure, a rerun can't detect the already rewritten
+    # episodes, so this record carries them to the retry.
     recorded: set[tuple[int, int]] = set()
     for episode, path, payload, _before, hits in changed:
         ensure_versioned_backup(path, work.schema_version)
@@ -611,17 +665,22 @@ def _rewrite_dropped_asset_references(work: _Work, drops: list[_AssetDrop]) -> N
 
 
 def _carry_merged_derivative_records(work: _Work, drops: list[_AssetDrop]) -> None:
-    """并进保留条目的衍生带上自己的图、清单登记与版本历史，与资产合并处理衍生同一口径。
+    """Derivatives merged into the kept entry carry their images, manifest registrations and version history, on the same
+    basis as asset merge handles derivatives.
 
-    - 迁走的衍生：图从被去掉条目的规范路径搬到保留名下，条目里的路径随之改写；清单登记换键并改路径，
-      依据摘要原样保留；版本历史换键。图不搬的话，之后改名衍生或本体时按规范路径搬图，条目里的路径
-      却对不上，引用就指空了。
-    - 并入已有衍生的：撤掉清单登记与版本历史。留着的登记按不区分大小写的路径占住保留方那个衍生的
-      登记位。它们的图与版本快照文件留在盘上。
+    - Moved derivatives: the image moves from the removed entry's canonical path to under the kept name, and the path
+      in the entry is rewritten; the manifest registration is re-keyed and repathed with the basis digest kept as-is;
+      version history is re-keyed. Without moving the image, a later rename of the derivative or base look would move
+      the image by canonical path while the entry's path doesn't match, and the reference would point at nothing.
+    - Those merged into an existing derivative: withdraw the manifest registration and version history. Leftover
+      registrations would occupy, by case-insensitive path, the registration slot of the kept side's derivative. Their
+      image and version snapshot files stay on disk.
 
-    新键下已有登记或历史时不动；重跑时旧键已不在、图已在新路径，同样收敛。
+    Nothing changes when the new key already has a registration or history; on rerun the old key is gone and the image
+    is already at the new path, so it converges likewise.
     """
 
+    # (removed entry name, kept name, derivative name, manifest path to change) and (removed entry name, derivative name).
     moved: list[tuple[str, str, str, dict[str, str]]] = []
     retired: list[tuple[str, str]] = []
     for drop in drops:
@@ -679,10 +738,12 @@ def _carry_merged_derivative_records(work: _Work, drops: list[_AssetDrop]) -> No
 
 
 def _relocate_derivative_sheet(work: _Work, derivative: object, owner: str, kept: str, name: str) -> dict[str, str]:
-    """把迁走衍生的图从 ``owner`` 名下的规范路径搬到 ``kept`` 名下，改写条目里的路径；返回清单要改的路径。
+    """Move a moved derivative's image from the canonical path under ``owner`` to under ``kept``, rewrite the path in the
+    entry; return the manifest path to change.
 
-    只动指在旧规范路径上的图。不区分大小写的文件系统上新旧路径可能是同一个文件，只改写路径；
-    盘上没有这张图时同样只改写路径，与改名衍生一致；新路径已被别的文件占着时不搬，路径照旧。
+    Only touches images at the old canonical path. On case-insensitive file systems the old and new paths may be the
+    same file, so only the path is rewritten; when the image isn't on disk only the path is rewritten too, consistent
+    with derivative rename; when the new path is occupied by another file, nothing is moved and the path stays.
     """
 
     if not isinstance(derivative, dict):
@@ -708,11 +769,15 @@ def _relocate_derivative_sheet(work: _Work, derivative: object, owner: str, kept
     return {normalize_artifact_path(value): normalize_artifact_path(new_rel)}
 
 
+#: Reference file field -> destination under this asset's name (subdirectory of the asset type directory); multi-image
+#: sequences are named ``name_{seq}``. Sheets live directly in the type directory.
 _REFERENCE_FILE_SUBDIRS = {"reference_image": "refs", "reference_audio": "refs_audio", "reference_images": "refs"}
 
 
 def normalize_shared_reference_files(project_dir: Path, *, schema_version: int) -> list[MigrationAdjustment]:
-    """只规整共用的资产图与参考文件，供资产名称空间迁移在暂存树里提前拆分引用。"""
+    """Normalize only shared sheets and reference files, for the asset name space migration to split references early in
+    the staging tree.
+    """
     project = _load_object(project_dir / "project.json")
     if project is None:
         return []
@@ -727,6 +792,8 @@ def _named_file_fields(work: _Work) -> Iterator[tuple[str, str, dict[str, Any], 
         if not isinstance(bucket, dict):
             continue
         for name, entry in bucket.items():
+            # The copy target builds the file name from the asset name; import bundles run the migration chain before validating
+            # asset names, and a name with path separators would write the copy outside the directory.
             if not isinstance(name, str) or not isinstance(entry, dict) or "/" in name or "\\" in name:
                 continue
             for field_name in named_file_fields(spec):
@@ -734,7 +801,9 @@ def _named_file_fields(work: _Work) -> Iterator[tuple[str, str, dict[str, Any], 
 
 
 def _copy_shared_reference_files(work: _Work) -> None:
-    """资产图与参考文件复制到本资产名下；互相引用时冻结源字节，引用提交失败则源文件与清单一并恢复供重试。"""
+    """Copy sheets and reference files under this asset's name; when assets reference each other, freeze the source bytes;
+    if the reference commit fails, source files and the manifest are both restored for retry.
+    """
     fields = list(_named_file_fields(work))
     frozen: dict[str, bytes] = {}
     before = len(work.adjusted)
@@ -801,11 +870,14 @@ def _copy_shared_reference_files(work: _Work) -> None:
 
 
 def _carry_sheet_claims(work: _Work, sheets: list[tuple[str, str, str, str]]) -> None:
-    """改指到副本的资产图带上清单登记，时效与改指前相同。
+    """Sheets repointed to copies carry their manifest registration, with the same currency as before repointing.
 
-    改指前的时效看登记是否在旧值的路径上：在的话把它换到副本，依据摘要原样保留（副本与原文件同字节，读作时新
-    的仍读作时新）；不在的话本就读作缺失，落点上的登记描述的是被挪成保留副本的那份图，撤掉，不借副本伪造成时新。
-    互相共用时登记可能交叉在对方的路径上，逐条改写会经过同一路径被两个键登记的中间态，所以一次整体提交。
+    Currency before repointing depends on whether the registration is on the old value's path: if so, move it to the
+    copy with the basis digest kept as-is (the copy has the same bytes as the original, so what read as current still
+    reads as current); if not, it already read as missing, and the registration on the destination describes the image
+    moved to a kept copy, so withdraw it rather than faking currency through the copy. When shared mutually,
+    registrations may cross onto each other's paths, and rewriting one by one would pass through an intermediate state
+    where the same path is registered by two keys, so commit everything at once.
     """
 
     if not sheets or not (work.project_dir / MANIFEST_FILENAME).is_file():
@@ -944,7 +1016,7 @@ def _copy_source(project_dir: Path, rel: str) -> Path | None:
 
 @contextlib.contextmanager
 def _displaced_copy(target: Path, schema_version: int) -> Generator[Path]:
-    """保留被替下的文件；外层提交失败时挪回原位，避免重试积累重复保留副本。"""
+    """Keep the displaced file; if the outer commit fails, move it back so retries don't accumulate duplicate kept copies."""
     backup = set_aside_as_kept_copy(target, schema_version)
     try:
         yield backup
@@ -963,7 +1035,9 @@ def _sequenced_copy_target(
     siblings: list[Any],
     planned: dict[str, tuple[bytes | None, MigrationAdjustment]],
 ) -> str:
-    """多图序列里新副本的落点：已有同字节、尚未登记的本资产文件就用它（重跑收敛），否则取最小的空闲序号。"""
+    """Destination of a new copy in a multi-image sequence: reuse an existing same-bytes, not yet registered file of this
+    asset (rerun converges), otherwise take the smallest free sequence number.
+    """
 
     listed = {item.replace("\\", "/") for item in siblings if isinstance(item, str)}
     directory = work.project_dir.joinpath(*target_dir.parts)
@@ -993,12 +1067,14 @@ def _sequenced_copy_target(
 
 
 def _canonical_reference(project_dir: Path, value: str) -> str:
-    """参考文件字段值的项目相对写法。
+    """Project-relative spelling of a reference file field value.
 
-    旧版 PATCH 原样收下任意字符串，运行时按项目内的落点解析：``refs/../refs/名.png``、``./``、反斜杠与
-    指向项目内的绝对路径都归到同一写法，归属判定才认得出它们。落在项目之外的值原样返回，不归任何资产。
+    Old PATCH accepted any string as-is, resolved at runtime to a location within the project: ``refs/../refs/name.png``,
+    ``./``, backslashes and absolute paths pointing into the project all normalize to the same spelling so the
+    ownership check recognizes them. Values outside the project are returned as-is and belong to no asset.
     """
 
+    # Join with the running platform's path semantics: only on Windows is ``C:/...`` recognized as an absolute path.
     joined = os.path.normpath(os.path.join(project_dir, value.replace("\\", "/")))
     for base in dict.fromkeys((os.path.normpath(project_dir), os.path.realpath(project_dir))):
         if joined.startswith(base + os.sep):
@@ -1007,7 +1083,7 @@ def _canonical_reference(project_dir: Path, value: str) -> str:
 
 
 def _named_file_owner(project: dict[str, Any], rel: str) -> tuple[str, str] | None:
-    """按名归属 *rel* 的资产（类型、名字）；不在任何资产名下时为 ``None``。"""
+    """The asset (type, name) that owns *rel* by name; ``None`` when it isn't under any asset's name."""
 
     for asset_type, spec in ASSET_SPECS.items():
         bucket = project.get(spec.bucket_key)
@@ -1021,6 +1097,8 @@ def _named_file_owner(project: dict[str, Any], rel: str) -> tuple[str, str] | No
     return None
 
 
+#: Episode-number prefix of entry ids (consistent with ``script_editor``'s entry id shape, including the ``_N`` split
+#: suffix).
 _ITEM_ID_EPISODE = re.compile(r"\AE(\d+)[SU]\d+(?:_\d+)?\Z")
 _ITEM_ID_PARTS = re.compile(r"\AE(\d+)([SU])(\d+)\Z")
 
@@ -1031,7 +1109,7 @@ def _id_owner_episode(item_id: str) -> int | None:
 
 
 def _fresh_item_id(script: dict[str, Any], taken: set[str]) -> str:
-    """按新增条目的取号规则取号，并避开其他集已经在用的 id。"""
+    """Issue a number by the rule for new entries, avoiding ids already used by other episodes."""
 
     candidate = new_item_id(script)
     match = _ITEM_ID_PARTS.match(candidate)
@@ -1046,11 +1124,12 @@ def _fresh_item_id(script: dict[str, Any], taken: set[str]) -> str:
 
 
 def _repair_item_ids(work: _Work) -> None:
-    """条目 id 在剧本内缺失或重复、或与另一集的条目同号时换号。
+    """Renumber entries whose id is missing or duplicated within the script, or collides with an entry of another episode.
 
-    产物路径只由条目 id 决定，两集同号的条目会认领同一个媒体文件。媒体与登记归 id 前缀 ``E<n>``
-    所指的那一集，前缀对不上任何一个同号集时归账本里靠前的那一集；另一集的条目在本集换新 id、
-    不带走媒体。
+    Artifact paths are determined only by the entry id, so same-numbered entries in two episodes would claim the same
+    media file. Media and registrations go to the episode the id prefix ``E<n>`` points to; when the prefix matches none
+    of the same-numbered episodes, to the earliest in the ledger; the other episode's entry gets a new id in its episode
+    and doesn't take the media.
     """
 
     scripts: list[tuple[int, Path, dict[str, Any], list[Any], str, str]] = []
@@ -1092,6 +1171,8 @@ def _repair_item_ids(work: _Work) -> None:
                 seen.add(current)
                 continue
             old_id = current if isinstance(current, str) else ""
+            # Clear bad ids before issuing numbers: numbering only looks at existing entries, and bad ids shouldn't take part in
+            # the sequence.
             item.pop(id_field, None)
             new_id = _fresh_item_id(script, taken)
             item[id_field] = new_id
@@ -1116,11 +1197,14 @@ def _repair_item_ids(work: _Work) -> None:
 
 
 def _release_media_of(item: dict[str, Any], old_id: str, kind: str) -> None:
-    """换号条目放下原 id 的规范媒体，连同只描述那些媒体的生成状态，读作尚未生成。
+    """A renumbered entry drops the original id's canonical media, along with generation states describing only those
+    media, reading as not yet generated.
 
-    缩略图、视频 URI、生成时刻跟着视频走，尾帧快照、宫格归属跟着分镜图走：主媒体不在时它们描述的是
-    原 id 那一条的产物，一并清掉。指向别处的媒体引用不是原 id 的规范路径，留着，它的伴随状态也留着。
-    落盘的 ``status`` 按剩下的媒体重算，口径同 ``ProjectManager.update_scene_status``。
+    Thumbnails, video URIs and generation times follow the video; end-frame snapshots and grid membership follow the
+    storyboard image: without the main media they describe the original id's artifacts and are cleared too. Media
+    references pointing elsewhere aren't the original id's canonical paths and are kept, along with their companion
+    state. The on-disk ``status`` is recomputed from the remaining media, on the same basis as
+    ``ProjectManager.update_scene_status``.
     """
 
     if item.get("end_frame_image") == resource_relative_path("end_frames", old_id):
@@ -1173,10 +1257,12 @@ def _adjustment_identity(item: MigrationAdjustment) -> str:
 
 
 def normalize_legacy_shapes(project_dir: Path, *, schema_version: int, record: list[MigrationAdjustment]) -> None:
-    """规整 ``project_dir`` 里的旧形态，做过的改动追加进 ``record``；无事可做时不写盘。
+    """Normalize legacy shapes in ``project_dir``, appending the changes made to ``record``; no write when there's nothing
+    to do.
 
-    中途失败时，此前已落盘的改动照样追加进 ``record``：重跑时规整已经发现不了它们，要靠未完成的
-    报告带到重试。``project.json`` 上的改动只在它写盘之后才算落盘。
+    On a mid-way failure, changes already on disk are still appended to ``record``: a rerun's normalization can no longer
+    detect them, so the unfinished report carries them to the retry. Changes to ``project.json`` count as on disk only
+    after it's written.
     """
 
     project_file = project_dir / "project.json"
@@ -1187,6 +1273,9 @@ def normalize_legacy_shapes(project_dir: Path, *, schema_version: int, record: l
     try:
         _drop_duplicate_episodes(work)
         _split_shared_bindings(work)
+        # Asset de-duplication precedes rebinding: at the first ``project.json`` commit its normalizations are already pending,
+        # so what's left is a kept copy that covers all ``project.json`` normalizations. When it carries over confirmation
+        # fingerprints it commits first itself, also leaving a kept copy.
         _drop_duplicate_assets(work)
         _copy_shared_reference_files(work)
         _canonicalize_bindings(work)
@@ -1196,6 +1285,9 @@ def normalize_legacy_shapes(project_dir: Path, *, schema_version: int, record: l
         if work.project_changed:
             _commit_project(work)
     finally:
+        # Changes recorded at a previous mid-way failure may be detected again on rerun (e.g. a rebinding that didn't get
+        # committed): record the same change only once, keeping the earlier record, which carries the kept copy moved out at
+        # that time.
         recorded = {_adjustment_identity(item) for item in record}
         record.extend(item for item in work.adjusted if _adjustment_identity(item) not in recorded)
     if work.adjusted:

@@ -1,6 +1,7 @@
-"""分集规划工具（plan_episodes / reset_episode_planning）经声明入口的 ``ToolOutcome``。
+"""Episode planning tools (plan_episodes / reset_episode_planning) via the declared entry's ``ToolOutcome``.
 
-规划器与重置器经 handler 的关键字参数注入替身；请求校验与迁移阻断走两宿主共用的声明入口。
+Planner and resetter stand-ins are injected via handler keyword arguments; request validation and migration blocking go
+through the declared entry shared by both hosts.
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ from tests.integration.server.agent_tool_support import ToolHarness, run_declare
 
 
 def _fake_planner_cls(result: PlanResult | BaseException, captured: dict[str, Any] | None = None) -> Any:
-    """EpisodePlanner 替身：create() 工厂 + plan() 返回预置结果或抛出预置异常。"""
+    """EpisodePlanner stand-in: create() factory + plan() returning a preset result or raising a preset exception."""
 
     class _FakePlanner:
         @classmethod
@@ -73,7 +74,7 @@ def _episode(episode: int, title: str = "第一章", **overrides: Any) -> Episod
 
 @pytest.fixture(autouse=True)
 def whole_source(request: pytest.FixtureRequest) -> None:
-    """分集规划的准入要求整本源文：用到 ``fake_ctx`` 的用例都先放一份。"""
+    """Episode planning admission requires the whole source: every test using ``fake_ctx`` places one first."""
     if "fake_ctx" in request.fixturenames:
         ctx: ToolHarness = request.getfixturevalue("fake_ctx")
         _write_whole_source(ctx.project_path)
@@ -91,7 +92,7 @@ def _register_whole_source(ctx: ToolHarness) -> None:
 
 
 def _seed_ledger(ctx: ToolHarness, *episodes: tuple[int, str]) -> None:
-    """按播出顺序写入账本条目（集 ID, 标题）。"""
+    """Write ledger entries (episode ID, title) in episode order."""
 
     ctx.pm.project_payload["episodes"] = [
         {"episode": num, "title": title, "source_origin": "whole_source"} for num, title in episodes
@@ -187,6 +188,8 @@ async def test_plan_episodes_rejects_bad_instructions_before_planning(fake_ctx: 
     ("raised", "code"),
     [
         pytest.param(EpisodePlanningError("校验耗尽"), "episode_planning_failed", id="planning-error"),
+        # Exceptions inside the planner such as unconfigured provider or failed model call are not argument problems; they share
+        # the planning-failure code and the UI phrases them in the user's language.
         pytest.param(ValueError("未找到可用的 text 供应商"), "episode_planning_failed", id="provider-error"),
         pytest.param(RuntimeError("HTTP 429"), "episode_planning_failed", id="model-error"),
     ],
@@ -237,7 +240,9 @@ async def test_plan_episodes_attaches_global_volume_review_when_the_source_is_ex
 
 
 async def test_plan_episodes_marks_a_target_volume_derived_from_duration(fake_ctx: ToolHarness) -> None:
-    """折算而来的目标体量在核对材料里标明来源：主 Agent 不能把估算值当成用户给的硬指标。"""
+    """A target volume converted from duration is labelled with its origin in the review material: the main Agent must not
+    take an estimate as a hard target given by the user.
+    """
     volume = EpisodeTargetVolume(units=450, unit_noun="字", source="duration", seconds=90, units_per_second=5.0)
     stats = LedgerStats(total_episodes=30, smallest=[], median_units=812, target_volume=volume)
     result = PlanResult(episodes=[], cursor=None, source_exhausted=True, ledger_stats=stats)
@@ -394,6 +399,7 @@ async def test_reset_episode_planning_reports_a_failed_partial_precheck(fake_ctx
 @pytest.mark.parametrize(
     ("arguments", "field"),
     [
+        # confirm_consumed is the confirmation safety boundary: non-boolean values must be rejected, not coerced to truthiness.
         pytest.param({"confirm_consumed": "true"}, "confirm_consumed", id="string-confirm"),
         pytest.param({"episode_id": 0}, "episode_id", id="zero"),
         pytest.param({"episode_id": -1}, "episode_id", id="negative"),

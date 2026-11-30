@@ -1,6 +1,6 @@
-"""Vertex 凭证文件位置：经 ConfigResolver 的供应商配置取到的凭证文件能被加载。
+"""Vertex credential file location: the credential file obtained from the provider config via ConfigResolver can be loaded.
 
-位置由凭证 id 经数据根布局推导；推导位置没有文件时回退到凭证记录上的路径（存量凭证）。
+The location is derived from the credential id via the data root layout; when the derived location has no file, fall back to the path on the credential record (existing credentials).
 """
 
 from __future__ import annotations

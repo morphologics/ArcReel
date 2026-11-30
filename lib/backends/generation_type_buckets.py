@@ -79,7 +79,7 @@ def _video_fit(snapshot: CapabilitySnapshot | None) -> BucketFit:
 
 
 def builtin_model_buckets(provider_id: str, model_id: str, model_info: CatalogModel) -> frozenset[GenerationTypeBucket]:
-    """内置模型具备的任务类型桶；文本 / 音频模型恒为空集。"""
+    """Task type buckets a built-in model has; always empty for text"""
     return builtin_model_bucket_fit(provider_id, model_id, model_info).buckets
 
 
@@ -109,7 +109,7 @@ def custom_model_buckets(
     endpoint_spec: EndpointSpec | None = None,
     entry_binding: str | None = None,
 ) -> frozenset[GenerationTypeBucket]:
-    """自定义供应商模型具备的任务类型桶；文本 / 音频 endpoint 与未知 endpoint 恒为空集。"""
+    """Task type buckets a custom provider model has; always empty for text / audio endpoints and unknown endpoints."""
     return custom_model_bucket_fit(
         endpoint=endpoint,
         model_id=model_id,

@@ -21,6 +21,7 @@ async def test_get_all_providers_status_empty(config_service: ConfigService):
 
 
 async def test_provider_status_models_isolated_from_catalog(config_service: ConfigService):
+    # The models return value must be isolated from the catalog query's process-level index: mutating its mutable containers must not pollute the catalog.
     from lib.catalog import query as catalog
 
     statuses = await config_service.get_all_providers_status()
@@ -34,6 +35,7 @@ async def test_provider_status_models_isolated_from_catalog(config_service: Conf
 
 
 async def test_provider_becomes_ready(config_service: ConfigService, db_session: AsyncSession):
+    # status is determined by the active credential in the credential table, not by the ProviderConfig table
     cred_repo = CredentialRepository(db_session)
     await cred_repo.create("gemini-aistudio", "default", api_key="AIza-test")
     await db_session.flush()
@@ -89,6 +91,7 @@ async def test_set_max_workers_rejects_invalid_values(config_service: ConfigServ
         await config_service.set_provider_config("dashscope", key, value)
     assert exc_info.value.key == key
     assert exc_info.value.value == value
+    # The router relies on code/params to render i18n messages generically; the contract is pinned here
     assert exc_info.value.code == "max_workers_must_be_positive_integer"
     assert exc_info.value.params == {"field": key, "value": value}
 
@@ -102,12 +105,14 @@ async def test_set_max_workers_accepts_positive_integers(config_service: ConfigS
 
 @pytest.mark.parametrize(("raw", "canonical"), [(" 5 ", "5"), ("+5", "5"), ("1_0", "10")])
 async def test_set_max_workers_canonicalizes_on_write(config_service: ConfigService, raw: str, canonical: str):
+    # Non-canonical forms accepted by int() are normalized on save, so readers and the number input both get a pure digit string
     await config_service.set_provider_config("ark", "video_max_workers", raw)
     config = await config_service.get_provider_config("ark")
     assert config["video_max_workers"] == canonical
 
 
 async def test_set_other_number_keys_not_restricted_to_integers(config_service: ConfigService):
+    # request_gap / *_rpm semantics allow decimals and are not bound by the positive-integer check of capacity keys
     await config_service.set_provider_config("gemini-aistudio", "request_gap", "0.5")
     config = await config_service.get_provider_config("gemini-aistudio")
     assert config["request_gap"] == "0.5"

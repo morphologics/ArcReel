@@ -1,4 +1,6 @@
-"""「AI 规划分集」逐窗串联：真实队列与 worker 上经服务命令规划到结尾、停止与接续。"""
+""""AI episode planning" window by window: on a real queue and worker, planning to the end via the service
+command, stopping and continuing.
+"""
 
 from __future__ import annotations
 
@@ -44,16 +46,21 @@ _CHAPTERS = (
     "第三章。两人从此卷入江湖漩涡之中。",
 )
 _ANCHORS = ("玉中藏着剑诀。", "被追杀的少女。", "卷入江湖漩涡之中。")
+# A window holds just over one chapter: the first two windows are not the last, and the third window's
+# remainder is under 1.2 windows, so it extends to the end
 _WINDOW_CHARS = len(_CHAPTERS[0]) + 3
 
 
 class _Generator:
-    """窗口里出现的每个锚点各回一集；``hold`` 置位时第一次调用停在模型请求里，直到测试放行。"""
+    """Returns one episode for each anchor appearing in the window; when ``hold`` is set the first call stays in
+    the model request until the test releases it.
+    """
 
     model = "fake-model"
 
     def __init__(self, *, hold: bool = False, planning_output_budget: int = 64000, stuck: bool = False) -> None:
         self.planning_output_budget = planning_output_budget
+        #: When set, no split point is found in the window: no episodes are returned.
         self.stuck = stuck
         self.prompts: list[str] = []
         self.started = asyncio.Event()
@@ -155,6 +162,7 @@ def _use_generator(
     monkeypatch: pytest.MonkeyPatch, generator: _Generator, *, window_chars: int = _WINDOW_CHARS
 ) -> None:
     async def create(_cls, path):
+        # Construct in a worker thread like EpisodePlanner.create: constructing ProjectManager creates directories.
         return await asyncio.to_thread(EpisodePlanner, path, generator=generator, window_chars=window_chars)
 
     monkeypatch.setattr(EpisodePlanner, "create", classmethod(create))
@@ -403,6 +411,8 @@ async def test_the_gap_left_by_a_deleted_middle_episode_is_planned_back(
     assert isinstance(preview, EpisodeDeletionConfirmationRequired)
     delete_episode(projects, "planning", middle["episode"], revision=preview.impact.revision)
 
+    # One-click planning does not backfill empty segments: the planning start derived from the ledger is still at
+    # the end
     again = await start_episode_planning(ToolRequest(PlanEpisodesRequest()), _scope(projects), _WEB, services)
     assert again.problem is None
     await _wait_until_idle(session_factory)

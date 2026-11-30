@@ -1,20 +1,32 @@
-"""恢复流水线：带结构快照的删除记录只经这一条路径恢复（``docs/adr/0107``）。
+"""Restore pipeline: deletion records with a structure snapshot are restored only through this one path
+(``docs/adr/0107``).
 
-1. 在项目回收站目录下的临时目录里，把记录的结构快照与被删文件铺成一个临时项目；
-2. 跑源文编码迁移与项目迁移链（与归档导入相同的两步，schema 相同时为空操作）。归档导入的目录树修复、
-   数据校验与导入激活面向完整项目，在缺少其余媒体的临时项目上会误报，这里不跑；
-3. 按对象类型的落地规则，按身份（不是删除时的原路径）从迁移后的临时项目取出对象；
-4. 先取规则声明的领域锁、再取项目锁，再核对一次记录仍在，按落地规则把对象加回当前项目，并为加回的产物补录。
-   落地失败时撤掉本次新建的文件，记录原样保留。
+1. In a temporary directory under the project trash directory, lay out the record's structure snapshot and the
+   deleted files as a temporary project;
+2. run the source encoding migration and the project migration chain (the same two steps as archive import; a no-op
+   when the schema is the same). Archive import's tree repair, data validation and import activation target a
+   complete project and would raise false alarms on a temporary project missing the other media, so they are not
+   run here;
+3. by the object type's landing rules, take the object from the migrated temporary project by identity (not by its
+   original path at deletion);
+4. take the domain locks declared by the rule, then the project lock, re-check that the record still exists, add the
+   object back into the current project by the landing rules, and back-fill registrations for added-back artifacts.
+   On landing failure, the files newly created this time are removed and the record is kept as-is.
 
-迁移失败、或迁移后的临时项目里取不出对象时降级（没有被删文件的记录不降级，记录保留）。读写故障（``OSError``，
-文件缺失除外）不降级：磁盘满、权限不足等可以排除后重试，错误原样抛出，记录保留。降级时被删的媒体等文件按迁移后（迁移中途失败时为失败那一刻）的路径，
-照只涉及文件的记录的规则加回（原路径空闲则回原路径，否则作为历史版本或换新名）；被删的结构文件不加回，
-留在记录里只能下载。
+On migration failure, or when the object can't be taken from the migrated temporary project, it degrades (records
+without deleted files don't degrade; the record is kept). Read/write faults (``OSError``, except missing files)
+don't degrade: disk full, insufficient permissions etc. can be fixed and retried; the error is raised as-is and
+the record kept. When degrading, deleted media and other files are added back at their post-migration paths (or as
+of the moment of failure when migration failed mid-way), following the rules for file-only records (back to the
+original path if free, otherwise as a historical version or under a new name); deleted structure files are not
+added back and remain in the record, download only.
 
-临时项目迁移得出的项目级状态（如集 ID 高水位）留在临时目录里随之丢弃：落地规则只把取出的对象加回当前项目。
+Project-level state produced by migrating the temporary project (such as the episode ID high-water mark) stays in
+the temporary directory and is discarded with it: the landing rules only add the taken objects back into the
+current project.
 
-新的对象类型在 :func:`_rules` 里登记一个取出函数，返回描述落地的 :class:`Restoration`。
+A new object type registers a take function in :func:`_rules` that returns a :class:`Restoration` describing the
+landing.
 """
 
 from __future__ import annotations
@@ -44,15 +56,21 @@ __all__ = ["Landing", "Restoration", "RestoreBlocked", "TakeRule", "restore_stru
 
 logger = logging.getLogger(__name__)
 
+#: Migration steps may rewrite text files in place; files with these suffixes are copied into the temporary project,
+#: the rest (media) are hard-linked to avoid copying large files.
 _COPIED_SUFFIXES = frozenset({".json", ".md", ".txt"})
 
 
 class RestoreBlocked(ConflictError):
-    """对象此刻不能恢复、但之后可以（如所属的集也在项目回收站里）：取出规则抛它时不降级，记录原样保留。"""
+    """The object can't be restored right now but can later (e.g. its episode is also in the project trash): when a take
+    rule raises it, there's no degradation and the record is kept as-is.
+    """
 
 
 class Landing:
-    """一次恢复在当前项目里新建的文件与目录；:meth:`rollback` 撤掉它们，当前项目回到恢复前。从不覆盖现有文件。"""
+    """Files and directories newly created in the current project by one restore; :meth:`rollback` removes them and the
+    current project returns to its pre-restore state. Never overwrites existing files.
+    """
 
     def __init__(self, project_dir: Path) -> None:
         self.project_dir = project_dir
@@ -64,7 +82,7 @@ class Landing:
         return not (target.exists() or target.is_symlink())
 
     def place(self, staged: Path, rel: str, *, original: str) -> None:
-        """把临时项目里的 ``staged`` 移到当前项目的 ``rel``；``rel`` 必须空闲。"""
+        """Move ``staged`` from the temporary project to ``rel`` in the current project; ``rel`` must be free."""
         target = self._target(rel)
         from lib.infra.project_write_journal import track_write
 
@@ -80,10 +98,13 @@ class Landing:
     def rollback(self) -> None:
         for path in reversed(self._created):
             if path.is_dir() and not path.is_symlink():
+                # Remove newly created directories too: a leftover empty directory would make a retry treat it as an identity
+                # conflict. Directories that something else wrote content into meanwhile are kept.
                 with suppress(OSError):
+                    # only delete directories newly created this time that are still empty
                     path.rmdir()  # hard-delete: rollback -- 只删本次新建且仍为空的目录
             else:
-                # hard-delete: rollback -- 恢复落地失败时撤掉本次新建的文件，记录里的原件不动
+                # on restore landing failure remove the files newly created this time; the originals in the record are untouched
                 path.unlink(missing_ok=True)
 
     def _target(self, rel: str) -> Path:
@@ -103,10 +124,12 @@ class Landing:
 
 @dataclass(frozen=True, slots=True)
 class Restoration:
-    """从临时项目取出、待加回当前项目的一个对象。
+    """One object taken from the temporary project, to be added back into the current project.
 
-    ``land`` 在 ``locks`` 与项目锁之内执行，经 :class:`Landing` 写文件，产物补录放在最后，返回加回后的对象描述
-    （换了名或身份时）；它抛错时本次新建的文件被撤掉。``after`` 在锁外、落地成功后执行（发领域刷新信号等）。
+    ``land`` runs within ``locks`` and the project lock, writes files via :class:`Landing`, does artifact back-fill
+    last, and returns the added-back object descriptor (when the name or identity changed); if it raises, the files
+    newly created this time are removed. ``after`` runs outside the locks after a successful landing (sending domain
+    refresh signals, etc.).
     """
 
     land: Callable[[Landing], Mapping[str, Any] | None]
@@ -114,10 +137,14 @@ class Restoration:
     after: Callable[[], None] = field(default=lambda: None)
 
 
+#: ``(current project dir, migrated temporary project dir, object descriptor) -> Restoration``; raises
+#: ``trash_restore_failed`` when the object is no longer in the temporary project.
 TakeRule = Callable[[Path, Path, Mapping[str, Any]], Restoration]
 
 
 def _rules() -> Mapping[str, TakeRule]:
+    # The take and landing rules for each object depend on this module's Landing / Restoration; a top-level import would
+    # create a cycle.
     from lib.edit_timeline.trash import EDIT_TIMELINE_KIND, take_edit_timeline
     from lib.episode.episode_trash import EPISODE_KIND, take_episode
     from lib.episode.source_trash import SOURCE_FILE_KIND, take_source_file
@@ -141,12 +168,16 @@ def _rules() -> Mapping[str, TakeRule]:
 
 
 def restore_structural(project_dir: Path, record: TrashRecord) -> RestoreResult:
-    """把一条带结构快照的删除记录经流水线加回 ``project_dir``，成功后记录消失；降级时记录只剩结构文件。调用方不持锁。"""
+    """Add a deletion record with a structure snapshot back into ``project_dir`` through the pipeline; on success the
+    record disappears; on degradation the record keeps only the structure files. The caller holds no locks.
+    """
     rule = _rules().get(str(record.object.get("kind")))
     if rule is None:
         raise BadRequestError("trash_restore_unsupported")
     record_dir = project_trash.trash_dir(project_dir) / record.id
     with tempfile.TemporaryDirectory(prefix=".restore-", dir=record_dir.parent) as tmp:
+        # The temporary project is laid out in the data-root layout so landing rules can run domain flows in it with
+        # ProjectManager (e.g. the rename cascade for an asset rename).
         staged = DataRootLayout(Path(tmp)).projects_dir / project_dir.name
         with project_metadata_lock(project_dir):
             _require_unchanged(project_dir, record)
@@ -159,14 +190,20 @@ def restore_structural(project_dir: Path, record: TrashRecord) -> RestoreResult:
             raise
         except Exception as exc:
             if isinstance(exc, OSError) and not isinstance(exc, FileNotFoundError):
+                # After a read/write fault is fixed, a retry can restore in the original structure; degrading would consume the
+                # record and lose the structure. A missing file is permanent and a retry won't succeed, so it degrades as usual.
                 raise
             if not record.files:
+                # An object that exists only in the structure has nothing to add back after degradation, and consuming the record
+                # would lose it: keep the record so it can be retried later.
                 logger.warning("Deletion record %s cannot be restored with its original structure, keeping the record", record.id, exc_info=True)
                 raise ConflictError("trash_restore_unsupported") from exc
             logger.warning("Deletion record %s cannot be restored with its original structure, falling back to restoring files only", record.id, exc_info=True)
             return _restore_files_only(project_dir, record, staged)
         landing = Landing(project_dir)
         with restoration.locks(), project_metadata_lock(project_dir):
+            # The lock was released during migration: a concurrent restore or expiry cleanup may have taken the record, and
+            # landing now would leave an object without a record.
             _require_unchanged(project_dir, record)
             try:
                 landed = restoration.land(landing)
@@ -179,7 +216,9 @@ def restore_structural(project_dir: Path, record: TrashRecord) -> RestoreResult:
 
 
 def _restore_files_only(project_dir: Path, record: TrashRecord, staged: Path) -> RestoreResult:
-    """降级：临时项目里被删的非结构文件按它们此刻的路径加回，记录里的结构文件留着只能下载。"""
+    """Degradation: deleted non-structure files in the temporary project are added back at their current paths; the
+    structure files in the record remain, download only.
+    """
     files = [(staged / rel, rel) for rel in _non_structure_files(staged)]
     kept = tuple(rel for rel in record.files if project_trash.is_structure_file(rel))
 
@@ -196,15 +235,19 @@ def _restore_files_only(project_dir: Path, record: TrashRecord, staged: Path) ->
 
 
 def _require_unchanged(project_dir: Path, record: TrashRecord) -> None:
-    """记录仍在、且仍是这次恢复读到的样子；调用方持有项目锁。不在时抛 ``trash_record_not_found``。"""
+    """The record still exists and is still as this restore read it; the caller holds the project lock. Raises
+    ``trash_record_not_found`` when it's gone.
+    """
     if project_trash.require_record(project_dir, record.id) != record:
         raise ConflictError("trash_restore_download_only", id=record.id)
 
 
 def _non_structure_files(staged: Path) -> list[str]:
-    """临时项目里的非结构文件：结构快照只收结构文件，所以它们都是记录里被删的文件（可能已被迁移步挪了位置）。
+    """Non-structure files in the temporary project: the structure snapshot only holds structure files, so these are all
+    deleted files from the record (possibly moved by migration steps).
 
-    不收私有区、项目根下的迁移记录等隐藏文件、迁移备份与符号链接。
+    Excludes hidden files such as the private area and migration records at the project root, migration backups and
+    symlinks.
     """
     found: list[str] = []
     for dirpath, dirnames, filenames in os.walk(staged):

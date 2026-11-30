@@ -1,13 +1,15 @@
-"""图片指令式编辑（image edit）任务执行层。
+"""Execution layer for instruction-based image edit tasks.
 
-编辑语义（见 ``docs/adr/0050`` 与 GLOSSARY.md「图片编辑」术语）：以资源的当前图为唯一
-参考图、用户编辑指令为唯一 prompt 调用 i2i，产出新图覆盖 current 并自动进版本历史；
-原 image_prompt 不回写——编辑是对**图**的分叉而非对 prompt 的分叉。
+Edit semantics (see ``docs/adr/0050`` and the "image edit" term in GLOSSARY.md): call i2i with the resource's
+current image as the only reference image and the user's edit instruction as the only prompt; the new image
+overwrites current and goes into version history automatically; the original image_prompt is not written back -- an
+edit forks the **image**, not the prompt.
 
-支持的资源：character / scene / prop / product 四类资产图 + 角色衍生资产图 + storyboard 分镜图。
-「当前图路径解析」与「按资源类型写回」复用生成链路的既有口径（资产 sheet 字段 /
-剧本 generated_assets），由 :func:`resolve_current_image_rel` 统一提供给路由
-（入队前校验）与 executor（执行时读取），两侧口径不分叉。
+Supported resources: the four kinds of asset sheets character / scene / prop / product + character derivative sheets
++ storyboard images. "Resolving the current image path" and "writing back by resource type" reuse the existing rules
+of the generation pipeline (asset sheet field / script generated_assets), provided uniformly by
+:func:`resolve_current_image_rel` to the route (validation before enqueue) and the executor (reading at execution
+time), so the two sides never diverge.
 """
 
 from __future__ import annotations
@@ -60,15 +62,19 @@ from server.services.tasks.formal_image_commit import (
     storyboard_formal_image_callback,
 )
 
+# source value marking "instruction-based edit" in version records; the frontend shows an edit marker based on it
+# (same mechanism as manual_upload)
 IMAGE_EDIT_VERSION_SOURCE = "image_edit"
 
 
 def _derivative_target(artifact_id: str) -> DerivativeSheetTarget:
-    """把已解析成落盘真名的 ``本体/衍生`` id 还原为写回坐标。"""
+    """Restore a ``base/derivative`` id already resolved to its real on-disk names into write-back coordinates."""
     owner_key, derivative_key = split_derivative_artifact_id(artifact_id)
     return DerivativeSheetTarget(owner_key=owner_key, derivative_key=derivative_key)
 
 
+# Allowlist of editable resource types (the singular form used by the API contract; apart from storyboard and
+# derivatives it comes from the same source as ASSET_SPECS)
 EDITABLE_RESOURCE_TYPES: tuple[str, ...] = (*ASSET_SPECS.keys(), "storyboard", DERIVATIVE_TASK_TYPE)
 
 
@@ -95,14 +101,18 @@ def _build_image_edit_basis(
         return build_storyboard_image_visual_basis(
             resource_id=resource_id,
             image_prompt=instruction,
+            # Editing sends only the instruction; project style is not a provider input.
             style="",
             aspect_ratio=aspect_ratio,
             references=(source,),
         )
     return build_asset_sheet_visual_basis(
+        # Derivatives share the asset-sheet basis kind with the base look; only the asset id is written as
+        # "base/derivative".
         asset_type=DERIVATIVE_ASSET_TYPE if resource_type == DERIVATIVE_TASK_TYPE else resource_type,
         asset_id=resource_id,
         description=instruction,
+        # Asset editing likewise omits the normal generation style expansion.
         style="",
         style_description="",
         aspect_ratio=aspect_ratio,
@@ -111,7 +121,7 @@ def _build_image_edit_basis(
 
 
 def edit_version_resource_type(resource_type: str) -> str:
-    """API 契约的单数 resource_type → VersionManager / 事件层的复数资源类型。"""
+    """Singular resource_type of the API contract -> plural resource type of VersionManager / the event layer."""
     if resource_type == "storyboard":
         return "storyboards"
     if resource_type == DERIVATIVE_TASK_TYPE:
@@ -125,15 +135,17 @@ def resolve_current_image_rel(
     resource_id: str,
     script: dict[str, Any] | None = None,
 ) -> str | None:
-    """解析资源当前图的项目相对路径（只解析登记指针，可用性由 Artifact Manifest 判定）。
+    """Resolve the project-relative path of the resource's current image (only resolves the registered pointer;
+    availability is decided by the Artifact Manifest).
 
-    - 资产（character / scene / prop / product）：读 project.json 对应 bucket 的 sheet
-      字段；资产不存在抛 ``KeyError``，sheet 未设置返回 ``None``。
-    - 角色衍生：``resource_id`` 是 ``本体名/衍生名``，读本体条目衍生表内那一行的 sheet
-      字段；本体或衍生不存在抛 ``KeyError``，尚未生成时返回 ``None``。
-    - storyboard：读剧本条目的 ``generated_assets.storyboard_image``（宫格项目可能
-      指向 ``scene_{id}_first.png``）；没有登记指针即没有产物，不按同名文件推断
-      current；条目不存在抛 ``KeyError``。
+    - Assets (character / scene / prop / product): read the sheet field of the matching bucket in project.json;
+      raises ``KeyError`` if the asset does not exist, returns ``None`` if the sheet is not set.
+    - Character derivative: ``resource_id`` is ``base name/derivative name``; read the sheet field of that row in
+      the base-look entry's derivative table; raises ``KeyError`` if the base look or derivative does not exist,
+      returns ``None`` if not generated yet.
+    - storyboard: read ``generated_assets.storyboard_image`` of the script entry (in grid projects it may point to
+      ``scene_{id}_first.png``); no registered pointer means no artifact, current is not inferred from a same-named
+      file; raises ``KeyError`` if the entry does not exist.
     """
     return resolve_current_image_pointer(project, resource_type, resource_id, script)[1]
 
@@ -161,12 +173,14 @@ def resolve_current_image_pointer(
         pointer = get_generated_assets(item).get("storyboard_image")
         if isinstance(pointer, str) and pointer:
             return resolved_id, pointer
+        # No registered pointer means no artifact: a same-named file is no evidence that it belongs to this shot.
         return resolved_id, None
 
     if resource_type == DERIVATIVE_TASK_TYPE:
         try:
             owner_name, derivative_name = split_derivative_artifact_id(resource_id)
         except ValueError as exc:
+            # An ID that is not "base name/derivative name" points to no derivative; handled the same as not existing
             raise KeyError(f"derivative not found: {resource_id}") from exc
         try:
             target = resolve_derivative_target(project, owner_name, derivative_name)
@@ -180,6 +194,8 @@ def resolve_current_image_pointer(
 
     spec = ASSET_SPECS[resource_type]
     bucket = project.get(spec.bucket_key)
+    # The asset name in the request and the bucket key may be either NFC or NFD; resolve the real on-disk key via the
+    # coordinate system
     key = resolve_asset_key(bucket, resource_id)
     entry = bucket.get(key) if isinstance(bucket, dict) and key is not None else None
     if not isinstance(entry, dict):
@@ -292,14 +308,16 @@ async def execute_image_edit_task(
     task_id: str | None = None,
     claimed_provider_id: str | None = None,
 ) -> dict[str, Any]:
-    """执行图片编辑任务：读 current 图 → i2i → 新版本覆盖 current → 按资源类型写回。
+    """Run an image edit task: read the current image -> i2i -> new version overwrites current -> write back by
+    resource type.
 
-    编辑必然 i2i（唯一入队即知任务类型的图片任务，见 ``docs/adr/0001``）：参考图恒为当前图一张，
-    共享流水线据此恒走 i2i 槽；backend 调用失败时 current 图指针与资源写回
-    不被触碰（MediaGenerator 仅在成功后覆盖 output 并登记新版本，写回也不会发生）。
-    旧图基线登记（见 ``_pre_submit`` 里的 ``ensure_current_tracked`` 调用）先于 backend 调用发生，与
-    backend 成败无关、失败时不回滚——保证编辑前的旧图始终可回滚，不属于编辑产出
-    的版本变更范畴。
+    An edit is always i2i (the only image task whose task type is known at enqueue, see ``docs/adr/0001``): the
+    reference image is always the single current image, so the shared pipeline always takes the i2i slot; when the
+    backend call fails, the current image pointer and the resource write-back are not touched (MediaGenerator only
+    overwrites output and registers a new version after success, and the write-back does not happen either).
+    Baseline registration of the old image (see the ``ensure_current_tracked`` call in ``_pre_submit``) happens
+    before the backend call, independent of backend success, and is not rolled back on failure -- it guarantees the
+    pre-edit image can always be rolled back to, and is not part of the version changes produced by the edit.
     """
     resource_type = str(payload.get("resource_type") or "")
     if resource_type not in EDITABLE_RESOURCE_TYPES:
@@ -315,6 +333,8 @@ async def execute_image_edit_task(
         raise ValueError("script_file is required for storyboard image_edit task")
 
     version_resource_type = edit_version_resource_type(resource_type)
+    # Register the snapshot as soon as it is built in the thread: if cancellation lands during preparation the return
+    # value is lost, so the snapshot directory is reclaimed via the registration.
     frozen_snapshots: list[FrozenImageReferences] = []
 
     def _prepare():
@@ -343,6 +363,9 @@ async def execute_image_edit_task(
         return _project, _project_path, _source
 
     def _freeze(_project: dict[str, Any], _project_path: Path, _source: _ImageEditSource):
+        # The asset name may come in as either NFC or NFD: the selection seam returns the real on-disk key, and later
+        # version registration and the canonical image path are all written with it, to avoid the same asset producing
+        # files and version records in two encodings.
         _key = _source.resource_id
         _current_image = _project_path / _source.artifact_path
         _aspect_ratio = get_aspect_ratio(_project, version_resource_type)
@@ -398,6 +421,10 @@ async def execute_image_edit_task(
 
     async def _pre_submit(generator: Any) -> None:
         await asyncio.to_thread(assert_artifact_input_claims_usable, project_path, project, formal_claims)
+        # If the old image has no version record yet (e.g. in an old grid project current points to a non-canonical
+        # path), register it first with neutral metadata, guaranteeing the pre-edit image can be rolled back to; this
+        # also keeps ensure_current_tracked inside generate_image_async from writing the edit instruction / edit
+        # marker onto the old version. When a version record already exists this call is a no-op.
         await run_sync_transaction(
             generator.versions.ensure_current_tracked,
             version_resource_type,
@@ -456,6 +483,9 @@ async def execute_image_edit_task(
             project_manager=get_project_manager(),
         )
 
+    # The only reference image is the current image (i2i), and the prompt is only the edit instruction (the original
+    # image_prompt is not concatenated / the generation path's automatic reference image collection is not appended);
+    # the provider and the frozen basis share the task-owned source image bytes.
     return await run_formal_image_task(
         project_name=project_name,
         payload=payload,

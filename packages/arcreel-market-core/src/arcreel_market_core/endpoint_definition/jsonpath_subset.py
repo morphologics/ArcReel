@@ -1,14 +1,17 @@
-"""RFC 9535 JSONPath 受限子集的语法闸门。
+"""Syntax gate for a restricted subset of RFC 9535 JSONPath.
 
-定义里的每条取值路径都必须落在这个子集内：``$`` 起头、只用 child segment（``.name`` /
-``['name']`` / ``[n]`` 含负下标 / ``[*]`` / ``[a:b]``）、过滤器只做 ``@`` 单值查询与字面量
-比较并以 ``&&`` ``||`` 组合，``!`` 只作用于括号组或存在性判定。递归下降、联合选择器、切片
-step、函数扩展一律拒绝：它们在各实现之间行为分叉，写定义的人无从预期前端预览与后端执行是否
-一致。字面量与转义按 RFC 文法收严（禁前导零、引号只在同种串内转义），免得闸门放行的路径被
-运行时的严格实现拒绝。
+Every value path in a definition must fall within this subset: starting with ``$``, using only child segments
+(``.name`` / ``['name']`` / ``[n]`` including negative indexes / ``[*]`` / ``[a:b]``), with filters only doing ``@``
+singular queries and literal comparisons combined with ``&&`` and ``||``, and ``!`` applying only to a parenthesized
+group or an existence test. Recursive descent, union selectors, slice step, and function extensions are all rejected:
+their behavior diverges among implementations, so whoever writes a definition cannot predict whether the frontend
+preview and the backend execution agree. Literals and escapes are tightened per the RFC grammar (no leading zeros,
+quotes escaped only inside strings of the same kind), so that a path the gate lets through is not rejected by a strict
+runtime implementation.
 
-本模块只解析与拒绝，不求值——求值由运行时的 JSONPath 实现负责。解析结果里保留段序列，供
-校验器判断路径是否含通配（对象通配只取首个，键序在两端可能不同）。
+This module only parses and rejects, and does not evaluate; evaluation is the job of the runtime JSONPath
+implementation. The parse result keeps the segment sequence so the validator can tell whether a path contains a
+wildcard (an object wildcard takes only the first, and key order may differ between the two ends).
 """
 
 from __future__ import annotations
@@ -18,12 +21,13 @@ from enum import StrEnum
 
 from arcreel_market_core.definition_diagnostics import DefinitionErrorCode
 
+# Escape characters independent of quote kind; ``'`` and ``"`` can be escaped only inside a string of the same quote kind, added per string.
 _ESCAPES = frozenset({"n", "t", "r", "b", "f", "/", "\\"})
 _COMPARISON_OPERATORS = ("==", "!=", "<=", ">=", "<", ">")
 _LITERAL_KEYWORDS = ("true", "false", "null")
 
-#: RFC 9535 的 ``S``：只有空格、制表、LF、CR。`str.isspace` 还认 ``\v`` / ``\f`` / ``\xa0``，
-#: 用它当闸门会放行符合实现的求值器要拒的路径。
+# RFC 9535 ``S``: only space, tab, LF, CR. `str.isspace` also accepts ``\v`` / ``\f`` / ``\xa0``,
+# and using it as the gate would let through paths that a conforming evaluator rejects.
 _RFC_BLANK = frozenset({" ", "\t", "\n", "\r"})
 
 
@@ -37,7 +41,7 @@ class SegmentKind(StrEnum):
 
 @dataclass(frozen=True)
 class PathSegment:
-    """一个 child segment。闸门只关心它是哪一类选择器，选中的具体键或下标归求值方。"""
+    """One child segment. The gate only cares which kind of selector it is; the concrete selected key or index belongs to the evaluator."""
 
     kind: SegmentKind
 
@@ -53,7 +57,7 @@ class ParsedJsonPath:
 
 
 class JsonPathSubsetError(ValueError):
-    """路径落在子集之外。``code`` 直接进诊断，``position`` 是出问题的字符序号，从 1 起数。"""
+    """The path falls outside the subset. ``code`` goes straight into the diagnostic, and ``position`` is the offending character number, counted from 1."""
 
     def __init__(self, code: DefinitionErrorCode, position: int, source: str) -> None:
         super().__init__(f"{source!r}[{position}]: {code.value}")
@@ -63,23 +67,23 @@ class JsonPathSubsetError(ValueError):
 
 
 def parse_json_path(source: object) -> ParsedJsonPath:
-    """解析一条路径，越出子集即抛 :class:`JsonPathSubsetError`。"""
+    """Parses one path, raising :class:`JsonPathSubsetError` as soon as it leaves the subset."""
     if not isinstance(source, str):
         raise JsonPathSubsetError(DefinitionErrorCode.JSONPATH_NOT_A_STRING, 1, str(source))
-    # 首尾只按 RFC 的 S 判定：`str.strip` 还剥 U+00A0 / U+0085，而它们是合法的成员名字符，
-    # 以 `$.foo ` 结尾的路径会被误报成首尾带空白。
+    # Trim leading/trailing only by the RFC's S: `str.strip` also strips U+00A0 / U+0085, which are valid member-name characters,
+    # so a path ending in `$.foo ` would be wrongly reported as having leading/trailing whitespace.
     if source and (source[0] in _RFC_BLANK or source[-1] in _RFC_BLANK):
         raise JsonPathSubsetError(DefinitionErrorCode.JSONPATH_SURROUNDING_WHITESPACE, 1, source)
     return _Parser(source).parse()
 
 
 def _is_ascii_digit(char: str) -> bool:
-    """RFC 9535 的下标与数字字面量只认 ASCII 数字；`str.isdigit` 还认阿拉伯-印度数字等。"""
+    """RFC 9535 indexes and numeric literals accept only ASCII digits; `str.isdigit` also accepts Arabic-Indic digits and others."""
     return "0" <= char <= "9"
 
 
 def _is_extended(char: str) -> bool:
-    """RFC 9535 名字里的 ``%x80-10FFFF``：代理码位不在其中，落单时不是合法码点。"""
+    """``%x80-10FFFF`` in an RFC 9535 name: surrogate code points are not in it, and a lone one is not a valid code point."""
     return ord(char) > 127 and not 0xD800 <= ord(char) <= 0xDFFF
 
 
@@ -92,7 +96,7 @@ def _is_name_char(char: str) -> bool:
 
 
 class _Parser:
-    """手写的下降解析器：每条禁用构造都对应一个显式诊断码，而不是笼统的语法错。"""
+    """Hand-written recursive-descent parser: every banned construct maps to an explicit diagnostic code, rather than a generic syntax error."""
 
     def __init__(self, source: str) -> None:
         self._source = source
@@ -188,12 +192,13 @@ class _Parser:
             self._pos += 1
 
     def _read_quoted(self) -> None:
-        """引号名选择器。转义集按引号种类分开：单引号串只能转义 ``'``，双引号串只能转义 ``"``。"""
+        """Quoted name selector. The escape set is split by quote kind: a single-quoted string can escape only ``'``, and a double-quoted string only ``"``."""
         quote = self._peek()
         allowed = _ESCAPES | {quote}
         self._pos += 1
         while not self._eof() and self._peek() != quote:
             if self._peek() != "\\":
+                # A lone surrogate code point is not a valid code point: after JSON decoding it arrives as a bare character, which the escape check cannot see.
                 if self._peek() < " " or "\ud800" <= self._peek() <= "\udfff":
                     raise self._fail(DefinitionErrorCode.JSONPATH_SYNTAX)
                 self._pos += 1
@@ -210,7 +215,7 @@ class _Parser:
         self._pos += 1
 
     def _read_unicode_escape(self) -> None:
-        """``\\uXXXX``：高代理必须紧跟低代理的转义，落单的任一半都不是合法码点。"""
+        """A Unicode ``uXXXX`` escape (after the backslash): a high surrogate must be immediately followed by a low-surrogate escape, and either half alone is not a valid code point."""
         code = self._read_four_hex()
         if 0xDC00 <= code <= 0xDFFF:
             raise self._fail(DefinitionErrorCode.JSONPATH_SYNTAX)
@@ -229,7 +234,7 @@ class _Parser:
         return int(digits, 16)
 
     def _read_int(self) -> None:
-        """下标与切片端点：``-`` 可选，除单个 ``0`` 外不得有前导零，``-0`` 不是合法下标。"""
+        """Index and slice endpoints: ``-`` is optional, no leading zeros other than a single ``0``, and ``-0`` is not a valid index."""
         start = self._pos
         if self._peek() == "-":
             self._pos += 1
@@ -242,7 +247,7 @@ class _Parser:
             raise self._fail(DefinitionErrorCode.JSONPATH_SYNTAX)
 
     def _read_number(self) -> None:
-        """过滤器里的数字字面量：整数部分同样禁前导零，小数点与指数后必须跟数字。"""
+        """Numeric literal in a filter: the integer part likewise forbids leading zeros, and the decimal point and exponent must be followed by digits."""
         if self._peek() == "-":
             self._pos += 1
         if self._eof() or not _is_ascii_digit(self._peek()):
@@ -288,7 +293,7 @@ class _Parser:
             self._skip_whitespace()
 
     def _parse_basic(self) -> None:
-        """取反只能作用于括号组或存在性判定，比较式要取反须自己加括号。"""
+        """Negation can apply only to a parenthesized group or an existence test; to negate a comparison, add parentheses yourself."""
         self._skip_whitespace()
         negated = self._peek() == "!"
         if negated:
@@ -327,6 +332,8 @@ class _Parser:
     def _parse_singular_query(self) -> None:
         self._pos += 1
         while True:
+            # RFC `singular-query-segments = *(S (name-segment / index-segment))`: whitespace is allowed before a segment.
+            # When it is not a segment start, move the cursor back and leave the following whitespace to the caller (the part before a comparison operator).
             before_blank = self._pos
             self._skip_whitespace()
             if self._peek() not in {".", "["}:
@@ -350,6 +357,7 @@ class _Parser:
                 else:
                     raise self._fail(DefinitionErrorCode.JSONPATH_FILTER_NON_SINGULAR)
                 self._skip_whitespace()
+                # After a name/index, `:` is a slice and `,` is a union; both produce multiple values, so like `@.*` they are not singular.
                 if self._peek() in {":", ","}:
                     raise self._fail(DefinitionErrorCode.JSONPATH_FILTER_NON_SINGULAR)
                 if self._peek() != "]":

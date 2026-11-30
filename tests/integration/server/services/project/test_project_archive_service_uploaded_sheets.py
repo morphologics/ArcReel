@@ -1,4 +1,6 @@
-"""带上传版本记录的资产图与衍生资产图：迁移补录与各种归档导入得出同一时效结论，无上传记录的存量结论不变。"""
+"""Sheets and derivative sheets with upload version records: migration backfill and every kind of archive
+import reach the same currency conclusion; existing conclusions without upload records are unchanged.
+"""
 
 import asyncio
 import json
@@ -35,6 +37,10 @@ from tests.integration.server.derivative_sheet_support import (
 )
 from tests.legacy_project_shapes import read_version_history, use_legacy_history
 
+#: Alice uploaded while her description was empty; Bob changed his description after uploading; Carol's and
+#: Dave's sheets have no upload version record, and Dave's description is empty -
+#: input gaps only block generation (ADR 0098), so Dave is backfilled as usual; Eve has an empty description
+#: and no sheet.
 _EXPECTED = {"Alice": "current", "Bob": "current", "Carol": "current", "Dave": "current", "Eve": "missing"}
 
 _ADD_ASSET = {
@@ -56,7 +62,9 @@ def _statuses(project_dir: Path, names) -> dict[str, str]:
 
 
 def _backfilled_project(pm: ProjectManager) -> Path:
-    """建项目、上传资产图、放无记录的资产图，再退回 v7 走整条迁移链补录。"""
+    """Create the project, upload sheets, place sheets without records, then roll back to v7 and backfill through
+    the whole migration chain.
+    """
 
     pm.create_project("demo")
     pm.create_project_metadata("demo", "Demo", "Anime", "narration")
@@ -143,11 +151,15 @@ def test_archive_import_reaches_the_backfill_conclusion(tmp_path, scope, envelop
         project["style_description"] = "胶片颗粒"
 
     pm.update_project("demo", _edit)
+    # Dave is backfilled from generation inputs; the basis includes the project art style, so changing the style
+    # description makes it stale.
     assert _statuses(imported_dir, _EXPECTED) == {**_EXPECTED, "Carol": "stale", "Dave": "stale"}
 
 
 def test_envelope_without_a_claim_for_a_gapped_sheet_backfills_it_and_keeps_the_other_claims(tmp_path):
-    """较早导出的归档没有为空描述的 Dave 留 claim：导入按生成缺口补录口径登记它，其余 claim 原样恢复。"""
+    """An earlier exported archive left no claim for Dave with the empty description: import registers it by the
+    input-gap backfill rule, and the other claims are restored as they are.
+    """
     pm = ProjectManager(tmp_path / "projects")
     project_dir = _backfilled_project(pm)
     archive_path, _ = ProjectArchiveService(pm).export_project("demo", scope="full")
@@ -262,6 +274,8 @@ def test_uploaded_derivative_sheet_survives_archive_round_trip_as_finished_conte
     imported_dir = pm.get_project_path("demo")
     assert (imported_dir / sheet_path).read_bytes() == uploaded
     assert ArtifactCurrencyResolver(imported_dir).compare(key, artifact_path=sheet_path).status.value == "current"
+    # Base-look sheet bytes changed and the variation description rewritten: an uploaded derivative image is a
+    # finished product, so neither makes it stale.
     write_two_tone_png(imported_dir / "characters/阿岚.png", left=(10, 10, 10), right=(240, 240, 240))
     pm.update_asset_entry(
         "character", "demo", "阿岚", lambda entry: entry["derivatives"]["战斗装"].update(description="银色轻甲")

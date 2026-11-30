@@ -1,10 +1,12 @@
-"""Live 写入点管道：SDK 消息流 → 事件日志条目 + 流式预览态（draft）。
+"""Live write-point pipeline: SDK message stream -> event log entries + streaming preview state (draft).
 
-- 条目：normalize 后落库分配 seq，再以 ``log_entry`` 广播（SSE 事件 id 即 seq）。
-- draft：服务端内存态，身份为消息 ``message_id``；delta 为瞬时广播事件
-  （引用 message_id + block index），不入日志；消息完成时被同 message_id
-  的权威条目精确清除。``rev`` 单调递增，重连首帧快照携带当前 rev，客户端
-  以此过滤订阅间隙内重复投递的 delta——身份比对，不做内容比对。
+- Entries: normalized, then saved to the DB with an assigned seq, then broadcast as ``log_entry`` (the SSE event id
+  is the seq).
+- draft: server in-memory state, identified by the message ``message_id``; deltas are transient broadcast events
+  (referencing message_id + block index) and not logged; when the message completes it is cleared exactly by the
+  authoritative entry with the same message_id. ``rev`` increases monotonically; the first-frame snapshot on
+  reconnect carries the current rev, and the client uses it to filter deltas delivered twice within the subscription
+  gap; identity comparison, not content comparison.
 """
 
 from __future__ import annotations
@@ -31,6 +33,8 @@ from server.agent_runtime.turn_schema import normalize_block
 
 logger = logging.getLogger(__name__)
 
+# Bounded retries for transient save failures (SQLite busy / connection jitter); the entry is given up only after
+# retries are exhausted.
 _APPEND_ATTEMPTS = 3
 _APPEND_RETRY_BASE_S = 0.05
 
@@ -59,13 +63,15 @@ def _safe_json_parse(value: str) -> Any | None:
 
 
 class DraftAccumulator:
-    """流式预览态：按 message_id 累积 content block，服务端内存态、不落盘。"""
+    """Streaming preview state: accumulates content blocks by message_id; server in-memory state, not saved to disk."""
 
     def __init__(self) -> None:
         self._message_id: str | None = None
         self._parent_tool_use_id: str | None = None
         self._blocks: dict[int, dict[str, Any]] = {}
         self._tool_input_json: dict[int, str] = {}
+        # Monotonically increasing across messages: the rev carried by the snapshot is the delta filtering threshold
+        # for reconnecting clients.
         self._rev = 0
 
     @property
@@ -77,7 +83,7 @@ class DraftAccumulator:
         return self._rev
 
     def apply_stream_event(self, message: dict[str, Any]) -> dict[str, Any] | None:
-        """处理一条 stream_event 消息，返回要广播的瞬时 delta 载荷（或 None）。"""
+        """Handle one stream_event message and return the transient delta payload to broadcast (or None)."""
         event = message.get("event")
         if not isinstance(event, dict):
             return None
@@ -92,9 +98,15 @@ class DraftAccumulator:
             return None
 
         if self._message_id is None:
+            # Orphan events without identity (message_start missing): the draft contract uses message_id as identity,
+            # and increments that cannot be attributed do not enter the preview state.
             return None
 
         if (message.get("parent_tool_use_id") or None) != self._parent_tool_use_id:
+            # Interleaved parallel streaming (multiple subagents): the preview state is a single-slot structure and
+            # takes the message of the most recent message_start; increments of other streams are filtered out and
+            # dropped by parent attribution, to avoid mixing them into the wrong message's draft. The full content of
+            # dropped streams is saved with the authoritative entries.
             return None
 
         if event_type == "content_block_start":
@@ -151,7 +163,7 @@ class DraftAccumulator:
         return None
 
     def clear_for_message(self, message_id: Any) -> bool:
-        """权威条目落库后按同 message_id 精确清除对应 draft。"""
+        """After the authoritative entry is saved, clear the corresponding draft exactly by the same message_id."""
         if not message_id or message_id != self._message_id:
             return False
         self._reset_blocks()
@@ -160,16 +172,16 @@ class DraftAccumulator:
         return True
 
     def clear(self) -> None:
-        """轮次终结（result / 中断）：预览态随内存丢弃。"""
+        """Turn end (result / interrupt): the preview state is discarded with memory."""
         self._reset_blocks()
         self._message_id = None
         self._parent_tool_use_id = None
 
     def snapshot(self) -> dict[str, Any] | None:
-        """重连首帧快照：当前累积态（无活跃 draft 时为 None）。
+        """First-frame snapshot on reconnect: the current accumulated state (None when there is no active draft).
 
-        ``tool_json`` 携带各 tool_use 块已累积的原始 partial JSON——重连客户端
-        以此为前缀继续拼接后续 input_json_delta，否则纯后缀永远解析失败。
+        ``tool_json`` carries the raw partial JSON accumulated for each tool_use block; reconnecting clients use it
+        as the prefix to continue appending later input_json_delta, otherwise the bare suffix would never parse.
         """
         if self._message_id is None or not self._blocks:
             return None
@@ -220,7 +232,7 @@ class DraftAccumulator:
 
 
 class SessionEntryPipeline:
-    """每会话一个：消费 inbox 消息，产出日志条目写入与 log_entry / log_delta 广播。"""
+    """One per session: consumes inbox messages and produces log entry writes and log_entry / log_delta broadcasts."""
 
     def __init__(
         self,
@@ -234,12 +246,19 @@ class SessionEntryPipeline:
         self._session_id_provider = session_id_provider
         self._project_name_provider = project_name_provider or (lambda: None)
         self._broadcast = broadcast
+        # One finalizer per session: cross-message associations (Skill tool_use -> injected message; AskUserQuestion
+        # question registration -> answer finalization) live as long as the session
         self._normalizer = SdkMessageNormalizer()
         self.draft = DraftAccumulator()
+        # Critical section for the interrupt tail-check dedup: the SDK echo (inbox task) and the synthesized interrupt
+        # on the terminal path (actor done callback) may write concurrently, so check+insert must be mutually
+        # exclusive.
         self._interrupt_lock = asyncio.Lock()
 
     async def handle_message(self, msg_dict: dict[str, Any]) -> None:
-        """写入点入口。失败只记日志不打断会话——时间线的修复手段是重放重建。"""
+        """Write-point entry. Failures are only logged and do not interrupt the session; the timeline is repaired by
+        replay rebuilding.
+        """
         try:
             await self._handle(msg_dict)
         except Exception:
@@ -268,15 +287,25 @@ class SessionEntryPipeline:
                 session_id=session_id,
             )
             await self._append_normalized(session_id, entries)
+            # Turn end: drafts not replaced by authoritative entries (interrupt/error) are discarded with memory.
             self.draft.clear()
+            # The interrupt result is a timeline event: when the SDK echo is absent, result finalizes it as a
+            # fallback, and the tail-check dedup ensures only one remains alongside an echo already logged. Must be
+            # broadcast before log_turn_complete, otherwise the entry stream breaks at the terminal state and live
+            # subscribers lose the interrupt entry.
             if str(msg_dict.get("session_status") or "") == "interrupted":
                 appended = await self._append_interrupt_deduped(session_id, build_interrupt_entry())
                 for entry in appended:
                     self._broadcast({"type": "log_entry", "session_id": session_id, "entry": entry})
+            # Marker that all entries of this turn have been saved and broadcast (in inbox serial order): the entry
+            # stream produces its terminal state from it, preventing the raw result broadcast from arriving before the
+            # last log_entry.
             self._broadcast({"type": "log_turn_complete", "session_id": session_id})
             return
 
         if msg_dict.get(REPLAYED_USER_ECHO_KEY):
+            # Replay copies produce no entries (the finalizer returns empty directly), but they are the only place
+            # carrying the transcript entry identity: save the identity mapping here, then discard as usual.
             await self._record_user_message_link(session_id, msg_dict)
             return
 
@@ -292,11 +321,12 @@ class SessionEntryPipeline:
         await self._append_normalized(session_id, entries)
 
     async def _record_user_message_link(self, session_id: str, msg_dict: dict[str, Any]) -> None:
-        """落库「服务端用户消息 id ↔ SDK transcript entry uuid」映射。
+        """Save the mapping "server user message id <-> SDK transcript entry uuid".
 
-        两个 id 任一缺席（条目尚未分配身份、或 SDK 未在回放副本上带 uuid）时跳过：
-        映射是消息改写定位锚点的可选增强，缺失只让该条消息不可作为改写锚点，
-        不影响时间线本身。落库失败同理只记日志。
+        Skipped when either id is absent (the entry has not been assigned an identity yet, or the SDK did not
+        include a uuid on the replay copy): the mapping is an optional enhancement for locating message-rewrite
+        anchors; missing it only means that message cannot be used as a rewrite anchor, without affecting the
+        timeline itself. Save failures are likewise only logged.
         """
         entry_uuid = msg_dict.get(REPLAYED_USER_ECHO_ENTRY_UUID_KEY)
         sdk_entry_uuid = msg_dict.get("uuid")
@@ -330,9 +360,10 @@ class SessionEntryPipeline:
                 break
 
     async def append_user_entry(self, entry: dict[str, Any], *, client_key: str | None = None) -> None:
-        """排队消息被 Agent 接纳：写入用户条目并广播，条目排在此前已产生的输出之后。
+        """A queued message was accepted by the Agent: write the user entry and broadcast it; the entry is placed after
+        output produced earlier.
 
-        失败只记日志不打断会话——时间线的修复手段是重放重建。
+        Failures are only logged and do not interrupt the session; the timeline is repaired by replay rebuilding.
         """
         session_id = self._session_id_provider()
         if not session_id:
@@ -347,9 +378,10 @@ class SessionEntryPipeline:
         self._broadcast({"type": "log_entry", "session_id": session_id, "entry": authoritative})
 
     async def append_interrupt(self) -> list[dict[str, Any]]:
-        """中断动作的直接写入点（终态路径：SDK 回显不再经 inbox 到达时补写）。
+        """Direct write point for the interrupt action (terminal path: fills in when the SDK echo no longer arrives via
+        the inbox).
 
-        与 SDK 回显共用尾检去重——相邻 interrupt 竞态只产出一条条目。
+        Shares the tail-check dedup with the SDK echo: adjacent interrupt races produce only one entry.
         """
         session_id = self._session_id_provider()
         if not session_id:
@@ -371,7 +403,7 @@ class SessionEntryPipeline:
 
     @staticmethod
     async def _retrying(operation: Callable[[], Awaitable[_T]]) -> _T:
-        """有界重试落库：瞬时 DB 错误不至于在 append-only 日志上留下永久空洞。"""
+        """Save with bounded retries: transient DB errors do not leave a permanent hole in the append-only log."""
         for attempt in range(_APPEND_ATTEMPTS):
             try:
                 return await operation()

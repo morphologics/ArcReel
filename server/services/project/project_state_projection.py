@@ -39,8 +39,12 @@ logger = logging.getLogger(__name__)
 _METADATA_KEY = "metadata"
 _GENERATED_ASSETS_KEY = "generated_assets"
 
+# Top-level script keys that are not "script-level fields": the current skeleton's entry array is compared per entry
+# separately; leftover arrays of other skeletons (such as shots left in a reference-to-video script) are not compared,
+# otherwise generated artifact write-backs in them would be reported as episode updates.
 _NON_DOCUMENT_KEYS = frozenset(SKELETONS) | {_METADATA_KEY}
 
+# Top-level keys in project.json that are not "project settings": each is projected separately, or not compared.
 _NON_SETTINGS_KEYS = frozenset(
     {spec.bucket_key for spec in ASSET_SPECS.values()} | {"episodes", "overview", _METADATA_KEY}
 )
@@ -62,7 +66,7 @@ def script_plan_state_key(episode: int, filename: str) -> str:
 
 @dataclass(frozen=True)
 class ProjectSnapshot:
-    """归一后的项目状态；``fingerprint`` 相同即两份快照不会差分出任何项目事件。"""
+    """Normalized project state; if ``fingerprint`` is equal, the two snapshots will not diff into any project event."""
 
     data: dict[str, Any]
     fingerprint: str
@@ -159,7 +163,9 @@ def diff_snapshots(previous: ProjectSnapshot, current: ProjectSnapshot) -> list[
 
 
 def _bucket_entries(project: Mapping[str, Any], spec: AssetSpec) -> list[tuple[str, dict[str, Any]]]:
-    """资产表里结构合法的条目，按名排序；畸形的表或条目按缺失处理（结构错误由校验层报告）。"""
+    """Structurally valid entries in an asset table, sorted by name; malformed tables or entries are treated as missing
+    (structural errors are reported by the validation layer).
+    """
     bucket = project.get(spec.bucket_key)
     if not isinstance(bucket, dict):
         return []
@@ -198,7 +204,9 @@ def _episode_entries(project: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def _script_projection(script: Mapping[str, Any]) -> dict[str, Any]:
-    """剧本拆成条目表与剧本层字段；骨架种类按数据形状取证（``resolve_kind_items``）。"""
+    """Split a script into the entry table and script-level fields; the skeleton kind is inferred from the data shape
+    (``resolve_kind_items``).
+    """
     raw_items, id_field, kind = resolve_kind_items(dict(script))
     if kind not in script:
         raw_items = []
@@ -234,6 +242,8 @@ def _diff_assets(
     label_key: str,
 ) -> list[dict[str, Any]]:
     def focus(entity_id: str) -> dict[str, Any]:
+        # Derivatives have no card of their own and point to the base look's card; asset names contain no separator,
+        # so the base look's id is kept as is.
         owner = entity_id.partition(DERIVATIVE_ID_SEPARATOR)[0]
         return {"pane": pane, "anchor_type": asset_type, "anchor_id": owner}
 
@@ -288,7 +298,9 @@ def _diff_episodes(previous: Mapping[str, Any], current: Mapping[str, Any]) -> l
 
 
 def _diff_scripts(previous: Mapping[str, Any], current: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """剧本的条目差异与剧本层差异；剧本层差异（含剧本文件新出现或消失）报所属集更新。"""
+    """A script's entry diff and script-level diff; script-level diffs (including a script file appearing or
+    disappearing) are reported as an update of its episode.
+    """
     changes: list[dict[str, Any]] = []
     for script_file in sorted(previous.keys() | current.keys()):
         if script_file not in previous or script_file not in current:
@@ -324,6 +336,8 @@ def _script_level_change(script: Mapping[str, Any], script_file: str) -> list[di
     episode = script["episode"]
     if not isinstance(episode, int):
         return []
+    # script_file uses the same convention as the episode entry (relative to the project root), so episode update
+    # payloads reported from both paths for the same episode are identical.
     return [_episode_change("updated", episode, script_file=f"scripts/{script_file}", important=True)]
 
 
@@ -405,9 +419,11 @@ def _change(
 
 
 def _dedupe_episode_updates(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """同一集已由更早的事件报过（新增 / 删除 / 更新）时，丢掉后续的「集更新」。
+    """Drop later "episode update" events when the same episode was already reported by an earlier event (add / delete
+    / update).
 
-    一次写入可能同时改到集条目与该集剧本：集条目的差异排在前面，剧本层的集更新让给它。
+    One write may change both the episode entry and that episode's script: the episode entry's diff comes first, and
+    the script-level episode update yields to it.
     """
     reported: set[str] = set()
     unique: list[dict[str, Any]] = []

@@ -36,8 +36,12 @@ DISTRIBUTED_VIDEO_WORKFLOW = REPO / "skills" / "video-workflow" / "SKILL.md"
 WORKFLOW_VARIANTS = ("SKILL.narration.md", "SKILL.drama.md", "SKILL.ad.md")
 EPISODIC_VARIANTS = ("SKILL.narration.md", "SKILL.drama.md")
 
+# The closed set of ``next_action.type`` is exactly ``WorkflowActionType``: orchestration actions, plan-injected actions and
+# ``GenerationAction`` (returned as is when the whole-batch admission decision rejects) are all in it. Exported from the enum rather than copied by hand, so adding a member
+# turns this contract test red directly.
 CONTROLLED_ACTIONS = tuple(action.value for action in WorkflowActionType)
 
+#: Problem codes deleted after video generation stopped reading the narration delivery; keeping them in the profile would make the Agent act on verdicts that do not exist.
 RETIRED_NARRATED_VIDEO_CODES = (
     "tts_duration_endpoint_fixed",
     "video_shorter_than_tts",
@@ -72,7 +76,7 @@ def test_variants_route_through_the_registered_plan_tool(filename: str) -> None:
 
 @pytest.mark.parametrize("filename", WORKFLOW_VARIANTS)
 def test_variants_do_not_name_the_preprocessor_subagents_themselves(filename: str) -> None:
-    """脚本规划子智能体由计划的 ``next_action.args.preprocessor`` 指名，档案侧不得再推一遍。"""
+    """The script plan subagent is named by the plan's ``next_action.args.preprocessor``; the profile side must not derive it again."""
 
     content = _skill(filename)
 
@@ -122,7 +126,7 @@ def test_edit_step_names_the_registered_timeline_tool() -> None:
 
 
 def _forbids_force(line: str) -> bool:
-    """这一行点名 force 的分句都带否定词，且至少有一处。"""
+    """Every clause in this line that names force carries a negation word, and there is at least one."""
     force_clauses = [clause for clause in re.split(r"[，,；;。！？!?]", line) if "force" in clause]
     return bool(force_clauses) and all(
         any(negation in clause for negation in ("不", "勿", "禁止", "别")) for clause in force_clauses
@@ -134,6 +138,9 @@ def test_generate_video_waits_on_the_durable_batch_without_forcing_completed_tar
 
     assert "get_generation_batch" in content
     assert "poll_after_seconds" in content
+    # "Do not auto-force while in flight" is a cost guard: forcing again just as an in-flight task completes pays twice for the same target.
+    # Only keywords are pinned: every clause naming force on the "in flight" line must carry a negation word,
+    # so that "auto force; no need to wait" or "auto force while in flight; otherwise do not force" are not taken as forbidding a redo.
     assert any("在途" in line and _forbids_force(line) for line in content.splitlines()), (
         "generate-video skill 未写明已有在途任务时不自动 force 重做"
     )
@@ -249,7 +256,7 @@ def test_every_content_mode_materializes_the_video_workflow_skill(mode: str) -> 
 
 @pytest.mark.parametrize("filename", WORKFLOW_VARIANTS)
 def test_asset_sheet_step_generates_by_episode_id(filename: str) -> None:
-    """「本集引用的资产」由服务端按集算：工作流只按 episode_id 调一次，不在提示词里拼名单。"""
+    """"Assets referenced by this episode" are computed per episode by the server: the workflow calls once by episode_id and does not assemble a name list in the prompt."""
 
     content = _skill(filename)
     calls = re.findall(r"mcp__arcreel__generate_assets\((\{[^}]*\})\)", content)

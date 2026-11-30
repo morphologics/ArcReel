@@ -1,7 +1,7 @@
 """
-认证核心模块测试
+Authentication core module tests
 
-测试 server.auth 中的密码生成、JWT token、凭据校验等功能。
+Tests password generation, JWT tokens, credential checks, etc. in server.auth.
 """
 
 import os
@@ -16,13 +16,13 @@ import server.auth as auth_module
 
 class TestGeneratePassword:
     def test_generate_password(self):
-        """默认长度 16，仅字母数字"""
+        """Default length 16, alphanumeric only"""
         pwd = auth_module.generate_password()
         assert len(pwd) == 16
         assert pwd.isalnum()
 
     def test_generate_password_custom_length(self):
-        """自定义长度"""
+        """Custom length"""
         pwd = auth_module.generate_password(length=32)
         assert len(pwd) == 32
         assert pwd.isalnum()
@@ -30,17 +30,17 @@ class TestGeneratePassword:
 
 class TestTokenSecret:
     def setup_method(self):
-        """每个测试前重置缓存"""
+        """Reset the cache before each test"""
         auth_module._cached_token_secret = None
 
     def test_get_token_secret_from_env(self):
-        """优先使用 AUTH_TOKEN_SECRET 环境变量"""
+        """The AUTH_TOKEN_SECRET env var takes precedence"""
         with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "my-secret-key"}):
             secret = auth_module.get_token_secret()
             assert secret == "my-secret-key"
 
     def test_get_token_secret_auto_generate(self):
-        """自动生成并缓存"""
+        """Generated automatically and cached"""
         env = os.environ.copy()
         env.pop("AUTH_TOKEN_SECRET", None)
         with patch.dict(os.environ, env, clear=True):
@@ -53,13 +53,13 @@ class TestTokenSecret:
 
 
 def _simulate_restart() -> None:
-    """进程重启：进程内缓存全部丢失，数据目录与 .env 保留。"""
+    """Process restart: all in-process caches are lost, the data directory and .env are kept."""
     auth_module.reset_token_secret_for_tests()
     auth_module._cached_password_hash = None
 
 
 class TestTokenSecretPersistence:
-    """未设置 AUTH_TOKEN_SECRET 时签名密钥落在数据目录，重启后沿用。"""
+    """When AUTH_TOKEN_SECRET is not set, the signing key lands in the data directory and is reused after restart."""
 
     def setup_method(self):
         _simulate_restart()
@@ -113,7 +113,7 @@ class TestTokenSecretPersistence:
         assert auth_module.verify_token(token_signed_with_persisted) is None
 
     def test_unwritable_data_dir_falls_back_to_process_secret(self, monkeypatch, tmp_path, caplog):
-        """数据目录写不进密钥时不阻断启动，退回进程内随机密钥（重启后需重新登录）。"""
+        """When the key cannot be written to the data directory, startup is not blocked and falls back to an in-process random key (re-login needed after restart)."""
         from lib.infra.app_data_dir import reset_for_tests
 
         monkeypatch.delenv("AUTH_TOKEN_SECRET", raising=False)
@@ -137,7 +137,7 @@ class TestCreateAndVerifyToken:
         auth_module._cached_token_secret = None
 
     def test_create_and_verify_token(self):
-        """创建后验证往返一致"""
+        """Round trip of create then verify is consistent"""
         with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
             token = auth_module.create_token("admin")
             payload = auth_module.verify_token(token)
@@ -147,7 +147,7 @@ class TestCreateAndVerifyToken:
             assert "exp" in payload
 
     def test_create_token_accepts_a_shorter_expiry(self):
-        """内嵌 Agent 可签发短时效会话 JWT，不改变网页登录默认时效。"""
+        """The embedded Agent can issue short-lived session JWTs without changing the default lifetime of web logins."""
         with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
             token = auth_module.create_token("embedded-agent", expiry_seconds=900)
             payload = auth_module.verify_token(token)
@@ -156,13 +156,13 @@ class TestCreateAndVerifyToken:
         assert payload["exp"] - payload["iat"] == 900
 
     def test_verify_token_invalid(self):
-        """无效 token 返回 None"""
+        """An invalid token returns None"""
         with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
             result = auth_module.verify_token("this-is-not-a-valid-jwt")
             assert result is None
 
     def test_verify_token_expired(self):
-        """过期 token 返回 None"""
+        """An expired token returns None"""
         import jwt
 
         secret = "test-secret-key-that-is-at-least-32-bytes"
@@ -178,7 +178,7 @@ class TestCreateAndVerifyToken:
 
     @pytest.mark.parametrize("purpose", ["download", "other"])
     def test_verify_token_rejects_purpose_bound_token(self, purpose):
-        """带 purpose 声明的 token（任意取值）不被会话校验接受"""
+        """Tokens with a purpose claim (any value) are not accepted by session verification"""
         import jwt
 
         secret = "test-secret-key-that-is-at-least-32-bytes"
@@ -188,7 +188,7 @@ class TestCreateAndVerifyToken:
             assert auth_module.verify_token(token) is None
 
     def test_verify_token_accepts_session_token(self):
-        """不带 purpose 的会话 token（登录与内嵌 Agent 均经 create_token 签发）照常通过"""
+        """Session tokens without purpose (both login and the embedded Agent issue via create_token) pass as usual"""
         with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
             payload = auth_module.verify_token(auth_module.create_token("embedded-agent", expiry_seconds=60))
             assert payload is not None
@@ -200,18 +200,18 @@ class TestCheckCredentials:
         auth_module._cached_password_hash = None
 
     def test_check_credentials_valid(self):
-        """正确凭据返回 True"""
+        """Correct credentials return True"""
         with patch.dict(os.environ, {"AUTH_USERNAME": "admin", "AUTH_PASSWORD": "pass123"}):
             assert auth_module.check_credentials("admin", "pass123") is True
 
     def test_check_credentials_invalid(self):
-        """错误凭据返回 False"""
+        """Wrong credentials return False"""
         with patch.dict(os.environ, {"AUTH_USERNAME": "admin", "AUTH_PASSWORD": "pass123"}):
             assert auth_module.check_credentials("admin", "wrong") is False
             assert auth_module.check_credentials("nobody", "pass123") is False
 
     def test_check_credentials_default_username(self):
-        """AUTH_USERNAME 未设置时默认为 admin"""
+        """When AUTH_USERNAME is not set it defaults to admin"""
         env = os.environ.copy()
         env.pop("AUTH_USERNAME", None)
         env["AUTH_PASSWORD"] = "secret"
@@ -221,17 +221,17 @@ class TestCheckCredentials:
 
 class TestEnsureAuthPassword:
     def setup_method(self):
-        """每个测试前重置缓存"""
+        """Reset the cache before each test"""
         auth_module._cached_token_secret = None
 
     def test_existing_password_returned(self):
-        """AUTH_PASSWORD 已存在时直接返回现有密码"""
+        """When AUTH_PASSWORD already exists, return the existing password directly"""
         with patch.dict(os.environ, {"AUTH_PASSWORD": "existing-pwd"}):
             result = auth_module.ensure_auth_password()
             assert result == "existing-pwd"
 
     def test_auto_generate_when_empty(self, tmp_path):
-        """AUTH_PASSWORD 为空时自动生成密码并写入 os.environ"""
+        """When AUTH_PASSWORD is empty, generate a password automatically and write it to os.environ"""
         env = os.environ.copy()
         env.pop("AUTH_PASSWORD", None)
         env_file = tmp_path / ".env"
@@ -243,7 +243,7 @@ class TestEnsureAuthPassword:
             assert os.environ["AUTH_PASSWORD"] == result
 
     def test_writeback_replace_existing_line(self, tmp_path):
-        """回写 .env 文件：替换已有 AUTH_PASSWORD= 行"""
+        """Write back to the .env file: replace the existing AUTH_PASSWORD= line"""
         env_file = tmp_path / ".env"
         env_file.write_text("SOME_VAR=hello\nAUTH_PASSWORD=\nOTHER=world\n")
         env = os.environ.copy()
@@ -256,7 +256,7 @@ class TestEnsureAuthPassword:
             assert "OTHER=world" in content
 
     def test_writeback_append_when_no_line(self, tmp_path):
-        """回写 .env 文件：追加，原文件无 AUTH_PASSWORD 行"""
+        """Write back to the .env file: append when the file has no AUTH_PASSWORD line"""
         env_file = tmp_path / ".env"
         env_file.write_text("SOME_VAR=hello\n")
         env = os.environ.copy()
@@ -268,7 +268,7 @@ class TestEnsureAuthPassword:
             assert "SOME_VAR=hello" in content
 
     def test_env_file_not_exist_no_error(self, tmp_path):
-        """.env 文件不存在时不抛异常，并创建新文件"""
+        """No exception when the .env file does not exist, and a new file is created"""
         env_file = tmp_path / "nonexistent" / ".env"
         env = os.environ.copy()
         env.pop("AUTH_PASSWORD", None)
@@ -278,11 +278,12 @@ class TestEnsureAuthPassword:
             assert password.isalnum()
 
     def test_env_file_non_utf8_does_not_block_startup(self, tmp_path):
-        """历史 .env 用 cp936 / ANSI 等本地编码时，``read_text(encoding="utf-8")``
-        会抛 ``UnicodeDecodeError``。该函数被 server lifespan 启动期调用，必须捕获
-        并降级（不持久化、保留进程内密码），否则服务无法启动。
+        """When a legacy .env uses a local encoding such as cp936 / ANSI, ``read_text(encoding="utf-8")``
+        raises ``UnicodeDecodeError``. The function is called during server lifespan startup, so it must catch
+        it and degrade (not persist, keep the in-process password), otherwise the service cannot start.
         """
         env_file = tmp_path / ".env"
+        # A cp936-encoded Chinese comment + an existing AUTH_PASSWORD; UTF-8 decoding is bound to fail
         env_file.write_bytes("# 注释\nAUTH_PASSWORD=old\n".encode("cp936"))
         env = os.environ.copy()
         env.pop("AUTH_PASSWORD", None)
@@ -294,13 +295,14 @@ class TestEnsureAuthPassword:
 
 
 class TestPasswordAcrossRestarts:
-    """Docker 重启不重建容器时，compose 注入的 AUTH_PASSWORD 一直是空串。"""
+    """When Docker restarts without recreating the container, the AUTH_PASSWORD injected by compose stays an empty string."""
 
     def _restart(self, env_file, monkeypatch) -> str:
         from lib.infra.env_init import load_env_file
 
         _simulate_restart()
         monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
+        # The value fixed by the template `AUTH_PASSWORD=` when the container was created
         monkeypatch.setenv("AUTH_PASSWORD", "")
         load_env_file(env_file)
         return auth_module.ensure_auth_password(env_path=str(env_file))
@@ -332,7 +334,7 @@ class TestDownloadToken:
         auth_module._cached_token_secret = None
 
     def test_create_and_verify_download_token(self):
-        """签发并验证下载 token"""
+        """Issue and verify a download token"""
         with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
             token = auth_module.create_download_token("admin", "my-project")
             payload = auth_module.verify_download_token(token, "my-project")
@@ -341,7 +343,7 @@ class TestDownloadToken:
             assert payload["purpose"] == "download"
 
     def test_verify_download_token_wrong_project(self):
-        """项目不匹配应抛出 ValueError"""
+        """A project mismatch should raise ValueError"""
         with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
             token = auth_module.create_download_token("admin", "project-a")
             import pytest
@@ -350,7 +352,7 @@ class TestDownloadToken:
                 auth_module.verify_download_token(token, "project-b")
 
     def test_verify_download_token_expired(self):
-        """过期 token 应抛出 ExpiredSignatureError"""
+        """An expired token should raise ExpiredSignatureError"""
         import jwt
 
         secret = "test-secret-key-that-is-at-least-32-bytes"
@@ -367,7 +369,7 @@ class TestDownloadToken:
                 auth_module.verify_download_token(expired_token, "demo")
 
     def test_verify_download_token_wrong_purpose(self):
-        """purpose 不匹配应抛出 ValueError"""
+        """A purpose mismatch should raise ValueError"""
         import jwt
 
         secret = "test-secret-key-that-is-at-least-32-bytes"
@@ -385,23 +387,23 @@ class TestDownloadToken:
 
 
 class TestPasswordHash:
-    """密码哈希功能测试"""
+    """Password hashing tests"""
 
     def setup_method(self):
         auth_module._cached_password_hash = None
 
     def test_check_credentials_wrong_password_with_hash(self):
-        """错误密码哈希比对失败"""
+        """Hash comparison fails for a wrong password"""
         with patch.dict(os.environ, {"AUTH_USERNAME": "admin", "AUTH_PASSWORD": "pass123"}):
             assert auth_module.check_credentials("admin", "wrong") is False
 
     def test_check_credentials_wrong_username_timing_safe(self):
-        """错误用户名也执行哈希验证（防时序攻击）"""
+        """A wrong username also runs hash verification (guarding against timing attacks)"""
         with patch.dict(os.environ, {"AUTH_USERNAME": "admin", "AUTH_PASSWORD": "pass123"}):
             assert auth_module.check_credentials("nobody", "pass123") is False
 
     def test_password_hash_cached(self):
-        """哈希值应被缓存"""
+        """The hash value should be cached"""
         with patch.dict(os.environ, {"AUTH_USERNAME": "admin", "AUTH_PASSWORD": "pass123"}):
             auth_module.check_credentials("admin", "pass123")
             first_hash = auth_module._cached_password_hash
@@ -410,7 +412,7 @@ class TestPasswordHash:
 
 
 class TestGetCurrentUser:
-    """FastAPI 依赖函数测试"""
+    """FastAPI dependency function tests"""
 
     def setup_method(self):
         auth_module._cached_token_secret = None

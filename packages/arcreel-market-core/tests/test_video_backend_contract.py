@@ -70,7 +70,7 @@ class TestVideoGenerationResult:
 
 
 class TestNormalizeProviderStatus:
-    """跨厂商状态串归一：OpenAI 兼容代理会把底层厂商的状态串原样透传。"""
+    """Cross-vendor status string normalization: OpenAI-compatible proxies pass the underlying vendor's status strings through unchanged."""
 
     @pytest.mark.parametrize(
         ("raw", "expected"),
@@ -92,6 +92,7 @@ class TestNormalizeProviderStatus:
             ("generating", ProviderJobStatus.RUNNING),
             ("PENDING", ProviderJobStatus.QUEUED),
             ("submitted", ProviderJobStatus.QUEUED),
+            # Unknown / non-string: treat as running and keep polling (conservative: never trigger a download for a task that is not ready).
             ("NOT_START", ProviderJobStatus.RUNNING),
             ("weird-status", ProviderJobStatus.RUNNING),
             (None, ProviderJobStatus.RUNNING),
@@ -103,7 +104,7 @@ class TestNormalizeProviderStatus:
 
     @pytest.mark.parametrize("raw", ["expired", "EXPIRED", " Expired "])
     def test_expired_is_its_own_bucket(self, raw):
-        """expired 不得折进 failed：caller 据其按 generate / resume 分流抛不同异常。"""
+        """expired must not be folded into failed: callers use it to branch between generate / resume and raise different exceptions."""
         assert normalize_provider_status(raw) is ProviderJobStatus.EXPIRED
 
     def test_terminal_set(self):

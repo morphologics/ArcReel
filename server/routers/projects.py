@@ -1,12 +1,12 @@
 """
-项目管理路由
+Project management routes
 
-处理项目的 CRUD 操作，复用 lib/project/project_manager.py
+Handles project CRUD operations, reusing lib/project/project_manager.py
 
-本模块多数处理器以 ``except Exception`` 兜底为 500。领域异常（``ApiError`` 及其子类）
-可以在被兜底覆盖的写盘闭包内抛出（如 backend 字段校验、脚本结构校验），因此各处理器的
-透传子句写成 ``except (HTTPException, ApiError)``——只列 ``HTTPException`` 会把这些
-4xx 静默降级成 500。
+Most handlers in this module fall back to 500 with ``except Exception``. Domain exceptions (``ApiError`` and its
+subclasses) can be raised inside the disk-writing closures covered by that fallback (such as backend field
+validation and script structure validation), so each handler's pass-through clause is written as ``except
+(HTTPException, ApiError)`` -- listing only ``HTTPException`` would silently downgrade these 4xx to 500.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from fastapi import Path as FastAPIPath
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 from pydantic import ValidationError as PydanticValidationError
+# fastapi only re-exports the plural BackgroundTasks; the singular version has to come from starlette.
 from starlette.background import BackgroundTask
 
 logger = logging.getLogger(__name__)
@@ -141,6 +142,9 @@ from server.tool_runtime import truncation_problem
 
 router = APIRouter()
 
+# Self-authenticating endpoint: native browser download navigation cannot carry an Authorization header, so the
+# endpoint checks a short-lived download token via verify_download_token, and no Bearer dependency is attached at
+# registration.
 self_auth_router = APIRouter()
 
 
@@ -154,22 +158,24 @@ WorkflowStateServiceDep = Annotated[WorkflowStateService, Depends(get_workflow_s
 def _project_status_payload(
     summary: ProjectSummary, project: dict[str, Any], translate: Callable[..., str]
 ) -> dict[str, Any]:
-    """项目级状态负载：项目摘要去掉每集明细。
+    """Project-level status payload: the project summary minus per-episode details.
 
-    列表与详情的 ``status`` 都只给项目粒度——修复标记、资产计数、分集汇总。摘要里的
-    每集明细留在服务层，不让 N 个项目的列表驮上 N×集数 的对象；剧集粒度的消费方另经
-    剧集接口取。
+    Both list and detail ``status`` give only project granularity -- repair flags, asset counts, episode totals. The
+    per-episode details in the summary stay in the service layer, so a list of N projects does not carry N×episodes
+    objects; episode-level consumers fetch them through the episode endpoints.
     """
 
     return present_episode_diagnostics(summary.model_dump(mode="json", exclude={"episodes"}), project, translate)
 
 
 def _merge_episode_summaries(project: dict[str, Any], summary: ProjectSummary) -> dict[str, Any]:
-    """把项目摘要的每集明细并进 ``project["episodes"]``（读时计算，不写盘）。
+    """Merge the project summary's per-episode details into ``project["episodes"]`` (computed on read, not written to
+    disk).
 
-    每集的脚本进度、产物计数与时长只有项目摘要一个来源，口径是产物清单：可用 = current ∪
-    stale，stale 另计。剧集卡、剧集头与画布读到的数字因此与工作台同源。project.json 侧的
-    字段（title / script_file / hook / outline……）原样保留。
+    Each episode's script progress, artifact counts and duration have only one source, the project summary, whose
+    convention is the artifact manifest: usable = current ∪ stale, with stale counted separately. So the numbers
+    read by episode cards, episode headers and the canvas share their source with the workbench. Fields on the
+    project.json side (title / script_file / hook / outline...) are kept as is.
     """
 
     per_episode = {item.episode: item for item in summary.episodes}
@@ -189,6 +195,8 @@ def _merge_episode_summaries(project: dict[str, Any], summary: ProjectSummary) -
 
 async def get_archive_service() -> ProjectArchiveService:
     bridge = EventLoopBridge.capture()
+    # Constructed on the event loop: the overwrite import runs in a worker thread and closes out the existing
+    # project's records via the captured event loop.
     return ProjectArchiveService(
         get_project_manager(),
         retire_project=retire_project_on(bridge, async_session_factory),
@@ -206,13 +214,18 @@ def get_script_batch_editor(manager: Any | None = None) -> ScriptBatchEditor:
 
 
 def get_script_batch_editor_factory() -> Callable[[Any], ScriptBatchEditor]:
-    """批量编辑器的路由依赖；编辑器要绑处理器内解析出的 manager，故注入工厂而非实例。"""
+    """Route dependency of the batch editor; the editor must bind the manager resolved inside the handler, so a factory
+    is injected rather than an instance.
+    """
     return get_script_batch_editor
 
 
 ScriptBatchEditorFactoryDep = Annotated[Callable[[Any], ScriptBatchEditor], Depends(get_script_batch_editor_factory)]
 
 
+# Project-level model fields: validated one by one and written to project.json at creation; PATCH additionally has
+# audio_backend. Values look like provider/model or a bare provider; empty = clear that layer and fall back to the
+# next.
 _PROJECT_BACKEND_FIELDS = (
     "video_backend",
     "video_provider_i2v",
@@ -227,16 +240,18 @@ _PROJECT_BACKEND_FIELDS = (
 
 
 def _reject_bool_speech_rate(value: object) -> object:
-    """布尔不是语速：Pydantic 非严格模式会把 JSON ``true`` 折成 1.0、``false`` 折成 0.0。
+    """A boolean is not a speech rate: Pydantic non-strict mode folds JSON ``true`` into 1.0 and ``false`` into 0.0.
 
-    真相源与数据校验器都把 bool 判为脏值，写入侧若放行，落库后的 1.0 已无从辨认原本是布尔，
-    而 0.0 又会被当成「未填」跳过写入——同一类输入两种结局。在进入区间校验前直接拒。
+    Both the source of truth and the data validator treat bool as a dirty value; if the write side let it through, a
+    stored 1.0 could no longer be recognized as originally boolean, while 0.0 would be skipped as "not filled" --
+    two outcomes for the same kind of input. Reject directly before the range check.
     """
     if isinstance(value, bool):
         raise ValueError("speech rate must be a number, not a boolean")
     return value
 
 
+#: Field type of the speech rate estimate on create / PATCH requests; both models share the same boolean guard.
 SpeechRateOverride = Annotated[float | None, BeforeValidator(_reject_bool_speech_rate)]
 
 
@@ -258,10 +273,11 @@ def _validated_aspect_ratio(value: str | None, _t: Translator) -> str | None:
 
 
 def _validated_episode_target_duration(value: int, _t: Translator) -> int:
-    """把创建 / PATCH 传入的单集目标时长收进硬区间，越界即 422。
+    """Bring the per-episode target duration passed in on create / PATCH into the hard range; out of range gives 422.
 
-    区间与 ``lib.episode.episode_target_duration`` 的读时守卫、``patch_project`` 的强制转换、
-    前端输入校验同一把尺（``is_valid_episode_target_duration``），不在这里另写边界数字。
+    The range uses the same yardstick (``is_valid_episode_target_duration``) as the read-time guard of
+    ``lib.episode.episode_target_duration``, the coercion in ``patch_project`` and frontend input validation; no
+    separate boundary numbers are written here.
     """
     if not is_valid_episode_target_duration(value):
         raise HTTPException(
@@ -276,10 +292,10 @@ def _validated_episode_target_duration(value: int, _t: Translator) -> int:
 
 
 def _validated_speech_rate(value: float, _t: Translator) -> float:
-    """把创建 / PATCH 传入的口播语速估算收进硬区间，越界即 422。
+    """Bring the speech rate estimate passed in on create / PATCH into the hard range; out of range gives 422.
 
-    区间与 ``lib.speech.speech_rate`` 的读时守卫、前端输入校验同一把尺（``is_valid_speech_rate``），
-    不在这里另写边界数字。
+    The range uses the same yardstick (``is_valid_speech_rate``) as the read-time guard of
+    ``lib.speech.speech_rate`` and frontend input validation; no separate boundary numbers are written here.
     """
     rate = float(value)
     if not is_valid_speech_rate(rate):
@@ -296,23 +312,47 @@ class CreateProjectRequest(BaseModel):
     content_mode: ContentMode | None = "narration"
     aspect_ratio: str | None = "9:16"
     default_duration: int | None = None
+    # Per-episode target duration (seconds): optional soft preference for non-ad projects; range check in
+    # _validated_episode_target_duration.
     episode_target_duration: int | None = None
+    # content_mode=ad only: target total duration (seconds). The UI offers four options (15/30/60/90, default 60); the
+    # data layer does not hard-enumerate, any positive integer is valid.
     target_duration: int | None = Field(default=None, gt=0)
+    # content_mode=ad only: short brief text (may be empty, does not go through source_loader)
     brief: str | None = None
+    # Generation mode: storyboard or reference_video must be chosen explicitly at creation; missing or old grid values
+    # get 422 from Pydantic validation. Cannot be changed after creation (the PATCH model has no such field
+    # structurally).
     generation_mode: Literal["storyboard", "reference_video"]
+    # Grid storyboard switch: only changes how storyboard images are produced, not a separate generation mode; only
+    # meaningful in storyboard generation mode, and can be toggled at any time after creation via project PATCH. Ad
+    # projects refuse to enable it.
     grid_storyboard: bool = False
+    # Project-level override of the speech rate estimate (reading units / second): empty = fall back to the language
+    # default of lib.speech.speech_rate. Unrelated to TTS narration_speed (provider voiceover multiplier); the two are
+    # not linked.
     speech_rate_units_per_second: SpeechRateOverride = None
     style_template_id: str | None = None
     video_backend: str | None = None
+    # Project-level override of video task type buckets (docs/adr/0054): i2v = image-to-video / grid, r2v =
+    # reference-to-video; empty = fall back to the project default (video_backend) and the global layer
     video_provider_i2v: str | None = None
     video_provider_r2v: str | None = None
+    # Project-level override of image task type buckets (docs/adr/0054) + project default model: t2i = text-to-image,
+    # i2i = image-to-image; empty bucket = fall back to the project default (default_image_backend) and the global
+    # layer
     image_provider_t2i: str | None = None
     image_provider_i2i: str | None = None
     default_image_backend: str | None = None
+    # Project-level override of text task tiers (docs/adr/0051) + project default model; empty = inherit global
     text_backend_simple: str | None = None
     text_backend_complex: str | None = None
     default_text_backend: str | None = None
     model_settings: dict[str, dict[str, str | None]] | None = None
+    # Narration delivery (docs/adr/0089): required project setting, defaults to post-production voiceover. When
+    # choosing TTS voiceover, an omitted model, voice and voiceover speed are prefilled with the global defaults; once
+    # written they become the project snapshot and no longer inherit the global defaults. An explicit null speed = do
+    # not send a speed.
     narration_delivery: NarrationDelivery = POST_PRODUCTION
     audio_backend: str | None = None
     narration_voice: str | None = None
@@ -332,9 +372,13 @@ class UpdateProjectRequest(BaseModel):
     style: str | None = None
     aspect_ratio: str | None = None
     default_duration: int | None = None
+    # Per-episode target duration (seconds): explicit null clears the preference; ad projects reject the field's mere
+    # presence
     episode_target_duration: int | None = None
     target_duration: int | None = Field(default=None, gt=0)
     brief: str | None = None
+    # The generation mode is fixed at creation and immutable; PATCH has no generation_mode field structurally; the
+    # grid switch can be toggled any time
     grid_storyboard: bool | None = None
     video_backend: str | None = None
     video_provider_i2v: str | None = None
@@ -343,12 +387,23 @@ class UpdateProjectRequest(BaseModel):
     image_provider_i2i: str | None = None
     default_image_backend: str | None = None
     video_generate_audio: bool | None = None
+    # How character voices are bound: prompt (default, voice_style prompt soft constraint) / reference_audio (attach
+    # character reference audio)
     character_voice_binding: str | None = None
+    # Narration delivery (docs/adr/0089): can be changed any time without making any existing artifact stale; cannot
+    # be cleared
     narration_delivery: NarrationDelivery | None = None
+    # Narration audio (TTS) snapshot: model (provider/model) / voice / voiceover speed, not inheriting the global
+    # defaults. The model and voice of a TTS voiceover project cannot be cleared; speed null = do not send a speed to
+    # the provider
     audio_backend: str | None = None
     narration_voice: str | None = None
     narration_speed: float | None = None
+    # Project-level override of the speech rate estimate (reading units / second); null = clear and fall back to the
+    # language default
     speech_rate_units_per_second: SpeechRateOverride = None
+    # Project-level override of text task tiers (docs/adr/0051) + project default model; empty = clear and inherit
+    # global
     text_backend_simple: str | None = None
     text_backend_complex: str | None = None
     default_text_backend: str | None = None
@@ -399,8 +454,11 @@ async def import_project_archive(
     导入包升级时有调整或没能带入的内容时，未带 ``confirm_report`` 的请求以 409 返回
     ``confirmation_required`` 与 ``migration_report``，不留下任何项目数据；用户确认后带上它重新提交。
     """
+    # Register the path as soon as the temp file is created, so finally can still clean up on cancel or failure
     upload_paths: list[str] = []
     try:
+        # Use the underlying SpooledTemporaryFile's synchronous handle, offloading temp file creation and the whole
+        # write loop to a thread, to avoid blocking the event loop with mixed async reads + sync writes
         raw_file = file.file
 
         def _write_upload() -> str:
@@ -440,7 +498,6 @@ async def import_project_archive(
             content={
                 "detail": exc.detail.render(_t),
                 # YouReel (G4): machine-readable code + params, as every error body
-                # YouReel（G4）：与所有错误体一致的机器可读 code + params
                 "code": code_or_generic(exc.detail.key, exc.status_code),
                 "params": machine_params(None, exc.detail.params),
                 "errors": exc.render_errors(_t),
@@ -526,6 +583,8 @@ async def export_project_archive(
     except pyjwt.InvalidTokenError as exc:
         raise HTTPException(status_code=401, detail=_t("download_token_invalid")) from exc
 
+    # Register the zip as soon as it hits disk: if cancelled mid-packing the return value is lost, and finally
+    # reclaims it from the registration; once handed to FileResponse, the response's background task reclaims it.
     archive_paths: list[Path] = []
 
     def _export() -> tuple[Path, str]:
@@ -577,7 +636,6 @@ async def list_projects(
 
     if covers:
         # Light list (G10): cover, counts, last business write; see server/services/project/light_reads.py.
-        # 轻量列表（G10）：封面、计数、最近业务写入；见 server/services/project/light_reads.py。
         light = await asyncio.to_thread(list_project_covers, get_project_manager())
         return light.model_dump(mode="json")
 
@@ -589,6 +647,11 @@ async def list_projects(
             try:
                 if manager.project_exists(name):
                     project = manager.load_project(name)
+                    # Preload each episode's script once and feed it to both downstreams, cover + status, removing
+                    # duplicate JSON I/O. The key is the raw episode['script_file'] value (matching what
+                    # resolve_project_cover / the project summary projection expect as key). A load failure in any
+                    # episode does not affect the list: it is just skipped from the map, and downstream consumers
+                    # naturally fall back via the "missing" path.
                     preloaded_scripts: dict[str, dict] = {}
                     for ep in project.get("episodes") or []:
                         script_file = ep.get("script_file")
@@ -597,6 +660,10 @@ async def list_projects(
                         try:
                             preloaded_scripts[script_file] = manager.load_script(name, script_file)
                         except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError) as load_err:
+                            # Aligned with resolve_project_cover / the project summary projection: I/O missing +
+                            # JSON/schema parse failure → skip this episode and keep preloading the others; unexpected
+                            # exceptions (RuntimeError/MemoryError etc.) bubble up to the outer try and take the basic
+                            # info fallback row.
                             logger.debug(
                                 "list_projects failed to preload script project=%s script=%s err=%s",
                                 name,
@@ -604,8 +671,16 @@ async def list_projects(
                                 load_err,
                             )
 
+                    # The cover follows the resolve_project_cover fallback chain: video_thumbnail → storyboard_image →
+                    # scene_sheet → character_sheet -- covering both storyboard-to-video (including grid assembly) and
+                    # reference-to-video.
+                    # video_thumbnail → storyboard_image → scene_sheet → character_sheet
                     thumbnail = resolve_project_cover(manager, name, project, preloaded_scripts=preloaded_scripts)
 
+                    # Stage and artifact counts all come from the project summary projection (computed on read,
+                    # artifact convention from the artifact manifest). The list only looks at manifest registration
+                    # and file presence: comparing each item to the canonical state would hash every storyboard image
+                    # and reference image of every project, a cost a list of N projects cannot afford.
                     status = _project_status_payload(
                         summaries.get_project_summary(
                             name,
@@ -626,6 +701,9 @@ async def list_projects(
                     projects.append(
                         {
                             "name": name,
+                            # When title is missing/None/of an unexpected type it is normalized to an empty string,
+                            # and the frontend i18n falls back to showing "Untitled project", so the API contract
+                            # always returns str.
                             "title": raw_title if isinstance(raw_title, str) else "",
                             "style": project.get("style", ""),
                             "style_template_id": project.get("style_template_id"),
@@ -686,6 +764,8 @@ async def create_project(
                     )
                 style_prompt = resolve_template_prompt(req.style_template_id)
 
+            # Mode-specific fields are mutually exclusive: target_duration/brief are ad only; ad does not expose
+            # default_duration and does not allow grid storyboard
             content_mode = req.content_mode or "narration"
             if content_mode == "ad":
                 if req.default_duration is not None:
@@ -705,11 +785,16 @@ async def create_project(
                 if value:
                     validate_backend_value(value, field_name)
 
+            # Speech rate estimate: optional, not written to disk if not filled (absent means falling back to the
+            # language default of lib.speech.speech_rate). Checked before create_project, so an out-of-range request
+            # leaves no half-built project directory.
             speech_rate = (
                 None
                 if req.speech_rate_units_per_second is None
                 else _validated_speech_rate(req.speech_rate_units_per_second, _t)
             )
+            # Per-episode target duration: likewise checked before create_project, so an out-of-range request leaves
+            # no half-built project directory.
             episode_target_duration = (
                 None
                 if req.episode_target_duration is None
@@ -723,6 +808,9 @@ async def create_project(
             extras = {field: value for field in _PROJECT_BACKEND_FIELDS if (value := getattr(req, field))}
             if req.model_settings is not None:
                 extras["model_settings"] = req.model_settings
+            # Generation mode and grid switch are merged into extras and written in one go, avoiding an extra RMW of
+            # load-save after create; both fields always write explicit values (grid_storyboard default false is
+            # written too), so a new project is in the complete v5 form
             extras["generation_mode"] = req.generation_mode
             extras["grid_storyboard"] = req.grid_storyboard
             if speech_rate is not None:
@@ -758,6 +846,7 @@ async def create_project(
     except ModelNotInCatalogError:
         raise
     except ValueError as e:
+        # Config validation failures for project name / duration / brief etc.; str(e) only goes to the log
         logger.warning("Invalid project creation parameters: name=%s (%s)", req.name or req.title, e)
         raise BadRequestError("project_config_invalid") from e
     except (HTTPException, ApiError):
@@ -816,12 +905,21 @@ async def get_video_capabilities(
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
     except VideoBucketCapabilityError as exc:
+        # Errors from the task type bucket resolution gate carry their own errors catalog key and render parameters;
+        # turn them into a structured 400 so the user sees the fix guidance, not swallowed by the generic 422 text
+        # below (ValueError subclass, must be caught before it)
         raise BadRequestError(exc.code, **exc.params) from exc
     except VideoRequestFactsError as exc:
+        # The problem code of the video request facts is the errors catalog key (ValueError subclass, must be caught
+        # before it)
         raise UnprocessableError(exc.code, **exc.params) from exc
     except ModelNotInCatalogError:
+        # The referenced model is not in the provider's list: hand to the app-level handler to return a 400 asking to
+        # choose the model again (ValueError subclass, must be caught before it)
         raise
     except ValueError as exc:
+        # The raw exception text only goes to the log: str(exc) mixes in English technical details, and inserting it
+        # into translated text would leak untranslated raw text into en/vi UIs
         logger.warning("Failed to resolve video model capabilities for project '%s': %s", name, exc)
         raise HTTPException(
             status_code=422,
@@ -1044,6 +1142,8 @@ async def get_project(
                 if (script := preloaded[script_file]) is not None:
                     scripts[script_file.removeprefix("scripts/")] = script
             project = _merge_episode_summaries(project, summary)
+            # A derivative's "referenced" status is returned on read and not written to disk (see docs/adr/0072): the
+            # scripts were already all read above, so the decision is just one more pass over the same data.
             project = annotate_derivative_references(project, scripts.values())
 
             project_path = manager.get_project_path(name)
@@ -1136,6 +1236,8 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
             manager = get_project_manager()
 
             def _mutate(project: dict) -> None:
+                # The whole read-modify-write happens inside a single _project_lock, avoiding lost updates from
+                # concurrent PATCH / task write-backs
                 is_ad = project.get("content_mode") == "ad"
                 if req.title is not None:
                     project["title"] = req.title
@@ -1155,6 +1257,8 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
                         project.pop("video_generate_audio", None)
                     else:
                         project["video_generate_audio"] = req.video_generate_audio
+                # How character voices are bound: enum; null / empty string = clear and fall back to the default
+                # (prompt soft constraint)
                 if "character_voice_binding" in req.model_fields_set:
                     binding = (req.character_voice_binding or "").strip()
                     if not binding:
@@ -1164,6 +1268,8 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
                     else:
                         raise HTTPException(status_code=422, detail=_t("character_voice_binding_invalid"))
                 _apply_narration_patch(project, req, bridge)
+                # Speech rate estimate (reading units / second): loose hard range; null = clear and fall back to the
+                # language default
                 if "speech_rate_units_per_second" in req.model_fields_set:
                     if req.speech_rate_units_per_second is None:
                         project.pop(SPEECH_RATE_FIELD, None)
@@ -1174,8 +1280,12 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
                 if "grid_storyboard" in req.model_fields_set:
                     if is_ad and req.grid_storyboard:
                         raise HTTPException(status_code=400, detail=_t("ad_grid_not_supported"))
+                    # null means the same as false: the grid-off state is written to disk as an explicit false, the
+                    # same form as the create path
                     project["grid_storyboard"] = bool(req.grid_storyboard)
                 if "default_duration" in req.model_fields_set:
+                    # Ad projects reject the field's mere presence (including null): consistent with the create path's
+                    # "forbidden field" contract, so null does not take the delete branch and silently return 200
                     if is_ad:
                         raise HTTPException(status_code=400, detail=_t("ad_no_default_duration"))
                     if req.default_duration is None:
@@ -1183,6 +1293,8 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
                     else:
                         project["default_duration"] = req.default_duration
                 if "episode_target_duration" in req.model_fields_set:
+                    # Same convention as default_duration: ad projects reject the field's mere presence (including
+                    # null)
                     if is_ad:
                         raise HTTPException(status_code=400, detail=_t("ad_no_episode_target_duration"))
                     if req.episode_target_duration is None:
@@ -1204,6 +1316,7 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
 
                 if "style_template_id" in req.model_fields_set:
                     if req.style_template_id is None:
+                        # Deselect the template: also clear the expanded style prompt, so no orphan text is left
                         project.pop("style_template_id", None)
                         project["style"] = ""
                     else:
@@ -1228,6 +1341,13 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
                         project["model_settings"] = req.model_settings
 
                 if "episodes" in req.model_fields_set and req.episodes is not None:
+                    # Merge episodes: keep the full data of existing episodes and only update fields explicitly
+                    # provided in the request. Use model_fields_set (rather than exclude_none) to decide whether a
+                    # field appeared explicitly, so passing null can clear the field. Writable fields are defined by
+                    # EpisodePatch itself (extra="ignore"): per-episode statistics fields computed on read are not on
+                    # the model and cannot get in even if the request carries them. title is not writable either: its
+                    # single source of truth is the script's top-level title, synced one way into episodes[].title by
+                    # _apply_episode_sync, and written through the dedicated endpoint PATCH /episodes/{episode}.
                     existing_list = project.get("episodes", [])
                     patch_map: dict[int, EpisodePatch] = {}
                     for ep in req.episodes:
@@ -1255,6 +1375,8 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
                     project["episodes"] = new_episodes
 
             with project_change_source("webui"):
+                # Field update and the cleanup of Manifest claims affected by episode binding are done inside a single
+                # project lock; returns the upgraded fields, no second load_project needed.
                 project = manager.update_project_reconciling_episode_bindings(name, _mutate)
                 return {"success": True, "project": project}
 
@@ -1274,6 +1396,9 @@ async def delete_project(name: str, _t: Translator):
     try:
         manager = get_project_manager()
         project_dir = await asyncio.to_thread(manager.get_project_path, name)
+        # The closing record and moving the directory away happen in the same transaction: if the move or commit
+        # fails, the record is rolled back and the directory moved back. Queued tasks will not start on the moved
+        # directory; running tasks finish as usual but give up writing to disk.
         tombstone: str | None = None
         try:
             async with retiring_project(async_session_factory, project_dir) as tombstone:
@@ -1305,6 +1430,8 @@ async def list_deleted_projects():
 @router.post("/deleted-projects/{deleted_id}/restore")
 async def restore_deleted_project(deleted_id: str):
     """整体恢复已删除项目：原名被占用时加后缀，记录改回恢复后的名字，再走启动时的迁移链"""
+    # The whole section is uninterruptible: if cancelled mid-move the destination is lost with the return value, the
+    # directory is back in place while the record still hangs under the tombstone name.
     project_dir = await run_noninterruptible_async(_restore_deleted_project(get_project_manager().layout, deleted_id))
     return {"name": project_dir.name}
 
@@ -1470,6 +1597,8 @@ async def preview_script_item_prompts(
             if rendered.unavailable
             else None,
             "is_text_form": rendered.is_text_form,
+            # Notes produced during rendering (such as trimming over-limit reference images) share their source with
+            # the task result's warnings and are likewise rendered into final text in the request language
             "warnings": [render_message(warning["key"], warning["params"], _t, names) for warning in rendered.warnings],
         }
 
@@ -1481,11 +1610,15 @@ async def preview_script_item_prompts(
     }
 
 
+#: Shot entry shapes that can be manually added / removed on the timeline; reference-to-video units go through the
+#: video unit routes.
 _STORYBOARD_ITEM_KINDS = frozenset({"segments", "scenes", "shots"})
 
 
 def _require_storyboard_items(script: dict, item_id: str | None) -> tuple[list, str, str]:
-    """返回分镜图生视频剧本的条目数组；形态不支持或给定 id 未命中时抛对应 API 错误。"""
+    """Return the entry array of a storyboard-to-video script; raise the corresponding API error when the shape is
+    unsupported or the given id is not found.
+    """
     items, id_field, kind = resolve_items(script)
     if kind not in _STORYBOARD_ITEM_KINDS:
         raise BadRequestError("storyboard_script_required")
@@ -1498,7 +1631,11 @@ class InsertScriptItemRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     script_file: str
+    #: The new shot is inserted after this shot; appended at the end when omitted, i.e. the first one in an empty
+    #: script.
     after_id: str | None = Field(default=None, min_length=1)
+    #: The body of a narration / commentary shot is the voiceover content and is required when adding; other shapes
+    #: insert an empty entry and ignore this field.
     novel_text: str | None = None
 
 
@@ -1540,6 +1677,9 @@ async def insert_script_item(
                 )
             require_script_edit_result(result, operation_not_found=True)
             saved_items, _id_field, _kind = resolve_items(manager.load_script(name, req.script_file))
+            # Between commit and read-back the entry may have been removed concurrently, in which case item is null.
+            # On batch edit commit the server issues the number; the one given by blank_item_after is only a
+            # placeholder.
             inserted_id = result.affected_ids[0] if result.affected_ids else None
             inserted = next(
                 (entry for entry in saved_items if isinstance(entry, dict) and entry.get(id_field) == inserted_id),
@@ -1744,6 +1884,9 @@ async def update_scene(
     except FileNotFoundError as exc:
         raise NotFoundError("script_not_found", name=req.script_file) from exc
     except ValueError as exc:
+        # Structure validation failures, episode number mismatch and invalid file names all raise ValueError
+        # (ScriptStructureValidationError is a subclass): uniformly turned into a 422 client error, avoiding the 500
+        # fallback below.
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
     except (HTTPException, ApiError):
         raise
@@ -1757,6 +1900,7 @@ class UpdateShotRequest(BaseModel):
     updates: dict
 
 
+# Ad shot PATCH allowlist: shot_id (locator key) and generated_assets (runtime state) cannot be rewritten.
 _SHOT_UPDATABLE_FIELDS = (
     "section",
     "voiceover_text",
@@ -1772,10 +1916,10 @@ _SHOT_UPDATABLE_FIELDS = (
 
 
 def _require_ad_script(script: dict, _t: Translator) -> list[dict]:
-    """断言剧本是 ad 形状（content_mode=ad 且含 shots 键），返回 shots 列表。
+    """Assert the script is ad-shaped (content_mode=ad and has a shots key) and return the shots list.
 
-    与 update_segment 的 narration 守卫同模式：其他模式的脚本即使残留 shots 键也拒绝，
-    避免被当 ad 改写。
+    Same pattern as update_segment's narration guard: scripts of other modes are refused even with a leftover shots
+    key, so they are not rewritten as ad.
     """
     if script.get("content_mode") != "ad" or "shots" not in script:
         raise HTTPException(status_code=400, detail=_t("ad_mode_required"))
@@ -1784,8 +1928,10 @@ def _require_ad_script(script: dict, _t: Translator) -> list[dict]:
         raise ValueError("ad script field 'shots' must be a list")
     if not all(isinstance(s, dict) for s in shots):
         raise ValueError("ad script field 'shots' contains non-object elements")
+    # Missing/dirty-typed shot_id is caught too: otherwise PATCH locating by id would misreport 404.
     if not all(isinstance(s.get("shot_id"), str) and s["shot_id"] for s in shots):
         raise ValueError("ad script field 'shots' contains elements missing valid 'shot_id'")
+    # shot_id is the identity key of a single shot: duplicate values would make PATCH silently update the first match
     shot_ids = [s["shot_id"] for s in shots]
     if len(set(shot_ids)) != len(shot_ids):
         raise ValueError("ad script field 'shots' contains duplicate 'shot_id' values")
@@ -1841,6 +1987,9 @@ async def update_shot(
     except FileNotFoundError as exc:
         raise NotFoundError("script_not_found", name=req.script_file) from exc
     except ValueError as exc:
+        # Structure validation failures, episode number mismatch and invalid file names all raise ValueError
+        # (ScriptStructureValidationError is a subclass): uniformly turned into a 422 client error, avoiding the 500
+        # fallback below.
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
     except (HTTPException, ApiError):
         raise
@@ -1875,6 +2024,8 @@ class UpdateEpisodeRequest(BaseModel):
 
 class UpdateEpisodeSourceRequest(BaseModel):
     text: str
+    #: Source file type of this episode's source text in a drama project; when omitted the existing type is kept, and
+    #: with no record it is recorded as novel. Other content modes ignore it.
     source_kind: SourceKind | None = None
     confirm: bool = False
 
@@ -1946,6 +2097,9 @@ async def update_segment(
     except FileNotFoundError as exc:
         raise NotFoundError("script_not_found", name=req.script_file) from exc
     except ValueError as exc:
+        # Structure validation failures, episode number mismatch and invalid file names all raise ValueError
+        # (ScriptStructureValidationError is a subclass): uniformly turned into a 422 client error, avoiding the 500
+        # fallback below.
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
     except (HTTPException, ApiError):
         raise
@@ -1986,6 +2140,8 @@ async def update_episode(name: str, episode: int, req: UpdateEpisodeRequest, _t:
                     manager.get_project_path(name) / "scripts" / manager.normalize_script_filename(script_file)
                 )
                 if script_path.is_file():
+                    # The script was created between the two reads: the title is now carried by the script, ask the
+                    # caller to retry
                     raise HTTPException(status_code=409, detail=_t("ref_script_rebound"))
                 meta = next(e for e in project["episodes"] if e.get("episode") == episode)
                 meta["title"] = title
@@ -2006,10 +2162,15 @@ async def update_episode(name: str, episode: int, req: UpdateEpisodeRequest, _t:
                         status_code=422, detail=_t("script_validation_failed", details=str(exc))
                     ) from exc
 
+            # Return the value just written (the frontend refreshes the whole project after saving with refreshProject
+            # and does not depend on this return). No second load_project after the lock: saves a disk read and keeps
+            # a read outside the lock from being polluted by concurrent writers.
             return {"success": True, "episode": {"episode": episode, "title": title}}
 
         return await run_sync_transaction(_sync)
     except (HTTPException, ApiError):
+        # ApiError alongside HTTPException: the NotFoundError raised inside _sync is not an HTTPException subclass,
+        # and if not included here it would be swallowed into a 500 by the except Exception below
         raise
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
@@ -2131,12 +2292,17 @@ async def set_project_source(
                 result["overview"] = None
                 result["overview_error"] = _t(exc.code)
             except ModelNotInCatalogError as ov_err:
+                # The text model is no longer in the provider's list: return "choose the model again" guidance rather
+                # than a generic generation failure
                 logger.warning("Post-upload overview generation failed: model not in the catalog (%s)", ov_err)
                 result["overview"] = None
                 result["overview_error"] = render_message(
                     failure_message_key(ov_err.code, ov_err.params), ov_err.params, _t, names
                 )
             except Exception as ov_err:
+                # Overview generation is an optional follow-up step of upload; failure only degrades to returning a
+                # note and does not affect upload success. A raw str(ov_err) may carry internal details such as server
+                # paths, so return translated generic text.
                 logger.exception("Post-upload overview generation failed")
                 result["overview"] = None
                 result["overview_error"] = (
@@ -2162,6 +2328,9 @@ async def generate_overview(name: str, _t: Translator):
     try:
         await asyncio.to_thread(get_project_manager().get_project_path, name)
     except ValueError as e:
+        # An invalid project name (path traversal etc.) is caught before the generation flow, so it does not fall into
+        # the except ValueError of the provider resolution chain inside generate_overview() below and get misjudged as
+        # "no provider configured"
         raise BadRequestError("invalid_project_name", name=name) from e
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
@@ -2172,10 +2341,15 @@ async def generate_overview(name: str, _t: Translator):
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
     def _provider_not_configured(exc: ValueError) -> BadRequestError:
+        # Invalid project names were already caught by the pre-check above, so everything here comes from the provider
+        # resolution chain (not configured / no usable provider); str(exc) only goes to the log
         logger.warning("Overview generation configuration error: name=%s (%s)", name, exc)
         return BadRequestError("text_provider_not_configured")
 
     try:
+        # EmptySourceError / PydanticValidationError / ModelNotInCatalogError are all ValueError subclasses and must
+        # be let through to their own handlers below, not misjudged as "no provider configured" by
+        # domain_error_on_value_error's generic ValueError handling
         with (
             project_change_source("webui"),
             domain_error_on_value_error(
@@ -2193,11 +2367,16 @@ async def generate_overview(name: str, _t: Translator):
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
     except PydanticValidationError as exc:
+        # The model output failed schema validation (the last line of defense when backend degradation still fails);
+        # the raw pydantic error string contains fragments of the model's raw output and is not passed through to the
+        # user
         logger.exception("Failed to parse the overview generation response")
         raise HTTPException(status_code=400, detail=_t("overview_ai_response_invalid")) from exc
     except TextWaitTimeout as exc:
         raise ApiError(exc.code, status_code=504).with_diagnostic({"code": exc.code}) from exc
     except TextOutputTruncatedError as exc:
+        # Output truncated by the max output length: same problem ticket shape as the other text tasks, so the
+        # frontend offers the way out of registering an output length or switching models
         logger.warning("Overview generation output was truncated: name=%s (%s)", name, exc)
         raise UnprocessableError(
             "text_output_truncated", provider_id=exc.provider_id or exc.provider, model=exc.model
@@ -2209,9 +2388,13 @@ async def generate_overview(name: str, _t: Translator):
         logger.warning("Overview generation has no default text model: name=%s", name)
         raise BadRequestError("text_default_model_not_set") from exc
     except json.JSONDecodeError as exc:
+        # The provider resolution chain reloads the project internally, so a corrupt project.json must not be
+        # misjudged as "no provider configured"
         logger.exception("Overview generation failed: project data corrupted name=%s", name)
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
     except (HTTPException, ApiError, ModelNotInCatalogError):
+        # ModelNotInCatalogError: the text model referenced by the project is no longer in the provider's list; hand
+        #                         to the app-level handler to return a 400 asking to choose the model again
         raise
     except Exception as exc:
         logger.exception("Request handling failed")
@@ -2228,6 +2411,8 @@ async def update_overview(name: str, req: UpdateOverviewRequest, _t: Translator)
             captured: dict[str, Any] = {}
 
             def _mutate(project: dict) -> None:
+                # The whole RMW happens inside a single _project_lock, so it and concurrent overview write-backs from
+                # generation do not overwrite each other
                 if "overview" not in project:
                     project["overview"] = {}
                 if req.synopsis is not None:

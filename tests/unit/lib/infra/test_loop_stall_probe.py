@@ -50,7 +50,7 @@ def stall_log(caplog: pytest.LogCaptureFixture) -> Iterator[_StallLog]:
 
 
 def _hold_loop_thread(work: Callable[[], object]) -> None:
-    """在事件循环线程上同步等待另一个线程跑完 ``work``：期间事件循环停滞，调用栈停在这里。"""
+    """Synchronously wait on the event loop thread for another thread to finish ``work``: the event loop stalls meanwhile and the call stack stays here."""
     with ThreadPoolExecutor(max_workers=1) as pool:
         pool.submit(work).result(timeout=30)
 
@@ -101,6 +101,7 @@ async def test_a_stall_shorter_than_the_threshold_is_not_logged(stall_log: _Stal
 
 
 async def test_a_stall_is_measured_from_when_the_next_heartbeat_was_due(stall_log: _StallLog) -> None:
+    # After a heartbeat the event loop is expected to idle for one heartbeat interval anyway; that time does not count as a stall.
     heartbeat_interval = 1.0
     clock = _Clock()
     probe = start_loop_stall_probe(
@@ -175,7 +176,7 @@ async def test_capturing_the_stack_while_other_threads_are_busy_does_not_crash(
     stall_log: _StallLog,
 ) -> None:
     clock = _Clock()
-    # 调度会让取栈落在线程启动或结果等待处；逐次记录，不要求每次停在同一份栈上。
+    # Scheduling may make the stack capture land at thread start or the result wait; record each one, without requiring every capture to stop at the same stack.
     probe: LoopStallProbe = start_loop_stall_probe(
         heartbeat_interval=_FAST_HEARTBEAT,
         check_interval=_IDLE_CHECK_INTERVAL,
@@ -188,6 +189,7 @@ async def test_capturing_the_stack_while_other_threads_are_busy_does_not_crash(
         return 0 if depth == 0 else 1 + _churn(depth - 1)
 
     def _busy() -> None:
+        # Yield the GIL each round: frames still keep changing, but the event loop thread does not have to queue behind the busy thread for the GIL.
         while not done.is_set():
             _churn(50)
             time.sleep(0)
@@ -196,6 +198,7 @@ async def test_capturing_the_stack_while_other_threads_are_busy_does_not_crash(
     for worker in workers:
         worker.start()
     try:
+        # Let the heartbeat tick once between stalls, so every check is a new stall and each takes a stack capture.
         for _ in range(20):
             await _let_heartbeat_beat(clock)
             clock.now += STALL_THRESHOLD_SECONDS + 1

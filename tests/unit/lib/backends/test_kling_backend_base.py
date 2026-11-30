@@ -1,5 +1,6 @@
-"""KlingBackendBase 共享脚手架基类测试：断言两个 Kling 媒体后端的鉴权头、凭证装配与
-submit/poll 骨架出处单一（仅定义于基类，子类不各自逐字复制）。"""
+"""Tests for the KlingBackendBase shared scaffolding base class: asserts the two Kling media backends' auth headers, credential
+assembly and submit/poll skeleton have a single origin (defined only in the base class, not copied verbatim by subclasses).
+"""
 
 from __future__ import annotations
 
@@ -25,18 +26,21 @@ class TestSharedBaseLineage:
 
 class TestSingleSourceScaffolding:
     def test_headers_defined_only_on_base(self):
+        # _headers has a single origin: defined only in the base class, not overridden by subclasses (no verbatim copies).
         assert "_headers" in vars(KlingBackendBase)
         assert "_headers" not in vars(KlingImageBackend)
         assert "_headers" not in vars(KlingVideoBackend)
 
     def test_credential_dispatch_defined_only_on_base(self):
-        # _jwt / _static_api_key 是 __init__ 绑定的实例属性，不进类 __dict__——vars() 断言会恒真而失效，
-        # 改以源码核验：子类 __init__ 必须委托 super() 且不重抄凭证分派（出现这些名即视为复制了基类逻辑）。
+        # __init__'s credential dispatch + base_url normalization live in the base class; each subclass __init__ only does per-medium tail assembly.
+        # _jwt / _static_api_key are instance attributes bound in __init__, not in the class __dict__ -- a vars() assertion would always pass and be useless,
+        # so verify via source instead: subclass __init__ must delegate to super() and not re-copy the credential dispatch (any of these names means base logic was copied).
         for subclass in (KlingImageBackend, KlingVideoBackend):
             init_src = inspect.getsource(subclass.__init__)
             assert "super().__init__(" in init_src
             assert "_jwt" not in init_src
             assert "_static_api_key" not in init_src
+        # name / model are base-class properties (class-level descriptors, really in the class __dict__); subclasses do not override them.
         assert "name" in vars(KlingBackendBase)
         assert "model" in vars(KlingBackendBase)
         assert "name" not in vars(KlingImageBackend)
@@ -69,6 +73,8 @@ class TestDualModeAuthViaBase:
 
 class TestPollErrorRedaction:
     async def test_poll_4xx_message_drops_query_credentials(self):
+        # The exception message of a polling 4xx lands in task.error_message and logs via str(exc); credentials passed in the query
+        # are rendered in the URL that raise_for_status writes into the message, so they must be redacted before raising.
         backend = KlingVideoBackend(auth_mode="bearer", api_key="static-key", base_url="https://kling.example/v1")
         with capture_http() as router:
             router.get(url__regex=r"^https://kling\.example/v1/tasks/job-1").mock(

@@ -1,4 +1,4 @@
-"""OpenAIImageBackend 单元测试。"""
+"""OpenAIImageBackend unit tests."""
 
 from __future__ import annotations
 
@@ -27,11 +27,11 @@ def _make_mock_image_response(
     url: str | None = None,
     usage=None,
 ):
-    """构造 mock ImagesResponse。
+    """Build a mock ImagesResponse.
 
-    - usage=None 时显式不挂 usage 属性（模拟 SDK 不返回 usage 的情况）
-    - 传 dict {"input_tokens": ..., "output_tokens": ..., "input_tokens_details": {...}, "output_tokens_details": {...}}
-      则按 dict 键构造嵌套 MagicMock
+    - usage=None explicitly attaches no usage attribute (simulating the SDK returning no usage)
+    - passing a dict {"input_tokens": ..., "output_tokens": ..., "input_tokens_details": {...}, "output_tokens_details": {...}}
+      builds nested MagicMocks from the dict keys
     """
     datum = MagicMock()
     datum.b64_json = b64_data
@@ -90,7 +90,7 @@ class TestOpenAIImageBackend:
             assert ImageCapability.IMAGE_TO_IMAGE in backend.capabilities
 
     async def test_text_to_image(self, tmp_path: Path):
-        """T2I 路径应调用 images.generate()。"""
+        """The T2I path should call images.generate()."""
         b64_data = base64.b64encode(b"fake-png-data").decode()
         mock_client = AsyncMock()
         mock_client.images.generate = AsyncMock(return_value=_make_mock_image_response(b64_data))
@@ -117,7 +117,8 @@ class TestOpenAIImageBackend:
         call_kwargs = mock_client.images.generate.call_args[1]
         assert call_kwargs["model"] == "gpt-image-2.6-flare"
         assert call_kwargs["size"] == "1008x1792"
-        assert call_kwargs["quality"] == "medium"
+        assert call_kwargs["quality"] == "medium"  # 1K
+        # The GPT Image model family does not support response_format; strictly compatible gateways return 400, so it must never be sent.
         assert "response_format" not in call_kwargs
 
     async def test_sends_every_reference_above_the_channel_limit(self, tmp_path: Path):
@@ -159,7 +160,7 @@ class TestOpenAIImageBackend:
         assert len(mock_client.images.edit.call_args[1]["image"]) == 20
 
     async def test_image_to_image(self, tmp_path: Path):
-        """I2I 路径应调用 images.edit()。"""
+        """The I2I path should call images.edit()."""
         b64_data = base64.b64encode(b"edited-image").decode()
         mock_client = AsyncMock()
         mock_client.images.edit = AsyncMock(return_value=_make_mock_image_response(b64_data))
@@ -185,10 +186,12 @@ class TestOpenAIImageBackend:
         mock_client.images.generate.assert_not_awaited()
         edit_kwargs = mock_client.images.edit.call_args[1]
         assert "response_format" not in edit_kwargs
+        # I2I sends size symmetrically with T2I: default 9:16 + image_size=None -> fallback short edge 720 -> 720x1280.
+        # Before the fix images.edit sent no size at all, and the ratio was overridden by the upstream default.
         assert edit_kwargs["size"] == "720x1280"
 
     async def test_empty_data_raises(self, tmp_path: Path):
-        """OpenAI 返回空 data 数组时，应抛出清晰的 RuntimeError 而非 IndexError。"""
+        """When OpenAI returns an empty data array, a clear RuntimeError should be raised rather than IndexError."""
         empty_response = MagicMock(spec=["data", "usage"])
         empty_response.data = []
         empty_response.usage = None
@@ -211,7 +214,7 @@ class TestOpenAIImageBackend:
                 await backend.generate(request)
 
     async def test_text_to_image_url_fallback(self, tmp_path: Path):
-        """网关只返回 url 时，应走 httpx 下载分支。"""
+        """When the gateway returns only url, the httpx download branch should be used."""
         mock_client = AsyncMock()
         mock_client.images.generate = AsyncMock(
             return_value=_make_mock_image_response(b64_data=None, url="https://gateway/img.png")
@@ -243,7 +246,7 @@ class TestOpenAIImageBackend:
         assert output_path.read_bytes() == downloaded
 
     async def test_size_mapping(self, tmp_path: Path):
-        """验证 aspect_ratio 精确决定 size（1K 短边 1024，比例零偏差）。"""
+        """Verify aspect_ratio determines size exactly (1K short edge 1024, zero ratio deviation)."""
         b64_data = base64.b64encode(b"img").decode()
         mock_client = AsyncMock()
         mock_client.images.generate = AsyncMock(return_value=_make_mock_image_response(b64_data))
@@ -253,6 +256,7 @@ class TestOpenAIImageBackend:
 
             backend = OpenAIImageBackend(api_key="test-key")
 
+            # Iterate over aspect_ratios under image_size="1K" (short edge 1024); the ratio is exact.
             for aspect, expected_size in [("16:9", "1792x1008"), ("1:1", "1024x1024"), ("9:16", "1008x1792")]:
                 output_path = tmp_path / f"output_{aspect.replace(':', '_')}.png"
                 request = ImageGenerationRequest(
@@ -266,7 +270,7 @@ class TestOpenAIImageBackend:
                 assert call_kwargs["size"] == expected_size, f"aspect={aspect}"
 
     async def test_quality_mapping(self, tmp_path: Path):
-        """验证 image_size → quality 映射（标准 token）。"""
+        """Verify the image_size -> quality mapping (standard tokens)."""
         b64_data = base64.b64encode(b"img").decode()
         mock_client = AsyncMock()
         mock_client.images.generate = AsyncMock(return_value=_make_mock_image_response(b64_data))
@@ -276,6 +280,7 @@ class TestOpenAIImageBackend:
 
             backend = OpenAIImageBackend(api_key="test-key")
 
+            # quality is still mapped from the image_size tier; iterate over the tiers that have a mapping.
             for img_size, expected_quality in [("512px", "low"), ("1K", "medium"), ("2K", "high")]:
                 output_path = tmp_path / f"output_{img_size}.png"
                 request = ImageGenerationRequest(
@@ -302,6 +307,7 @@ class TestOpenAIImageBackend:
                         "output_tokens": 2200,
                         "total_tokens": 2700,
                         "input_tokens_details": {"text_tokens": 500, "image_tokens": 0},
+                    # No output_tokens_details returned; img_out should fall back to the top-level output_tokens.
                     },
                 }
             )
@@ -327,6 +333,7 @@ class TestOpenAIImageBackend:
         assert result.image_input_tokens == 0
         assert result.image_output_tokens == 2200
         assert result.text_output_tokens is None
+        # Usage contract: reported per token; selection dimensions come from the request's size and quality.
         assert result.usage is not None
         assert result.usage.quantities == {
             "uncached_input_tokens": 500,
@@ -336,7 +343,7 @@ class TestOpenAIImageBackend:
         assert result.usage.dimensions == {"resolution": "1008x1792", "quality": "medium"}
 
     async def test_text_to_image_no_usage_returns_none(self, tmp_path: Path):
-        """SDK 不返回 usage 时，4 个 token 字段全部为 None。"""
+        """When the SDK returns no usage, all 4 token fields are None."""
         b64_data = base64.b64encode(b"img").decode()
         mock_client = AsyncMock()
         mock_client.images.generate = AsyncMock(return_value=_make_mock_image_response(b64_data))
@@ -357,13 +364,14 @@ class TestOpenAIImageBackend:
         assert result.image_output_tokens is None
         assert result.text_input_tokens is None
         assert result.text_output_tokens is None
+        # No usage available: report only the output image count; do not estimate tokens from size and quality for billing.
         assert result.usage is not None
         assert result.usage.quantities == {"output_images": 1}
 
     async def test_partial_usage_no_input_details_falls_back(self, tmp_path: Path):
-        """usage 顶层 input_tokens 存在但 input_tokens_details 缺失：4 字段全 None，让 cost 走静态 fallback。
+        """usage has a top-level input_tokens but no input_tokens_details: all 4 fields None, so cost takes the static fallback.
 
-        防御兼容网关或字段裁剪响应：缺 input 拆分时若仍走 token 路径会系统性漏算 input 成本。
+        Defends against compatible gateways or trimmed responses: taking the token path without the input breakdown would systematically under-count input cost.
         """
         b64_data = base64.b64encode(b"img").decode()
         mock_client = AsyncMock()
@@ -396,7 +404,7 @@ class TestOpenAIImageBackend:
         assert result.text_output_tokens is None
 
     async def test_input_details_empty_inner_fields_falls_back(self, tmp_path: Path):
-        """input_tokens_details 对象在但 image_tokens / text_tokens 都为 None：等同于无拆分，fallback。"""
+        """input_tokens_details exists but image_tokens / text_tokens are both None: same as no breakdown, fallback."""
         b64_data = base64.b64encode(b"img").decode()
         mock_client = AsyncMock()
         mock_client.images.generate = AsyncMock(
@@ -428,7 +436,7 @@ class TestOpenAIImageBackend:
         assert result.text_output_tokens is None
 
     async def test_input_details_present_but_no_output_falls_back(self, tmp_path: Path):
-        """input 拆分到手但完全拿不到 output 信息：4 字段全部撤回，避免只算 input 漏算 output。"""
+        """Input breakdown available but no output info at all: all 4 fields are withdrawn, so input is not counted while output is missed."""
         b64_data = base64.b64encode(b"img").decode()
         mock_client = AsyncMock()
         mock_client.images.generate = AsyncMock(
@@ -459,7 +467,7 @@ class TestOpenAIImageBackend:
         assert result.text_output_tokens is None
 
     async def test_image_to_image_captures_image_input_tokens(self, tmp_path: Path):
-        """I2I 路径应能解析 input_tokens_details.image_tokens（参考图 token）。"""
+        """The I2I path should parse input_tokens_details.image_tokens (reference image tokens)."""
         b64_data = base64.b64encode(b"edited").decode()
         mock_client = AsyncMock()
         mock_client.images.edit = AsyncMock(
@@ -550,7 +558,7 @@ class TestModeGating:
 
     @pytest.mark.asyncio
     async def test_all_refs_failed_to_open_raises(self, tmp_path):
-        """所有 ref 图都打不开时，应抛 ImageCapabilityError 而非回退到 T2I。"""
+        """When none of the ref images can be opened, raise ImageCapabilityError rather than falling back to T2I."""
         with captured_openai_clients():
             from lib.backends.image_backends.openai import OpenAIImageBackend
 
@@ -615,6 +623,7 @@ class TestOutputTokenEstimate:
         from lib.backends.image_backends.openai import estimate_output_tokens
 
         assert estimate_output_tokens(size, quality, _GPT_IMAGE_2_BASES) == tokens
+        # The official table converts $30 per million output tokens into a per-image price, to three decimals.
         assert round(tokens * 30 / 1_000_000, 3) == official_price
 
     def test_quality_missing_from_bases_or_unparsable_size_has_no_estimate(self) -> None:
@@ -639,6 +648,7 @@ class TestOutputTokenEstimate:
         )
         assert usage.dimensions == {"resolution": "1008x1792", "quality": "medium"}
         assert usage.quantities["image_output_tokens"] == 1234
+        # Prompt text tokens are unavailable, recorded as 0; text-to-image has no reference images, so image input tokens are 0.
         assert usage.quantities["uncached_input_tokens"] == 0
         assert usage.quantities["uncached_image_input_tokens"] == 0
 

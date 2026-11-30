@@ -20,12 +20,14 @@ import sqlalchemy as sa
 
 from alembic import op
 
+# revision identifiers, used by Alembic.
 revision: str = "4c643f3ff5b9"
 down_revision: str | Sequence[str] | None = "5b87accc10dd"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+# --- inline snapshot (synced with lib/custom_provider/duration_presets.py, but evolving decoupled) ---
 _DEFAULT_FALLBACK: list[int] = [4, 8]
 
 _PRESETS: list[tuple[re.Pattern[str], list[int]]] = [
@@ -46,6 +48,7 @@ _PRESETS: list[tuple[re.Pattern[str], list[int]]] = [
     (re.compile(r"pika", re.I), [3, 5, 10]),
 ]
 
+# Set of video endpoint keys (a snapshot synced with ENDPOINT_REGISTRY in lib/custom_provider/endpoints.py).
 _VIDEO_ENDPOINTS = ("openai-video", "newapi-video")
 
 

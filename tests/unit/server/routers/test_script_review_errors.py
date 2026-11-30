@@ -1,4 +1,4 @@
-"""内容确认领域错误到 HTTP 错误的映射。"""
+"""Mapping from content-review domain errors to HTTP errors."""
 
 from __future__ import annotations
 

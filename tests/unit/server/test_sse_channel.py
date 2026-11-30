@@ -1,7 +1,7 @@
-"""SseChannel 参数化订阅广播组件的行为测试。
+"""Behavior tests for the SseChannel parameterized subscribe-broadcast component.
 
-直接断言订阅/广播/溢出/生命周期钩子的可见效果；两种溢出策略
-（会话流「逐出非关键 + 溢出信号」、项目事件流「移除订阅者」）分别覆盖。
+Directly asserts the visible effects of subscribe/broadcast/overflow/lifecycle hooks; the two overflow policies
+(session stream "evict non-critical + overflow signal", project event stream "remove subscriber") are covered separately.
 """
 
 import asyncio
@@ -81,7 +81,7 @@ class TestIterate:
 
 
 class TestEvictNonCriticalAndSignalOverflow:
-    """会话流溢出策略：逐出非关键消息 + 溢出信号（流结束即重连信号）。"""
+    """Session stream overflow policy: evict non-critical messages + overflow signal (end of stream is the reconnect signal)."""
 
     async def test_full_queue_drops_non_critical_message_silently(self):
         channel = _session_channel(queue_maxsize=1)
@@ -114,13 +114,14 @@ class TestEvictNonCriticalAndSignalOverflow:
 
         channel.broadcast({"type": "assistant", "uuid": "no-room"})
 
+        # The subscriber is removed; after the queue is cleared, the overflow signal is injected: the stream ends directly, with no overflow event leaking.
         assert channel.subscriber_count == 0
         received = [item async for item in channel.iterate(queue, idle_timeout=1.0)]
         assert received == []
 
 
 class TestDropSubscriberOverflow:
-    """项目事件流溢出策略：队列满移除订阅者并结束它的流，客户端重连后由快照补齐。"""
+    """Project event stream overflow policy: when the queue is full, remove the subscriber and end its stream; after the client reconnects the snapshot fills the gap."""
 
     async def test_full_queue_removes_subscriber_and_reports_count(self):
         removed_counts: list[int] = []
@@ -140,7 +141,7 @@ class TestDropSubscriberOverflow:
         assert healthy.get_nowait() == ("changes", {"batch_id": "b2"})
 
     async def test_removed_subscriber_stream_ends(self):
-        """流不结束的话客户端只收到空闲心跳，不会重连，此后的一次性事件全部静默丢失。"""
+        """If the stream did not end, the client would only receive idle heartbeats and never reconnect, silently losing all later one-off events."""
         channel = SseChannel(overflow=DropSubscriber(), queue_maxsize=1)
         stale = channel.subscribe()
         channel.broadcast(("changes", {"batch_id": "b1"}))
@@ -184,6 +185,7 @@ class TestLifecycleHooks:
             on_first_subscriber=lambda: counts.append(channel.subscriber_count),
         )
         channel.subscribe()
+        # The queue is registered when the hook fires: the project event stream's background scan uses has_subscribers to judge liveness.
         assert counts == [1]
 
     async def test_last_subscriber_hook_awaited_when_set_becomes_empty(self):
@@ -205,6 +207,7 @@ class TestLifecycleHooks:
         assert channel.subscriber_count == 0
         assert events == ["first"]
 
+        # A subscriber removed by overflow later unsubscribes normally: teardown is triggered per "the set is empty after removal".
         await channel.unsubscribe(stale)
         assert events == ["first", "last"]
 
@@ -227,5 +230,6 @@ class TestLifecycleHooks:
         with pytest.raises(RuntimeError, match="hook failed"):
             channel.subscribe()
 
+        # When the hook raises, the newly registered queue is rolled back and the subscription set returns to its pre-call state.
         assert not channel.has_subscribers
         assert channel.subscriber_count == 0

@@ -1,4 +1,4 @@
-"""会话 in-process MCP server 的装配：工具目录与会话项目根。"""
+"""Assembly of the session's in-process MCP server: tool catalog and session project root."""
 
 from __future__ import annotations
 
@@ -22,6 +22,8 @@ from tests.fakes import FakeSDKClient, result_frame, system_frame, use_sdk_clien
 def test_build_arcreel_mcp_server_contains_all_tools(tmp_path: Path) -> None:
     srv = build_arcreel_mcp_server(project_name="demo", data_root=tmp_path)
     assert srv["name"] == "arcreel"
+    # SDK exposes the registered tools on srv["instance"]; we just sanity-check
+    # the type returned matches the spec contract.
     assert "instance" in srv
 
 
@@ -97,7 +99,7 @@ async def test_create_project_inherits_or_writes_complete_tts_override(tmp_path:
 
 
 def test_generate_narration_audio_registered() -> None:
-    """旁白配音工具必须同时进 MCP 工具 id 集（前端 chip 三语校验依赖它）。"""
+    """The narration audio tool must also be in the MCP tool id set (the frontend chip three-language check depends on it)."""
     assert "generate_narration_audio" in ARCREEL_MCP_TOOL_IDS
 
 

@@ -1,9 +1,9 @@
-"""测试 OpenAIImageBackend 的「比例优先、清晰度其次」尺寸语义：
+"""Tests OpenAIImageBackend's "ratio first, clarity second" size semantics:
 
-- image_size=None → 仍按默认 720P 短边下传精确比例 size（不再省略 size 让上游决定比例）
-- image_size=档位 → 短边来自档位、比例来自 aspect_ratio、附 quality
-- image_size=自定义 WxH → 剥离自带比例（取 min 当短边），比例仍由 aspect_ratio 决定
-- I2I（images.edit）与 T2I 对称下传 size
+- image_size=None -> still sends an exact-ratio size with the default 720P short edge (no longer omits size and lets upstream decide the ratio)
+- image_size=tier -> short edge from the tier, ratio from aspect_ratio, plus quality
+- image_size=custom WxH -> its own ratio is dropped (min taken as the short edge); the ratio is still set by aspect_ratio
+- I2I (images.edit) sends size symmetrically with T2I
 """
 
 from typing import ClassVar
@@ -20,6 +20,7 @@ def _make_backend():
     backend = OpenAIImageBackend.__new__(OpenAIImageBackend)
     backend._client = MagicMock()
     backend._model = "gpt-image-2"
+    # Full capabilities (default mode="both"), so generate()'s capability gating lets T2I and I2I through.
     backend._capabilities = {ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE}
     return backend
 
@@ -56,7 +57,7 @@ def _stub_edit(backend) -> dict:
 
 @pytest.mark.asyncio
 async def test_image_size_none_still_sends_ratio_correct_size(tmp_path):
-    """image_size=None 时按 720P 兜底下传精确比例 size（修复：旧行为省略 size 丢比例）。"""
+    """With image_size=None, send an exact-ratio size with the 720P fallback (fix: the old behavior omitted size and lost the ratio)."""
     backend = _make_backend()
     captured = _stub_generate(backend)
 
@@ -91,7 +92,7 @@ async def test_image_size_tier_maps_to_short_edge(tmp_path):
 
 @pytest.mark.asyncio
 async def test_custom_wh_strips_embedded_ratio(tmp_path):
-    """自定义 WxH 只贡献 min 当短边，比例仍由 aspect_ratio 决定（不被 16:9 的 1920x1080 带偏）。"""
+    """A custom WxH only contributes min as the short edge; the ratio is still set by aspect_ratio (not skewed by 16:9's 1920x1080)."""
     backend = _make_backend()
     captured = _stub_generate(backend)
 
@@ -111,7 +112,7 @@ async def test_custom_wh_strips_embedded_ratio(tmp_path):
 
 @pytest.mark.asyncio
 async def test_noncanonical_tier_casing_still_maps_quality(tmp_path):
-    """档位词大小写/空白不规范（如 '2k'）时 size 与 quality 都应解析，不能 size 成功而 quality 丢失。"""
+    """With an irregular tier word (case/whitespace, e.g. '2k') both size and quality should parse; size must not succeed while quality is lost."""
     backend = _make_backend()
     captured = _stub_generate(backend)
 
@@ -146,7 +147,7 @@ async def test_2k_tier(tmp_path):
 
 @pytest.mark.asyncio
 async def test_i2i_edit_sends_size_symmetric_with_t2i(tmp_path):
-    """I2I 路径（images.edit）也下传 size——修复用户实测的 I2I 比例丢失。"""
+    """The I2I path (images.edit) also sends size -- fixes the I2I ratio loss the user observed."""
     backend = _make_backend()
     captured = _stub_edit(backend)
 

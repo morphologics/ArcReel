@@ -1,4 +1,4 @@
-"""GrokTextBackend — xAI Grok 文本生成后端。"""
+"""GrokTextBackend — xAI Grok text generation backend."""
 
 from __future__ import annotations
 
@@ -28,13 +28,14 @@ from lib.backends.text_backends.base import (
 )
 from lib.backends.text_backends.streaming import CONNECT_TIMEOUT, NativeSchemaRejected, TextDelta, execute_stream
 
+# xai_sdk's Response.finish_reason returns the FinishReason enum name; "length" is for responses returned in OpenAI-compatible form
 _TRUNCATION_REASONS = ("length", "REASON_MAX_LEN", "REASON_MAX_CONTEXT")
 
 DEFAULT_MODEL = "grok-4.3"
 
 
 class GrokTextBackend:
-    """xAI Grok 文本生成后端。"""
+    """xAI Grok text generation backend."""
 
     def __init__(
         self, *, api_key: str | None = None, model: str | None = None, connect_timeout: float = CONNECT_TIMEOUT
@@ -74,11 +75,14 @@ class GrokTextBackend:
             )
         chat = self._client.chat.create(**chat_kwargs)
 
+        # System prompt
         if request.system_prompt:
             chat.append(xai_chat.system(request.system_prompt))
 
+        # Build user message parts
         user_parts: list = []
 
+        # Images for vision
         if request.images:
             for img_input in request.images:
                 if img_input.path:

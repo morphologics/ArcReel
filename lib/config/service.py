@@ -20,18 +20,23 @@ DEFAULT_TEXT_BACKEND = "gemini-aistudio/gemini-3.8-flash"
 DEFAULT_AUDIO_BACKEND = "dashscope/qwen3-tts-flash"
 MIN_VIDEO_POLL_TIMEOUT_SECONDS = 60
 
+# Conservative generic request body limits for reference upload copies (an ArcReel-side safety policy constant, not any
+# provider's real byte limit; the passive 413 fallback handles self-correction). Can be overridden via per-provider config keys.
+# Same values as lib/references/reference_compression.DEFAULT_* (aligned by unit test assertions).
 DEFAULT_REFERENCE_TOTAL_MAX_BYTES = 8 * 1024 * 1024
 DEFAULT_REFERENCE_SINGLE_MAX_BYTES = 4 * 1024 * 1024
 
+# Capacity keys the write layer validates as positive integers (one to one with CapacityTable's three lanes).
+# Other number fields (image_rpm / video_rpm / request_gap) have different semantics (decimals allowed) and are not included.
 _MAX_WORKERS_KEYS = frozenset({"image_max_workers", "video_max_workers", "audio_max_workers"})
 _MAX_WORKERS_CODE = "max_workers_must_be_positive_integer"
 
 
 class ProviderConfigValueError(ValueError):
-    """provider 配置值校验失败。
+    """Provider config value validation failed.
 
-    携带 i18n message code + 渲染参数（key 而非译文），router 层 ``_t(exc.code, **exc.params)``
-    泛化翻译为 user-facing 文案，无需感知具体校验规则。
+    Carries an i18n message code + render parameters (keys, not translations); the router layer translates generically
+    into user-facing text with ``_t(exc.code, **exc.params)`` without knowing the specific validation rules.
     """
 
     def __init__(self, provider: str, key: str, value: str, *, code: str) -> None:
@@ -43,6 +48,7 @@ class ProviderConfigValueError(ValueError):
         self.params: dict[str, str] = {"field": key, "value": value}
 
 
+# DB setting key → environment variable name
 _ANTHROPIC_ENV_MAP: dict[str, str] = {
     "anthropic_api_key": "ANTHROPIC_API_KEY",
     "anthropic_base_url": "ANTHROPIC_BASE_URL",
@@ -68,21 +74,24 @@ _TIER_ENV_KEYS: dict[Tier, str] = {
 
 @dataclass(frozen=True)
 class AnthropicEnv:
-    """注入 Agent 会话的 ANTHROPIC_* 环境变量，以及取自同一行凭证的计价依据（没有生效凭证时为默认值）。"""
+    """ANTHROPIC_* environment variables injected into the Agent session, plus the pricing basis taken from the same credential row (defaults when there is no effective credential)."""
 
     env: dict[str, str]
     pricing: AgentPricing
 
 
 async def build_anthropic_env(session: AsyncSession) -> AnthropicEnv:
-    """从 DB 读 active credential，返回 {ENV_KEY: value} 与计价依据快照，**不写 os.environ**。
+    """Read the active credential from the DB and return {ENV_KEY: value} plus a pricing basis snapshot, **without writing os.environ**.
 
-    返回值由 OptionsAssembler 的凭证注入（load_provider_env_overrides）注入到 ClaudeAgentOptions.env。凭证只读一次，
-    环境变量与计价依据（凭证 id、倍率、档位绑定）取自同一行：会话按连接时注入的凭证计价（docs/adr/0102）。
+    The return value is injected into ClaudeAgentOptions.env by OptionsAssembler's credential injection
+    (load_provider_env_overrides). The credential is read only once; environment variables and the pricing basis
+    (credential id, multiplier, tier bindings) come from the same row: the session is priced by the credential injected
+    at connect time (docs/adr/0102).
 
-    双轨期 fallback：active credential 字段为空时从 system_settings 兜底。档位模型名的规则见
-    :func:`lib.agent.credential_tiers.tier_models`。
+    Dual-track fallback: when active credential fields are empty, fall back to system_settings. For the rules of tier
+    model names see :func:`lib.agent.credential_tiers.tier_models`.
     """
+    # Local import to avoid a circular dependency (agent_credential_repo → agent_credential model → base)
     from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
 
     cred = await AgentCredentialRepository(session).get_active()
@@ -111,8 +120,10 @@ class ProviderStatus:
     media_types: list[str]
     capabilities: list[str]
     required_keys: list[str]
+    # Number of credentials (called "keys" in the UI), for the settings page secondary column to show "N keys configured".
     credential_count: int
     models: dict[str, dict] | None = None
+    # Model keys the user disabled: not shown among default model setting candidates and not auto picked (docs/adr/0099).
     disabled_models: frozenset[str] = frozenset()
 
 
@@ -136,6 +147,8 @@ class ConfigService:
         self._validate_provider(provider)
         self._validate_value(provider, key, value)
         if key in _MAX_WORKERS_KEYS:
+            # Normalize to an ASCII digit string on storage (int() accepts non-canonical forms like " 5 " / "+5" / "1_0" / full-width
+            # digits), so every reader gets a value that parses directly and can be echoed in a number input box
             value = str(int(value))
         meta = PROVIDER_REGISTRY[provider]
         is_secret = key in meta.secret_keys
@@ -159,6 +172,7 @@ class ConfigService:
         statuses = []
         for name, meta in PROVIDER_REGISTRY.items():
             status: Literal["ready", "unconfigured", "error"] = "ready" if name in active_creds else "unconfigured"
+            # asdict deep-copies list/dict fields, so the return value shares no references with the model catalog and caller modifications do not affect the catalog.
             models_dict = {mid: asdict(mi) for mid, mi in catalog.list_models(name).items()}
             statuses.append(
                 ProviderStatus(
@@ -224,17 +238,18 @@ class ConfigService:
         return self._parse_backend(raw, DEFAULT_AUDIO_BACKEND)
 
     async def get_narration_voice(self) -> str:
+        # A blank setting counts as not configured, consistent with the strip semantics of project-level overrides, so an empty voice never enters a TTS request
         raw = await self._setting_repo.get("narration_voice", "")
         return raw.strip()
 
     async def get_narration_speed(self) -> float | None:
-        """旁白语速（全局 setting）。未设置/损坏值返回 None，由各 audio backend 按自身能力处理。"""
+        """Narration speech rate (global setting). Unset/corrupt values return None, handled by each audio backend per its own capabilities."""
         raw = await self._setting_repo.get("narration_speed", "")
         return self.parse_narration_speed(raw)
 
     @staticmethod
     def parse_narration_speed(raw: str) -> float | None:
-        """把存储态语速字符串解析为有效正有限数；空白/非数值/非正/inf/nan 一律视为未设置。"""
+        """Parse a stored speech rate string into a valid positive finite number; blank/non-numeric/non-positive/inf/nan all count as unset."""
         text = raw.strip()
         if not text:
             return None
@@ -253,11 +268,11 @@ class ConfigService:
 
     @staticmethod
     def _validate_value(provider: str, key: str, value: str) -> None:
-        """容量键写入校验：正整数（≥1）。留空即不写该 key（回退默认），不会走到这里。
+        """Capacity key write validation: positive integer (≥1). Leaving it empty means the key is not written (falls back to default) and never gets here.
 
-        0 不是合法用户输入——它仅作 CapacityTable 内部「不支持该 lane」哨兵，由 lane 投影
-        在内存里产生，绝不写回。坏值一旦入库，容量 reload 只能逐 key 回退默认值，配置变更
-        静默失效，因此在写入口拦下。
+        0 is not a legal user input — it is only CapacityTable's internal "lane not supported" sentinel, produced in memory by
+        lane projection and never written back. Once a bad value is stored, capacity reload can only fall back to defaults key
+        by key and the config change silently has no effect, so it is blocked at the write entry.
         """
         if key not in _MAX_WORKERS_KEYS:
             return
@@ -278,10 +293,11 @@ class ConfigService:
 
 
 async def read_video_poll_timeout_seconds() -> int:
-    """自开一个 session 读一次全局视频轮询超时。
+    """Open its own session to read the global video polling timeout once.
 
-    worker 派发与端点测试连接共用这一份：两条路径都在「即将进入一次真实生成」的时点读一次，
-    各自另写一遍就会在超时含义上分叉。口径是「派发时读一次」，不是每次轮询各读各的。
+    Worker dispatch and endpoint test-connection share this: both paths read it once at the point of "about to enter a
+    real generation", and writing it separately for each would make the timeout meaning diverge. The rule is "read once at
+    dispatch", not each poll reading its own.
     """
     from lib.db import safe_session_factory
 

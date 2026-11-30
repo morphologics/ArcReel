@@ -1,6 +1,8 @@
-"""资产图 HTTP 面：卡片状态、批量生成的预览与提交、单张重生的连带影响。
+"""Asset sheet HTTP surface: card status, batch generation preview and submission, knock-on effects of a single
+regeneration.
 
-预览与提交使用真实项目、产物清单、队列与供应商配置；费用按测试数据库中的各通道单价计算。
+Preview and submission use a real project, artifact manifest, queue and provider config; costs are computed from
+the per-channel unit prices in the test database.
 """
 
 from __future__ import annotations

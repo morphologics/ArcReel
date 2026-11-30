@@ -49,6 +49,8 @@ class TestStoryboardSequence:
             {"segment_id": "E1S03", "segment_break": False},
         ]
 
+        # E1S02's registration pointer points at a file not yet on disk: E1S03 only looks at the immediately
+        # preceding item and does not go back to E1S01.
         assert resolve_previous_storyboard_path(project_path, items, "segment_id", "E1S03") is None
 
     def test_previous_storyboard_requires_an_explicit_binding(self, tmp_path: Path):
@@ -129,6 +131,8 @@ class TestAdStoryboardItems:
         assert items[0]["shot_id"] == "E1S01"
 
 
+# Skeleton kind -> the minimal script that triggers that skeleton (evidence resolution covered per kind,
+# including the video_units short-circuit).
 _SCRIPT_BY_KIND = {
     "segments": {"content_mode": "narration", "segments": [{"segment_id": "E1S01"}]},
     "scenes": {"content_mode": "drama", "scenes": [{"scene_id": "E1S01"}]},
@@ -138,16 +142,19 @@ _SCRIPT_BY_KIND = {
 
 
 class TestStoryboardSkeletonExhaustiveness:
-    """穷尽性断言：get_storyboard_items 的 id_field / char_field 覆盖 SKELETONS 全部键。
+    """Exhaustiveness assertion: get_storyboard_items' id_field / char_field cover all keys of SKELETONS.
 
-    id_field / char_field 直接查 SKELETONS，第五种骨架加入时 _SCRIPT_BY_KIND 未登记即报红；
-    原按模式硬编码的 narration/drama 映射断言收敛到此。
+    id_field / char_field look up SKELETONS directly, so when a fifth skeleton is added without
+    registering it in _SCRIPT_BY_KIND, this goes red; the old per-mode hard-coded narration/drama mapping
+    assertions converge here.
     """
 
     @pytest.mark.parametrize("kind", list(_SCRIPT_BY_KIND))
     def test_get_storyboard_items_fields_match_registry(self, kind):
         from lib.script.script_skeleton import SKELETONS
 
+        # Walk all keys of SKELETONS: adding a fifth skeleton without registering it in _SCRIPT_BY_KIND goes
+        # red with KeyError.
         assert set(_SCRIPT_BY_KIND) == set(SKELETONS)
 
         _items, id_field, char_field, scenes_field, props_field = get_storyboard_items(_SCRIPT_BY_KIND[kind])
@@ -157,7 +164,9 @@ class TestStoryboardSkeletonExhaustiveness:
 
 
 class TestMismatchedScriptStaysEditable:
-    """存量失配剧本（分镜图生视频项目下的 video_units 骨架）：生成被拒，编辑/查看仍可用。"""
+    """Existing mismatched scripts (a video_units skeleton in a storyboard-to-video project): generation is
+    refused, editing/viewing still work.
+    """
 
     def test_storyboard_items_are_empty_without_raising(self):
         from lib.script.storyboard_sequence import get_storyboard_items
@@ -178,7 +187,9 @@ class TestMismatchedScriptStaysEditable:
 
 
 class TestCorruptScriptEntries:
-    """磁盘剧本 JSON 的条目数组只保证外层是 list，元素形状由访问处判定。"""
+    """Entry arrays of on-disk script JSON are only guaranteed to be a list at the outer level; element
+    shapes are checked where accessed.
+    """
 
     def test_find_storyboard_item_skips_non_mapping_entries(self):
         from lib.script.storyboard_sequence import find_storyboard_item

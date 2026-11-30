@@ -1,7 +1,7 @@
 """
-API Key 管理路由
+API Key management routes
 
-提供 API Key 的创建、列表查询和删除接口。
+Provides endpoints to create, list and delete API keys.
 """
 
 import secrets
@@ -27,7 +27,9 @@ router = APIRouter()
 
 
 def _require_jwt_auth(user: CurrentUserInfo, _t: Callable[..., str]) -> None:
-    """确保请求通过 JWT 认证（非 API Key）。API Key 管理操作不允许由 API Key 本身执行。"""
+    """Ensure the request is authenticated via JWT (not an API key). API key management operations may not be performed
+    by an API key itself.
+    """
     if user.sub.startswith("apikey:"):
         raise HTTPException(status_code=403, detail=_t("jwt_auth_required"))
 
@@ -36,8 +38,8 @@ API_KEY_DEFAULT_EXPIRY_DAYS = 30
 
 
 def _generate_api_key() -> str:
-    """生成格式为 arc-<32位随机字符> 的 API Key。"""
-    random_part = secrets.token_hex(16)
+    """Generate an API key of the form arc-<32 random characters>."""
+    random_part = secrets.token_hex(16)  # 32 hex chars
     return f"{API_KEY_PREFIX}{random_part}"
 
 
@@ -78,7 +80,7 @@ async def create_api_key(
     _require_jwt_auth(user, _t)
     key = _generate_api_key()
     key_hash = hash_api_key(key)
-    key_prefix = key[:8]
+    key_prefix = key[:8]  # e.g. "arc-abcd"
 
     if body.expires_days == 0:
         expires_at: datetime | None = None
@@ -137,6 +139,9 @@ async def delete_api_key(
         if row is None:
             raise HTTPException(status_code=404, detail=_t("api_key_not_found", key_id=key_id))
         key_hash = row["key_hash"]
+        # Invalidate the cache first, then delete from the DB: even if it crashes after the transaction commits, the
+        # cache has already been cleared, so there is no grace window where the DB row is deleted but the cache is
+        # still valid.
         invalidate_api_key_cache(key_hash)
         deleted = await repo.delete(key_id)
 

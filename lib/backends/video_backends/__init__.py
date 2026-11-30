@@ -1,4 +1,4 @@
-"""视频生成服务层公共 API。"""
+"""Public API of the video generation service layer."""
 
 from arcreel_market_core.video_backend_contract import (
     ReferenceAudioMode,
@@ -48,6 +48,7 @@ from lib.backends.video_backends.ark import SEEDANCE_BACKENDS
 for _endpoint, _backend in SEEDANCE_BACKENDS.items():
     register_backend(_endpoint, _backend)
 
+# Grok: xai-sdk
 from lib.backends.video_backends.grok import GrokVideoBackend
 
 register_backend(PROVIDER_GROK, GrokVideoBackend)
@@ -57,6 +58,7 @@ from lib.backends.video_backends.grok import GROK_BACKENDS
 for _endpoint, _backend in GROK_BACKENDS.items():
     register_backend(_endpoint, _backend)
 
+# OpenAI Sora
 from lib.backends.video_backends.openai import OpenAIVideoBackend
 
 register_backend(PROVIDER_OPENAI, OpenAIVideoBackend)

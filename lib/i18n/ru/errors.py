@@ -217,6 +217,7 @@ MESSAGES = {
     "scene_task_submitted": "Задача генерации листа материала сцены «{name}» отправлена",
     "prop_task_submitted": "Задача генерации листа материала реквизита «{name}» отправлена",
     "product_task_submitted": "Задача генерации листа материала товара «{name}» отправлена",
+    # Files
     "file_not_found": "Файл не существует: {path}",
     "forbidden_access": "Доступ к файлам вне каталога проекта запрещён",
     "invalid_upload_type": "Недопустимый тип загрузки: {upload_type}",
@@ -305,6 +306,7 @@ MESSAGES = {
     "source_corrupt_file": "Исходный файл «{filename}» не удаётся разобрать: {reason}",
     "source_too_large": "Исходный файл «{filename}» слишком велик ({size_mb} MB > {limit_mb} MB)",
     "source_conflict": "Исходный файл «{existing}» уже существует; предложено новое имя: «{suggested}»",
+    # Providers
     "unknown_provider": "Неизвестный провайдер: {value}",
     "max_workers_must_be_positive_integer": "{field} должно быть положительным целым числом, получено: {value}",
     "credentials_not_found": "Учётные данные не найдены",
@@ -356,6 +358,7 @@ MESSAGES = {
     "custom_endpoint_not_found": "Эндпоинт не существует",
     "custom_endpoint_definition_invalid": "Определение эндпоинта не прошло проверку. Исправьте указанные проблемы и повторите попытку",
     "custom_endpoint_referenced_by_models": "Эндпоинт указан у моделей (всего: {count}). Удалите эти ссылки, прежде чем удалять эндпоинт",
+    # ---- Market ----
     "market_source_not_found": "Источник маркета не существует",
     "market_source_official_undeletable": "Официальный источник маркета нельзя удалить, но можно отключить",
     "market_source_duplicate": "Этот источник маркета уже добавлен",
@@ -471,6 +474,7 @@ MESSAGES = {
     "project_deleted": "Проект «{name}» перемещён в удалённые. Восстановить его можно в течение 30 дней",
     "scene_updated": "Сцена «{scene_id}» обновлена",
     "segment_updated": "Сегмент «{segment_id}» обновлён",
+    # Characters / Scenes / Props
     "character_already_exists": "Персонаж «{name}» уже существует",
     "character_deleted": "Персонаж «{name}» удалён",
     "project_scene_already_exists": "Сцена «{name}» уже существует",
@@ -491,8 +495,10 @@ MESSAGES = {
     "api_key_not_found": "API-ключ {key_id} не найден",
     "session_project_mismatch": "Сессия «{session_id}» относится к проекту «{session_project}», а не к запрошенному проекту «{request_project}»",
     "cost_estimation_failed": "Не удалось оценить стоимость. Повторите попытку позже",
+    # Validators
     "invalid_backend_format": "Неверный формат выбора модели; используйте provider/model",
     "backend_media_type_mismatch": "Тип модели не совпадает: для этой настройки нужна модель {expected}, а {provider}/{model} — модель {actual}",
+    # Versions
     "unsupported_resource_type": "Неподдерживаемый тип ресурса: {resource_type}",
     "invalid_resource_id": "Недопустимый ID ресурса: {resource_id}",
     "resource_id_required": "ID ресурса не может быть пустым",
@@ -515,6 +521,7 @@ MESSAGES = {
     "ref_unit_needs_replan": "У этого видеофрагмента проблема с принадлежностью реплик или с миграцией; перепланируйте его перед генерацией",
     "ref_script_missing": "Файл сценария, привязанный к этой серии, не существует",
     "ref_script_rebound": "Привязка сценария к этой серии изменилась. Повторите попытку",
+    # Shot-script parse preview: degradation visibility
     "ref_warn_unregistered_mention": (
         "Упоминание @[{name}] не зарегистрировано как товар, персонаж, сцена или реквизит: референс не будет "
         "прикреплён. Проверьте имя или сначала создайте материал"
@@ -552,6 +559,7 @@ MESSAGES = {
         "не действует; реплики используются только как контекст промпта. Будет ли в готовом "
         "видео звук, зависит от выбранной модели"
     ),
+    # Storyboard scene text mentions that are not bound to a reference image
     "storyboard_warn_mention_unbound": (
         "В тексте сцены видеофрагмента {unit_id} упоминается @[{name}], но это не зарегистрированный материал "
         "или он не указан в полях референсов этой записи: упоминание не получает номер референса и отправляется как обычное имя"
@@ -647,6 +655,7 @@ MESSAGES = {
     "image_aspect_ratio_not_supported": "Модель {model} не поддерживает соотношение сторон {aspect_ratio} (только {supported}); выберите поддерживаемое соотношение сторон",
     "image_reference_images_exceeded": "Модель {model} принимает до {limit} референсов. В запросе {count}. Сверх лимита: {names}. Уменьшите число материалов или упоминаний, разделите сцену либо выберите модель с большим лимитом.",
     "previous_storyboard_limit_hint": "Чтобы не использовать предыдущую раскадровку {previous_storyboard}, сделайте этот кадр разрывом главы.",
+    # Image Edit
     "image_edit_resource_type_invalid": "Тип ресурса «{resource_type}» не поддерживает редактирование изображений",
     "image_edit_instruction_required": "Инструкция для редактирования не может быть пустой",
     "image_edit_script_file_required": "При редактировании изображения раскадровки требуется script_file",
@@ -658,6 +667,7 @@ MESSAGES = {
     "image_edit_no_current_image": "У «{id}» нет текущего изображения для редактирования; сначала сгенерируйте или загрузите его",
     "image_edit_i2i_unavailable": "Не настроен ни один провайдер изображений с поддержкой image-to-image (i2i); сначала настройте его в разделе «Настройки → Провайдеры»",
     "image_edit_task_submitted": "Задача редактирования изображения для «{id}» отправлена",
+    # Video Capability
     "video_duration_invalid": "Длительность видео {duration} не является целым числом секунд",
     "video_duration_not_supported": "Длительность видео {duration} с не входит в поддерживаемые этой моделью ({supported})",
     "video_end_frame_durations_incompatible": "При текущих настройках нет доступной длительности видео с конечным кадром. Измените настройки видео или уберите конечный кадр.",
@@ -736,6 +746,7 @@ MESSAGES = {
     "style_image_needs_text_provider": "Изображение стиля проекта ещё не проанализировано: настройте текстового провайдера с моделью, поддерживающей изображения, в «Настройки → Провайдеры» и повторите попытку",
     "invalid_discovery_format": "Неподдерживаемый формат обнаружения моделей: {discovery_format}",
     "request_invalid": "Недопустимый запрос; проверьте данные и повторите попытку",
+    # Agent memory
     "memory_invalid_filename": "Недопустимое имя файла памяти «{filename}»: разрешены только .md-файлы верхнего уровня",
     "memory_file_not_found": "Файл памяти «{filename}» не существует",
     "memory_file_too_large": "Файл памяти «{filename}» превышает лимит размера (максимум {limit_kib} KiB)",
@@ -746,6 +757,7 @@ MESSAGES = {
     "market_entry_already_installed": "Эта запись уже установлена; чтобы обновить её, выберите её эндпоинт",
     "market_endpoint_already_installed": "У этого эндпоинта есть другая запись об установке, перезаписать её нельзя",
     "market_overwrite_target_not_duplicate": "Перезаписать можно только эндпоинт с тем же автором и именем, что у этой записи",
+    # Official service
     "official_service_disabled": "Официальный сервис отключён",
     "official_service_unavailable": "Сейчас не удаётся связаться с официальным сервисом; повторите попытку позже",
     "market_entry_rating_not_installed": "Установите эту запись, чтобы оценить её",

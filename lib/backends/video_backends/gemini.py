@@ -1,4 +1,4 @@
-"""GeminiVideoBackend — 从 GeminiClient 提取的视频生成逻辑。"""
+"""GeminiVideoBackend — video generation logic extracted from GeminiClient."""
 
 from __future__ import annotations
 
@@ -56,13 +56,15 @@ from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
+#: I/O timeout of a single network read/write when downloading the final video, same as ``download_video``'s default: a connect or read stall longer than this raises, leaving it to the retry budget.
 _DOWNLOAD_IO_TIMEOUT_SECONDS = 120.0
 _DOWNLOAD_CHUNK_BYTES = 1024 * 1024
+#: The AI Studio domain google-genai sends to when base_url is not configured (SDK default); resume replay compares the submit domain against it.
 _AISTUDIO_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/"
 
 
 class GeminiVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
-    """Gemini (Veo) 视频生成后端。"""
+    """Gemini (Veo) video generation backend."""
 
     audio_track: ClassVar[VideoAudioMode] = VideoAudioMode.ALWAYS_ON
     default_backend_type: ClassVar[str] = "aistudio"
@@ -181,13 +183,14 @@ class GeminiVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
 
     @property
     def _request_base_url(self) -> str | None:
-        """AI Studio 请求实际发往的域名（未配置即 SDK 缺省域名）；Vertex 域名不随用户配置变化，为 None。"""
+        """The domain AI Studio requests are actually sent to (SDK default domain if not configured); Vertex's domain does not vary with user config, so None."""
         if self._backend_type == "vertex":
             return None
         return self._base_url or _AISTUDIO_DEFAULT_BASE_URL
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """生成视频。任务创建和轮询阶段分离重试，避免瞬态错误导致重建任务。"""
+        """Generate video. Task creation and polling retry separately, so transient errors do not recreate the task."""
+        # The request body has no reference audio field; even when the user overrides capabilities to loosen it, it cannot be sent, so reject before paying instead of silently dropping it.
         if request.reference_audio_files:
             raise VideoCapabilityError("video_reference_audio_unsupported", provider=self.name, model=self._video_model)
         if (
@@ -201,7 +204,11 @@ class GeminiVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
         operation = await self._create_task(request)
         op_name = getattr(operation, "name", None)
         if not op_name:
+            # fail-fast: a missing operation.name means submit succeeded but provider_job_id cannot be persisted;
+            # if the process is interrupted, orphan handling takes [restart_lost] back to the resubmit path — exactly the
+            # double-charging scenario to avoid. Raising directly so the worker's finally marks failed is safer than silently continuing to poll.
             raise RuntimeError("Gemini submit succeeded but returned no operation.name, so provider_job_id cannot be persisted")
+        # Also write back the domain actually requested this time: resume replays it, otherwise a mid-flight base_url change would query the old operation on the new domain
         await self._persist_provider_job_id(request, op_name, provider=PROVIDER_GEMINI, endpoint=self._request_base_url)
         done_operation = await self._poll_until_done(operation, request)
         return await self._collect_video(done_operation, request)
@@ -253,12 +260,16 @@ class GeminiVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
 
     @with_retry_async()
     async def _create_task(self, request: VideoGenerationRequest) -> Any:
-        """创建 Gemini 视频生成任务（带重试保护）。"""
+        """Create a Gemini video generation task (with retry protection)."""
         if self._rate_limiter:
             await self._rate_limiter.acquire_async(self._video_model)
 
+        # 2. duration passed through (validated by the model's supported_durations, no bucket mapping in the backend)
         duration_str = str(request.duration_seconds)
 
+        # 3. Build the config
+        # The negative prompt does not use a parameter channel — the caller injects it as text at the end of request.prompt
+        # (storyboard/video template rendered by lib.prompts.prompt_utils.render_storyboard_video_prompt), consistent across backends.
         config_params: dict = {
             "aspect_ratio": request.aspect_ratio,
             "duration_seconds": duration_str,
@@ -312,12 +323,13 @@ class GeminiVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
         return operation
 
     async def _poll_until_done(self, operation: Any, request: VideoGenerationRequest) -> Any:
-        """轮询任务状态直到完成并返回完成态 operation，瞬态错误仅重试当次轮询请求。"""
+        """Poll the task status until done and return the completed operation; transient errors only retry the current poll request."""
         op_name = getattr(operation, "name", "unknown")
         logger.info("Start polling operation=%s ...", op_name)
 
         if not operation.done:
             operation = await poll_with_retry(
+                # The SDK queries status via operation.name and returns a new object, so the closure just captures the initial operation
                 poll_fn=lambda: self._client.aio.operations.get(operation),
                 is_done=lambda op: op.done,
                 is_failed=lambda op: None,
@@ -333,7 +345,7 @@ class GeminiVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
         return operation
 
     async def _collect_video(self, operation: Any, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """校验完成态 operation 的产出，取件落盘并组装结果。"""
+        """Validate the completed operation's output, fetch it to disk and assemble the result."""
         op_name = getattr(operation, "name", "unknown")
         if not operation.response or not operation.response.generated_videos:
             error_detail = getattr(operation, "error", None)
@@ -368,15 +380,18 @@ class GeminiVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
         )
 
     async def _download_video_with_retry(self, video_ref, output_path: Path) -> None:
-        """下载视频，重试走共用的产物下载预算。
+        """Download the video; retries use the shared artifact download budget.
 
-        SDK 取件抛的不是 ``HTTPStatusError``，故退到按 ``retryable_errors`` 判定。
+        SDK retrieval does not raise ``HTTPStatusError``, so fall back to judging by ``retryable_errors``.
         """
         if self._backend_type == "vertex" and video_ref and getattr(video_ref, "video_bytes", None):
+            # Existing bytes only need writing to disk; they do not enter the network retrieval timeout and retry budget.
             await run_noninterruptible_sync(
                 write_atomically, output_path, lambda target: target.write_bytes(video_ref.video_bytes)
             )
             return
+        # Write .part in a thread then replace the final file: cancellation must wait until this write finishes and the result is settled before propagating, otherwise the thread writes after the caller cleaned up.
+        # The outer asyncio.timeout cannot end the thread; the thread winds itself down by the wall-clock deadline of the same budget.
         deadline = time.monotonic() + ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS
         await with_artifact_retry(
             lambda: run_sync_transaction(self._download_video, video_ref, output_path, deadline=deadline),
@@ -404,6 +419,7 @@ class GeminiVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
                 raise RuntimeError("Video generation succeeded but the video data could not be retrieved")
         else:
 
+            # AI Studio mode: files.download with destination writes chunk by chunk directly, without reading the whole video into memory.
             def write(target: Path) -> None:
                 timeout_ms = int(_io_timeout(deadline) * 1000)
                 with open(target, "wb") as handle:
@@ -417,10 +433,11 @@ class GeminiVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
 
 
 class _DeadlineWriter(io.RawIOBase):
-    """写入前比对墙钟期限的文件包装，期限已过即抛 ``TimeoutError``。
+    """File wrapper that checks the wall-clock deadline before writing, raising ``TimeoutError`` once past it.
 
-    I/O 超时只约束单次读取停滞，持续慢速出数据的下载由逐块比对期限结束。
-    继承 ``RawIOBase`` 以满足 SDK ``destination`` 的 ``IOBase`` 类型。
+    The I/O timeout only bounds a single read stall; downloads that keep trickling data slowly are ended by the per-chunk
+    deadline check.
+    Inherits ``RawIOBase`` to satisfy the ``IOBase`` type of the SDK's ``destination``.
     """
 
     def __init__(self, handle: BinaryIO, deadline: float) -> None:
@@ -441,7 +458,7 @@ class _DeadlineWriter(io.RawIOBase):
 
 
 def _io_timeout(deadline: float) -> float:
-    """单次网络读写的超时：不超过 I/O 超时上限，也不越过期限；期限已过则直接抛 ``TimeoutError``。"""
+    """Timeout for a single network read/write: no more than the I/O timeout cap and not past the deadline; raises ``TimeoutError`` directly if the deadline has passed."""
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise TimeoutError("Gemini video download exceeded the fetch budget")
@@ -449,10 +466,10 @@ def _io_timeout(deadline: float) -> float:
 
 
 def _fetch_uri(uri: str, target: Path, deadline: float) -> None:
-    """带 I/O 超时与期限检查，流式下载 ``uri`` 到 ``target``。
+    """Stream-download ``uri`` to ``target`` with I/O timeout and deadline checks.
 
-    HTTP 错误由 ``urlopen`` 抛 ``HTTPError``；正文短于 Content-Length 时抛
-    ``ContentTooShortError``，截断文件不会被当成成片。
+    HTTP errors are raised by ``urlopen`` as ``HTTPError``; a body shorter than Content-Length raises
+    ``ContentTooShortError``, so a truncated file is not taken as the final video.
     """
     with urllib.request.urlopen(uri, timeout=_io_timeout(deadline)) as response, open(target, "wb") as handle:
         sink = _DeadlineWriter(handle, deadline)
@@ -481,10 +498,11 @@ def write_atomically(output_path: Path, write: Callable[[Path], object]) -> None
 
 
 def _should_retry_gemini_poll(exc: Exception) -> bool:
-    """Gemini 轮询重试谓词：SDK ``APIError`` 按 HTTP 状态码判定，其余异常按幂等轮询口径。
+    """Gemini poll retry predicate: SDK ``APIError`` is judged by HTTP status code, other exceptions by the idempotent polling rules.
 
-    ``str(APIError)`` 带整份响应体，operation 名里的数字串可能含 "500" / "429"，按子串兜底会把
-    404 当成瞬态错误重试到预算耗尽，续跑便认不出 operation 已被回收。
+    ``str(APIError)`` carries the whole response body, and digit strings in the operation name may contain "500" / "429";
+    a substring fallback would retry a 404 as transient until the budget runs out, and resume would then not recognize
+    that the operation was reclaimed.
     """
     from google.genai import errors as genai_errors
 
@@ -494,12 +512,13 @@ def _should_retry_gemini_poll(exc: Exception) -> bool:
 
 
 def _is_gemini_not_found(exc: BaseException) -> bool:
-    """识别 Gemini operations.get 「operation 不存在 / 已过期」响应。
+    """Recognize Gemini operations.get "operation does not exist / expired" responses.
 
-    只认 SDK ``APIError`` 携带的 HTTP 状态码 404：异常文本里的 "not found" / "expired"
-    可能来自与 operation 存续无关的环节（传输层报错、上游失败原因），按子串判定会把它们
-    误归过期。INVALID_ARGUMENT（400）同样不归过期：Gemini 用它表达入参不合法（如非法
-    operation 格式），归过期会把客户端 bug 当成幽灵任务静默吞掉。
+    Only the HTTP status code 404 carried by SDK ``APIError`` counts: "not found" / "expired" in exception text may come
+    from stages unrelated to the operation's existence (transport errors, upstream failure reasons), and substring
+    matching would misclassify them as expired. INVALID_ARGUMENT (400) does not count as expired either: Gemini uses it
+    for invalid input (e.g. a malformed operation), and treating it as expired would silently swallow a client bug as a
+    ghost task.
     """
     from google.genai import errors as genai_errors
 

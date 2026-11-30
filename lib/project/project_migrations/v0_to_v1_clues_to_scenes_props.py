@@ -1,4 +1,4 @@
-"""v0→v1 迁移：拆分 clues → scenes + props；删除 importance；级联剧本 JSON。"""
+"""v0->v1 migration: split clues -> scenes + props; delete importance; cascade to script JSON."""
 
 from __future__ import annotations
 
@@ -47,6 +47,10 @@ def _relocate_clue_files(project_dir: Path, old_clues: dict[str, dict]) -> None:
             if src.exists():
                 shutil.move(str(src), str(target / f"{name}.{ext}"))
 
+    # Clean up the empty clues directory (keep it if unknown leftover files remain, to avoid wrong deletion); note we must
+    # not return on failure -- the versions/clues migration below is unrelated to whether this directory can be deleted
+    # and must continue unconditionally, otherwise version files would be lost forever after schema_version goes to 1.
+    # If the directory isn't empty (unknown leftover files), keep it; not a migration failure
     with contextlib.suppress(OSError):
         clues_dir.rmdir()  # hard-delete: infra -- 迁移搬走后的空目录
 
@@ -63,7 +67,7 @@ def _relocate_clue_files(project_dir: Path, old_clues: dict[str, dict]) -> None:
 
 
 def _migrate_scripts(project_dir: Path, old_clues: dict[str, dict]) -> None:
-    """把剧本里每条 scene/segment 的 clues[] 拆为 scenes[] + props[]"""
+    """Split each scene/segment's clues[] in the script into scenes[] + props[]"""
     scripts_dir = project_dir / "scripts"
     if not scripts_dir.exists():
         return
@@ -80,6 +84,8 @@ def _migrate_scripts(project_dir: Path, old_clues: dict[str, dict]) -> None:
         if (data.get("schema_version") or 0) >= 1:
             continue
 
+        # Historical clue reference fields in v0 scripts: clues / clues_in_segment / clues_in_scene. All three may coexist and
+        # need to be merged before splitting into scenes/props.
         legacy_fields = ("clues", "clues_in_segment", "clues_in_scene")
         for bucket_key in ("scenes", "segments"):
             items = data.get(bucket_key) or []
@@ -108,10 +114,10 @@ def _migrate_scripts(project_dir: Path, old_clues: dict[str, dict]) -> None:
 
 
 def _reconstruct_old_clues_from_v1(data: dict) -> dict[str, dict]:
-    """从 v1 schema 反推 old_clues（用于半迁移项目的自愈补跑）。
+    """Reconstruct old_clues from the v1 schema (for self-healing reruns of half-migrated projects).
 
-    scene → type=location，prop → type=prop；clue_sheet 字段无法恢复（已删除），但
-    _relocate_clue_files 仅依赖 name + type 分流文件，不依赖 clue_sheet。
+    scene -> type=location, prop -> type=prop; the clue_sheet field can't be recovered (already deleted), but
+    _relocate_clue_files only depends on name + type to route files, not on clue_sheet.
     """
     old: dict[str, dict] = {}
     for name in data.get("scenes") or {}:
@@ -122,17 +128,19 @@ def _reconstruct_old_clues_from_v1(data: dict) -> dict[str, dict]:
 
 
 def migrate_v0_to_v1(project_dir: Path) -> None:
-    """v0→v1 迁移。幂等 + 半迁移自愈。
+    """v0->v1 migration. Idempotent + self-healing for half migrations.
 
-    顺序：先搬文件 → 再改剧本 → 最后升 schema_version。这样任一步崩溃时
-    schema_version 仍是 0，下次启动会重新尝试（不会因"已升版本"而跳过丢图）。
+    Order: move files first -> then change scripts -> finally bump schema_version. That way if any step crashes,
+    schema_version is still 0 and the next startup retries (not skipped as "already bumped", losing images).
     """
     pj = project_dir / "project.json"
     if not pj.exists():
         return
     data = load_json(pj)
+    # or 0: explicit null means the same as a missing field (v0); comparing None >= 1 directly would raise TypeError
     current_version = data.get("schema_version") or 0
 
+    # Self-heal: schema_version>=1 but clues/ still exists -> rerun the file/script migration
     if current_version >= 1:
         clues_dir = project_dir / "clues"
         if clues_dir.is_dir() and any(clues_dir.iterdir()):
@@ -147,6 +155,9 @@ def migrate_v0_to_v1(project_dir: Path) -> None:
 
     _migrate_scripts(project_dir, old_clues)
 
+    # 3. Finally update project.json (atomic write; bumping schema_version serves as the "commit" marker). Only rewrite
+    # scenes/props when clues actually has data; otherwise keep fields a new project already has, so "missing
+    # schema_version + no clues + existing scenes/props" isn't wrongly cleared.
     if old_clues:
         scenes, props = _split_clues(old_clues)
         data["scenes"] = scenes

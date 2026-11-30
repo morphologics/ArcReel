@@ -1,8 +1,8 @@
 """
-供应商配置管理 API 测试。
+Provider configuration management API tests.
 
-通过 TestClient + dependency_overrides 测试 GET/PATCH/POST /api/v1/providers 端点，
-无需实际数据库或应用启动。
+Tests the GET/PATCH/POST /api/v1/providers endpoints via TestClient + dependency_overrides,
+without a real database or app startup.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from tests.http_capture import capture_http, only_request
 
 
 def _make_app(mock_svc: ConfigService) -> FastAPI:
-    """创建绑定 mock ConfigService 的最小 FastAPI 应用。"""
+    """Create a minimal FastAPI app bound to a mock ConfigService."""
     app = FastAPI()
 
     app.dependency_overrides[get_config_service] = lambda: mock_svc
@@ -122,7 +122,7 @@ class TestListProviders:
         assert second["status"] == "unconfigured"
 
     def _mock_svc_with_models(self) -> ConfigService:
-        """构造带 models 字段的 ProviderStatus，用于校验 ModelInfoResponse 透传。"""
+        """Build a ProviderStatus with a models field, to verify ModelInfoResponse pass-through."""
         svc = MagicMock(spec=ConfigService)
         svc.get_all_providers_status = AsyncMock(
             return_value=[
@@ -160,7 +160,7 @@ class TestListProviders:
         return svc
 
     def test_models_expose_resolutions_field(self):
-        """ModelInfoResponse 必须包含 resolutions 字段（即便为空列表）。"""
+        """ModelInfoResponse must include the resolutions field (even if it is an empty list)."""
         with _make_client(self._mock_svc_with_models()) as client:
             resp = client.get("/api/v1/providers")
         assert resp.status_code == 200
@@ -173,7 +173,7 @@ class TestListProviders:
             assert isinstance(minfo["resolutions"], list)
 
     def test_models_do_not_expose_duration_constraints(self):
-        """目录不透出时长联动约束：收窄结果与成因只经 video-capabilities 端点回给前端。"""
+        """The catalog does not expose linked duration constraints: the narrowed result and its cause only go back to the frontend via the video-capabilities endpoint."""
         with _make_client(self._mock_svc_with_models()) as client:
             resp = client.get("/api/v1/providers")
         for minfo in resp.json()["providers"][0]["models"].values():
@@ -181,7 +181,7 @@ class TestListProviders:
             assert "reference_image_durations" not in minfo
 
     def test_models_resolutions_values_passthrough(self):
-        """resolutions 的具体值应按原样透传到 response。"""
+        """The concrete resolutions values should be passed through to the response as is."""
         with _make_client(self._mock_svc_with_models()) as client:
             resp = client.get("/api/v1/providers")
         models = resp.json()["providers"][0]["models"]
@@ -237,7 +237,7 @@ class TestListProviders:
         assert models["veo-3.1-fast-generate-preview"]["qualities"] == []
 
     def test_always_audible_model_reports_switch_not_controllable(self):
-        """AI Studio 的 Veo 恒有声、请求里没有开关：两条路径都报 always_on，设置页据此置灰音频开关。"""
+        """AI Studio's Veo always has audio and there is no switch in the request: both paths report always_on, and the settings page grays out the audio switch accordingly."""
         with _make_client(self._mock_svc_with_models()) as client:
             resp = client.get("/api/v1/providers")
         model = resp.json()["providers"][0]["models"]["veo-3.1-fast-generate-preview"]
@@ -245,7 +245,7 @@ class TestListProviders:
         assert model["reference_route_audio_track"] == "always_on"
 
     def test_non_video_model_reports_always_off(self):
-        """image model 的音轨形态恒 always_off（音轨判定对非视频 model 无意义）。"""
+        """An image model's audio track form is always always_off (audio track rules are meaningless for non-video models)."""
         with _make_client(self._mock_svc_with_models()) as client:
             resp = client.get("/api/v1/providers")
         models = resp.json()["providers"][0]["models"]
@@ -292,24 +292,25 @@ class TestListProviders:
 
     @pytest.mark.parametrize("accept_language", ["zh", "en", "vi"])
     def test_model_display_name_is_the_catalog_name_in_every_locale(self, accept_language: str):
-        """模型显示名只来自目录条目，不随请求语言翻译。"""
+        """The model display name only comes from the catalog entry and is not translated per request language."""
         with _make_client(self._mock_svc_with_catalog_names()) as client:
             resp = client.get("/api/v1/providers", headers={"accept-language": accept_language})
         models = resp.json()["providers"][0]["models"]
         assert (models["kling-v3"]["display_name"], models["kling-v2-1"]["display_name"]) == ("可灵 v3", "Kling 2.1")
 
     def test_unknown_mocked_model_id_defaults_safely(self):
-        """mock 里的 model_id 若不在真实 PROVIDER_REGISTRY 中（如本测试的 imagen-4.0-generate-001），
-        两个新字段须安全回落默认值，不抛错。"""
+        """If a model_id in the mock is not in the real PROVIDER_REGISTRY (such as imagen-4.0-generate-001 in this test),
+        the two new fields must fall back safely to defaults without raising.
+        """
         with _make_client(self._mock_svc_with_models()) as client:
             resp = client.get("/api/v1/providers")
         assert resp.status_code == 200
 
     def test_ark_seedance_2_catalog_voice_consistency_degrades_to_soft(self):
-        """目录端点无项目上下文：即便模型支持参考音频直传，generation_mode 未知也只能给 soft。
+        """The catalog endpoint has no project context: even if the model supports direct reference-audio pass-through, with generation_mode unknown it can only give soft.
 
-        native 需要「参考音频直传 × 参考生视频路径」二者同时成立，后者是项目属性；目录端点
-        按非参考路径派生，避免在全局设置页许诺一个当前项目未必成立的档位。
+        native requires both "direct reference-audio pass-through x reference-to-video path" to hold, and the latter is a project property; the catalog endpoint
+        derives along the non-reference path, to avoid promising on the global settings page a tier that may not hold for the current project.
         """
         svc = MagicMock(spec=ConfigService)
         svc.get_all_providers_status = AsyncMock(
@@ -344,7 +345,7 @@ class TestListProviders:
 
 
 def _make_session_app() -> tuple[FastAPI, AsyncMock]:
-    """创建只覆盖 session 依赖的基础应用，供需要进一步 patch 的测试使用。"""
+    """Create a base app that only overrides the session dependency, for tests that need further patching."""
     app = FastAPI()
     mock_session = AsyncMock()
 
@@ -418,7 +419,7 @@ class TestGetProviderConfig:
         assert isinstance(body["fields"], list)
 
     def test_credential_fields_not_in_response(self):
-        """api_key / base_url / credentials_path 不应出现在 fields 中。"""
+        """api_key / base_url / credentials_path should not appear in fields."""
         app, _ = _make_session_app()
         with (
             patch("server.routers.providers.ConfigService", return_value=self._mock_svc_ready()),
@@ -432,7 +433,7 @@ class TestGetProviderConfig:
         assert "credentials_path" not in field_keys
 
     def test_optional_non_credential_field_present(self):
-        """非凭证 optional key（如 image_rpm）应出现在 fields 中。"""
+        """Non-credential optional keys (such as image_rpm) should appear in fields."""
         app, _ = _make_session_app()
         with (
             patch("server.routers.providers.ConfigService", return_value=self._mock_svc_ready()),
@@ -477,7 +478,7 @@ class TestGetProviderConfig:
         ],
     )
     def test_supports_base_url_derived_from_optional_keys(self, provider_id: str, expected: bool):
-        """supports_base_url 取自 registry optional_keys 是否含 base_url，前端据此渲染凭证 URL 输入。"""
+        """supports_base_url comes from whether the registry's optional_keys contain base_url; the frontend uses it to render the credential URL input."""
         app, _ = _make_session_app()
         with (
             patch("server.routers.providers.ConfigService", return_value=self._mock_svc_empty()),
@@ -489,7 +490,7 @@ class TestGetProviderConfig:
         assert resp.json()["supports_base_url"] is expected
 
     def test_secret_fields_single_secret_provider(self):
-        """单 secret provider（如 gemini-aistudio）→ secret_fields = [api_key]。"""
+        """Single-secret provider (such as gemini-aistudio) -> secret_fields = [api_key]."""
         app, _ = _make_session_app()
         with (
             patch("server.routers.providers.ConfigService", return_value=self._mock_svc_empty()),
@@ -501,7 +502,7 @@ class TestGetProviderConfig:
         assert [f["key"] for f in resp.json()["secret_fields"]] == ["api_key"]
 
     def test_secret_fields_kling_three_ordered_secrets(self):
-        """可灵 → secret_fields = [api_key, access_key, secret_key]（保留 required_keys 顺序）。"""
+        """Kling -> secret_fields = [api_key, access_key, secret_key] (keeping the required_keys order)."""
         app, _ = _make_session_app()
         with (
             patch("server.routers.providers.ConfigService", return_value=self._mock_svc_empty()),
@@ -519,7 +520,7 @@ class TestGetProviderConfig:
         assert "secret_key" not in field_keys
 
     def test_secret_field_groups_kling_api_key_or_dual_secret(self):
-        """可灵 secret_field_groups 二选一分组：[api_key] 或 [access_key, secret_key]。"""
+        """Kling secret_field_groups either-or grouping: [api_key] or [access_key, secret_key]."""
         app, _ = _make_session_app()
         with (
             patch("server.routers.providers.ConfigService", return_value=self._mock_svc_empty()),
@@ -531,7 +532,7 @@ class TestGetProviderConfig:
         assert resp.json()["secret_field_groups"] == [["api_key"], ["access_key", "secret_key"]]
 
     def test_secret_field_groups_single_secret_provider_falls_back_to_one_group(self):
-        """未声明 credential_groups 的 provider → secret_field_groups 回退为 [全部 secret_fields] 单组。"""
+        """A provider without declared credential_groups -> secret_field_groups falls back to a single group [all secret_fields]."""
         app, _ = _make_session_app()
         with (
             patch("server.routers.providers.ConfigService", return_value=self._mock_svc_empty()),
@@ -543,10 +544,10 @@ class TestGetProviderConfig:
         assert resp.json()["secret_field_groups"] == [["api_key"]]
 
     def test_secret_fields_vertex_empty(self):
-        """gemini-vertex 凭证是文件路径（非 secret）→ secret_fields 为空，前端走文件上传。
+        """gemini-vertex credentials are a file path (not a secret) -> secret_fields is empty, and the frontend uses file upload.
 
-        secret_field_groups 回退不合成 [[]]（与 registry.py 的空分组 fail-fast 语义对称，
-        避免未来"无 secret 字段但走普通凭证表单"的 provider 因空分组恒真而绕过校验）。
+        The secret_field_groups fallback does not synthesize [[]] (symmetric with the fail-fast semantics for empty groups in registry.py,
+        so a future provider "without secret fields but using the ordinary credential form" cannot bypass validation because an empty group is always true).
         """
         app, _ = _make_session_app()
         with (
@@ -656,9 +657,9 @@ class TestPatchProviderConfig:
 
 
 class TestPatchProviderConfigMaxWorkersValidation:
-    """容量键（*_max_workers）写入校验：非法值 422 + 可读消息，合法值正常保存。
+    """Capacity key (*_max_workers) write validation: invalid values give 422 + a readable message, valid values save normally.
 
-    走真实 ConfigService + 内存 DB，覆盖 router → service → repository 全链路。
+    Uses the real ConfigService + in-memory DB, covering the full router -> service -> repository chain.
     """
 
     @staticmethod
@@ -669,8 +670,8 @@ class TestPatchProviderConfigMaxWorkersValidation:
 
         from lib.db.base import Base
 
-        # engine 由 lifespan 持有：TestClient 上下文退出时必然 dispose——若放在
-        # session 依赖的 yield 之后，路由抛 HTTPException 时会被跳过而泄漏 engine
+        # The engine is held by lifespan: it is always disposed when the TestClient context exits. If it were after
+        # the yield of the session dependency, it would be skipped when the route raises HTTPException and the engine would leak
         engine = create_async_engine("sqlite+aiosqlite:///:memory:")
         sm = async_sessionmaker(engine, expire_on_commit=False)
 
@@ -702,6 +703,7 @@ class TestPatchProviderConfigMaxWorkersValidation:
             resp = client.patch("/api/v1/providers/dashscope/config", json={key: bad_value})
         assert resp.status_code == 422
         detail = resp.json()["detail"]
+        # The message has been rendered by the Translator (not a bare key id) and includes the same field Label as the UI for easy locating
         assert detail != "max_workers_must_be_positive_integer"
         assert providers._FIELD_META[key]["label"] in detail
 
@@ -833,7 +835,7 @@ class TestTestProviderConnection:
         assert "API key invalid" in body["message"]
 
     def test_unsupported_check_survives_a_failing_display_name_catalog(self):
-        """没有连通性检查的供应商走 connectivity_check_unsupported；目录查询失败时仍如实回执。"""
+        """Providers without a connectivity check go to connectivity_check_unsupported; the receipt is still truthful when the catalog query fails."""
         app, session = _make_session_app()
         session.execute.side_effect = RuntimeError("catalog unavailable")
         with (
@@ -848,6 +850,8 @@ class TestTestProviderConnection:
         session.rollback.assert_awaited_once()
 
     def test_dashscope_registered_in_dispatch(self):
+        # dashscope is exposed as a built-in provider on the settings page, so the connection test must have a dispatcher,
+        # otherwise clicking "Test connection" would land in the connectivity_check_unsupported branch (even with a valid API Key)
         assert "dashscope" in providers._CONNECTIVITY_CHECK_DISPATCH
 
     def test_dashscope_test_fn_uses_compatible_mode_and_filters_models(self):
@@ -880,6 +884,8 @@ class TestTestProviderConnection:
         assert resp.success is True
 
     def test_minimax_registered_in_dispatch(self):
+        # minimax is exposed as a built-in provider on the settings page, so the connection test must have a dispatcher,
+        # otherwise clicking "Test connection" would land in the connectivity_check_unsupported branch (even with a valid API Key)
         assert "minimax" in providers._CONNECTIVITY_CHECK_DISPATCH
 
     def test_minimax_test_fn_uses_v1_base_and_filters_models(self):
@@ -910,6 +916,8 @@ class TestTestProviderConnection:
         assert resp.success is True
 
     def test_kling_registered_in_dispatch(self):
+        # kling is exposed as a built-in provider on the settings page, so the connection test must have a dispatcher,
+        # otherwise clicking "Test connection" would land in the connectivity_check_unsupported branch (even with valid credentials)
         assert "kling" in providers._CONNECTIVITY_CHECK_DISPATCH
 
     class _FakeKlingResponse:
@@ -924,7 +932,7 @@ class TestTestProviderConnection:
             return self._payload
 
     def test_kling_test_fn_uses_bearer_when_api_key_set(self):
-        """填了 api_key → bearer 静态头，不走 JWT（与 _build_kling 的优先级一致）。"""
+        """api_key set -> static bearer header, no JWT (consistent with _build_kling's precedence)."""
         captured: dict = {}
 
         def _fake_get(url, params=None, headers=None, timeout=None):
@@ -935,12 +943,13 @@ class TestTestProviderConnection:
             resp = providers._check_kling({"api_key": "sk-kling"}, lambda k, **kw: k)
         assert resp.success is True
         assert captured["headers"]["Authorization"] == "Bearer sk-kling"
+        # account/costs hangs off the domain root path without /v1; the default base_url has moved to api-beijing
         assert captured["url"] == "https://api-beijing.klingai.com/account/costs"
         assert "start_time" in captured["params"]
         assert "end_time" in captured["params"]
 
     def test_kling_test_fn_uses_jwt_when_only_dual_secret_set(self):
-        """只填 access_key + secret_key（无 api_key）→ JWT Bearer token（三段式）。"""
+        """Only access_key + secret_key set (no api_key) -> JWT Bearer token (three-part)."""
         captured: dict = {}
 
         def _fake_get(url, params=None, headers=None, timeout=None):
@@ -952,10 +961,10 @@ class TestTestProviderConnection:
         assert resp.success is True
         auth = captured["headers"]["Authorization"]
         assert auth.startswith("Bearer ")
-        assert auth.removeprefix("Bearer ").count(".") == 2
+        assert auth.removeprefix("Bearer ").count(".") == 2  # JWT: header.payload.signature
 
     def test_kling_test_fn_api_key_takes_priority_when_both_set(self):
-        """两者都填时 api_key 优先，与 _build_kling 分派顺序一致。"""
+        """When both are set api_key wins, consistent with _build_kling's dispatch order."""
         captured: dict = {}
 
         def _fake_get(url, params=None, headers=None, timeout=None):
@@ -969,7 +978,7 @@ class TestTestProviderConnection:
         assert captured["headers"]["Authorization"] == "Bearer sk-kling"
 
     def test_kling_test_fn_strips_v1_suffix_for_account_costs_root_path(self):
-        """自定义 base_url 带 /v1 后缀 → account/costs 请求剥离该后缀，落到域名根路径。"""
+        """A custom base_url with a /v1 suffix -> the account/costs request strips the suffix and goes to the domain root path."""
         captured: dict = {}
 
         def _fake_get(url, params=None, headers=None, timeout=None):
@@ -983,12 +992,12 @@ class TestTestProviderConnection:
         assert captured["url"] == "https://relay.example.com/account/costs"
 
     def test_kling_test_fn_raises_clear_error_when_no_credentials(self):
-        """两种凭证形态都未填 → 明确报错（不静默发出无鉴权请求）。"""
+        """Neither credential form set -> explicit error (no silent unauthenticated request)."""
         with pytest.raises(ValueError, match="Access Key"):
             providers._check_kling({}, lambda k, **kw: k)
 
     def test_kling_test_fn_raises_on_code_error(self):
-        """响应 code != 0 → RuntimeError 携带官方错误信息，经上层转 connectivity_check_failed 文案。"""
+        """Response code != 0 -> RuntimeError carrying the official error message, turned into the connectivity_check_failed message upstream."""
 
         def _fake_get(url, params=None, headers=None, timeout=None):
             return self._FakeKlingResponse({"code": 1101, "message": "auth failed", "data": {}})
@@ -997,7 +1006,7 @@ class TestTestProviderConnection:
             providers._check_kling({"api_key": "sk-kling"}, lambda k, **kw: k)
 
     def test_kling_test_fn_prefers_json_body_error_over_raise_for_status(self):
-        """HTTP 状态非 2xx 但响应体带 JSON 业务错误 → 优先暴露具体原因，而非泛化的 HTTP 状态文案。"""
+        """HTTP status not 2xx but the body carries a JSON business error -> expose the specific reason first, rather than a generic HTTP status message."""
 
         class _FailingResponse(self._FakeKlingResponse):
             def raise_for_status(self) -> None:
@@ -1010,7 +1019,7 @@ class TestTestProviderConnection:
             providers._check_kling({"api_key": "sk-kling"}, lambda k, **kw: k)
 
     def test_kling_test_fn_raises_http_status_error_when_body_not_json(self):
-        """非 JSON 响应体（如网关错误页）跳过业务错误解析，走状态码兜底暴露 HTTP 状态。"""
+        """A non-JSON response body (such as a gateway error page) skips business-error parsing and falls back to the status code to expose the HTTP status."""
         with capture_http() as http:
             http.get(host="api-beijing.klingai.com", path="/account/costs").respond(
                 status_code=502, text="<html>bad gateway</html>", headers={"content-type": "text/html"}
@@ -1022,7 +1031,7 @@ class TestTestProviderConnection:
         assert "502" in str(exc_info.value)
 
     def test_kling_test_fn_falls_back_to_raise_for_status_on_malformed_json(self):
-        """content-type 声称 JSON 但响应体非法/空（如异常网关截断）→ 解析失败不崩溃，走状态码兜底。"""
+        """content-type claims JSON but the body is invalid/empty (e.g. truncated by a faulty gateway) -> parse failure does not crash, falls back to the status code."""
         with capture_http() as http:
             http.get(host="api-beijing.klingai.com", path="/account/costs").respond(
                 status_code=504, text="", headers={"content-type": "application/json"}
@@ -1034,10 +1043,10 @@ class TestTestProviderConnection:
         assert "504" in str(exc_info.value)
 
     def test_kling_test_fn_keeps_credentials_out_of_status_error_message(self):
-        """状态码兜底抛的是脱敏后的 HTTPStatusError：base_url 权限段里的口令不进异常消息。
+        """The status-code fallback raises a redacted HTTPStatusError: the password in the base_url authority section does not enter the exception message.
 
-        base_url 由用户自填，写成 https://user:pw@host 时 httpx 把口令留在请求 URL 的权限段，
-        裸 raise_for_status 会把整条 URL 写进消息，而这条消息经连接测试端点原样回到设置页。
+        base_url is entered by the user; written as https://user:pw@host, httpx keeps the password in the request URL's authority section,
+        and a bare raise_for_status would put the whole URL into the message, which goes back to the settings page unchanged via the connection test endpoint.
         """
         with capture_http() as http:
             http.get(host="relay.example.com", path="/account/costs").respond(
@@ -1049,12 +1058,13 @@ class TestTestProviderConnection:
                     lambda k, **kw: k,
                 )
 
+        # The leak surface really exists: the request URL kept by the exception carries the password and query string, and the message has neither
         assert "sk-leaked-kling" in str(exc_info.value.request.url)
         assert str(exc_info.value) == "401 response for https://relay.example.com/account/costs"
         assert exc_info.value.response.status_code == 401
 
     def test_kling_connection_test_via_router_keeps_credentials_out_of_message(self):
-        """端到端：连接测试失败时回给前端的 message 不含 base_url 权限段里的口令。"""
+        """End to end: the message returned to the frontend when the connection test fails does not contain the password from the base_url authority section."""
         cred = ProviderCredential(
             provider="kling",
             name="可灵账号",
@@ -1078,6 +1088,9 @@ class TestTestProviderConnection:
             with TestClient(app) as client:
                 resp = client.post("/api/v1/providers/kling/test")
 
+        # The request really was sent, so the message is the product of the status-code fallback path. That the password enters the exception message is asserted by
+        # test_kling_test_fn_keeps_credentials_out_of_status_error_message on exc.request.url:
+        # httpx moves the authority section into the Authorization header before sending, so it is not visible on the outbound URL.
         only_request(route)
         assert resp.status_code == 200
         body = resp.json()
@@ -1085,7 +1098,7 @@ class TestTestProviderConnection:
         assert "sk-leaked-kling" not in body["message"]
 
     def test_kling_test_fn_raises_on_inner_data_code_error(self):
-        """顶层 code=0 但 data 内嵌业务级 code != 0（如资源包查询失败）→ 同样 RuntimeError。"""
+        """Top-level code=0 but a nested business-level code != 0 in data (such as a resource pack query failure) -> also RuntimeError."""
 
         def _fake_get(url, params=None, headers=None, timeout=None):
             return self._FakeKlingResponse(
@@ -1096,10 +1109,10 @@ class TestTestProviderConnection:
             providers._check_kling({"api_key": "sk-kling"}, lambda k, **kw: k)
 
     def test_kling_connection_test_via_router_with_api_key_only(self):
-        """端到端：只填 api_key 的可灵凭证通过 /test 端点即可测通（验收标准之一）。
+        """End to end: a Kling credential with only api_key passes via the /test endpoint (one of the acceptance criteria).
 
-        用真实 ProviderCredential（而非 MagicMock）：路由调用 cred.overlay_config(config) 靠
-        真实方法把 api_key 合入 config dict，MagicMock 的 overlay_config 不会真的修改 config。
+        Uses a real ProviderCredential (not MagicMock): the route calls cred.overlay_config(config), relying on the
+        real method to merge api_key into the config dict; MagicMock's overlay_config would not actually modify config.
         """
         cred = ProviderCredential(provider="kling", name="可灵账号", api_key="sk-kling", is_active=True)
         repo = MagicMock(spec=CredentialRepository)
@@ -1118,7 +1131,7 @@ class TestTestProviderConnection:
         assert resp.json()["success"] is True
 
     def test_specific_credential_id(self):
-        """使用 credential_id 参数测试特定凭证。"""
+        """Test a specific credential using the credential_id parameter."""
         repo = MagicMock(spec=CredentialRepository)
         cred = self._fake_cred()
         repo.get_by_id = AsyncMock(return_value=cred)
@@ -1137,7 +1150,7 @@ class TestTestProviderConnection:
 
 
 class TestArkAgentPlanConnectionTest:
-    """ark-agent-plan 必须复用 _check_ark 并自动注入 default_base_url。"""
+    """ark-agent-plan must reuse _check_ark and inject default_base_url automatically."""
 
     def _fake_cred(self):
         cred = MagicMock()

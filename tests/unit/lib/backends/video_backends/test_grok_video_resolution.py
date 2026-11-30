@@ -1,4 +1,4 @@
-"""测试 GrokVideoBackend 对 resolution=None 的处理（对照 #387 回归）。"""
+"""Tests GrokVideoBackend's handling of resolution=None (against the #387 regression)."""
 
 from datetime import timedelta
 from unittest.mock import MagicMock
@@ -67,7 +67,7 @@ async def test_resolution_passed_when_set(tmp_path):
 
 @pytest.mark.asyncio
 async def test_sdk_timeout_follows_the_request_poll_timeout(tmp_path):
-    """Grok 的轮询在 SDK 内部，超时仍取请求快照里的全局设置，否则该设置独独对它不生效。"""
+    """Grok's polling happens inside the SDK; the timeout still takes the global setting from the request snapshot, otherwise that setting alone would not apply to it."""
     backend = _make_backend()
     captured: dict = {}
 

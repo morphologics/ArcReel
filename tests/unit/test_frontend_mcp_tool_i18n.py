@@ -21,6 +21,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DASHBOARD_TS = "frontend/src/i18n/{locale}/dashboard.ts"
 LOCALES = ("zh", "en", "vi")
 
+# Match either single- or double-quoted keys: 'tool_name_foo' or "tool_name_foo".
 _KEY_RE = re.compile(r"""['"](tool_name_[a-z0-9_]+)['"]\s*:""")
 
 
@@ -42,7 +43,7 @@ def test_every_backend_tool_has_frontend_display_name(locale: str) -> None:
 
 
 def test_no_orphan_tool_name_keys_in_any_locale() -> None:
-    """Frontend tool_name_* keys 必须都对应 backend tool id —— 防止过时翻译堆积。"""
+    """Frontend tool_name_* keys must all map to a backend tool id, to keep stale translations from piling up."""
     expected = {f"tool_name_{tid}" for tid in ARCREEL_MCP_TOOL_IDS}
     for locale in LOCALES:
         keys = _load_tool_name_keys(locale)
@@ -58,7 +59,7 @@ _SUMMARY_KEY_RE = re.compile(r"^  ([a-z0-9_]+):", re.MULTILINE)
 
 
 def test_every_backend_tool_has_frontend_summary_format() -> None:
-    """工序行的一句摘要按工具 id 登记，缺漏时界面退回截断的参数原文，多余的条目是过时格式。"""
+    """A step row's one-line summary is registered by tool id; when one is missing the UI falls back to the truncated raw arguments, and extra entries are stale formats."""
     text = (REPO_ROOT / SUMMARIES_TS).read_text(encoding="utf-8")
     keys = set(_SUMMARY_KEY_RE.findall(text))
     expected = set(ARCREEL_MCP_TOOL_IDS)

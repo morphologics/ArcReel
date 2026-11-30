@@ -1,4 +1,6 @@
-"""引用索引：按项目数据给任意路径定角色，并判断资源是否仍在项目中。"""
+"""Reference index: assign a role to any path from project data, and decide whether a resource is still in
+the project.
+"""
 
 from __future__ import annotations
 
@@ -134,6 +136,9 @@ def indexed_project_dir(tmp_path: Path) -> Path:
             FileReference(FileRole.REFERENCED, FileOwner("episode", episode=1)),
         ),
         ("thumbnails/scene_E1S01.jpg", FileReference(FileRole.DERIVED, FileOwner("segment", id="E1S01", episode=1))),
+        # Historical versions are judged by version history; the snapshot of the current version is also in
+        # the version history with a current marker; versions left by a deleted asset are still historical
+        # versions.
         (
             "versions/storyboards/E1S01_v1_20260101T000000.png",
             FileReference(FileRole.HISTORY, FileOwner("segment", id="E1S01", episode=1)),
@@ -151,6 +156,8 @@ def indexed_project_dir(tmp_path: Path) -> Path:
         ("source/snapshots/novel.txt", FileReference(FileRole.DERIVED, FileOwner("source"))),
         ("source/episode_1.txt", FileReference(FileRole.DERIVED, FileOwner("episode", episode=1))),
         ("source/episode_2.txt", FileReference(FileRole.STRUCTURE, FileOwner("episode", episode=2))),
+        # Source files not included in the whole source, and their original uploads, are handed to the episode
+        # view.
         ("source/draft.txt", FileReference(FileRole.UNREFERENCED, FileOwner("source"))),
         ("source/raw/draft.docx", FileReference(FileRole.UNREFERENCED, FileOwner("source"))),
         ("storyboards/scene_E1S09.png", FileReference(FileRole.UNREFERENCED)),
@@ -198,6 +205,7 @@ def test_contains_resource_compares_asset_names_in_nfc(tmp_path: Path) -> None:
 
 
 def test_pending_grid_record_is_structure_before_any_reference(indexed_project_dir: Path) -> None:
+    # A queued grid only has grids/<id>.json, with no artifact registration or script grid_id yet.
     _write(indexed_project_dir / "grids/grid_fedcba987654.json", {"id": "grid_fedcba987654", "status": "pending"})
 
     index = ReferenceIndex.build(indexed_project_dir)
@@ -226,6 +234,7 @@ def test_corrupt_project_data_fails_instead_of_reporting_unreferenced(indexed_pr
 
 
 def test_a_long_voice_style_does_not_break_the_index(tmp_path: Path) -> None:
+    # voice_style is a voice description, not a path; past the file-name length limit (255 bytes) stat raises ENAMETOOLONG
     voice = "A warm Chicago American female voice, low-middle register with a soft husky edge, " * 4
     root = tmp_path / "demo"
     _write(
@@ -246,6 +255,7 @@ def test_a_long_voice_style_does_not_break_the_index(tmp_path: Path) -> None:
 def test_other_io_errors_while_canonicalizing_still_fail_the_build(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Only a too-long name is let through; on an I/O error a file in use must not be indexed under the project's spelling and look unreferenced
     import errno
 
     root = tmp_path / "demo"
@@ -256,6 +266,7 @@ def test_other_io_errors_while_canonicalizing_still_fail_the_build(
     original_is_symlink = Path.is_symlink
 
     def _io_error_on_the_sheet(self: Path) -> bool:
+        # Fail only when _canonical resolves this asset sheet: reading project.json and other paths works as usual
         if self == sheet:
             raise OSError(errno.EIO, "I/O error", str(self))
         return original_is_symlink(self)

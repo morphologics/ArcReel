@@ -381,7 +381,6 @@ async def test_updated_since_on_generations_and_tasks(
         assert datetime.fromisoformat(body["server_time"]).tzinfo is not None
 
     # Inclusive: a row changed exactly at the cursor point is returned again (clients dedupe by id).
-    # 含端点：恰好在游标时刻变化的行会再次返回（客户端按 id 去重）。
     exact = (NOW + timedelta(minutes=5)).isoformat()
     at_cursor = (await http.get("/api/v1/tasks", params={"updated_since": exact})).json()["items"]
     assert [item["task_id"] for item in at_cursor] == [new]

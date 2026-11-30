@@ -32,8 +32,12 @@ logger = logging.getLogger(__name__)
 
 
 def resolve_media_file(resource_type: str, resource_id: str, project_path: Path) -> tuple[Path, str]:
-    """返回 (current_file_absolute, relative_file_path)；资源 ID 越界时抛出领域异常。"""
+    """Return (current_file_absolute, relative_file_path); raise a domain exception when the resource ID escapes the
+    project.
+    """
     relative = resource_relative_path(resource_type, resource_id)
+    # Path traversal guard: the absolute path built from resource_id must not escape the project directory (aligned
+    # with MediaGenerator._get_output_path).
     try:
         current_file = safe_join(project_path, relative)
     except PathTraversalError as exc:
@@ -42,7 +46,9 @@ def resolve_media_file(resource_type: str, resource_id: str, project_path: Path)
 
 
 def _clear_video_thumbnail(resource_type: str, resource_id: str, project_path: Path) -> tuple[str, int] | None:
-    """视频还原后内容已失效，同步删除缩略图；返回 (缩略图相对路径, fingerprint=0) 供前端置失效。"""
+    """After a video restore the content is invalid, so delete the thumbnail as well; return (thumbnail relative path,
+    fingerprint=0) for the frontend to invalidate it.
+    """
     if resource_type == "videos":
         thumbnail_key = f"thumbnails/scene_{resource_id}.jpg"
     elif resource_type == "reference_videos":
@@ -107,6 +113,8 @@ async def restore_typed_media_resource(
                 target=target,
             )
 
+            # Compute the fingerprint of the restored file; fingerprint=0 tells the frontend the file is invalid (the
+            # poster disappears until regenerated)
             asset_fingerprints: dict[str, int] = {}
             if current_file.exists():
                 asset_fingerprints[file_path] = current_file.stat().st_mtime_ns
@@ -114,6 +122,8 @@ async def restore_typed_media_resource(
                 asset_fingerprints[cleared[0]] = cleared[1]
 
             if video_kind is not None:
+                # When the current path is unchanged, snapshot diffing cannot detect the version change, so an
+                # explicit event makes the live preview refresh the media fingerprint.
                 emit_project_change_batch(
                     project_name,
                     [
@@ -154,6 +164,8 @@ async def restore_typed_media_resource(
             return await run_noninterruptible_sync(_sync)
 
     except ValueError as e:
+        # Bad requests such as an invalid project name / out-of-bounds resource_id / missing complete provenance
+        # description: str(e) may contain paths, so it only goes to the log
         logger.warning("Invalid version restore request: %s", e)
         raise BadRequestError("request_invalid") from e
 

@@ -1,4 +1,4 @@
-"""广告/短片的参考生视频复用通用 video-unit Web API。"""
+"""Ad/short reference-to-video reuses the generic video-unit Web API."""
 
 from __future__ import annotations
 
@@ -68,6 +68,8 @@ def ad_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     from lib.project.project_manager import ProjectManager
     from server.routers import reference_videos as router_mod
 
+    # # Reuse one instance like production's get_project_manager: construction creates directories and should not be
+    # # redone on the event loop on every request.
     project_manager = ProjectManager(tmp_path)
     use_project_manager(monkeypatch, project_manager)
     from tests.fakes import fake_reference_request_projector
@@ -183,6 +185,8 @@ def test_non_planning_patch_keeps_replan_marker_until_content_is_repaired(ad_cli
 
 def test_duration_repair_clears_an_independent_migration_marker(ad_client: TestClient) -> None:
     script = _script(ad_client)
+    # # When the legacy aggregate duration is invalid, migration clamps it to the structural minimum and marks replan,
+    # # but leaves no content-ownership provenance.
     script["video_units"][0].update({"duration_seconds": 1, "needs_replan": True})
     path: Path = ad_client.project_dir / "scripts/episode_1.json"
     path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")

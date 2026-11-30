@@ -34,7 +34,6 @@ def _has_client_column() -> bool:
 def upgrade() -> None:
     """Upgrade schema."""
     # Idempotent: a database that already has the column (added by hand or by a branch of this fork) upgrades cleanly.
-    # 幂等：已有该列的库（手工加过，或本 fork 的某个分支加过）照常升级。
     if _has_client_column():
         return
     with op.batch_alter_table("api_calls", schema=None) as batch_op:

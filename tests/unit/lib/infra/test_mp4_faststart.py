@@ -1,4 +1,4 @@
-"""MP4 faststart：顶层 box 解析与重封装的降级路径，子进程由 spawn 替身驱动。"""
+"""MP4 faststart: top-level box parsing and the degraded paths of remuxing; subprocesses are driven by a spawn stand-in."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ def _box(kind: bytes, payload: bytes = b"") -> bytes:
 
 
 def _large_box(kind: bytes, payload: bytes = b"") -> bytes:
-    """size=1 + 64 位 largesize 的写法。"""
+    """The size=1 + 64-bit largesize form."""
     return (1).to_bytes(4, "big") + kind + (16 + len(payload)).to_bytes(8, "big") + payload
 
 
@@ -79,7 +79,7 @@ class TestReadMp4Layout:
 
 
 class _ExitedProcess:
-    """已退出的子进程替身（asyncio Process 形状）。"""
+    """Stand-in for an exited subprocess (asyncio Process shape)."""
 
     def __init__(self, returncode: int) -> None:
         self.returncode = returncode
@@ -98,12 +98,12 @@ class _ExitedProcess:
 
 
 async def _write_output(ffmpeg_args: tuple[str, ...], payload: bytes) -> None:
-    """ffmpeg 的输出路径是末位参数。真实输出由子进程写，替身放进工作线程，不占事件循环。"""
+    """ffmpeg's output path is the last argument. Real output is written by the subprocess; the stand-in runs in a worker thread so it does not hold the event loop."""
     await asyncio.to_thread(Path(ffmpeg_args[-1]).write_bytes, payload)
 
 
 def _remux_writing(payload: bytes | None, *, returncode: int = 0) -> tuple[Callable[..., Any], list[tuple[str, ...]]]:
-    """spawn 替身：向 ffmpeg 输出路径（末位参数）写入 ``payload`` 后以 ``returncode`` 退出。"""
+    """spawn stand-in: writes ``payload`` to the ffmpeg output path (the last argument), then exits with ``returncode``."""
     calls: list[tuple[str, ...]] = []
 
     async def spawn(*args: str, **_kwargs: Any) -> _ExitedProcess:
@@ -190,6 +190,7 @@ class TestEnsureFaststart:
     async def test_temp_cleanup_failure_keeps_the_remux_best_effort(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
+        # A temp file that cannot be deleted (e.g. held by another process on Windows) must not turn a best-effort optimization into a failure
         video = _write(tmp_path, "clip.mp4", MOOV_LAST)
         spawn, _ = _remux_writing(MOOV_LAST)
 

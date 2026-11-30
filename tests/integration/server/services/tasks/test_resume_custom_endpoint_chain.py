@@ -1,10 +1,10 @@
-"""自定义端点（``ce-<id>``）视频任务重启续跑的整链回归。
+"""Full-chain regression for restart-resume of custom endpoint (``ce-<id>``) video tasks.
 
-覆盖「DB 里的 ce- 行 → 孤儿扫描 → execute_resume_video_task →
-resolve_generation_context → 真 DeclarativeVideoBackend → HTTP」全链：
-custom_endpoint / custom_provider / custom_provider_model 三行与 running 任务行
-都真实落库，业务链路上的函数一律真跑，仅出站 HTTP 用 respx 打桩。判据落在
-行为上：HTTP 计数（resume 不重复提交计费）、任务终态与付费产物字节。
+Covers the whole chain "ce- row in DB -> orphan scan -> execute_resume_video_task ->
+resolve_generation_context -> real DeclarativeVideoBackend -> HTTP": the three rows custom_endpoint /
+custom_provider / custom_provider_model and the running task row are really stored, every function on the
+business path really runs, and only outgoing HTTP is stubbed with respx. The criteria are behavioral: HTTP
+counts (resume does not resubmit and bill), task terminal state and paid artifact bytes.
 """
 
 from __future__ import annotations
@@ -49,11 +49,12 @@ from tests.integration.server.services.tasks.video_recovery_support import (
 
 @pytest.fixture(autouse=True)
 def clean_backend_cache():
-    """除清空缓存条目外，同时清空 per-key 锁。
+    """Besides clearing cache entries, also clear the per-key locks.
 
-    pytest-asyncio 按测试函数切换独立事件循环，跨测试复用同一缓存 key 时，
-    前一个测试触发过竞争的 ``asyncio.Lock`` 会永久绑定在已关闭的旧循环上，
-    后续测试再次竞争即抛 ``RuntimeError``。清空 locks 不影响被测生产行为。
+    pytest-asyncio switches to an independent event loop per test function; when tests reuse the same cache key,
+    an ``asyncio.Lock`` contended in an earlier test stays bound forever to the closed old loop, and contending
+    again in a later test raises ``RuntimeError``. Clearing locks does not affect the production behavior under
+    test.
     """
     generation_context.reset_backend_cache_for_tests()
     yield
@@ -73,7 +74,9 @@ async def _load_task_row(session_factory, task_id: str) -> Task:
 
 
 async def _run_orphan_recovery(session_factory) -> None:
-    """真 worker + 真 queue 驱动一轮启动期孤儿扫描，并等后台 dispatcher 跑完。"""
+    """Drive one startup orphan scan with a real worker + real queue, and wait for the background dispatcher to
+    finish.
+    """
     worker = GenerationWorker(
         queue=GenerationQueue(session_factory=session_factory),
         executor=execute_generation_task,
@@ -84,10 +87,12 @@ async def _run_orphan_recovery(session_factory) -> None:
 
 
 async def test_ce_orphan_resumes_end_to_end_without_resubmitting(chain_project: Path, session_factory):
-    """happy path：ce- 行经 resolve 构出真 backend，续跑只 poll+download、不重新提交。
+    """happy path: the ce- row builds a real backend via resolve; resume only polls + downloads, without
+    resubmitting.
 
-    任务行落了历史提交域名（``submitted_base_url``），而供应商行当前域名已不同：
-    续跑必须按历史域名轮询（域名回放），提交后改 base_url 不能让付费任务失联。
+    The task row stores the historical submit domain (``submitted_base_url``) while the provider row's current
+    domain differs: resume must poll by the historical domain (domain replay); changing base_url after submit
+    must not orphan a paid task.
     """
     rows = await _seed_custom_video_rows(session_factory)
     await _seed_running_video_task(
@@ -128,6 +133,8 @@ async def test_ce_orphan_resumes_end_to_end_without_resubmitting(chain_project: 
         restored = await _load_task_row(session_factory, "T-ce-resume")
         assert json.loads(restored.result_json) == json.loads(initial.result_json)
 
+    # Resume does not resubmit and bill: zero submit requests; it continues by polling the original job only and
+    # fetching the artifact; polling uses the historical submit domain, not the provider row's current domain.
     assert submit.call_count == 0
     assert poll_current.call_count == 0
     assert poll.call_count == 1
@@ -141,12 +148,16 @@ async def test_ce_orphan_resumes_end_to_end_without_resubmitting(chain_project: 
 
     history = VersionManager(chain_project).get_versions("videos", "E1S01")
     assert [version["task_id"] for version in history["versions"]] == ["T-ce-resume"]
+    # Paid bytes land in the version history (when the current project state differs from the frozen submit state,
+    # it is kept in history unselected; the task still succeeds).
     paid_files = sorted((chain_project / "versions" / "videos").glob("E1S01_v*.mp4"))
     assert [path.read_bytes() for path in paid_files] == [b"resumed"]
 
 
 async def test_ce_orphan_fails_before_any_http_when_endpoint_rebound(chain_project: Path, session_factory):
-    """endpoint guard：模型行改挂另一端点键后，续跑在发出任何 HTTP 请求前失败。"""
+    """endpoint guard: after the model row is rebound to another endpoint key, resume fails before sending any
+    HTTP request.
+    """
     rows = await _seed_custom_video_rows(session_factory, endpoint_count=2, model_endpoint_index=1)
     await _seed_running_video_task(
         session_factory,
@@ -165,6 +176,7 @@ async def test_ce_orphan_fails_before_any_http_when_endpoint_rebound(chain_proje
 
         await _run_orphan_recovery(session_factory)
 
+    # The verbatim comparison fails before the backend call: neither poll nor submit should have traffic.
     assert submit.call_count == 0
     assert poll.call_count == 0
 
@@ -172,11 +184,14 @@ async def test_ce_orphan_fails_before_any_http_when_endpoint_rebound(chain_proje
     assert row.status == "failed"
     assert row.error_message is not None
     assert "resume_endpoint_changed" in row.error_message
+    # No artifact written to disk.
     assert not (chain_project / "versions" / "videos").exists()
 
 
 async def test_ce_orphan_fails_without_resubmitting_when_path_overrides_changed(chain_project: Path, session_factory):
-    """路径覆盖随协议冻结：提交后改了请求地址，续跑与改绑端点同样失败，且不重新提交。"""
+    """Path overrides are frozen with the protocol: if the request address changed after submit, resume fails just
+    like a rebound endpoint, and does not resubmit.
+    """
     rows = await _seed_custom_video_rows(session_factory, path_overrides={"poll": "/v2/fetch/{{ task_id }}"})
     endpoint_key = rows["endpoint_keys"][0]
     await _seed_running_video_task(
@@ -207,7 +222,7 @@ async def test_ce_orphan_fails_without_resubmitting_when_path_overrides_changed(
 
 
 async def test_ce_orphan_resumes_through_unchanged_path_overrides(chain_project: Path, session_factory):
-    """覆盖未改：续跑通过协议比对，并按覆盖后的轮询地址取件。"""
+    """Overrides unchanged: resume passes the protocol comparison and fetches via the overridden poll address."""
     overrides = {"poll": "/v2/fetch/{{ task_id }}"}
     rows = await _seed_custom_video_rows(session_factory, path_overrides=overrides)
     await _seed_running_video_task(

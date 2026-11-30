@@ -1,4 +1,4 @@
-"""带 deadline 运行子进程：超时与取消时的终止升级与产物清理。"""
+"""Running a subprocess with a deadline: termination escalation and artifact cleanup on timeout and cancellation."""
 
 from __future__ import annotations
 

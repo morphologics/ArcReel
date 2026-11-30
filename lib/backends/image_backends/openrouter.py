@@ -1,25 +1,29 @@
-"""OpenRouterImageBackend — OpenRouter 统一图片生成后端。
+"""OpenRouterImageBackend — OpenRouter unified image generation backend.
 
-OpenRouter 的图片 API 与 OpenAI 官方不同源：不提供 /images/edits，T2I 与
-I2I 统一走 ``POST {base_url}/images`` 的 JSON 端点——参考图以 data URI 进
-``input_references``，响应 ``data[].b64_json``。本后端因此不复用 OpenAI SDK，请求构造
-仿 MiniMax 的 raw httpx 模式，落盘在不可中断段内解码并统一转为 PNG。
+OpenRouter's image API is not the same as OpenAI's official one: it has no /images/edits; T2I and I2I both go
+through the JSON endpoint ``POST {base_url}/images``, with reference images as data URIs in ``input_references``
+and the response in ``data[].b64_json``. So this backend does not reuse the OpenAI SDK; request building follows
+MiniMax's raw httpx pattern, and saving decodes within an uninterruptible section and converts everything to PNG.
 
-模型能力取自 ``GET {base_url}/images/models`` 里该模型声明的 ``supported_parameters``（缓存在 backend
-实例上：查到的结果 1h，查询失败 60s）。参考图上限（``input_references``）经 :meth:`reference_image_limit`
-交给编排层先裁剪再编号；未声明的参数（``n`` / ``seed``）不下发。尺寸参数按声明自适应（OpenRouter 把
-``size`` 与 ``resolution`` 同时出现视为冲突并返回 400，两套参数互斥、只能按声明选其一）：
+Model capabilities come from the ``supported_parameters`` the model declares in ``GET {base_url}/images/models``
+(cached on the backend instance: found results 1h, failed queries 60s). The reference image limit
+(``input_references``) is handed via :meth:`reference_image_limit` to the orchestration layer to trim before
+numbering; undeclared parameters (``n`` / ``seed``) are not sent. Size parameters adapt to the declaration
+(OpenRouter treats ``size`` and ``resolution`` appearing together as a conflict and returns 400, so the two
+parameter sets are mutually exclusive and only one can be chosen by declaration):
 
-- 声明 ``resolution``（gemini / seedream / qwen / grok / krea 系，同时声明 ``size`` 也算）→
-  ``aspect_ratio`` + ``resolution``（不传 size）。档位短边映射到声明枚举里「≥ 请求值的最小档」，映射不到则省略。
-- 未声明 ``resolution`` 但声明 ``size`` 或 ``aspect_ratio``（gpt-image / recraft / mai 系）→ ``size``
-  （声明了 size 枚举时只发枚举里的值，否则合成 OpenAI 同款 WxH）+ ``aspect_ratio``，声明 ``quality`` 再叠加。
-- 模型未收录或目录查询失败 → 只发 ``size``（与 OpenAI 兼容网关同款），保证生成不因查询
-  失败而中断。
-- 收录但 size / aspect_ratio / resolution 一概不声明（如包装型模型）→ 省略全部尺寸参数，
-  信任模型默认。
+- Declares ``resolution`` (gemini / seedream / qwen / grok / krea families, also when ``size`` is declared too) →
+  ``aspect_ratio`` + ``resolution`` (no size). The tier short edge maps to "the smallest tier ≥ the requested
+  value" in the declared enum; omitted if it cannot be mapped.
+- Does not declare ``resolution`` but declares ``size`` or ``aspect_ratio`` (gpt-image / recraft / mai families) →
+  ``size`` (only enum values when a size enum is declared, otherwise an OpenAI-style WxH is synthesized) +
+  ``aspect_ratio``, plus ``quality`` when declared.
+- Model not listed or catalog query failed → only ``size`` is sent (same as OpenAI-compatible gateways), so
+  generation is not interrupted by a query failure.
+- Listed but declares none of size / aspect_ratio / resolution (e.g. wrapper models) → omit all size parameters and
+  trust the model default.
 
-usage 只按张上报输出与参考图张数，不解析响应里的 ``usage.cost``。
+usage only reports output and reference image counts per image; ``usage.cost`` in the response is not parsed.
 """
 
 from __future__ import annotations
@@ -68,6 +72,7 @@ DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "openai/gpt-image-2.6-flare"
 _MAX_REFERENCE_IMAGES = 16
 
+#: Request paths (relative to base_url) of generation and the model catalog query. Path overrides (docs/adr/0101) recognize requests by these two default paths.
 IMAGES_PATH = "/images"
 MODELS_PATH = "/images/models"
 
@@ -75,10 +80,18 @@ _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _RASTER_OUTPUT_FORMATS = frozenset({"png", "jpeg", "jpg", "webp"})
 
 _HTTP_TIMEOUT = httpx.Timeout(300.0, connect=15.0)
+#: The model catalog query is a lightweight metadata request with a tighter timeout; failure only affects parameter refinement, not generation
 _MODELS_TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 
+# Tier → quality is case-insensitive (same rule as OpenAIImageBackend): custom tier words may be written
+# "2k"/"4K "; without normalizing, size would parse but quality would be silently lost. Custom WxH (no tier) → None.
 _QUALITY_MAP_CI = {k.lower(): v for k, v in _QUALITY_MAP.items()}
 
+# Model catalog query results are cached on the backend instance: the instance is built from the provider config
+# (base_url, key, path overrides), and on config change the caller invalidates the whole backend cache, so catalog
+# results are discarded with it and never reused by another config. Found results (including "this model is not in
+# the catalog") are cached 1h; query failures are also briefly cached as "not listed", so that when the catalog is
+# unavailable each generation does not re-query and log another stack trace.
 _MODEL_PARAMS_TTL_SECONDS = 3600.0
 _MODEL_PARAMS_FAILURE_TTL_SECONDS = 60.0
 
@@ -88,14 +101,14 @@ def _quality_for(image_size: str | None) -> str | None:
 
 
 def _enum_values(supported: dict, name: str) -> list[str]:
-    """取声明枚举的取值列表（{"type": "enum", "values": [...]}）；声明缺失 / 形态不符 → []。"""
+    """Get the value list of a declared enum ({"type": "enum", "values": [...]}); missing declaration / wrong shape → []."""
     spec = supported.get(name)
     values = spec.get("values") if isinstance(spec, dict) else None
     return [v for v in values if isinstance(v, str)] if isinstance(values, list) else []
 
 
 def _range_bound(supported: dict, name: str, bound: str) -> int | None:
-    """取声明 range 的一端（{"type": "range", "min": m, "max": n}，``bound`` 为 min / max）；缺失 → None。"""
+    """Get one end of a declared range ({"type": "range", "min": m, "max": n}, ``bound`` is min / max); missing → None."""
     spec = supported.get(name)
     if not isinstance(spec, dict):
         return None
@@ -104,8 +117,9 @@ def _range_bound(supported: dict, name: str, bound: str) -> int | None:
 
 
 def _declared_reference_max(supported: dict | None) -> int | None:
-    """目录声明的参考图上限：收录了该模型却没声明 ``input_references`` 时为 ``0``（不收参考图）；
-    目录不可得、未收录该模型或声明里没写上限时为 ``None``（不知道）。"""
+    """Reference image limit declared by the catalog: ``0`` (no reference images) when the model is listed but does not declare ``input_references``;
+    ``None`` (unknown) when the catalog is unavailable, the model is not listed, or the declaration has no limit.
+    """
     if supported is None:
         return None
     if "input_references" not in supported:
@@ -121,7 +135,7 @@ def _effective_reference_limit(supported: dict | None) -> int:
 
 
 def _resolution_px(value: str) -> int | None:
-    """把 resolution 枚举值换算成短边像素（"512" → 512，"1K" / "1.5K" / "2K" → 1024 / 1536 / 2048）。"""
+    """Convert a resolution enum value to short-edge pixels ("512" → 512, "1K" / "1.5K" / "2K" → 1024 / 1536 / 2048)."""
     text = value.strip().upper()
     scale = 1
     if text.endswith("K"):
@@ -134,7 +148,7 @@ def _resolution_px(value: str) -> int | None:
 
 
 def _pick_resolution(values: list[str], short_edge: int | None) -> str | None:
-    """档位短边 → 声明枚举里「≥ 请求值的最小档」（不降档）；全档都低于请求值取最大档。"""
+    """Tier short edge → "the smallest tier ≥ the requested value" in the declared enum (never downgrade); if all tiers are below the request, take the largest."""
     if short_edge is None:
         return None
     candidates = sorted(px for v in values if (px := _resolution_px(v)) is not None)
@@ -152,7 +166,7 @@ def _pick_resolution(values: list[str], short_edge: int | None) -> str | None:
 
 
 def _pick_aspect_ratio(values: list[str], aspect_ratio: str) -> str | None:
-    """项目比例 → 声明枚举：精确命中（大小写不敏感）优先，否则取数值最接近的一档。"""
+    """Project ratio → declared enum: an exact match (case-insensitive) wins, otherwise the numerically closest one."""
     candidates = [v for v in values if v.lower() != "auto"]
     lowered = {v.lower(): v for v in candidates}
     if aspect_ratio.lower() in lowered:
@@ -172,7 +186,7 @@ def _pick_aspect_ratio(values: list[str], aspect_ratio: str) -> str | None:
 
 
 def _parse_size(value: str) -> tuple[int, int] | None:
-    """把 size 枚举值解析成 (宽, 高)；"auto" 等非 WxH 值 → None。"""
+    """Parse a size enum value into (width, height); non-WxH values such as "auto" → None."""
     w, sep, h = value.strip().lower().partition("x")
     if not sep or not w.isdigit() or not h.isdigit() or int(w) <= 0 or int(h) <= 0:
         return None
@@ -180,8 +194,9 @@ def _parse_size(value: str) -> tuple[int, int] | None:
 
 
 def _pick_size(values: list[str], aspect_ratio: str, short_edge: int) -> str | None:
-    """从声明的 WxH 枚举选一档：比例最接近者优先，同比例里取短边「≥ 请求值的最小档」，全档都低于
-    请求值取最大档。枚举里没有可解析的 WxH → None。"""
+    """Pick one entry from the declared WxH enum: closest ratio first; within the same ratio, the smallest with short edge "≥ the requested value"; if all are below
+    the request, take the largest. No parseable WxH in the enum → None.
+    """
     parsed = [(v, dims) for v in values if (dims := _parse_size(v)) is not None]
     if not parsed:
         return None
@@ -198,9 +213,10 @@ def _pick_size(values: list[str], aspect_ratio: str, short_edge: int) -> str | N
 
 
 def _resolve_model_params(supported: dict | None, image_size: str | None, aspect_ratio: str) -> dict[str, str]:
-    """按声明自适应下发尺寸参数，互斥的两套通道只能选其一（同传 size+resolution 必 400）。"""
+    """Send size parameters adaptively per the declaration; only one of the two mutually exclusive channels can be chosen (sending size+resolution together always gives 400)."""
     quality = _quality_for(image_size)
     if supported is None:
+        # Model not listed / catalog unavailable: only send the OpenAI-style size, without any parameter lacking a declaration (such as quality)
         short = resolution_to_short_edge(image_size, tier_map=IMAGE_TIER_SHORT_EDGE)
         w, h = aspect_size(aspect_ratio, short, round_to=16)
         return {"size": f"{w}x{h}"}
@@ -212,15 +228,24 @@ def _resolve_model_params(supported: dict | None, image_size: str | None, aspect
 
     params: dict[str, str] = {}
     ratio = _pick_aspect_ratio(ratio_values, aspect_ratio) if ratio_values else None
+    # size is computed from "the ratio actually sent": use the enum entry when ratio picked one, fall back to the requested
+    # ratio only when none was picked; otherwise size would be computed for 2:3 while aspect_ratio says 9:16, the two
+    # parameters contradict each other and model behavior is unpredictable.
     effective_ratio = ratio or aspect_ratio
     short = resolution_to_short_edge(image_size, tier_map=IMAGE_TIER_SHORT_EDGE)
     if resolution_values:
+        # Declaring resolution takes this branch even if size is declared too: the two are mutually exclusive, size is not
+        # sent. When ratio / resolution cannot be determined (tier cannot be mapped, extreme ratio outside the enum) each is
+        # omitted, which is better than sending conflicting parameters and getting a 400.
         resolution = _pick_resolution(resolution_values, short)
         if resolution:
             params["resolution"] = resolution
         if ratio:
             params["aspect_ratio"] = ratio
     elif size_values or ratio:
+        # Declares size or only aspect_ratio: WxH carries resolution, ratio locks the ratio. When a size enum is declared only
+        # its values are sent: pick the closest WxH if any, send auto if only auto exists; only when size is undeclared is an
+        # exact OpenAI-style WxH synthesized.
         size = _pick_size(size_values, effective_ratio, short)
         if size is None and size_values:
             size = next((v for v in size_values if v.strip().lower() == "auto"), None)
@@ -237,7 +262,7 @@ def _resolve_model_params(supported: dict | None, image_size: str | None, aspect
 
 
 class OpenRouterImageBackend:
-    """OpenRouter 统一图片后端：T2I 与 I2I 同 hit ``POST {base_url}/images``。"""
+    """OpenRouter unified image backend: T2I and I2I both hit ``POST {base_url}/images``."""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = _MAX_REFERENCE_IMAGES
@@ -254,8 +279,12 @@ class OpenRouterImageBackend:
     ):
         self._api_key = api_key or ""
         self._model = model or DEFAULT_MODEL
+        # OpenRouter's base_url already contains /api/v1; do not apply ensure_openai_base_url's /v1 suffix
         self._base_url = (str(base_url).strip().rstrip("/") if base_url else "") or DEFAULT_BASE_URL
+        # Path overrides (docs/adr/0101) rewrite by request path at the transport layer; both generation and catalog query requests go through it
         self._transport_layer = transport_layer
+        # (clock expiry time, supported_parameters); None = not queried yet. Concurrent first queries are serialized by a
+        # lock, so a late failure result does not overwrite an earlier success.
         self._clock = clock
         self._model_params: tuple[float, dict | None] | None = None
         self._model_params_lock = asyncio.Lock()
@@ -289,11 +318,15 @@ class OpenRouterImageBackend:
 
         input_references = await asyncio.to_thread(self._encode_references, refs)
         payload: dict = {"model": self._model, "prompt": request.prompt}
+        # Parameters (n / seed) not declared by a model listed in the catalog are not sent: undeclared parameters get rejected; when not listed they are sent as usual
         if supported is None or "n" in supported:
             payload["n"] = 1
         payload.update(_resolve_model_params(supported, request.image_size, request.aspect_ratio))
         if request.seed is not None and (supported is None or "seed" in supported):
             payload["seed"] = request.seed
+        # The artifact path is always .png: when the model declares png as an option, request png directly to skip
+        # transcoding after saving; when the declared formats include no raster format (e.g. SVG only), the artifact can never
+        # become PNG, so reject before submitting this billed request
         output_formats = [v.lower() for v in _enum_values(supported, "output_format")] if supported else []
         if "png" in output_formats:
             payload["output_format"] = "png"
@@ -309,6 +342,7 @@ class OpenRouterImageBackend:
             image_path=request.output_path,
             provider=PROVIDER_OPENROUTER,
             model=self._model,
+            # Usage contract (docs/adr/0100): report output and the actually sent reference image counts per image
             usage=per_image_usage(output_images=1, input_images=len(input_references)),
         )
 
@@ -320,6 +354,7 @@ class OpenRouterImageBackend:
         """
         if supported is not None:
             if refs and _declared_reference_max(supported) == 0:
+                # The catalog lists the model but declares no reference images or a limit of 0: no provider accepts reference images
                 raise ImageCapabilityError(
                     "image_endpoint_mismatch_no_i2i",
                     model=self._model,
@@ -340,9 +375,10 @@ class OpenRouterImageBackend:
         return refs
 
     async def _fetch_supported_params(self) -> dict | None:
-        """查该 model 的 supported_parameters（缓存在实例上）；目录不可得或不含该模型时返回 None。
+        """Query the model's supported_parameters (cached on the instance); None when the catalog is unavailable or does not include the model.
 
-        网络异常与非 2xx 只影响参数精化：生成按 size 兜底照常走，不因查询失败而中断。
+        Network errors and non-2xx only affect parameter refinement: generation proceeds with the size fallback and is not
+        interrupted by the query failure.
         """
         cached = self._model_params
         if cached and self._clock() < cached[0]:
@@ -356,7 +392,7 @@ class OpenRouterImageBackend:
             return supported
 
     async def _query_supported_params(self) -> tuple[dict | None, float]:
-        """查一次模型目录，返回 (supported_parameters, 结果的缓存时长)。"""
+        """Query the model catalog once, returning (supported_parameters, cache duration of the result)."""
         try:
             async with artifact_http_client(timeout=_MODELS_TIMEOUT, transport_layer=self._transport_layer) as client:
                 resp = await client.get(
@@ -380,10 +416,11 @@ class OpenRouterImageBackend:
         return None, _MODEL_PARAMS_TTL_SECONDS
 
     def _encode_references(self, refs) -> list[dict]:
-        """参考图 data URI 编码；任一张读不出即 fail-loud。
+        """Encode reference images as data URIs; fail loudly if any one cannot be read.
 
-        prompt 按数组序位用「图N」指认参考图，跳过缺失的图会让后续参考图前移、序位错指，
-        生成照常计费。因此收集全部读不出的参考图后统一报 image_reference_images_unreadable。
+        The prompt refers to reference images as "image N" by array position; skipping a missing image would shift the
+        following ones forward and point at the wrong positions, while generation is billed as usual. So all unreadable
+        reference images are collected and reported together as image_reference_images_unreadable.
         """
         return [
             {"type": "image_url", "image_url": {"url": image.data_uri()}}
@@ -392,11 +429,12 @@ class OpenRouterImageBackend:
 
     @with_retry_async(retry_if=should_retry_submit)
     async def _submit(self, payload: dict) -> Any:
-        """单步图像生成 POST（非幂等「建图 + 计费」），返回解析后的响应体。
+        """Single-step image generation POST (non-idempotent "create image + bill"); returns the parsed response body.
 
-        重试范围严格限定在本方法内、不含落盘——落盘失败不会触发整流程重试导致重复建图与
-        重复计费。submit_post 把歧义传输错误转 AmbiguousSubmitError 终态失败避免重复计费；
-        >=400 抛 HTTPStatusError 交 should_retry_submit 按状态码分流。
+        The retry scope is strictly limited to this method and excludes saving, so a save failure does not trigger a
+        whole-flow retry that would create and bill the image twice. submit_post turns ambiguous transport errors into an
+        AmbiguousSubmitError terminal failure to avoid double billing; >=400 raises HTTPStatusError for
+        should_retry_submit to route by status code.
         """
         log_view = {**payload, "prompt": payload.get("prompt", "")[:80]}
         logger.info("Calling %s image API kwargs=%s", self.name, format_kwargs_for_log(log_view))
@@ -418,6 +456,9 @@ class OpenRouterImageBackend:
             raise ImageOutputMissingError(model=self._model)
         media_type = first.get("media_type") if isinstance(first.get("media_type"), str) else None
         b64 = first.get("b64_json")
+        # The provider has returned and this call is billed: saving and PNG conversion run to completion in an
+        # uninterruptible section; cancellation must not lose the paid artifact
+        # (docs/standards/backend.md "the accounting section after the provider returns is uninterruptible").
         if b64:
 
             def _decode_and_save() -> None:
@@ -427,17 +468,20 @@ class OpenRouterImageBackend:
 
             await run_noninterruptible_sync(_decode_and_save)
             return
+        # Fetch failures are retried only at the download layer, never falling back to rerunning the already billed image request
         await with_artifact_retry(lambda: download_image_to_path(first["url"], output_path), label="OpenRouter image")
         await run_noninterruptible_sync(self._ensure_png, output_path, media_type)
 
     def _ensure_png(self, output_path: Path, media_type: str | None) -> None:
-        """产物路径固定是 .png：JPEG / WebP 等位图转成 PNG 落盘；转不了（如 SVG）即报错，不留错标格式的产物。"""
+        """The artifact path is always .png: raster formats such as JPEG / WebP are converted to PNG when saving; if conversion is impossible (e.g. SVG), raise rather than leave an artifact with a mislabeled format."""
         content = output_path.read_bytes()
         if content.startswith(_PNG_SIGNATURE):
             return
         try:
             png = convert_image_bytes_to_png(content)
         except ValueError:
+            # If it cannot become a raster image, do not keep the content: format and .png extension would mismatch and downstream would misread it as PNG
+            # unconvertible provider output just written to the staging path
             output_path.unlink(missing_ok=True)  # hard-delete: temp -- 刚写入暂存路径、无法转换的供应商输出
             raise ImageOutputFormatError(model=self._model, media_type=media_type or "unknown") from None
         logger.info("OpenRouter returned %s, converted to PNG: %s", media_type or "a non-PNG image", output_path)

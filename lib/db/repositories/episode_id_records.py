@@ -1,8 +1,10 @@
-"""任务与调用记录里出现过的集 ID。
+"""Episode IDs that appear in task and call records.
 
-集 ID 在这两张表里没有独立列，只藏在资源 ID（``E3S01`` / ``E3U02`` / ``episode-3``）、剧本路径
-（``scripts/episode_3.json``）、产物路径与生成输入里。项目历史最高号须覆盖它们，否则复用的集 ID 会让新集
-认领旧集的费用与任务。资产类任务（资产图、衍生资产图、试听音，以及改图对象是资产的改图）的资源 ID 是资产名，不算。
+Episode IDs have no column of their own in these two tables; they are hidden in resource IDs (``E3S01`` / ``E3U02`` /
+``episode-3``), script paths (``scripts/episode_3.json``), artifact paths and generation inputs. The project's
+historical highest number must cover them, otherwise a reused episode ID would let a new episode claim the old
+episode's costs and tasks. Asset tasks (sheets, derivative sheets, voice previews, and image edits whose target is an
+asset) have the asset name as resource ID and do not count.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ _ASSET_TASK_TYPES = frozenset({*ASSET_SPECS, DERIVATIVE_TASK_TYPE, "voice_sample
 
 
 async def max_recorded_episode_id(session: AsyncSession, project_name: str) -> int:
-    """项目在任务与调用记录里出现过的最大集 ID；没有记录时为 0。"""
+    """The largest episode ID the project has in task and call records; 0 when there are none."""
 
     names: list[str] = []
     recorded: set[int] = set()
@@ -40,6 +42,7 @@ async def max_recorded_episode_id(session: AsyncSession, project_name: str) -> i
         ).where(Task.project_name == project_name)
     )
     for task_id, task_type, resource_type, resource_id, script_file, *documents in tasks:
+        # Image edit tasks share one task type across assets and shots; resource_type says which kind of resource is edited
         if (resource_type if task_type == "image_edit" else task_type) in _ASSET_TASK_TYPES:
             asset_task_ids.add(task_id)
             resource_id = None

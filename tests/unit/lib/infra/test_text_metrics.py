@@ -1,4 +1,4 @@
-"""lib.infra.text_metrics 的覆盖测试。"""
+"""Coverage tests for lib.infra.text_metrics."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ class TestZh:
         assert count_reading_units(text, "zh") == len(text)
 
     def test_mixed_with_ascii_digits(self) -> None:
+        # 5 Chinese characters + full-width ":" counts 1 + half-width letters and digits are not counted
         assert count_reading_units("他说：abc 123", "zh") == 3
 
     def test_only_ascii_punct_no_chinese(self) -> None:
@@ -26,6 +27,8 @@ class TestZh:
         assert count_reading_units("   \n\t  ", "zh") == 0
 
     def test_sip_plane_cjk_ext_b_to_h_counted(self) -> None:
+        # Rare characters / classical texts / personal and place names: SIP plane U+20000-U+323AF (CJK Ext B-H)
+        # The early implementation only covered the BMP; SIP characters on the zh path were not recognized by \w → count too low
         assert count_reading_units(chr(0x20000), "zh") == 1
         assert count_reading_units(chr(0x2A6DF), "zh") == 1
         assert count_reading_units(chr(0x30000), "zh") == 1
@@ -50,6 +53,7 @@ class TestEn:
 
 class TestVi:
     def test_typical_passage(self) -> None:
+        # Reuses the en logic; unicode word boundaries recognize Vietnamese words with diacritics
         text = "Hôm nay trời đẹp quá, chúng ta đi công viên nhé"
         assert count_reading_units(text, "vi") == 11
 
@@ -92,6 +96,10 @@ class TestFindReadingUnitOffset:
         assert find_reading_unit_offset("hello world foo", 2, "en") == 11
 
     def test_en_uneven_word_lengths_no_global_ratio_drift(self) -> None:
+        # Key failure case for global ratio conversion: long words in the first half, short words in the second half
+        # "longwordone longwordtwo a b c d e": 7 words, uneven total character length (33 characters in total)
+        # Global ratio: target of the 4th word → int(4*33/7)=18, landing in the middle of "longwordtwo"
+        # Cumulative scan: the 4th word is the end of "b" = 27
         text = "longwordone longwordtwo a b c d e"
         assert find_reading_unit_offset(text, 2, "en") == 23
         assert find_reading_unit_offset(text, 4, "en") == 27
@@ -111,16 +119,22 @@ class TestFindReadingUnitOffset:
         assert find_reading_unit_offset("Hôm nay trời", 2, "vi") == 7
 
     def test_vi_nfd_documents_caller_normalize_contract(self) -> None:
+        # Vietnamese NFD/combining accent form: H + o + ̂ + m → \w word boundaries split off the combining mark,
+        # so "Hôm" counts as 2 tokens (H + om). lib does not normalize on its own (keeps pure strings);
+        # callers should NFC-normalize at the file read boundary. This pins the contract as a test.
         import unicodedata
 
         nfc = "Hôm nay trời"
         nfd = unicodedata.normalize("NFD", nfc)
         assert nfc != nfd, "前置:NFC 与 NFD 字面应不同(否则 case 无效)"
         assert count_reading_units(nfc, "vi") == 3
+        # NFD input: word count too high (exact value depends on the number of combining marks, but necessarily > 3), proving lib does not silently compensate
         assert count_reading_units(nfd, "vi") > 3
         assert count_reading_units(unicodedata.normalize("NFC", nfd), "vi") == 3
 
     def test_fallback_to_zh_for_unknown_language(self) -> None:
+        # ja / None / "" go down the zh path where English characters are not counted → should return 0 (no reading units)
+        # but since the Nth unit is not found, it reaches the end-of-text branch
         assert find_reading_unit_offset("hello world", 1, "ja") == 11
 
 

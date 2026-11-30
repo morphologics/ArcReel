@@ -123,6 +123,7 @@ class TestCalculateGridLayout:
         assert _compute_panel_aspect(layout.grid_aspect_ratio, layout.rows, layout.cols) == aspect_ratio
 
     def test_non_canonical_aspect_maps_to_orientation(self):
+        # to the orientation
         # YouReel (2026-11-24): 4:3 is now a supported ratio and keeps its shape; an unsupported one (5:3) still maps
         # to the orientation / 4:3 现为支持比例并保持原比例；不支持的比例（5:3）仍按朝向映射
         layout = calculate_grid_layout(4, "5:3")
@@ -202,6 +203,8 @@ class TestLargeGridGate:
         assert large_grid_allowed(resolution) is False
 
     def test_fallback_resolution_is_not_4k(self):
+        # When no resolution is configured, the fallback tier is the tier actually sent at render time, and
+        # the gate must decide by it
         assert large_grid_allowed(GRID_FALLBACK_RESOLUTION) is False
 
     def test_max_cell_count(self):
@@ -216,10 +219,14 @@ class TestGridAspectRatioFor:
         assert grid_aspect_ratio_for(side, side, "9:16") == "9:16"
 
     def test_legacy_non_square_record_keeps_original_aspect(self):
+        # Existing grid_6 records keep the whole-image ratio from when they were written, matching the canvas
+        # described by their frozen prompt
         assert grid_aspect_ratio_for(3, 2, "16:9") == "4:3"
         assert grid_aspect_ratio_for(2, 3, "9:16") == "3:4"
 
     def test_unregistered_non_square_falls_back_to_video_aspect(self):
+        # Unregistered non-square geometry falls back to a video ratio every backend size table knows, rather
+        # than a self-computed uncommon ratio
         assert grid_aspect_ratio_for(2, 4, "16:9") == "16:9"
 
 
@@ -230,6 +237,7 @@ class TestGridLayoutPixelDimensions:
         width, height = layout.pixel_dimensions()
         assert width > 0
         assert height > 0
+        # 16:9 ratio
         assert abs(width / height - 16 / 9) < 0.01
 
     def test_9_16_pixel_dimensions(self):
@@ -238,6 +246,7 @@ class TestGridLayoutPixelDimensions:
         width, height = layout.pixel_dimensions()
         assert width > 0
         assert height > 0
+        # 9:16 ratio
         assert abs(width / height - 9 / 16) < 0.01
 
 
@@ -294,4 +303,7 @@ class TestVideoAspectRatioOf:
         assert video_aspect_ratio_of({}) == "9:16"
 
     def test_explicit_null_falls_back(self):
+        # project.json may explicitly set aspect_ratio to null, where dict.get's default does not help;
+        # a None slipping through would flow into the canvas geometry, the prompt and the ratio frozen on the
+        # record
         assert video_aspect_ratio_of({"aspect_ratio": None}) == "9:16"

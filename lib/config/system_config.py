@@ -173,6 +173,8 @@ class SystemConfigManager:
             raw = self.paths.config_path.read_text(encoding="utf-8")
             data = json.loads(raw)
         except (OSError, json.JSONDecodeError) as exc:
+            # TODO(multi-user): JSONDecodeError messages may contain config file fragments (including API keys);
+            # multi-user scenarios need to sanitize log content.
             logger.warning("Failed to read system config, using empty overrides: %s", exc)
             return {"version": 1, "updated_at": None, "overrides": {}}, False
 
@@ -184,6 +186,7 @@ class SystemConfigManager:
             overrides = {}
 
         migrated = False
+        # Migration: gemini_backend -> image_backend/video_backend
         legacy_backend = overrides.get("gemini_backend")
         if isinstance(legacy_backend, str) and legacy_backend.strip():
             if "image_backend" not in overrides:
@@ -193,6 +196,7 @@ class SystemConfigManager:
             overrides.pop("gemini_backend", None)
             migrated = True
 
+        # Migration: storyboard_max_workers -> image_max_workers
         legacy_workers = overrides.get("storyboard_max_workers")
         if legacy_workers is not None:
             if "image_max_workers" not in overrides:
@@ -200,6 +204,7 @@ class SystemConfigManager:
             overrides.pop("storyboard_max_workers", None)
             migrated = True
 
+        # Migration: old AI Studio 001 suffix -> preview (001 is only used by Vertex)
         _model_migration = {
             "veo-3.1-generate-001": "veo-3.1-generate-preview",
             "veo-3.1-fast-generate-001": "veo-3.1-fast-generate-preview",
@@ -237,8 +242,8 @@ class SystemConfigManager:
             tmp_path = Path(tmp.name)
 
         os.replace(tmp_path, self.paths.config_path)
-        # chmod 0o600 在 Windows 上只会清/设只读位，无法限制其他用户访问；
-        # Windows 凭证文件权限交给文件系统 ACL（用户级 %LOCALAPPDATA%）兜底。
+        # chmod 0o600 on Windows only clears/sets the read-only bit and cannot restrict other users' access;
+        # Windows credential file permissions rely on filesystem ACLs (user-level %LOCALAPPDATA%) instead.
         if os.name == "posix":
             try:
                 os.chmod(self.paths.config_path, 0o600)

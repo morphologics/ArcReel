@@ -1,4 +1,4 @@
-"""成片渲染规划：剪辑片段如何落到输出帧网格上、如何展开转场、如何按硬切分段。"""
+"""Final cut render planning: how clips land on the output frame grid, how transitions expand, and how segments split at hard cuts."""
 
 from __future__ import annotations
 
@@ -68,6 +68,7 @@ def test_hard_cuts_and_fades_split_segments_while_overlapping_transitions_keep_n
         ["c2", "c3"],
         ["c4"],
     ]
+    # 0.5 seconds = 15 frames, 7 frames before the cut and 8 after; the window start is relative to the segment start (frame 30).
     assert [segment.crossfades for segment in plan.segments] == [(), (Crossfade("fade", 60 - 7 - 30, 15),), ()]
     assert plan.total_frames == 120
 
@@ -88,6 +89,7 @@ def test_overlapping_transition_borrows_half_a_window_of_source_on_each_side() -
 
     first, second = plan_render(clips, PROFILE).clips
 
+    # 0.4 seconds = 12 frames: the previous clip borrows 6 frames after its out point, the next clip 6 frames before its in point; clip boundaries are unchanged.
     assert (first.start_frame, first.frames, first.trail, first.lead) == (0, 30, Extension(6, 0), Extension())
     assert (second.start_frame, second.frames, second.lead) == (30, 30, Extension(6, 0))
     assert (first.stream_frames, second.stream_frames) == (36, 36)
@@ -109,6 +111,7 @@ def test_borrowing_beyond_the_source_is_made_up_with_freeze_frames() -> None:
 
     first, second = plan_render(clips, PROFILE).clips
 
+    # Only 0.1 seconds (3 frames) of source remain after the out point and only 3 frames before the in point; each side is 3 frames short, filled with a freeze frame.
     assert first.trail == Extension(source_frames=3, freeze_frames=3)
     assert second.lead == Extension(source_frames=3, freeze_frames=3)
 

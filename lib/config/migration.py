@@ -14,6 +14,7 @@ from lib.infra.data_root_layout import DataRootLayout
 
 logger = logging.getLogger(__name__)
 
+# JSON key → (provider, config_key, is_secret)
 _PROVIDER_KEY_MAP: list[tuple[str, str, str, bool]] = [
     ("gemini_api_key", "gemini-aistudio", "api_key", True),
     ("gemini_base_url", "gemini-aistudio", "base_url", False),
@@ -62,7 +63,7 @@ _HANDLED_KEYS = {
 
 
 async def migrate_json_to_db(session: AsyncSession, data_root: Path) -> None:
-    """把数据根下的旧版系统配置文件一次性导入数据库；文件不存在时什么都不做。"""
+    """Import the legacy system config file under the data root into the database once; do nothing if the file does not exist."""
     layout = DataRootLayout(data_root)
     json_path = layout.system_config_json_path
     if not json_path.exists():
@@ -76,21 +77,25 @@ async def migrate_json_to_db(session: AsyncSession, data_root: Path) -> None:
     provider_repo = ProviderConfigRepository(session)
     setting_repo = SystemSettingRepository(session)
 
+    # 1. Provider-specific keys
     for json_key, provider, config_key, is_secret in _PROVIDER_KEY_MAP:
         value = overrides.get(json_key)
         if value is not None:
             await provider_repo.set(provider, config_key, str(value), is_secret=is_secret)
 
+    # 1b. Vertex credentials — detect existing file
     vertex_cred_path = resolve_vertex_credentials_path(layout.root)
     if vertex_cred_path and vertex_cred_path.exists():
         await provider_repo.set("gemini-vertex", "credentials_path", str(vertex_cred_path), is_secret=False)
 
+    # 2. Gemini rate limit keys → both aistudio and vertex
     for json_key, config_key in _GEMINI_RATE_KEYS:
         value = overrides.get(json_key)
         if value is not None:
             for p in ("gemini-aistudio", "gemini-vertex"):
                 await provider_repo.set(p, config_key, str(value), is_secret=False)
 
+    # 3. Combined backend fields
     image_backend = overrides.get("image_backend", "aistudio")
     image_model = overrides.get("image_model", "gemini-3.1-flash-image")
     await setting_repo.set("default_image_backend", f"gemini-{image_backend}/{image_model}")
@@ -105,11 +110,13 @@ async def migrate_json_to_db(session: AsyncSession, data_root: Path) -> None:
         video_model = _model_fix.get(video_model, video_model)
     await setting_repo.set("default_video_backend", f"gemini-{video_backend}/{video_model}")
 
+    # 4. System setting keys
     for key in _SYSTEM_SETTING_KEYS:
         value = overrides.get(key)
         if value is not None:
             await setting_repo.set(key, str(value))
 
+    # 5. max_workers → write to all configured providers that support the media type
     configured_providers = set()
     for json_key, provider, _, _ in _PROVIDER_KEY_MAP:
         if overrides.get(json_key) is not None:
@@ -125,6 +132,7 @@ async def migrate_json_to_db(session: AsyncSession, data_root: Path) -> None:
         if video_max is not None and "video" in media_types:
             await provider_repo.set(provider_id, "video_max_workers", str(video_max), is_secret=False)
 
+    # 6. Catch-all: remaining override keys → system_setting
     for key, value in overrides.items():
         if key not in _HANDLED_KEYS:
             logger.warning("Migrating unknown config item: %s=%s", key, value)
@@ -132,20 +140,23 @@ async def migrate_json_to_db(session: AsyncSession, data_root: Path) -> None:
 
     await session.commit()
 
+    # 7. Rename to .bak
     bak_path = json_path.with_suffix(".json.bak")
     json_path.rename(bak_path)
     logger.info("Migration complete. Renamed to %s", bak_path)
 
 
+# Old task-level text backend keys (configured key by key per purpose), superseded by task tier keys (docs/adr/0051)
 _LEGACY_TEXT_TASK_KEYS = ("text_backend_script", "text_backend_overview", "text_backend_style")
 
 
 async def migrate_text_tier_settings(session: AsyncSession) -> None:
-    """全局 system_settings 的文本配置启动迁移。
+    """Startup migration of text settings in the global system_settings.
 
-    第一步映射旧任务级键：script → complex；overview / style → simple，两者都有值时取
-    style 的值（style 任务需要 vision，反向会让风格分析换到可能不支持图像输入的模型）。
-    迁移后删除旧键即幂等标记；档位键已有值时不覆盖（用户后配的新值优先）。
+    Step one maps old task-level keys: script → complex; overview / style → simple, and when both have values take
+    style's value (the style task needs vision; the reverse could move style analysis to a model that may not support
+    image input). Deleting the old keys after migration is the idempotency marker; tier keys that already have values are
+    not overwritten (newer values configured by the user win).
     """
     repo = SystemSettingRepository(session)
     script = await repo.get("text_backend_script")

@@ -1,4 +1,4 @@
-"""edit_images handler 的 ``ToolOutcome``。"""
+"""``ToolOutcome`` of the edit_images handler."""
 
 from __future__ import annotations
 
@@ -61,7 +61,9 @@ async def test_edit_images_happy(fake_ctx: ToolHarness) -> None:
 
 
 async def test_edit_images_failure_preserves_the_untouched_source_path(fake_ctx: ToolHarness) -> None:
-    """编辑任务失败时，源图未被覆盖——结果应带回编辑前的路径而不是 None。"""
+    """When an edit task fails, the source image was not overwritten -- the result should carry back the pre-edit path,
+    not None.
+    """
     _give_zhangsan_a_sheet(fake_ctx)
     use_fake_caps(fake_ctx)
     fake_ctx.pm.mirror_to_disk()
@@ -75,13 +77,16 @@ async def test_edit_images_failure_preserves_the_untouched_source_path(fake_ctx:
 
 
 async def test_edit_images_i2i_unavailable(fake_ctx: ToolHarness) -> None:
-    """i2i 不可用时不创建任何任务（复用服务端 fail-fast 判断点）。"""
+    """When i2i is unavailable no task is created (reuses the server's fail-fast check point)."""
     use_fake_caps(fake_ctx, image_backend_error=ValueError("No available image provider"))
     fake_ctx.pm.mirror_to_disk()
     enqueue = AsyncMock(return_value=([], []))
 
     out = await run_declared_tool("edit_images", fake_ctx, _EDIT_ZHANGSAN, batch_waiter=enqueue)
 
+    # i2i unavailability is a shared precondition before enqueueing, but callers still read results by the per-ID
+    # contract -- each requested ID gets a blocked entry, rather than just a block of text that cannot be consumed
+    # programmatically.
     result = read_generation_result(out)
     assert result.blocked == ["张三"]
     item = result.items[0]
@@ -130,12 +135,14 @@ async def test_edit_images_one_manifest_fail_loud_error_does_not_abort_the_batch
     fake_ctx: ToolHarness,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """一条编辑的产物状态读取 fail-loud，不该把同批其它编辑的已算结果一起吞掉。
+    """A fail-loud artifact state read for one edit must not swallow the already computed results of other edits in the
+    same batch.
 
-    ``resolve_usable_image_edit_source`` 在 Manifest 判定该条产物状态时抛
-    ``ArtifactManifestError`` 是设计内行为（对应 BLOCKED）；``_build_specs`` 的
-    per-edit 循环必须单独捕获它，否则会逃出循环、被 handler 级 ``except`` 接住变成
-    整批不可读的纯文本错误——张三之外，李四这条本可正常入队的编辑也一起丢了结论。
+    ``resolve_usable_image_edit_source`` raising ``ArtifactManifestError`` while the Manifest judges that artifact's
+    state is designed behavior (maps to BLOCKED); the per-edit loop of ``_build_specs`` must catch it individually,
+    otherwise it escapes the loop, is caught by the handler-level ``except`` and becomes an unreadable plain-text
+    error for the whole batch -- besides Zhang San, Li Si's edit, which could have been enqueued normally, also loses
+    its verdict.
     """
     from lib.artifacts.artifact_manifest import ArtifactManifestError
     from server.services.tasks.image_edit_tasks import _ImageEditSource
@@ -188,7 +195,9 @@ async def test_edit_images_one_manifest_fail_loud_error_does_not_abort_the_batch
 async def test_edit_images_malformed_derivative_id_is_not_found_without_aborting_the_batch(
     fake_ctx: ToolHarness,
 ) -> None:
-    """不合「本体名/衍生名」格式的衍生 ID 只让这一条记为不存在，同批合法衍生照常提交。"""
+    """A derivative ID not in the "base name/derivative name" format only marks that one as not found; valid derivatives
+    in the same batch are submitted as usual.
+    """
     project_path = fake_ctx.project_path
     (project_path / "characters").mkdir()
     (project_path / "characters" / "zhangsan-battle.png").write_bytes(b"png")
@@ -263,16 +272,18 @@ async def test_edit_images_storyboard_rejects_an_unbound_script_before_provider(
 
     assert out.problem is not None
     assert "not bound" in out.problem.detail
+    # An unbound script is refused before the provider check: the resolver was never asked
     assert resolver.image_generation_type_calls == []
     enqueue.assert_not_awaited()
 
 
 async def test_edit_images_skips_missing_current_image(fake_ctx: ToolHarness) -> None:
-    """资产没有可编辑的当前图（sheet 字段未设置）时逐 ID 阻断，不入队。"""
+    """When an asset has no current image to edit (sheet field not set), block per ID and do not enqueue."""
     use_fake_caps(fake_ctx)
     fake_ctx.pm.mirror_to_disk()
     enqueue = AsyncMock(return_value=([], []))
 
+    # Li Si has no character_sheet
     out = await run_declared_tool(
         "edit_images",
         fake_ctx,
@@ -289,7 +300,9 @@ async def test_edit_images_skips_missing_current_image(fake_ctx: ToolHarness) ->
 
 
 async def test_edit_images_build_specs_warnings(fake_ctx: ToolHarness) -> None:
-    """畸形条目分两路：有 ID 的进逐 ID blocked，无 ID 可寻址的留在 warnings；合法条目仍正常入队。"""
+    """Malformed entries go two ways: those with an ID go to per-ID blocked, those with no addressable ID stay in
+    warnings; valid entries are still enqueued normally.
+    """
     _give_zhangsan_a_sheet(fake_ctx)
     use_fake_caps(fake_ctx)
     fake_ctx.pm.mirror_to_disk()
@@ -310,6 +323,7 @@ async def test_edit_images_build_specs_warnings(fake_ctx: ToolHarness) -> None:
         batch_waiter=_succeed_every_spec,
     )
 
+    # Entries with no addressable ID have no unit to report and can only stay in the summary warnings.
     assert isinstance(out.value, dict)
     summary = out.value["summary"]
     assert "entry without an id" in summary
@@ -326,7 +340,7 @@ async def test_edit_images_build_specs_warnings(fake_ctx: ToolHarness) -> None:
 
 
 async def test_edit_images_storyboard_happy(fake_ctx: ToolHarness) -> None:
-    """storyboard 分支带合法 script_file 时应正常解析剧本并入队。"""
+    """The storyboard branch with a valid script_file should resolve the script and enqueue normally."""
     use_fake_caps(fake_ctx)
 
     out = await run_declared_tool(
@@ -344,7 +358,7 @@ async def test_edit_images_storyboard_happy(fake_ctx: ToolHarness) -> None:
 
 
 async def test_edit_images_reports_failures(fake_ctx: ToolHarness) -> None:
-    """批量入队返回失败项时，失败明细要带上失败原因。"""
+    """When batch enqueue returns failures, the failure details must carry the reason."""
     _give_zhangsan_a_sheet(fake_ctx)
     use_fake_caps(fake_ctx)
     fake_ctx.pm.mirror_to_disk()
@@ -359,7 +373,9 @@ async def test_edit_images_reports_failures(fake_ctx: ToolHarness) -> None:
 
 
 async def test_edit_images_unexpected_exception(fake_ctx: ToolHarness) -> None:
-    """未预期的异常（如 pm 读取项目失败）要落到统一的 tool_error 兜底，而非向上抛出。"""
+    """Unexpected exceptions (e.g. pm failing to read the project) must land in the unified tool_error fallback instead
+    of propagating.
+    """
 
     def boom(_name: str) -> dict[str, Any]:
         raise RuntimeError("db down")
@@ -379,6 +395,7 @@ async def test_i2i_unavailable_problem_none_when_available() -> None:
 
     resolver = fake_caps_resolver()
     assert await mod._i2i_unavailable_problem({}, config_resolver=resolver) is None
+    # The check is on the i2i slot, not the project's default image slot
     assert resolver.image_generation_type_calls == ["i2i"]
 
 

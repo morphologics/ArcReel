@@ -1,8 +1,9 @@
-"""生成 Worker 的重启自愈：回收孤儿任务、结算被打断的调用、分桶派发续跑。
+"""Restart self-healing of the generation Worker: reclaim orphan tasks, settle interrupted calls, dispatch resumes by bucket.
 
-孤儿只来自进程重启（部署与判定前提见 ``lib.generation.generation_worker`` 与
-``docs/adr/0007``）。分流原则是**不主动产生额外扣费**：worker 不能确认能接续供应商已收单的
-job 时，把孤儿标记为失败丢弃，绝不重新提交。「重试下载」复用同一条续跑派发。
+Orphans only come from process restarts (deployment and decision premises: see ``lib.generation.generation_worker``
+and ``docs/adr/0007``). The triage principle is **never actively cause extra charges**: when the worker cannot confirm
+it can resume a job the provider has already accepted, the orphan is marked failed and dropped, never resubmitted.
+"Retry download" reuses the same resume dispatch.
 """
 
 from __future__ import annotations
@@ -38,11 +39,15 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Video providers that don't implement VideoBackend.resume_video: the orphan scan marks their running orphans failed with
+# [resume_unsupported] rather than actively requeuing them -- to avoid double charges for requests already submitted to
+# the provider (Grok is synchronous with no job_id; Vidu's generate polls inline, with no separate resume).
+# When adding a backend without resume support, register it here as well.
 NON_RESUMABLE_VIDEO_PROVIDERS = frozenset({PROVIDER_GROK, PROVIDER_VIDU})
 
 
 def _cleanup_orphan_render_staging(project_name: str) -> None:
-    """在工作线程里定位项目目录并清理中断渲染留下的临时文件。"""
+    """Locate the project directory in a worker thread and clean up temporary files left by an interrupted render."""
 
     cleanup_interrupted_render_staging(get_project_manager().get_project_path(project_name))
 
@@ -75,17 +80,18 @@ def _committed_video_result(task: dict[str, Any]) -> dict[str, Any] | None:
 
 
 class InterruptedCallSettler(Protocol):
-    """启动收口入口：返回已翻成终态的 pending 调用行数。无任务身份的 pending 行只收口在
-    ``taskless_started_before`` 之前发起的，传 ``None`` 则只收口绑定了任务的行。"""
+    """Startup settlement entry point: returns the number of pending call rows turned terminal. Pending rows without a task
+    identity are only settled if started before ``taskless_started_before``; passing ``None`` settles only rows bound to a task.
+    """
 
     def __call__(self, *, taskless_started_before: datetime | None) -> Awaitable[int]: ...
 
 
 class RestartRecovery:
-    """重启自愈协作者，由 ``GenerationWorker`` 持有。
+    """Restart self-healing collaborator, held by ``GenerationWorker``.
 
-    与 worker 共用同一张容量表、占用台账与停止信号（引用恒定，不被重建）：续跑 sub-task 登记
-    进同一份占用台账，由 worker 主循环 drain、关停时一并等待。
+    Shares the same capacity table, occupancy ledger and stop signal with the worker (references constant, never rebuilt):
+    resume sub-tasks are registered in the same occupancy ledger, drained by the worker main loop and awaited on shutdown.
     """
 
     def __init__(
@@ -151,11 +157,12 @@ class RestartRecovery:
         return True
 
     async def settle_interrupted_calls(self, *, taskless_started_before: datetime | None) -> None:
-        """孤儿任务处理之后收口没有存活任务的 pending 调用行（与孤儿扫描共用一次性开关）。
+        """After orphan task handling, settle pending call rows with no live task (sharing the one-shot switch with the orphan scan).
 
-        顺序不能反：孤儿处理先把无法接续的任务翻成终态，收口才能按任务的结局判定它的调用行；
-        反过来那些任务还是 running，它们的调用行会被当成「任务还活着」跳过。收口失败只记日志，
-        不阻断认领循环——账目收尾比不上 worker 起不来。
+        The order cannot be reversed: orphan handling first turns tasks that cannot be resumed terminal, so settlement can
+        judge their call rows by the task's outcome; the other way round those tasks would still be running and their call rows
+        would be skipped as "task still alive". Settlement failures are only logged and don't block the claim loop -- finishing
+        the accounts matters less than the worker failing to start.
         """
         try:
             settled = await self._settle_interrupted_calls(taskless_started_before=taskless_started_before)
@@ -170,24 +177,24 @@ class RestartRecovery:
             )
 
     async def handle_orphans(self) -> None:
-        """重启自愈：扫 running 孤儿，按"是否可安全 resume"分流。
+        """Restart self-healing: scan running orphans and triage by "can it be safely resumed".
 
-        原则——**不主动产生额外扣费**：只要 worker 不能确认能接续供应商已收单的 job，
-        就把孤儿标记为失败丢弃，绝不重新提交。
+        Principle -- **never actively cause extra charges**: whenever the worker cannot confirm it can resume a job the
+        provider has already accepted, mark the orphan failed and drop it, never resubmit.
 
-        - image running → [restart_lost]（image 任务不持久化 job_id，无法接续；
-          且 image 提交本身已计费，重跑等于双重扣费）
-        - video running，provider ∈ NON_RESUMABLE_VIDEO_PROVIDERS（Grok/Vidu）
-          → [resume_unsupported]（backend 不实现 resume_video，原 job 无接续手段）
-        - video running，可 resume backend (ark/gemini/openai/newapi)：
-          - 无 provider_job_id → [restart_lost]
-          - 有 job_id → 收集到 `resumable_by_provider` 桶，后台 dispatcher 受
-            video 容量约束分批 dispatch
+        - image running -> [restart_lost] (image tasks don't persist job_id and cannot be resumed;
+          and the image submission is already billed, rerunning would double-charge)
+        - video running, provider ∈ NON_RESUMABLE_VIDEO_PROVIDERS (Grok/Vidu)
+          -> [resume_unsupported] (the backend doesn't implement resume_video, no means to resume the original job)
+        - video running, resumable backend (ark/gemini/openai/newapi):
+          - no provider_job_id -> [restart_lost]
+          - has job_id -> collected into the `resumable_by_provider` bucket, dispatched in batches by the background
+            dispatcher under video capacity limits
 
-        启动期 fast path（本函数）**只做终结类处理**，立刻返回；可 resume 的视频孤儿
-        派发给后台 dispatcher 处理，避免 N 个 Sora orphan × 每个 5min poll 把启动期
-        阻塞数十分钟。Dispatcher 不 drain 占用台账，完全依赖 worker 主循环每 cycle
-        清理；停止信号触发时 dispatcher 自然退出。
+        The startup fast path (this function) **only does terminating handling** and returns immediately; resumable video
+        orphans are handed to the background dispatcher, to avoid N Sora orphans × 5 min poll each blocking startup for tens
+        of minutes. The dispatcher doesn't drain the occupancy ledger and relies entirely on the worker main loop cleaning up
+        each cycle; when the stop signal fires the dispatcher exits naturally.
         """
         orphans = await self._queue.list_orphan_tasks_on_start()
         if not orphans:
@@ -228,6 +235,8 @@ class RestartRecovery:
         else:
             media_type = "image"
 
+        # image tasks neither persist job_id nor have a resume entry -- a request already submitted to the provider cannot be
+        # recovered, and actively requeuing would double-charge. Drop it and let the user decide whether to retry manually.
         if media_type == "image":
             logger.warning("orphan image running → [restart_lost]: %s", task_id)
             await self._writes.failed(
@@ -236,6 +245,8 @@ class RestartRecovery:
             )
             return None
 
+        # audio (TTS) is synchronous, doesn't persist job_id and has no resume entry -- degraded to [restart_lost] like image,
+        # not resubmitted to avoid duplicate charges.
         if media_type == "audio":
             logger.warning("orphan audio running → [restart_lost]: %s", task_id)
             await self._writes.failed(
@@ -244,11 +255,15 @@ class RestartRecovery:
             )
             return None
 
+        # A synchronous text call may keep running in a thread, but after a process restart there is no job identity to resume;
+        # like image/audio, not resubmitted automatically, to avoid duplicate charges.
         if media_type == "text":
             logger.warning("orphan text running → [restart_lost]: %s", task_id)
             await self._writes.failed(task_id, encode_failure("restart_lost_text"))
             return None
 
+        # Local renders don't resume; on restart clean up temporary files, and when the lease is regained keep renders this process is still running.
+        # Not requeued automatically; the user decides whether to render again.
         if media_type == RENDER_MEDIA_TYPE:
             logger.warning("orphan render running → [restart_lost]: %s", task_id)
             if not self._slots.occupied_providers(RENDER_MEDIA_TYPE):
@@ -276,12 +291,17 @@ class RestartRecovery:
                 await cleanup_video_staging(task)
                 return None
 
+        # video path: decide whether the provider supports resume. Both generation modes only use the immutable checkpoint;
+        # otherwise, when the project config switches across a restart, the provider projection would be re-resolved by the
+        # current project, possibly misjudging an original Grok/Vidu orphan as resumable, or routing a resumable task to the wrong pool.
         provider_id = (
             checkpoint.provider_id
             if checkpoint is not None
             else task.get("provider_id") or await self._provider_projection(task)
         )
         if provider_id in NON_RESUMABLE_VIDEO_PROVIDERS:
+            # Grok/Vidu currently don't implement resume_video -- the original job was already sent to the provider with no means to
+            # resume, and rerunning would charge twice. Drop it and let the user decide manually whether to retry.
             logger.warning(
                 "orphan video running (provider=%s does not support resume) → [resume_unsupported]: %s",
                 provider_id,
@@ -307,14 +327,14 @@ class RestartRecovery:
         self,
         resumable_by_provider: dict[str, list[dict[str, Any]]],
     ) -> None:
-        """后台 dispatcher：按 provider 分桶并发，受 video 容量约束分批入 inflight。
+        """Background dispatcher: concurrent per provider bucket, entering inflight in batches under video capacity limits.
 
-        - 不同 provider 之间无容量耦合 → 并发跑独立 sub-task；
-        - 同 provider 内顺序入队：满则 `asyncio.wait(inflight, FIRST_COMPLETED)` 等任一
-          完成（精确感知，不 sleep 轮询）；
-        - worker 主循环每 cycle drain 已 done 的 task → dispatcher 下次 has_room 判定就有
-          空位（解耦关键假设）；
-        - 停止信号触发时 dispatcher 自然退出，不持有 lease 资源。
+        - No capacity coupling between different providers -> run independent sub-tasks concurrently;
+        - Sequential enqueue within the same provider: when full, `asyncio.wait(inflight, FIRST_COMPLETED)` waits for any one
+          to finish (precise detection, no sleep polling);
+        - The worker main loop drains done tasks each cycle -> the dispatcher's next has_room check finds a free slot (the key
+          decoupling assumption);
+        - When the stop signal fires the dispatcher exits naturally, holding no lease resources.
         """
         if self._stop_event.is_set():
             return
@@ -353,16 +373,16 @@ class RestartRecovery:
         accepted_retry: bool = False,
         pre_acquired: dict[str, TaskLease] | None = None,
     ) -> None:
-        """同 provider 桶并发跑 resume task，pending/inflight 用 phase 标志精确容量与 cancel 跟踪。
+        """Run resume tasks concurrently within the same provider bucket, using phase flags pending/inflight for precise capacity and cancel tracking.
 
-        - ``cap <= 0``：fail-fast mark_failed[resume_unsupported]，不进 ``Semaphore(0)``
-          死锁；reload 一次兜底，避免启动期 capability 抖动误判。
-        - sub-task 由父协程同步预先以 PENDING 登记到占用台账——避免 ``create_task``
-          异步调度还未触发时主循环 ``has_room`` 看占用=0 误判可有容量。
-        - sem acquire 成功后 ``promote`` 把该占用翻成 INFLIGHT（同一 sub-task，只翻标志）；
-          finally ``release``。
-        - sem 容量在 dispatch 顶部从 CapacityTable 读一次定型：reload 期间改的容量表
-          不影响本批 dispatch 的并发上限。这是已知设计选择，非 bug。
+        - ``cap <= 0``: fail-fast mark_failed[resume_unsupported], without entering a ``Semaphore(0)`` deadlock; reload once
+          as a fallback, to avoid misjudging due to capability jitter at startup.
+        - Sub-tasks are pre-registered synchronously by the parent coroutine as PENDING in the occupancy ledger -- avoiding the
+          main loop's ``has_room`` seeing occupancy=0 and wrongly assuming capacity before the async ``create_task`` scheduling fires.
+        - After a successful sem acquire, ``promote`` flips that occupancy to INFLIGHT (same sub-task, only the flag flips);
+          ``release`` in finally.
+        - The sem capacity is read once from CapacityTable at the top of dispatch and fixed: capacity table changes during
+          reload don't affect this batch's concurrency limit. This is a known design choice, not a bug.
         """
         remaining = dict(pre_acquired or {})
         try:
@@ -396,10 +416,15 @@ class RestartRecovery:
                         )
                         await cleanup_video_staging(t)
                         return
+                    # The occupancy object is constant (the SlotTable reference is not rebuilt by reload), so promote flips PENDING->INFLIGHT directly
                     self._slots.promote(provider_id, "video", task_id)
                     logger.info("dispatched resume video orphan: task_id=%s provider=%s", task_id, provider_id)
                     await self._resume.run(t)
                 except asyncio.CancelledError:
+                    # Process-level interruption landing in any of three places is caught here -- the SQL guard only lets queued / running through, guaranteeing idempotency:
+                    # 1) while waiting on sem.acquire -> resume hasn't started, the terminal state must be set here
+                    # 2) after acquired=True but outside the try block inside resume -> the internal terminal path won't fire, the terminal state must be set here
+                    # 3) inside resume -> the terminal state was already set internally; calling again here hits a terminal row and returns 0 rows, no side effects
                     try:
                         await run_noninterruptible_async(self._queue.mark_task_interrupted(task_id))
                         await run_noninterruptible_async(self._resume.settle_unresumable_call(t, cancelled=True))
@@ -431,6 +456,8 @@ class RestartRecovery:
                     )
                 if lease is None:
                     continue
+                # Parent coroutine synchronisation: create_task first, then immediately register as PENDING -- avoiding the transient race
+                # where "create_task is scheduled asynchronously, and has_room sees occupancy=0 before scheduling happens and wrongly assumes capacity".
                 sub_task = asyncio.create_task(_run_one(t), name=f"resume-video-{t['task_id']}")
                 self._slots.register(provider_id, "video", t["task_id"], sub_task, pending=True)
                 sub_task.add_done_callback(partial(release, lease))

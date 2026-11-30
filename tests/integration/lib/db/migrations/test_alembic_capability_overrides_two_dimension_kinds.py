@@ -1,4 +1,6 @@
-"""Alembic 迁移：能力覆盖扩到两类维度时，已有覆盖按维度原样保留，ComfyUI 端点上的清除。"""
+"""Alembic migration: when capability overrides expand to two kinds of dimensions, existing overrides are kept per
+dimension as-is, and those on ComfyUI endpoints are cleared.
+"""
 
 from __future__ import annotations
 
@@ -71,10 +73,15 @@ def test_existing_overrides_kept_by_dimension_and_cleared_on_comfyui(alembic_cfg
             _insert_provider(conn, 2, "comfyui")
             _insert_endpoint(conn, 7, "comfyui")
             _insert_endpoint(conn, 8, "declarative")
+            # Video overrides on ordinary providers: each key is one channel-fact dimension, kept as-is
             _insert_model(conn, 1, 1, "openai-video", channel_overrides)
+            # Overrides on declarative custom endpoints are kept too
             _insert_model(conn, 2, 1, "ce-8", {"max_reference_images": 3})
+            # Overrides on ComfyUI endpoints (recognized by endpoint kind) are cleared
             _insert_model(conn, 3, 1, "ce-7", {"last_frame": True})
+            # Overrides under ComfyUI-protocol providers are cleared
             _insert_model(conn, 4, 2, "ce-7", {"max_reference_images": 1})
+            # Rows without overrides are unaffected
             _insert_model(conn, 5, 1, "openai-video", None)
 
         command.upgrade(cfg, _REVISION)

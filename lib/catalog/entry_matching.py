@@ -1,7 +1,8 @@
-"""模型名对应条目（见 docs/adr/0105）：由模型名在一组条目里找出对应的那一条。
+"""Mapping model names to entries (see docs/adr/0105): find the entry corresponding to a model name among a set of entries.
 
-规则只有名字这一层，不存储对应关系，也不修改条目：调用方每次拿当前目录的条目现查。名字归一化沿用
-``arcreel_catalog_core.normalize_model_name``，构建侧的名字冲突检查与这里是同一份实现。
+The rules work on the name alone, store no mapping and don't modify entries: callers look up against the current
+catalog's entries every time. Name normalization reuses ``arcreel_catalog_core.normalize_model_name``; the build-side
+name conflict check uses the same implementation.
 """
 
 from __future__ import annotations
@@ -10,11 +11,12 @@ from collections.abc import Iterable
 
 from arcreel_catalog_core import CatalogEntry, EntryKey, normalize_model_name
 
+# Hit precedence: exact hits before normalized hits; among equal hits, the official model name before model aliases.
 _EXACT_NAME, _EXACT_ALIAS, _NORMALIZED_NAME, _NORMALIZED_ALIAS = range(4)
 
 
 def _hit_rank(model_name: str, normalized: str, entry: CatalogEntry) -> int | None:
-    """条目对这个模型名的最好一档命中；对不上返回 ``None``。"""
+    """The entry's best hit level for this model name; returns ``None`` if no match."""
     if model_name == entry.name:
         return _EXACT_NAME
     if model_name in entry.aliases:

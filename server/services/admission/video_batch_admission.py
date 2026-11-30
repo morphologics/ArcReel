@@ -123,20 +123,24 @@ def video_target_states(
 
 
 def artifact_state_tickets(states: Sequence[GenerationTargetState]) -> list[UnitAdmissionTicket]:
-    """把产物状态不可读的目标折成准入票，让它们参加同一场全有或全无的判定。
+    """Fold targets whose artifact state is unreadable into admission tickets so they take part in the same
+    all-or-nothing decision.
 
-    这一态既不能判为可复用、也不能当作缺失去重生。只记进结果契约而不带进准入的话，
-    同批健康的目标仍会入队并计费——那正是这道门要防的部分成批。
+    This state can neither be judged reusable nor treated as missing to be regenerated. If it were only recorded in
+    the result contract and not brought into admission, the healthy targets of the same batch would still enqueue
+    and bill -- exactly the partial batch this gate is meant to prevent.
     """
 
     return [UnitAdmissionTicket(unit_id=state.unit_id, problems=(artifact_state_problem(state),)) for state in states]
 
 
 def storyboard_item_id(item: dict[str, Any], id_field: str) -> object:
-    """条目自报的 id，按各入口共用的回退顺序取。
+    """The id an entry reports for itself, taken in the fallback order shared by all entry points.
 
-    只在规范字段缺失或写成空串时才退到别名：规范字段写成 ``0`` / ``[]`` 这类非字符串时也退，
-    等于让别名替它蒙混过筛查，条目按别名入队计费，而执行期只按规范字段定位，谁也做不出来。
+    Only fall back to the alias when the canonical field is missing or an empty string: falling back also when the
+    canonical field holds a non-string like ``0`` / ``[]`` would let the alias sneak it past screening; the entry
+    would be enqueued and billed under the alias, while execution locates only by the canonical field, and nobody
+    could produce it.
     """
 
     canonical = item.get(id_field)
@@ -146,10 +150,12 @@ def storyboard_item_id(item: dict[str, Any], id_field: str) -> object:
 
 
 def diagnostic_unit_id(base: str, taken: Collection[str]) -> str:
-    """成不了目标的条目按位置记名，并保证这个名字不与剧本里的合法 id 相同。
+    """Entries that cannot become targets are named by position, and the name is guaranteed not to equal any valid id
+    in the script.
 
-    结果契约按 unit_id 记名一次：诊断名与某个真实 id 撞上时，两条不同的条目会被当作
-    同一个，写第二遍时 fail loud，用户拿到的是一句通用报错而不是逐目标的结论。
+    The result contract records each unit_id once: if a diagnostic name collided with a real id, two different
+    entries would be treated as one and the second write would fail loud, giving the user a generic error instead of
+    per-target verdicts.
     """
 
     unit_id = base
@@ -163,19 +169,22 @@ def screen_script_entries(
     *,
     requested_ids: Collection[str] | None,
 ) -> tuple[list[dict[str, Any]], list[UnitAdmissionTicket]]:
-    """把 video_units 分成「能当目标的」与「成不了目标的」两份，后者按位置记名。
+    """Split video_units into "usable as targets" and "cannot become targets", naming the latter by position.
 
-    非对象条目、unit_id 不是字符串、unit_id 为空、以及同一个 unit_id 出现多次，都会让后面
-    按 id 索引的每一步失手：条目被静默滤掉时同批健康的 unit 独自入队计费，撞上集合查询时又
-    把逐目标的拒绝契约打成一句通用报错。数字、布尔与对象 id 还能一路混过 ``str()`` 进队列，
-    执行期按原值比对时找不到 unit 才失败，那时兄弟条目可能已经在跑、已经计费。
+    Non-object entries, unit_id that is not a string, empty unit_id, and the same unit_id appearing more than once
+    all make every later id-indexed step fail: when an entry is silently filtered out, the healthy units of the same
+    batch enqueue and bill alone; when it hits a set lookup, the per-target refusal contract collapses into a
+    generic error. Numeric, boolean and object ids can also slip through ``str()`` into the queue and only fail at
+    execution when comparing by the original value cannot find the unit, by which time sibling entries may already
+    be running and billed.
 
-    缺失即生成把整个剧本当作目标集合，剧本里任何一处脏条目都参与判定；点名生成的目标集合由
-    调用方给定，只有点到的 id 上的脏（同一个 id 的副本）才参与，否则别处的脏数据会否决一次
-    精确点名的重做。
+    Generate-missing treats the whole script as the target set, so every dirty entry anywhere in the script takes
+    part in the decision; for named generation the target set is given by the caller, and only dirt on the named ids
+    (copies of the same id) takes part, otherwise dirty data elsewhere would veto a precisely named redo.
 
-    容器本身不是数组时同样在这里记名：遍历它会把请求打成 500，而假值（如 ``false``）会被
-    当作空批次报成通过。记名用带方括号的位置写法，与合法 id 不共用命名空间。
+    When the container itself is not an array it is also named here: iterating it would turn the request into a 500,
+    and a falsy value (such as ``false``) would be reported as an empty batch that passed. Names use the bracketed
+    position notation, which does not share a namespace with valid ids.
     """
 
     if not isinstance(entries, list):
@@ -198,6 +207,8 @@ def screen_script_entries(
     }
     named = set(requested_ids) if requested_ids is not None else None
     if named is not None:
+        # Named IDs also occupy the naming space: when the caller names something not in the script, upstream also
+        # records a "does not exist" entry for it, and a diagnostic name equal to it would merge the two into one.
         taken |= named
     for index, entry in enumerate(entries):
         detail: str | None = None
@@ -243,12 +254,15 @@ def screen_script_entries(
 
 
 def storyboard_item_aliases(item: dict[str, Any], id_field: str) -> set[str]:
-    """点名时能寻址到这个条目的全部写法。
+    """All spellings that can address this entry when naming.
 
-    各入口既认规范 ``id_field`` 也认 ``scene_id`` 别名，两者在剧本里可以不同；按哪一个
-    点名都要指到同一个条目，否则同一个名字在不同入口指向不同条目。
+    Each entry point accepts both the canonical ``id_field`` and the ``scene_id`` alias, which can differ in the
+    script; naming by either must point to the same entry, otherwise the same name would point to different entries
+    at different entry points.
     """
 
+    # Filter by type before building the set: list / dict aliases in a dirty script are unhashable, building the set
+    # directly would raise TypeError, and the per-target refusal contract would collapse into a generic error.
     aliases = (item.get(id_field), item.get("scene_id"))
     return {alias.strip() for alias in aliases if isinstance(alias, str) and alias.strip()}
 
@@ -259,19 +273,22 @@ def screen_storyboard_items(
     *,
     requested_ids: Collection[str] | None,
 ) -> tuple[list[dict[str, Any]], list[UnitAdmissionTicket]]:
-    """把剧本条目分成「能当目标的」与「成不了目标的」两份，后者按位置记名。
+    """Split script entries into "usable as targets" and "cannot become targets", naming the latter by position.
 
-    非对象条目、id 不是字符串、id 为空、以及同一个 id 出现多次，都会让后面按 id 索引的每一步
-    失手：条目被静默滤掉时同批健康的目标独自入队计费，撞上集合查询时又把逐目标的拒绝契约打成
-    一句通用报错。数字与布尔 id 混过 ``str()`` 进队列后，执行期按原值比对同样找不到目标。
-    各入口在读 id 之前先经这一道筛，这些失手都变成一张记名的准入票。
+    Non-object entries, id that is not a string, empty id, and the same id appearing more than once all make every
+    later id-indexed step fail: when an entry is silently filtered out, the healthy targets of the same batch
+    enqueue and bill alone; when it hits a set lookup, the per-target refusal contract collapses into a generic
+    error. Numeric and boolean ids that slip through ``str()`` into the queue likewise cannot find the target at
+    execution when comparing by the original value. Every entry point passes through this screen before reading ids,
+    so all these failures become a named admission ticket.
 
-    缺失即生成把整个剧本当作目标集合，剧本里任何一处脏条目都参与判定；点名生成的目标集合由
-    调用方给定，只有点到的 id 上的脏（同一个 id 的副本）才参与，否则别处的脏数据会否决一次
-    精确点名的重做。
+    Generate-missing treats the whole script as the target set, so every dirty entry anywhere in the script takes
+    part in the decision; for named generation the target set is given by the caller, and only dirt on the named ids
+    (copies of the same id) takes part, otherwise dirty data elsewhere would veto a precisely named redo.
 
-    记名用带方括号的位置写法，与合法 id 不共用命名空间：同名会让结果契约把两条不同的条目
-    当作同一个，写第二遍时 fail loud，用户拿到的又是一句通用报错。
+    Names use the bracketed position notation, which does not share a namespace with valid ids: a name collision
+    would make the result contract treat two different entries as one, the second write would fail loud, and the
+    user would again get a generic error.
     """
 
     clean: list[dict[str, Any]] = []
@@ -285,6 +302,8 @@ def screen_storyboard_items(
     }
     named = set(requested_ids) if requested_ids is not None else None
     if named is not None:
+        # Named IDs also occupy the naming space: when something not in the script is named, upstream also records a
+        # "does not exist" entry, and a diagnostic name equal to it would merge the two into one.
         taken |= named
     refused_names: set[str] = set()
     for index, item in enumerate(items):
@@ -311,6 +330,8 @@ def screen_storyboard_items(
                     )
                 )
             elif isinstance(item, dict):
+                # The name points exactly at this dirty entry: give the verdict under the named spelling, otherwise
+                # the caller only gets "does not exist" while the script clearly has an entry by that name.
                 for name in sorted(storyboard_item_aliases(item, id_field) & named):
                     if name in refused_names:
                         continue
@@ -342,6 +363,11 @@ def screen_storyboard_items(
     if named is None:
         return clean, tickets
 
+    # Naming may use the canonical ID or the ``scene_id`` alias, which can differ in the script; execution locates the
+    # target by canonical ID. So when counting how many entries a name points to, count "entries it addresses
+    # directly" together with "siblings sharing their canonical ID": counting only by name misses entries with a
+    # different alias but the same canonical ID, and each entry point, picking the first or last match by its own
+    # lookup, would act on different entries for the same naming.
     by_canonical: dict[str, list[dict[str, Any]]] = {}
     for item, item_id in addressable:
         by_canonical.setdefault(item_id, []).append(item)
@@ -393,11 +419,14 @@ def resolve_reference_batch_targets(
 
 
 def reference_unit_task_spec(unit: object, script_file: str) -> TaskSpec:
-    """单 unit 的 TaskSpec 构造，供整批准入判定、批量入队与时长预检共用同一份结构校验
-    （见 ADR-0001）——``TaskSpec.from_request`` 是「是否可入队」的唯一真相源，几处判断
-    不能各自维护一份、由此产生分歧（如预检放行了入队会拒绝的空提示词 unit）。
+    """TaskSpec construction for a single unit, so whole-batch admission, batch enqueue and duration precheck share the
+    same structural validation (see ADR-0001) -- ``TaskSpec.from_request`` is the single source of truth for "can it
+    be enqueued", and the several checks must not each keep their own copy and diverge (e.g. precheck allowing an
+    empty-prompt unit that enqueue would reject).
     """
 
+    # Normalize with .get: bad data missing unit_id (the Agent can write script JSON raw) is rejected by from_request
+    # as an empty resource_id, instead of raising KeyError here and aborting the whole batch.
     if not isinstance(unit, dict):
         raise ValueError("unit must be an object")
     unit_id = str(unit.get("unit_id") or "")
@@ -405,6 +434,10 @@ def reference_unit_task_spec(unit: object, script_file: str) -> TaskSpec:
         require_script_unit_admitted("video_units", unit)
     text = unit.get("text")
     if not isinstance(text, str):
+        # Container validation sits at this one enqueue validation point: dirty values (dicts, numbers from imports /
+        # raw Agent script writes) would, if not caught, raise TypeError downstream when assembling the prompt,
+        # turning the whole batch into a 500 instead of letting this unit enter the admission verdict with its own
+        # problem code.
         raise ValueError(f"text must be a string, got {type(text).__name__}")
     if not text.strip():
         raise ValueError("text is empty")
@@ -452,7 +485,9 @@ def generation_action_for(raw: object) -> GenerationAction:
 
 
 def _facts_failure_problem(failure: VideoRequestFactsFailure, unit_id: str) -> GenerationProblem:
-    """视频请求事实失败折成该目标的阻断问题：问题码、参数与修复指引与投影侧同一出口。"""
+    """Fold a video request facts failure into a blocking problem for that target: problem code, parameters and fix
+    guidance go through the same exit as the projection side.
+    """
 
     return _generation_problem(ProjectionProblem.from_request_facts_failure(failure), unit_id=unit_id)
 
@@ -600,6 +635,10 @@ async def admit_reference_video_batch(
 
     for index, unit in enumerate(units):
         unit_id = str(unit.get("unit_id") or "")
+        # Dirty data (missing unit_id, the same id appearing more than once) must not be quietly dropped from the
+        # target set: the remaining healthy units would enqueue and bill alone, exactly the partial batch this gate
+        # prevents. Missing ids are reported under a diagnostic id, duplicates have their copies refused, and both
+        # stop the whole batch here for the user to fix the script.
         if not unit_id:
             tickets.append(
                 refused_ticket(
@@ -663,6 +702,9 @@ async def admit_reference_video_batch(
             )
             continue
         except ValueError as exc:
+            # The projection reads values on the script (such as duration_seconds): a dirty value thrown here would
+            # collapse the whole request into a generic error, and the verdicts for the other units would be lost.
+            # Report it honestly as a per-unit enqueueability problem.
             tickets.append(
                 refused_ticket(
                     unit_id,
@@ -748,6 +790,8 @@ async def admit_storyboard_video_batch(
             continue
         reference_problems = reference_admission_problems(admit_storyboard_item(catalog, item), unit_id=resource_id)
         if isinstance(video_request_facts, VideoRequestFactsFailure):
+            # Facts failures and reference gaps are both known problems of this target, reported all at once: after
+            # fixing the model config the user should not then run into a reference gap.
             tickets.append(
                 UnitAdmissionTicket(
                     unit_id=resource_id,
@@ -806,14 +850,18 @@ def storyboard_video_prompt(
     if not isinstance(prompt, (dict, str)):
         item_id = item.get("segment_id") or item.get("scene_id")
         raise TypeError(f"Storyboard video_prompt has an invalid type (expected str or dict): {item_id}")
+    # Shares render_storyboard_video_prompt with the execution path: the enqueue snapshot and the actually sent text
+    # have the same structure, and the negative constraint tail is appended uniformly by that exit (idempotent at
+    # execution time on strings that already carry it).
     return render_storyboard_video_prompt(prompt, item, content_mode=content_mode, voice_characters=voice_characters)
 
 
 async def resolve_voice_context(project: dict[str, Any], content_mode: str) -> dict[str, Any] | None:
-    """供 Voice_Profiles 注入的角色资产（``None`` 表示不注入）。
+    """Character assets for Voice_Profiles injection (``None`` means no injection).
 
-    非 drama 不注入；drama 按无声判据排除（C 类模型不产音、或本集关闭了音频，两条路径同口径）。
-    台词不受影响、照常下发。
+    Non-drama is not injected; drama is excluded by the silent criterion (class C models produce no audio, or audio
+    is turned off for this episode -- both paths use the same convention). Dialogue lines are unaffected and sent as
+    usual.
     """
     if content_mode != "drama":
         return None
@@ -825,17 +873,21 @@ async def resolve_voice_context(project: dict[str, Any], content_mode: str) -> d
 async def audio_switch_conflict(
     project: dict[str, Any], *, request_facts: VideoRequestFacts | VideoRequestFactsFailure | None = None
 ) -> GenerationProblem | None:
-    """分镜图生视频的音频闸门（``assert_audio_switch_supported``，与 WebUI 提交入口同一判据）。
+    """Audio gate for storyboard-to-video (``assert_audio_switch_supported``, the same criterion as the WebUI submit
+    entry).
 
-    成片恒有声的模型收不到关闭音频的请求，放行只会让无声判据把音色约束整批裁掉。闸门与创作类型
-    无关，narration/ad 同样受检。
+    Models whose final output always has sound cannot take a request with audio off; letting it through would only
+    make the silent criterion strip the voice constraints from the whole batch. The gate is independent of content
+    mode; narration/ad are checked too.
 
-    调用点固定在「确有目标要请求」之后：整集已完成、或条目全被 :func:`build_storyboard_video_specs`
-    过滤时本就不会产生任何请求，此时拒绝等于把一次正常的空转变成报错。
-    参考生视频由公共 request projection 给出同一音频能力判定。
+    The call point is fixed after "there really are targets to request": when the whole episode is done, or all
+    entries are filtered out by :func:`build_storyboard_video_specs`, no request would be made anyway, and refusing
+    then would turn a normal no-op into an error. Reference-to-video gets the same audio capability decision from
+    the shared request projection.
 
-    返回冲突问题，参数带冲突的供应商与模型供界面按显示名渲染；无冲突返回 ``None``。调用方
-    把它折成逐目标的准入结论，与其它缺口一起在建任务之前一次报全。
+    Returns the conflict problem, with the conflicting provider and model in its parameters so the UI can render
+    display names; returns ``None`` when there is no conflict. The caller folds it into per-target admission
+    verdicts and reports it with the other gaps all at once before creating tasks.
     """
     try:
         await assert_audio_switch_supported(
@@ -869,18 +921,26 @@ def build_storyboard_video_specs(
 ) -> tuple[list[TaskSpec], list[UnitAdmissionTicket]]:
     """Build the Storyboard-mode specs, refusing each unit that cannot be requested.
 
+    A unit whose speech, inputs or prompt are unusable is refused with its own code and next action instead of being
+    dropped into a log line, so one bad unit never silently shrinks the batch — and, because the refusal is a ticket
+    rather than a recorded block, it can hold the whole batch back before any task exists.
+
+    ``skeleton_kind`` takes the script's actual skeleton kind given by the generation mode gate rather than
+    inferring it from the content mode: historical forms within the family (narration data under the ``scenes`` key)
+    would be adapted to the inferred value, and valid old scripts would be judged as parse failures wholesale.
+
+    Speech admission runs here, matching the position that ``reference_unit_task_spec`` takes for
+    reference-to-video: the step that builds the TaskSpec is the single convention for "can this unit be requested";
+    the four storyboard entry points (whole episode / all / named / single) and the read-only workflow plan all go
+    through it, so mixed speech and needs_replan hold back the whole batch before any task is created at every entry
+    point, and the admission verdict previewed by the plan matches the real submission.
+
+    Build the Storyboard-mode specs, refusing each unit that cannot be requested.
+
     A unit whose speech, inputs or prompt are unusable is refused with its own code
     and next action instead of being dropped into a log line, so one bad unit never
     silently shrinks the batch — and, because the refusal is a ticket rather than a
     recorded block, it can hold the whole batch back before any task exists.
-
-    ``skeleton_kind`` 取生成模式闸门给出的剧本实际骨架种类，而不是按创作类型反推：族内的历史
-    形态（narration 数据落 ``scenes`` 键）按反推值去适配，合法的旧剧本会被整批判成解析失败。
-
-    发声准入在这里执行，与参考生视频由 ``reference_unit_task_spec`` 承担的位置对应：
-    构造 TaskSpec 的这一步是「这个 unit 能不能被请求」的唯一口径，四个 storyboard 入口
-    （整集 / 全部 / 点名 / 单条）与只读的工作流计划都经由它，混合发声与 needs_replan 因此
-    在任何入口都会在建任务之前扣住整批，计划预告的准入结论也与真正提交时一致。
     """
 
     item_type = "Shot"
@@ -899,6 +959,8 @@ def build_storyboard_video_specs(
         try:
             require_script_unit_admitted(skeleton_kind, item)
         except SpeechAdmissionError as exc:
+            # The per-ID contract coexists with the existing speech_admission payload: the former says "this ID was
+            # not done, what to do next", the latter carries admission's own full location info.
             refused.append(speech_admission_ticket(str(item_id), exc))
             continue
 
@@ -912,6 +974,8 @@ def build_storyboard_video_specs(
                 resolver=resolver,
             )
         except (OSError, ValueError) as exc:
+            # An unusable storyboard image itself is the most common case; say what to run next instead of just
+            # reporting the path.
             advice = "; run generate_storyboards first" if isinstance(exc, StoryboardImageUnavailable) else ""
             refused.append(
                 refused_ticket(
@@ -936,11 +1000,18 @@ def build_storyboard_video_specs(
             )
             continue
 
+        # duration is a capability dimension, left for the execution layer to validate after provider resolution (see
+        # ADR-0001); pass the caller's explicitly specified value through as is, without int() truncating
+        # normalization on the enqueue side (otherwise an invalid value the execution layer should reject would be
+        # silently corrected). The default is closed out by the execution layer per caps.
         extra_payload: dict[str, Any] = {}
         duration = item.get("duration_seconds")
         if duration is not None:
             extra_payload["duration_seconds"] = duration
 
+        # Building the TaskSpec is itself an enqueueability check (empty prompt, etc.; ``TaskSpecValidationError`` is
+        # a ValueError subclass): if not caught, one bad entry would turn the whole batch into a generic error, and
+        # the verdicts for the other entries would be lost.
         try:
             spec = TaskSpec.from_request(
                 task_type="video",
@@ -1008,11 +1079,15 @@ async def admit_storyboard_video_request(
 ) -> BatchAdmission:
     """Admit one Storyboard-mode request from the specs it would actually enqueue.
 
-    目标集取自即将入队的 spec，被拒的单元不在其中。``video_request_facts`` 由已求值过的调用方
-    传入（批量预览还要用同一份事实报价），缺省时在此求值。
+    The target set is taken from the specs about to be enqueued; refused units are not in it.
+    ``video_request_facts`` is passed in by callers that already evaluated it (batch preview also quotes with the
+    same facts), and evaluated here by default.
 
-    音频开关冲突属于请求自身已知的配置缺口，在这里与其余缺口折进同一批逐目标结论：
-    短路返回只会报出这一条，用户改完配置重试才撞见下一个已知缺口。
+    Audio switch conflicts are a known config gap of the request itself and are folded here into the same batch of
+    per-target verdicts as the other gaps: returning early would report only this one, and the user would only hit
+    the next known gap after fixing the config and retrying.
+
+    Admit one Storyboard-mode request from the specs it would actually enqueue.
     """
 
     items_by_id = {str(storyboard_item_id(item, id_field) or ""): item for item in items}
@@ -1044,6 +1119,9 @@ async def admit_storyboard_video_request(
     )
     if conflict is None:
         return admission
+    # Audio switch conflicts and the projection side's gaps go into the same batch of tickets: returning early would
+    # report only this one, and the user would only hit the next known gap after fixing the config and retrying --
+    # exactly the one-at-a-time probing this gate is meant to spare.
     target_ids = {spec.resource_id for spec in specs}
     return replace(
         admission,

@@ -75,7 +75,7 @@ def video_entry() -> dict[str, Any]:
 
 
 def amphibious_image_entry() -> dict[str, Any]:
-    """与 ``video_entry`` 同名的图片条目：两栖模型的另一半。"""
+    """An image entry with the same name as ``video_entry``: the other half of a dual-purpose model."""
     return {
         "maker": "kuaishou",
         "name": "kling-v3-omni",

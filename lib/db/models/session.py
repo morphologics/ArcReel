@@ -16,7 +16,13 @@ class AgentSession(TimestampMixin, UserOwnedMixin, Base):
     project_name: Mapped[str] = mapped_column(String, nullable=False)
     title: Mapped[str] = mapped_column(String, server_default="")
     status: Mapped[str] = mapped_column(String, server_default="idle")
+    # Branch session pointer: non-null means this session has been superseded by a rewrite fork (see docs/adr/0058).
+    # The pointer is the marker and does not use status: status carries the lifecycle, and idle eviction and startup
+    # interrupt both run on it.
     superseded_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Fork lineage: which message of which session this session was forked from; written at row creation and never changed.
+    # fork_anchor_uuid is in the transcript domain: the anchor message itself is not copied with the prefix and stays only
+    # in the original session, while the same historical message has the same transcript uuid in all branches, so cross-branch alignment comes for free.
     fork_parent_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
     fork_anchor_uuid: Mapped[str | None] = mapped_column(String, nullable=True)
 

@@ -1,11 +1,13 @@
-"""分镜尾帧设置/清除路由。
+"""Routes to set/clear a shot's end frame.
 
-设置有两条通道、同一落点：``/end-frame/upload`` 收 multipart 上传，``/end-frame/select``
-按项目内相对路径选已有图片；两者都归一为 PNG 快照写到 ``end_frames/scene_{id}.png``。
-``DELETE /end-frame`` 清除（删快照 + 字段置空）。
+Setting has two channels with the same destination: ``/end-frame/upload`` takes a multipart upload,
+``/end-frame/select`` picks an existing image by project-relative path; both are normalized into a PNG snapshot
+written to ``end_frames/scene_{id}.png``. ``DELETE /end-frame`` clears it (deletes the snapshot + empties the
+field).
 
-字段 ``end_frame_image`` 只由这里写入：通用剧本 PATCH 白名单刻意不含它，避免原样写值
-绕过快照复制、重新引入悬空引用与越界路径。
+The ``end_frame_image`` field is only written here: the generic script PATCH allowlist deliberately excludes it, to
+avoid writing values as is that bypass the snapshot copy and reintroduce dangling references and out-of-bounds
+paths.
 """
 
 from __future__ import annotations
@@ -45,7 +47,7 @@ class SelectEndFrameRequest(BaseModel):
 
 @contextmanager
 def _translated_errors(script_file: str, _t: Translator) -> Generator[None]:
-    """三个端点共用的领域错误 → HTTP 映射。"""
+    """Domain error -> HTTP mapping shared by the three endpoints."""
     try:
         yield
     except (EndFrameError, UploadValidationError) as e:
@@ -57,6 +59,8 @@ def _translated_errors(script_file: str, _t: Translator) -> Generator[None]:
     except (HTTPException, ApiError):
         raise
     except Exception as e:
+        # Do not return str(e): the message of an unexpected exception may contain internal details such as server
+        # paths; the stack trace goes to the log
         logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from e
 

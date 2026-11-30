@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 from lib.db.migration_helpers import preserve_sqlite_indexes
 
+# revision identifiers, used by Alembic.
 revision: str = "ea2e1a477bbf"
 down_revision: str | Sequence[str] | None = "802fa55d8aff"
 branch_labels: str | Sequence[str] | None = None
@@ -21,6 +22,7 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     """Upgrade schema."""
+    # 1. Create users table first (FK dependency)
     op.create_table(
         "users",
         sa.Column("id", sa.String(), nullable=False),
@@ -33,6 +35,7 @@ def upgrade() -> None:
         sa.UniqueConstraint("username"),
     )
 
+    # 2. Insert default user (cross-dialect: use sa.func.now())
     users = sa.table(
         "users",
         sa.column("id"),
@@ -53,11 +56,13 @@ def upgrade() -> None:
         )
     )
 
+    # 3. Add user_id to tasks
     with op.batch_alter_table("tasks", schema=None) as batch_op:
         batch_op.add_column(sa.Column("user_id", sa.String(), server_default="default", nullable=False))
         batch_op.create_foreign_key("fk_tasks_user_id", "users", ["user_id"], ["id"], ondelete="CASCADE")
         batch_op.create_index(batch_op.f("ix_tasks_user_id"), ["user_id"], unique=False)
 
+    # 4. Fix api_calls: fill NULL created_at, add updated_at and user_id
     op.execute("UPDATE api_calls SET created_at = started_at WHERE created_at IS NULL")
 
     with op.batch_alter_table("api_calls", schema=None) as batch_op:
@@ -74,6 +79,7 @@ def upgrade() -> None:
         batch_op.alter_column("created_at", existing_type=sa.DATETIME(), nullable=False)
         batch_op.create_index(batch_op.f("ix_api_calls_user_id"), ["user_id"], unique=False)
 
+    # 5. Add updated_at and user_id to api_keys
     with op.batch_alter_table("api_keys", schema=None) as batch_op:
         batch_op.add_column(
             sa.Column(
@@ -87,6 +93,7 @@ def upgrade() -> None:
         batch_op.create_foreign_key("fk_api_keys_user_id", "users", ["user_id"], ["id"], ondelete="CASCADE")
         batch_op.create_index(batch_op.f("ix_api_keys_user_id"), ["user_id"], unique=False)
 
+    # 6. Add user_id to agent_sessions
     with op.batch_alter_table("agent_sessions", schema=None) as batch_op:
         batch_op.add_column(sa.Column("user_id", sa.String(), server_default="default", nullable=False))
         batch_op.create_foreign_key("fk_agent_sessions_user_id", "users", ["user_id"], ["id"], ondelete="CASCADE")
@@ -96,8 +103,11 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Downgrade schema.
 
-    tasks 上自己建的索引在重建表之外先删——``preserve_sqlite_indexes`` 分不清有意删除与静默
-    丢失，放在它里面会被当作丢失回放，而 user_id 此时已不在表上，回放必然报错。
+    Indexes created on tasks by itself are dropped before and outside the table rebuild: ``preserve_sqlite_indexes``
+    cannot tell an intentional drop from a silent loss, and if placed inside it, the drop would be replayed as a
+    loss, while user_id is no longer on the table at that point, so the replay would certainly fail.
+
+    Downgrade schema.
     """
     with op.batch_alter_table("agent_sessions", schema=None) as batch_op:
         batch_op.drop_index(batch_op.f("ix_agent_sessions_user_id"))

@@ -124,6 +124,8 @@ if TYPE_CHECKING:
     from arcreel_catalog_core import CatalogEntry
 
 
+#: Family identifier of user-defined endpoints in the catalog. Built-in endpoints' family points to the protocol origin (openai / kling …);
+#: a user endpoint's protocol is described by the definition itself, and there is no external family to attribute it to.
 CUSTOM_ENDPOINT_FAMILY = "custom"
 
 
@@ -145,10 +147,10 @@ class ProviderConnectionSnapshot:
 
 
 class BackendBuilder(Protocol):
-    """endpoint 的 backend 构造闭包。
+    """The endpoint's backend construction closure.
 
-    ``path_overrides`` 是该模型生效的路径覆盖（``docs/adr/0101``），键都在
-    :attr:`EndpointSpec.requests` 里；没有声明请求的端点恒收到空映射。
+    ``path_overrides`` are the path overrides in effect for this model (``docs/adr/0101``), all keys in
+    :attr:`EndpointSpec.requests`; endpoints that declare no requests always receive an empty mapping.
     """
 
     def __call__(
@@ -158,22 +160,38 @@ class BackendBuilder(Protocol):
 
 @dataclass(frozen=True)
 class EndpointSpec:
-    """单条 endpoint 的元数据 + backend 构造闭包。"""
+    """Metadata of a single endpoint + backend construction closure."""
 
-    key: str
-    media_type: str
-    family: str
+    key: str  # "openai-chat"
+    media_type: str  # "text" | "image" | "video" | "audio"
+    family: str  # "openai" | "google" | "newapi"
+    # Frontend i18n key (dashboard ns). Display names of declarative endpoints (bundled and user-defined) are in the definition's
+    # meta.name and not in the i18n catalog; this key is set to an empty string and the name comes from display_name.
     display_name_key: str
-    request_method: str
+    request_method: str  # "POST"
     request_path_template: str
     build_backend: BackendBuilder
+    # Endpoint source: built-in (shipped with the release, cannot be edited or deleted) or user-defined (stored in the custom_endpoint table).
     source: Literal["builtin", "custom"] = "builtin"
+    # only filled for image endpoints; omitted for others
     image_capabilities: frozenset[ImageCapability] | None = None
     describe_image: Endpoint | None = None
+    # Reference image limit for a single reference-to-video call; only meaningful for video endpoints.
+    # Explicit int: passed down as is as a hard constraint (0 means no reference images; the executor trims references to 0 accordingly).
+    # None: undeclared: when one endpoint has several models with different capacities the endpoint level can't give an exact
+    # number, and the resolver calls video_caps_for_model to read that model's real limit by model_id.
     video_max_reference_images: int | None = None
     describe_video: Callable[[str, CatalogEntry | None], Endpoint] | None = None
+    # The whole JSON of a declarative definition: bundled definitions are read from builtin_endpoints/, user definitions from the custom_endpoint table.
+    # None for Python-implemented endpoints. Non-None means this endpoint's call form is described by this definition; the fields
+    # above are all mirrors derived from it, and this field always wins.
     definition: Mapping[str, Any] | None = None
+    # Requests with overridable paths (docs/adr/0101): path overrides only accept request names listed here. Empty tuple = this
+    # endpoint does not open path overrides (ComfyUI endpoints, and Python endpoints that declare no requests).
     requests: tuple[EndpointRequest, ...] = ()
+    # The wrapped built-in call channel class (filled only for Python-implemented video and image endpoints): pricing reads the metering
+    # declaration on its class, ``metered_usage`` for video and ``estimate_usage`` for image estimates (see :mod:`lib.custom_provider.metering`).
+    # Must be the same class as the delegate ``build_backend`` builds; guarded by the endpoint registry tests. None = metered per definition or generically.
     metering_backend: type | None = None
 
     def image_description(self) -> Endpoint:
@@ -214,9 +232,9 @@ class EndpointSpec:
 
     @property
     def kind(self) -> str:
-        """实现形态：有定义时取定义的 ``kind``，Python backend 实现的端点为 ``python``。
+        """Implementation form: the definition's ``kind`` when there is a definition, ``python`` for endpoints implemented by a Python backend.
 
-        ``python`` 不是定义容器的 kind——它没有定义可读，是「没有定义」这件事本身的名字。
+        ``python`` is not a definition container kind: there is no definition to read; it is the name of "having no definition" itself.
         """
         return "python" if self.definition is None else str(self.definition["kind"])
 
@@ -235,21 +253,21 @@ class EndpointSpec:
 
     @property
     def size_fixed(self) -> bool:
-        """尺寸这一维是不是由端点固定、比例与分辨率选择对它无效。
+        """Whether the size dimension is fixed by the endpoint, so aspect ratio and resolution choices have no effect on it.
 
-        只有 ComfyUI 端点会为真：宽高两侧不都有节点绑定时 ArcReel 驱动不动尺寸，界面据此禁用
-        分辨率选择器并明示，而不是照收用户的选择再在填值期丢掉。其余端点的尺寸一律由请求参数
-        决定，没有「固定」这一形态。
+        True only for ComfyUI endpoints: when width and height are not both bound to nodes ArcReel can't drive size; the UI then
+        disables the resolution selector and says so, instead of accepting the user's choice and dropping it at fill time. Other
+        endpoints' size is always decided by request parameters; there is no "fixed" form.
         """
         return self.definition is not None and self.kind == COMFYUI_KIND and size_is_fixed(self.definition["bindings"])
 
     @property
     def duration_fixed(self) -> bool:
-        """时长这一维是不是由端点固定：ComfyUI 端点上 ``frames`` 未绑定即为真。
+        """Whether the duration dimension is fixed by the endpoint: true on ComfyUI endpoints when ``frames`` is unbound.
 
-        与 :attr:`duration_tier_optional` 是两件事：后者说的是「档位允不允许是空集」，本属性说的
-        是「用户能不能编辑档位」。绑了 ``frames`` 却读不到帧率来源时档位同样是空集，但那是一份
-        可修的定义（补一个 ``fps`` 绑定或手填帧率），不是这份 workflow 的时长天生固定。
+        A different thing from :attr:`duration_tier_optional`: that one says "whether tiers may be an empty set", this one says
+        "whether the user can edit tiers". With ``frames`` bound but no frame rate source the tiers are also empty, but that is a
+        fixable definition (add an ``fps`` binding or enter a frame rate), not a workflow whose duration is inherently fixed.
         """
         if self.media_type == "video" and self.kind == COMFYUI_KIND:
             return self.video_description("").duration == FixedDuration("no_frames")
@@ -259,11 +277,12 @@ class EndpointSpec:
 
     @property
     def duration_frame_rate_missing(self) -> bool:
-        """档位为空的成因是不是「读不到帧率来源」：``frames`` 绑了却既无 ``fps`` 绑定也没手填帧率。
+        """Whether the empty tiers are caused by "no frame rate source": ``frames`` is bound but there is neither an ``fps`` binding nor a manually entered frame rate.
 
-        与 :attr:`duration_fixed` 一样只挑文案，不参与只读 / 禁用判据（那一律取
-        :attr:`duration_tier_empty`）。两位都为假而档位仍为空，说的是第三支：帧数已绑定、帧率也
-        读得到，只是换算不出一档能原样写回的整秒时长——那一支既不是「天生固定」也补不出帧率来。
+        Like :attr:`duration_fixed` it only picks the message and is not part of the read-only / disabled criterion (that always
+        uses :attr:`duration_tier_empty`). Both false while tiers are still empty means the third branch: frames bound and frame rate
+        readable, but no whole-second duration that can be written back as is comes out of the conversion; that branch is neither
+        "inherently fixed" nor fixable by adding a frame rate.
         """
         return (
             self.kind == COMFYUI_KIND
@@ -273,13 +292,13 @@ class EndpointSpec:
 
     @property
     def endpoint_durations(self) -> list[int] | None:
-        """端点自己那一份时长档位；档位不由端点说了算时为 ``None``。
+        """The endpoint's own duration tiers; ``None`` when tiers are not up to the endpoint.
 
-        只有 ComfyUI 视频端点给得出——它由绑定表推导，对每个挂在这个端点上的模型行都是同一份。
-        其余端点的档位声明在模型行 / 注册表上，本属性不越俎代庖。
+        Only ComfyUI video endpoints can give them: derived from the binding table, the same for every model row on this endpoint.
+        Other endpoints' tiers are declared on the model row / registry, and this property does not overstep.
 
-        空列表与 ``None`` 是两件事：空列表说「这个端点确实答了，答案是这一维它驱动不了」，
-        ``None`` 说「这个问题不该问端点」。
+        An empty list and ``None`` are two things: an empty list says "this endpoint did answer, and the answer is it can't drive this
+        dimension"; ``None`` says "this question should not be asked of the endpoint".
         """
         if self.definition is None or self.kind != COMFYUI_KIND or self.media_type != "video":
             return None
@@ -288,19 +307,20 @@ class EndpointSpec:
 
     @property
     def duration_tier_empty(self) -> bool:
-        """时长这一维根本给不出档位：ComfyUI 端点上原生时长推不出来即为真。
+        """The duration dimension cannot give any tiers at all: true on ComfyUI endpoints when the native duration cannot be derived.
 
-        三支都落在这里——``frames`` 未绑定（读不到字面帧数）、绑了 ``frames`` 却没有帧率来源
-        （既无 ``fps`` 只读绑定、也无条目手填 fps），以及帧率读得到但换算不出整秒档位。界面的
-        只读与禁用判据是本属性而不是 :attr:`duration_fixed`：用户编不动的是「档位为空」这件事，
-        说给用户听的是哪一句则由 :attr:`duration_fixed` 与 :attr:`duration_frame_rate_missing`
-        挑——「时长天生固定」、「没提供帧率」，两位都为假时是「帧数与帧率都在、换算不出整秒档位」。
+        All three branches land here: ``frames`` unbound (no literal frame count), ``frames`` bound but no frame rate source (neither
+        an ``fps`` read-only binding nor a manually entered fps on the entry), and frame rate readable but no whole-second tier from
+        the conversion. The UI's read-only and disabled criterion is this property, not :attr:`duration_fixed`: what the user can't
+        edit is "tiers are empty"; which sentence is told to the user is picked by :attr:`duration_fixed` and
+        :attr:`duration_frame_rate_missing`: "duration is inherently fixed", "no frame rate provided", and when both are false
+        "frame count and frame rate are present, but no whole-second tier comes out of the conversion".
         """
         return self.endpoint_durations == []
 
     @property
     def native_resolution(self) -> str | None:
-        """这份 workflow 不选分辨率档位时实际会出的那一档；非 ComfyUI 端点或读不出字面尺寸时 None。"""
+        """The tier this workflow actually outputs when no resolution tier is chosen; None for non-ComfyUI endpoints or when the literal size can't be read."""
         if self.definition is None or self.kind != COMFYUI_KIND:
             return None
         short_edge = native_short_edge(self.definition)
@@ -311,7 +331,7 @@ class EndpointSpec:
 
     @property
     def display_name(self) -> str | None:
-        """声明式端点的显示名（取 ``meta.name``）；Python 内置为 None，按 display_name_key 取文案。"""
+        """Display name of declarative endpoints (from ``meta.name``); None for Python built-ins, whose text comes from display_name_key."""
         return None if self.definition is None else declarative_display_name(self.definition)
 
 
@@ -360,6 +380,7 @@ def _build_gemini_generate(
 def _build_anthropic_messages(
     provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
 ) -> CustomTextBackend:
+    # The SDK appends /v1/messages after base_url itself; here we only strip an endpoint suffix the user copied in whole, neither adding nor stripping /vN
     base_url = normalize_anthropic_base_url(provider.base_url or "") or None
     delegate = AnthropicTextBackend(
         api_key=provider.api_key,
@@ -438,10 +459,10 @@ def _build_openai_chat_image(
 def _build_openrouter_images(
     provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
 ) -> CustomImageBackend:
-    """OpenRouter 统一 /images 端点（T2I + I2I）。
+    """OpenRouter unified /images endpoint (T2I + I2I).
 
-    OpenRouter 不提供 /images/edits，I2I 与 T2I 同走一个 JSON 端点；base_url 已含 /api/v1，
-    不做 ensure_openai_base_url 的 /v1 追加。
+    OpenRouter provides no /images/edits; I2I and T2I go through the same JSON endpoint; base_url already contains /api/v1, so
+    ensure_openai_base_url's /v1 append is not done.
     """
     base_url = (provider.base_url or "").strip().rstrip("/") or None
     delegate = OpenRouterImageBackend(
@@ -470,6 +491,8 @@ def _build_gemini_image(
 
 def _build_openai_tts(provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES) -> CustomAudioBackend:
     base_url = ensure_openai_base_url(provider.base_url)
+    # provider_name makes delegate logs and AudioSynthesisResult.provider attribute to the real provider,
+    # consistent with the wrapper's .name accounting identity, rather than the built-in openai.
     delegate = OpenAIAudioBackend(
         api_key=provider.api_key,
         base_url=base_url,
@@ -490,6 +513,7 @@ def _build_dashscope_tts(
     backend_class: type[DashScopeAudioBackend] = DashScopeAudioBackend,
     requests: tuple[EndpointRequest, ...] | None = None,
 ) -> CustomAudioBackend:
+    # The backend derives /api/v1 from the host internally (tolerating with/without suffix); pass the raw base_url here, no duplicate normalization
     layer = path_override_layer(
         _DASHSCOPE_GENERATION_REQUESTS if requests is None else requests,
         path_overrides,
@@ -506,6 +530,7 @@ def _build_dashscope_tts(
 def _build_minimax_tts(
     provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
 ) -> CustomAudioBackend:
+    # The backend normalizes base_url to {host}/v1 internally (tolerating host or a /v1 suffix); pass the raw base_url here
     delegate = MiniMaxAudioBackend(
         api_key=provider.api_key,
         base_url=provider.base_url,
@@ -577,6 +602,7 @@ def _build_gemini_video(
     backend_class: type[GeminiVideoBackend] = GeminiVideoBackend,
     requests: tuple[EndpointRequest, ...] | None = None,
 ) -> CustomVideoBackend:
+    # Custom providers only use AI Studio mode (Vertex credentials don't go via base_url); the SDK appends api_version itself
     base_url = ensure_google_base_url(provider.base_url) or None
     delegate = backend_class(
         backend_type="aistudio",
@@ -591,7 +617,7 @@ def _build_gemini_video(
 
 
 def _python_requests(rule: BaseUrlRule, *requests: tuple[str, str, str]) -> tuple[EndpointRequest, ...]:
-    """Python 端点的请求声明，每项为（请求名、显示名 key、默认路径）；占位符放行模型名与默认路径里已有的。"""
+    """Request declarations of Python endpoints, each item (request name, display name key, default path); placeholders allowed are the model name and those already in the default path."""
     return tuple(
         EndpointRequest(
             name=name,
@@ -604,11 +630,13 @@ def _python_requests(rule: BaseUrlRule, *requests: tuple[str, str, str]) -> tupl
     )
 
 
+# Requests sent by endpoints using direct httpx and the Ark SDK; download URLs taken from responses get no request name (docs/adr/0101).
 _ARK_SEEDANCE_REQUESTS = _python_requests(
     "ensure_api_v3",
     ("submit", "cp_request_submit", "/contents/generations/tasks"),
     ("poll", "cp_request_poll", "/contents/generations/tasks/{{ task_id }}"),
 )
+# Ark Seedream text-to-image and multi-reference generation share one JSON interface (reference images in the image field); there is no /images/edits
 _ARK_SEEDREAM_REQUESTS = _python_requests("ensure_api_v3", ("generate", "cp_request_generate", "/images/generations"))
 _VIDU_VIDEO_REQUESTS = _python_requests(
     "ensure_ent_v2",
@@ -655,6 +683,9 @@ _MINIMAX_H3_IMAGE_REQUESTS = _python_requests(
     ("generate", "cp_request_generate", MINIMAX_H3_GENERATIONS_PATH),
     ("edit", "cp_request_edit", MINIMAX_H3_EDITS_PATH),
 )
+# The model catalog query reads parameter declarations per model on every generation and sits under base_url like generation,
+# so when a relay changes paths both change together; it is not provider-level model discovery (the kind in docs/adr/0101 that
+# is not overridden), so it is open to overrides too.
 _OPENROUTER_IMAGES_REQUESTS = _python_requests(
     "as_is",
     ("generate", "cp_request_generate", OPENROUTER_IMAGES_PATH),
@@ -675,9 +706,9 @@ _GEMINI_STREAM_REQUESTS = _python_requests(
 _GEMINI_VIDEO_REQUESTS = _python_requests(
     "strip_version",
     ("submit", "cp_request_submit", "/v1beta/models/{{ model }}:predictLongRunning"),
-    # operation name 形如 models/<model>/operations/<id>，含 /，原样展开为多级路径
+    # operation names look like models/<model>/operations/<id>, containing /, expanded as is into a multi-level path
     ("poll", "cp_request_poll", "/v1beta/{{ task_id }}"),
-    # SDK 从产物 uri 取出文件 id，再按 base_url 拼下载地址，所以下载也相对 base_url
+    # The SDK takes the file id from the artifact uri and builds the download URL from base_url, so downloads are also relative to base_url
     ("download", "cp_request_download", "/v1beta/files/{{ file_id }}:download"),
 )
 
@@ -692,12 +723,13 @@ _GEMINI_INTERACTIONS_VIDEO_REQUESTS = _python_requests(
 def _google_path_layer(
     requests: tuple[EndpointRequest, ...], base_url: str | None, model_id: str, path_overrides: PathOverrides
 ) -> PathOverrideLayer | None:
-    # 占位符不跨 ``:``：含 / 的 operation name 整段捕获，SDK 的方法后缀（:predictLongRunning、:download）仍区分得开
+    # Placeholders don't cross ``:``: operation names containing / are captured whole, and the SDK's method suffixes (:predictLongRunning, :download) remain distinguishable
     return path_override_layer(
         requests, path_overrides, base_url, ensure_google_base_url(base_url), model_id, placeholder="[^:]+"
     )
 
 
+# OpenAI SDK side: default paths are relative to the base_url with /v1 added by ensure_openai_base_url
 _OPENAI_CHAT_REQUESTS = _python_requests("append_v1", ("generate", "cp_request_generate", "/chat/completions"))
 _OPENAI_RESPONSES_REQUESTS = _python_requests("append_v1", ("generate", "cp_request_generate", "/responses"))
 _OPENAI_IMAGES_GENERATE, _OPENAI_IMAGES_EDIT = _python_requests(
@@ -712,17 +744,18 @@ _OPENAI_VIDEO_REQUESTS = _python_requests(
     ("poll", "cp_request_poll", "/videos/{{ task_id }}"),
     ("download", "cp_request_download", "/videos/{{ task_id }}/content"),
 )
+# The anthropic SDK appends /v1/messages after base_url itself; base_url only has its trailing slash (and a whole copied-in /v1/messages) removed
 _ANTHROPIC_MESSAGES_REQUESTS = _python_requests(
     "strip_messages", ("generate", "cp_request_generate", ANTHROPIC_MESSAGES_PATH)
 )
 
 
 def _ensure_url_path_suffix(base_url: str | None, suffix: str) -> str | None:
-    """补全协议已知挂载路径（ark /api/v3、vidu /ent/v2、kling /v1）；
-    已带对应协议路径则原样信任，避免重复叠加。供 ark/vidu/kling 闭包复用。
+    """Complete the protocol's known mount path (ark /api/v3, vidu /ent/v2, kling /v1);
+    trust it as is when the protocol path is already present, avoiding duplicate stacking. Reused by the ark/vidu/kling closures.
 
-    纯域名（无 scheme，如 ``relay.example.com``）会被 urlsplit 整体当作 path，
-    先补 ``https://`` 再判定，否则 host-only 配置既补不上协议也挂不上路径。
+    A bare domain (no scheme, e.g. ``relay.example.com``) would be taken wholly as path by urlsplit, so ``https://`` is added
+    before checking; otherwise a host-only config would get neither the scheme nor the path.
     """
     s = (base_url or "").strip().rstrip("/")
     if not s:
@@ -773,6 +806,7 @@ def _build_ark_seedance(
 def _build_ark_seedream(
     provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES, *, endpoint: str
 ) -> CustomImageBackend:
+    # Wrap the built-in ArkImageBackend directly: size derivation, reference image limit and encoding, and metering are the same as the preset Ark provider
     base_url = _ensure_url_path_suffix(provider.base_url, "/api/v3")
     layer = path_override_layer(_ARK_SEEDREAM_REQUESTS, path_overrides, provider.base_url, base_url, model_id)
     delegate = SEEDREAM_BACKENDS[endpoint](
@@ -795,6 +829,7 @@ def _build_vidu_video(
 def _build_dashscope_image(
     provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES, *, endpoint: str
 ) -> CustomImageBackend:
+    # The backend derives /api/v1 from the host internally (tolerating with/without suffix); pass the raw base_url here, no duplicate normalization
     layer = path_override_layer(
         _DASHSCOPE_GENERATION_REQUESTS,
         path_overrides,
@@ -827,6 +862,7 @@ def _build_dashscope_async_video(
 def _build_minimax_image(
     provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
 ) -> CustomImageBackend:
+    # The backend normalizes base_url to {host}/v1 internally (tolerating host or a /v1 suffix); pass the raw base_url here
     layer = path_override_layer(
         _MINIMAX_IMAGE_REQUESTS,
         path_overrides,
@@ -859,6 +895,8 @@ def _build_minimax_h3_image(
 def _build_kling_image(
     provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES, *, endpoint: str
 ) -> CustomImageBackend:
+    # Relay "proxying Kling as is": bearer mode bypasses the JWT manager and sends directly to Kling's native async image endpoint with the static api_key.
+    # Only for a bare host is Kling's protocol mount path /v1 added (explicit paths are trusted as is); the native model_name is passed through, aliases not decoupled.
     base_url = _ensure_url_path_suffix(provider.base_url, "/v1")
     delegate = KLING_IMAGE_BACKENDS[endpoint](
         auth_mode="bearer",
@@ -875,6 +913,7 @@ def _build_kling_image(
 def _build_kling_video(
     provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES, *, endpoint: str
 ) -> CustomVideoBackend:
+    # Relay "proxying Kling as is": bearer mode bypasses the JWT manager and sends directly to Kling's native async video endpoint with the static api_key.
     base_url = _ensure_url_path_suffix(provider.base_url, "/v1")
     delegate = KLING_BACKENDS[endpoint](
         auth_mode="bearer",
@@ -950,6 +989,7 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         family="openai",
         display_name_key="endpoint_openai_images_display",
         request_method="POST",
+        # /generations and /edits are dispatched automatically by whether reference images are passed; the braces express both paths
         request_path_template="/v1/images/{generations,edits}",
         image_capabilities=frozenset({ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE}),
         build_backend=_build_openai_images,
@@ -986,6 +1026,7 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         family="openai",
         display_name_key="endpoint_openai_chat_image_display",
         request_method="POST",
+        # Same API as the text openai-chat, keyed separately by media type; not part of infer_endpoint auto-inference
         request_path_template="/v1/chat/completions",
         image_capabilities=frozenset({ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE}),
         build_backend=_build_openai_chat_image,
@@ -998,6 +1039,7 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         family="openrouter",
         display_name_key="endpoint_openrouter_images_display",
         request_method="POST",
+        # OpenRouter unified image endpoint: T2I and I2I both hit /images (no /images/edits)
         request_path_template="/images",
         image_capabilities=frozenset({ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE}),
         build_backend=_build_openrouter_images,
@@ -1050,6 +1092,7 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
             family="ark",
             display_name_key=f"endpoint_{key.replace('-', '_')}_display",
             request_method="POST",
+            # Text-to-image and generation with reference images both go via /images/generations; reference images go into the JSON image field in Ark format
             request_path_template="/api/v3/images/generations",
             image_capabilities=frozenset({ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE}),
             build_backend=partial(_build_ark_seedream, endpoint=key),
@@ -1242,6 +1285,7 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
             family="kling",
             display_name_key="endpoint_" + key.replace("-", "_") + "_display",
             request_method="POST",
+            # No first frame → text2video, first frame → image2video (with optional end frame), multi-image subjects → multi-image2video (R2V)
             request_path_template="/v1/videos/{text2video,image2video,multi-image2video}",
             build_backend=partial(_build_kling_video, endpoint=key),
             requests=_KLING_VIDEO_REQUESTS,
@@ -1266,18 +1310,20 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
 
 
 def validate_video_caps_declaration(spec: EndpointSpec) -> None:
-    """校验单条 spec 的参考图上限来源：caps_fn 若声明必须可调用；video endpoint 必须「int cap」
-    XOR「caps_fn 非 None」恰一、且 int cap 非负；非 video endpoint 两者皆 None。misconfig（caps_fn
-    填成非 callable、多 model 共享端点漏配 caps_fn、同时声明二者、或声明负数 cap）在构造处
-    fail-fast，而非等到 request 期 resolver 才抛。
+    """Validate a single spec's reference image limit source: caps_fn, if declared, must be callable; a video endpoint must have
+    exactly one of "int cap" XOR "caps_fn not None", with a non-negative int cap; non-video endpoints have both None.
+    Misconfigurations (caps_fn set to a non-callable, a multi-model shared endpoint missing caps_fn, both declared, or a negative
+    cap declared) fail fast at construction rather than waiting for the resolver to raise at request time.
 
-    内置注册表在 import 期逐条过此校验；声明式端点在 declarative_endpoint_spec 里构造完即过这里
-    ——各来源的 spec 走同一条不变式，能力判定层因此不必区分 spec 从哪来。
+    The built-in registry passes this check entry by entry at import time; declarative endpoints pass it right after being built
+    in declarative_endpoint_spec; specs from every source go through the same invariant, so the capability layer need not care where a spec came from.
     """
     key = spec.key
     cap = spec.video_max_reference_images
     caps_fn = spec.describe_video
     has_int = cap is not None
+    # The resolver runs it as caps_fn(model_id), so it must be callable. Non-empty non-callable values like strings/integers must be
+    # blocked at import time rather than let through to blow up in the resolver at request time, in line with this function's fail-fast intent.
     if caps_fn is not None and not callable(caps_fn):
         raise ValueError(f"endpoint {key!r} declares non-callable video_caps_for_model: {caps_fn!r}")
     has_fn = callable(caps_fn)
@@ -1290,6 +1336,8 @@ def validate_video_caps_declaration(spec: EndpointSpec) -> None:
                 f"describe_video={caps_fn!r}"
             )
         if cap is not None and cap < 0:
+            # The int cap is a hard limit on reference image count; a negative number downstream would act as a negative slice references[:-1],
+            # wrongly dropping the last image instead of trimming to 0 → blocked at construction, so the resolver's int branch always gets a valid non-negative number.
             raise ValueError(f"video endpoint {key!r} declares negative video_max_reference_images: {cap}")
     elif has_int or has_fn:
         raise ValueError(
@@ -1299,27 +1347,31 @@ def validate_video_caps_declaration(spec: EndpointSpec) -> None:
         )
 
 
+#: Match only the placeholder itself: a hard-coded address that happens to contain the text "base_url" (e.g. https://api.test/base_url/video)
+#: does not require the provider to fill in an address.
 _BASE_URL_PLACEHOLDER = re.compile(r"\{\{\s*base_url\s*\}\}")
 
 
 def declarative_requires_base_url(definition: Mapping[str, Any]) -> bool:
-    """这份定义是否要求供应商填了 base_url。
+    """Whether this definition requires the provider to have filled in base_url.
 
-    三节请求 URL 逐个查，不只看提交：提交写死绝对地址、轮询才引用 base_url 的定义是合法的，
-    只查提交会让这类端点跑到付费提交成功之后，才在轮询渲染出一个没有协议的相对地址上失败。
+    All three request section URLs are checked, not just submit: a definition whose submit hard-codes an absolute address while
+    only poll references base_url is valid, and checking only submit would let such endpoints run until after the paid submit
+    succeeded, only to fail when poll renders a relative address without a scheme.
 
-    装配闭包与调用方（如测试连接路由的入参校验）共用这一条判定：装配层抛的是不带 i18n key
-    的 ValueError，面向用户的那条路要在装配前按本判定给出可翻译的拒绝。
+    The assembly closure and callers (e.g. input validation of the test-connection route) share this one check: the assembly
+    layer raises a ValueError without an i18n key, so the user-facing path must give a translatable rejection by this check before assembly.
     """
     return any(_BASE_URL_PLACEHOLDER.search(url) for url in request_urls(definition))
 
 
 def declarative_requires_api_key(definition: Mapping[str, Any]) -> bool:
-    """这份定义是否要求调用方提供 api_key。
+    """Whether this definition requires the caller to provide api_key.
 
-    校验器保证非空 ``auth`` 至少引用一次 api_key 占位符、且 api_key 只允许出现在 auth 节，
-    故判 auth 节是否为空即可。与 :func:`declarative_requires_base_url` 同为凭证必需性的判定缝：
-    两者皆否（auth 为空且三节 URL 全写死绝对地址）的定义不需要任何凭证即可调用。
+    The validator guarantees a non-empty ``auth`` references the api_key placeholder at least once and api_key appears only in
+    the auth section, so checking whether the auth section is empty suffices. Together with :func:`declarative_requires_base_url`
+    it is the seam for credential necessity: a definition where both are false (empty auth and all three section URLs hard-coded
+    absolute addresses) can be called without any credentials.
     """
     return bool(definition.get("auth"))
 
@@ -1332,7 +1384,7 @@ def _require_declarative_base_url(definition: Mapping[str, Any], provider: Provi
 def _build_declarative_video(
     definition: Mapping[str, Any],
 ) -> BackendBuilder:
-    """声明式视频端点的 backend 构造闭包。"""
+    """Backend construction closure of declarative video endpoints."""
 
     def build(
         provider: ProviderConnection, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
@@ -1354,7 +1406,7 @@ def _build_declarative_video(
 def _build_declarative_image(
     definition: Mapping[str, Any],
 ) -> BackendBuilder:
-    """声明式图片端点的 backend 构造闭包。"""
+    """Backend construction closure of declarative image endpoints."""
 
     def build(
         provider: ProviderConnection, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
@@ -1373,6 +1425,8 @@ def _build_declarative_image(
     return build
 
 
+#: Display names (frontend i18n keys) of the three request sections of declarative definitions, and the placeholders usable in
+#: override paths: only values the request itself already has; submit has only the model name, poll adds a task id, second fetch adds a result id.
 _DECLARATIVE_REQUESTS: dict[str, tuple[str, tuple[str, ...]]] = {
     "submit": ("cp_request_submit", ("model",)),
     "poll": ("cp_request_poll", ("model", "task_id")),
@@ -1382,10 +1436,11 @@ _BASE_URL_PREFIX = re.compile(r"^\s*\{\{\s*base_url\s*\}\}")
 
 
 def declarative_requests(definition: Mapping[str, Any]) -> tuple[EndpointRequest, ...]:
-    """声明式定义里可覆盖路径的请求：URL 以 ``{{ base_url }}`` 开头的那几节。
+    """Requests with overridable paths in a declarative definition: the sections whose URL starts with ``{{ base_url }}``.
 
-    写死绝对地址的节没有可替换的路径，不提供请求名（``docs/adr/0101``）；从响应里取得的产物
-    地址不是定义里的请求节，本就不在其列。默认路径里已用到的占位符一并放行。
+    Sections with hard-coded absolute addresses have no path to replace and get no request name (``docs/adr/0101``); artifact
+    URLs taken from responses are not request sections of the definition and are not included anyway. Placeholders already used
+    in the default path are allowed as well.
     """
     rule = "strip_version" if strips_base_url_version(definition) else "as_is"
     requests: list[EndpointRequest] = []
@@ -1417,18 +1472,20 @@ def declarative_endpoint_spec(
     *,
     source: Literal["builtin", "custom"] = "builtin",
 ) -> EndpointSpec:
-    """把一份声明式定义派生成 EndpointSpec。纯函数：不读库、不发请求。
+    """Derive an EndpointSpec from a declarative definition. Pure function: no DB reads, no requests.
 
-    随版定义（``builtin_endpoints/*.json``）与用户定义（``custom_endpoint`` 表）走同一条投影：
-    定义的表达力一样，两份实现只会在能力缺省这类地方悄悄分叉。差别只在 ``source`` 决定的家族归属
-    ——随版端点的家族取键首段（协议出处），用户端点的协议由定义自身描述、没有可归属的外部家族。
+    Bundled definitions (``builtin_endpoints/*.json``) and user definitions (``custom_endpoint`` table) go through the same
+    projection: the definitions are equally expressive, and two implementations would only quietly diverge in places like
+    capability defaults. The only difference is the family attribution decided by ``source``: bundled endpoints' family is the
+    first key segment (protocol origin); user endpoints' protocol is described by the definition itself, with no external family to attribute.
 
-    媒体类型经 :func:`definition_media_type` 读，与市场索引、镜像列同一读法，并决定 backend 走
-    图片还是视频通道。
+    The media type is read via :func:`definition_media_type`, the same reading as the market index and mirror columns, and
+    decides whether the backend goes through the image or video channel.
 
-    能力由定义显式全量声明，与 model 无关。视频走 video_caps_for_model 这条「四字段全量声明」的
-    通路（返回同一份常量），而不是只能表达参考图上限的 video_max_reference_images；图片的能力
-    与 backend 共读 :func:`image_capabilities_from_definition`，生成前的闸门与这里投影的不会分叉。
+    Capabilities are declared explicitly and fully by the definition, independent of model. Video goes through the
+    video_caps_for_model "all four fields declared" path (returning the same constant), rather than video_max_reference_images,
+    which can only express the reference image limit; image capabilities are read together with the backend via
+    :func:`image_capabilities_from_definition`, so the pre-generation gate and the projection here cannot diverge.
     """
     media_type = definition_media_type(definition)
     is_video = media_type == "video"
@@ -1437,6 +1494,7 @@ def declarative_endpoint_spec(
         key=key,
         media_type=media_type,
         family=CUSTOM_ENDPOINT_FAMILY if source == "custom" else declarative_family(key),
+        # Display names of declarative endpoints come from meta.name, not the i18n catalog (see EndpointSpec.display_name).
         display_name_key="",
         source=source,
         request_method=definition["submit"]["method"],
@@ -1448,6 +1506,9 @@ def declarative_endpoint_spec(
         definition=definition,
         requests=declarative_requests(definition),
     )
+    # The built-in registry passes the same invariant entry by entry at import time (see _validate_registry); user definitions are
+    # built on the fly with no import time to rely on, so they pass it at construction; specs from both sources thus need no
+    # different treatment by the capability layer.
     validate_video_caps_declaration(spec)
     return spec
 
@@ -1455,21 +1516,23 @@ def declarative_endpoint_spec(
 def _build_comfyui_runtime(
     definition: Mapping[str, Any],
 ) -> BackendBuilder:
-    """ComfyUI 端点的 backend 构造闭包，按定义声明的 ``media_type`` 分叉。
+    """Backend construction closure of ComfyUI endpoints, branching on the ``media_type`` the definition declares.
 
-    两种 kind 的同一件事：一份 workflow 产图还是产视频只有定义自己知道（键前缀推不出来），而两条
-    通道各有自己的 backend 协议与包装类。媒体类型不是这两种时抛带失败码的 ``ComfyuiError``——
-    schema 只放行这两个值，走到这里意味着手工改过库；worker 据此把任务落成结构化失败，文案留到
-    读侧按语言渲染，落一段裸文本的话非中文用户在任务列表里看到的是一句中文。借
-    ``provider_unsupported_media`` 而不另立新码：它说的正是「这个供应商给不出这一类生成」，读侧的
-    ``CONFIGURE_PROVIDER`` 指向也对。
+    The same thing for both kinds: whether a workflow produces images or video only the definition itself knows (the key prefix
+    can't tell), and the two channels each have their own backend protocol and wrapper class. A media type other than these two
+    raises a ``ComfyuiError`` with a failure code: the schema only lets these two values through, so reaching here means the DB was
+    edited by hand; the worker then records the task as a structured failure, with the message rendered per language on the read
+    side; storing raw text would show non-Chinese users a Chinese sentence in the task list. It borrows
+    ``provider_unsupported_media`` instead of a new code: it says exactly "this provider cannot do this kind of generation", and
+    the read side's ``CONFIGURE_PROVIDER`` pointer fits too.
 
-    不抛 ``ValueError``：那是本层「端点不认识」的既有含义，沿途多处 ``except ValueError`` 会把它
-    降级成「端点已不在」，而实情是端点合法、只是媒体类型不是本层认得的那两个。
+    It does not raise ``ValueError``: that already means "unknown endpoint" at this layer, and several ``except ValueError``
+    along the way would downgrade it to "endpoint no longer exists", when actually the endpoint is valid and only its media type
+    is not one of the two this layer knows.
 
-    图像那一路的包装保持纯转发（``CustomImageBackend`` 本就只覆写 name / model）：能力注入是视频
-    专属的形态（系统判定 ⊕ 用户覆盖），而 ComfyUI 协议的 ``capability_overrides`` 整节关闭
-    （``docs/adr/0081``），图像能力只从绑定表推导，没有可叠加的第二个来源。
+    The image path's wrapper stays a pure forwarder (``CustomImageBackend`` only overrides name / model anyway): capability
+    injection is a video-specific form (system judgement ⊕ user override), while ``capability_overrides`` is closed entirely for
+    the ComfyUI protocol (``docs/adr/0081``); image capabilities are derived only from the binding table, with no second source to layer on.
     """
 
     def build(
@@ -1502,17 +1565,18 @@ def _build_comfyui_runtime(
 
 
 def comfyui_endpoint_spec(key: str, definition: Mapping[str, Any]) -> EndpointSpec:
-    """把一份 ComfyUI 定义派生成 EndpointSpec。纯函数：不读库、不发请求。
+    """Derive an EndpointSpec from a ComfyUI definition. Pure function: no DB reads, no requests.
 
-    媒体类型经 :func:`definition_media_type` 读定义自身声明的 ``media_type``——一份 workflow 产图
-    还是产视频只有它自己知道。能力全部从节点绑定推导（``docs/adr/0082``），不看模型名也不读定义
-    里的能力声明（定义里没有那一节）：能力对每个 model 是同一份，因为 workflow 只有一份，模型行
-    换名字不改它能做什么。
+    The media type is read via :func:`definition_media_type` from the ``media_type`` the definition itself declares: only the
+    workflow knows whether it produces images or video. Capabilities are all derived from node bindings (``docs/adr/0082``),
+    neither looking at the model name nor reading capability declarations in the definition (there is no such section): the
+    capabilities are the same for every model, because there is only one workflow, and renaming a model row doesn't change what it can do.
 
-    实现落在本模块而非 ``comfyui`` 子包：子包受「不依赖声明式运行时」的 import 契约约束，而
-    ``EndpointSpec`` 与它的不变式都在这里，子包够到本模块即间接够到声明式 backend。推导本身在
-    子包的 ``comfyui.capabilities`` 里——它只依赖绑定表与 workflow，与 ``EndpointSpec`` 无关；
-    两种媒体类型的装箱各借对应 backend 模块那一份，backend 自己的能力声明也用它。
+    Implemented in this module rather than the ``comfyui`` subpackage: the subpackage is bound by an import contract of "not
+    depending on the declarative runtime", while ``EndpointSpec`` and its invariants are here, and a subpackage reaching this
+    module would indirectly reach the declarative backend. The derivation itself is in the subpackage's ``comfyui.capabilities``:
+    it depends only on the binding table and the workflow, unrelated to ``EndpointSpec``; boxing for each of the two media types
+    borrows the one in the corresponding backend module, which the backend's own capability declaration also uses.
     """
     media_type = definition_media_type(definition)
     is_video = media_type == "video"
@@ -1521,8 +1585,11 @@ def comfyui_endpoint_spec(key: str, definition: Mapping[str, Any]) -> EndpointSp
         key=key,
         media_type=media_type,
         family=CUSTOM_ENDPOINT_FAMILY,
+        # Display name comes from meta.name, handled the same as declarative endpoints (see EndpointSpec.display_name).
         display_name_key="",
         source="custom",
+        # The submit form is fixed: a whole workflow is POSTed to /prompt, with no path segment varying by model and no configurable
+        # method; neither is a value in the definition, so they are written at the projection rather than read from the definition.
         request_method="POST",
         request_path_template="/prompt",
         build_backend=_build_comfyui_runtime(definition),
@@ -1536,10 +1603,10 @@ def comfyui_endpoint_spec(key: str, definition: Mapping[str, Any]) -> EndpointSp
 
 
 def merge_builtin_definitions(registry: dict[str, EndpointSpec], directory: Path | None = None) -> None:
-    """把随版声明式定义并入注册表。键与 Python 内置同一命名空间，重复即拒。
+    """Merge bundled declarative definitions into the registry. Keys share a namespace with Python built-ins; duplicates are rejected.
 
-    定义不合法、目录缺失、键冲突在 import 期一律抛错——装载失败让进程起不来，好过带着一个装不出
-    backend 的 endpoint 跑到用户发起生成那一刻。
+    Invalid definitions, a missing directory and key conflicts all raise at import time: a load failure that keeps the process
+    from starting is better than running with an endpoint that can't build a backend until the moment a user starts a generation.
     """
     definitions = builtin_definitions() if directory is None else load_builtin_definitions(directory)
     for key, definition in definitions.items():
@@ -1558,8 +1625,10 @@ ENDPOINT_KEYS_BY_MEDIA_TYPE: dict[str, tuple[str, ...]] = {
 
 
 def _validate_registry() -> None:
-    """import 期校验内置注册表的不变式。"""
+    """Validate the built-in registry's invariants at import time."""
     for key, spec in ENDPOINT_REGISTRY.items():
+        # ce- is the key prefix of custom call endpoints, allocated from the DB auto-increment id. A built-in key using that prefix would
+        # break the uniqueness of resolve's prefix split; the two namespaces share a domain but never overlap precisely because of this invariant.
         if is_custom_endpoint(key):
             raise ValueError(f"builtin endpoint key {key!r} must not use the custom endpoint prefix")
         validate_video_caps_declaration(spec)
@@ -1582,15 +1651,20 @@ def endpoint_to_media_type(endpoint: str) -> str:
 
 
 def static_media_type(endpoint: str) -> str:
-    """不读库判定内置端点的媒体类型；``ce-`` 键在此拒绝。
+    """Decide a built-in endpoint's media type without reading the DB; ``ce-`` keys are rejected here.
 
-    自定义端点的媒体类型由它那份定义决定（按 ``kind`` 各有取法），键前缀不蕴含媒体类型。模型行
-    的 endpoint 列两种键都可能是，按端点分媒体类型的地方一律先
-    ``endpoint_resolution.resolve_endpoint_spec`` 取 spec、再读 ``EndpointSpec.media_type``。
+    A custom endpoint's media type is decided by its definition (read differently per ``kind``); the key prefix implies no media
+    type. The endpoint column of a model row may hold either kind of key; places that split media type by endpoint always first
+    get the spec via ``endpoint_resolution.resolve_endpoint_spec``, then read ``EndpointSpec.media_type``.
 
     Raises:
-        ValueError: 传入 ``ce-`` 键（须读定义），或内置注册表里没有该键。
+        ValueError: a ``ce-`` key was passed (the definition must be read), or the built-in registry has no such key.
+
+
+
+    Raises:
     """
+    # Lazy import: builtin_definitions consumes this module's registry; a module-level import would form a cycle.
     from lib.custom_provider import is_custom_endpoint
 
     if is_custom_endpoint(endpoint):
@@ -1599,7 +1673,7 @@ def static_media_type(endpoint: str) -> str:
 
 
 def endpoint_to_image_capabilities(endpoint: str) -> frozenset[ImageCapability]:
-    """返回 image 类 endpoint 的 capability 集合。非 image 类抛 ValueError。"""
+    """Return the capability set of an image endpoint. Raises ValueError for non-image endpoints."""
     spec = get_endpoint_spec(endpoint)
     if spec.image_capabilities is None:
         raise ValueError(f"endpoint {endpoint!r} is not an image endpoint")
@@ -1646,6 +1720,7 @@ def endpoint_spec_to_dict(spec: EndpointSpec) -> dict:
     data["reference_audio_capable"] = spec.reference_audio_capable
     data["kind"] = spec.kind
     data["display_name"] = spec.display_name
+    # Projection of parameter constraints: the UI uses it to disable resolution / duration controls and write empty placeholders, with criteria from the same source as the execution layer.
     data["size_fixed"] = spec.size_fixed
     data["duration_fixed"] = spec.duration_fixed
     data["duration_frame_rate_missing"] = spec.duration_frame_rate_missing

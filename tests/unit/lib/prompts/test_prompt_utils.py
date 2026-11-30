@@ -99,6 +99,7 @@ class TestPromptUtils:
         assert not is_structured_video_prompt([])
 
     def test_video_prompt_to_yaml_voice_profiles_leads_and_is_conditional(self):
+        # Voice_Profiles is the declaration section gathered at the top: it must come before Action; without declarations the field does not appear
         with_profiles = {
             "action": "抬头观察",
             "camera_motion": "Static",
@@ -126,7 +127,7 @@ _NAME_NFD = unicodedata.normalize("NFD", "Hiếu")
 
 
 class TestBuildDramaVideoPrompt:
-    """两注入点共用的 drama dialogue + Voice_Profiles 出口。"""
+    """The drama dialogue + Voice_Profiles exit shared by the two injection points."""
 
     def test_one_entry_per_speaker_deduped_in_order(self):
         utterances = [_utterance("姜月茴", "有人吗"), _utterance("王", "嗯"), _utterance("姜月茴", "走吧")]
@@ -146,12 +147,15 @@ class TestBuildDramaVideoPrompt:
         assert "voice_profiles" not in gated
 
     def test_script_carried_voice_profiles_never_survive(self):
+        # The only source of the declaration section is the orchestration layer: leftover values in the script are always stripped, otherwise the class C (characters=None) gate would be bypassed
         carried = {**_BASE_PROMPT, "voice_profiles": [{"Speaker": "赝品", "Voice_Style": "越权"}]}
         assert "voice_profiles" not in build_drama_video_prompt(carried, [], characters=None)
         prompt = build_drama_video_prompt(carried, [_utterance("王", "嗯")], characters={"王": {"voice_style": "低沉"}})
         assert prompt["voice_profiles"] == [{"Speaker": "王", "Voice_Style": "低沉"}]
 
     def test_nfd_speaker_hits_nfc_registered_character(self):
+        # speaker and the character table key may each be in either NFC or NFD form (existing data needs no migration);
+        # after normalizing, the index must hit both ways; the displayed Speaker value keeps the dialogue's original text
         for speaker, registered in ((_NAME_NFD, _NAME_NFC), (_NAME_NFC, _NAME_NFD)):
             prompt = build_drama_video_prompt(
                 _BASE_PROMPT, [_utterance(speaker, "xin chào")], characters={registered: {"voice_style": "trầm"}}
@@ -191,6 +195,7 @@ class TestBuildDramaVideoPrompt:
 
 class TestUtterancesToDialogue:
     def test_takes_dialogue_kind_in_order_maps_text_to_line(self):
+        # Only dialogue-kind goes into the video YAML's {speaker, line}, kept in time order; voiceover does not
         utterances = [
             {"kind": "voiceover", "speaker": None, "text": "旁白一"},
             {"kind": "dialogue", "speaker": "姜月茴", "text": "你来了。"},
@@ -203,11 +208,14 @@ class TestUtterancesToDialogue:
         ]
 
     def test_robust_to_dirty_data(self):
+        # Non-list / non-dict elements / missing kind / all empty are always skipped without raising
         assert utterances_to_dialogue(None) == []
         assert utterances_to_dialogue("nope") == []
         assert utterances_to_dialogue([1, "x", {"kind": "dialogue", "speaker": " ", "text": " "}]) == []
 
     def test_drops_dialogue_missing_speaker_or_text(self):
+        # A dialogue goes into the lip-sync audio track only if speaker and line are both non-empty: dirty dialogue missing speaker (the contract requires dialogue to carry a non-empty
+        # speaker) or missing text is always dropped, so ownerless lines are not fed back to lip-sync / video YAML
         utterances = [
             {"kind": "dialogue", "speaker": "", "text": "无主台词"},
             {"kind": "dialogue", "speaker": "王", "text": ""},
@@ -216,6 +224,8 @@ class TestUtterancesToDialogue:
         assert utterances_to_dialogue(utterances) == [{"speaker": "姜月茴", "line": "你来了。"}]
 
     def test_supports_pydantic_utterance_instances(self):
+        # Compatible with already instantiated Pydantic Utterance model objects (not just raw dicts): read attributes rather than keys,
+        # dialogue-kind derived correctly and voiceover skipped, the same measure as the dict form
         from lib.script.script_models import Utterance
 
         utterances = [
@@ -225,6 +235,7 @@ class TestUtterancesToDialogue:
         assert utterances_to_dialogue(utterances) == [{"speaker": "王", "line": "走吧。"}]
 
     def test_feeds_video_prompt_to_yaml_dialogue(self):
+        # Chained with video_prompt_to_yaml: drama dialogue lines derived from utterances appear correctly in the YAML Dialogue
         dialogue = utterances_to_dialogue([{"kind": "dialogue", "speaker": "王", "text": "走吧。"}])
         parsed = yaml.safe_load(
             video_prompt_to_yaml(
@@ -237,12 +248,13 @@ class TestUtterancesToDialogue:
         assert validate_shot_type("Close-up")
         assert not validate_shot_type("Bad Shot")
         assert validate_camera_motion("Zoom In")
+        # The vocabulary is derived from the Literal in lib.script.script_models; extended values should be directly validatable
         assert validate_camera_motion("Orbit")
         assert not validate_camera_motion("Teleport")
 
 
 class TestSplitAvoidLines:
-    """正文里的排除项行按前缀识别，正文与排除项文本各自成形。"""
+    """Exclusion lines in the body are recognized by prefix; the body and the exclusion text each take their own shape."""
 
     def test_every_avoid_line_is_lifted_in_order(self):
         body, avoid = split_avoid_lines("一只猫\n\nAvoid: 水印\n\n镜头推近\n\nAvoid: 模糊、畸变")
@@ -268,7 +280,7 @@ class TestSplitAvoidLines:
         assert split_avoid_lines("一只猫\nAvoid:") == ("一只猫", "")
 
     def test_an_indented_avoid_line_stays_in_the_body(self):
-        """前缀顶行起才算声明行；缩进的 Avoid 是正文自己的措辞。"""
+        """Only a prefix starting at the beginning of the line counts as a declaration line; an indented Avoid is the body's own wording."""
         body, avoid = split_avoid_lines("一只猫\n  Avoid: 水印")
 
         assert body == "一只猫\n  Avoid: 水印"
@@ -306,7 +318,7 @@ class TestNormalizeVideoPrompt:
 
 
 class TestRenderStoryboardVideoPrompt:
-    """文本形态的最终渲染出口：正文即提示词主体，drama 的发声声明由渲染层按 utterances 追加。"""
+    """Final render exit for the text form: the body is the main prompt, and drama voicing declarations are appended by the render layer from utterances."""
 
     ITEM: ClassVar[dict[str, object]] = {"utterances": [{"kind": "dialogue", "speaker": "王", "text": "你来了。"}]}
     CHARACTERS: ClassVar[dict[str, object]] = {"王": {"voice_style": "低沉沙哑"}}
@@ -338,21 +350,21 @@ class TestRenderStoryboardVideoPrompt:
         ids=["text", "structured-preview"],
     )
     def test_legacy_avoid_line_without_logo_is_upgraded_on_rerender(self, legacy):
-        """纯文本回贴中不含 Logo 的 Avoid 行由模版完整声明替换，不叠出第二行。"""
+        """An Avoid line without Logo in a plain-text paste-back is replaced by the template's full declaration, without stacking a second line."""
         rendered = self._render(legacy, content_mode="narration")
         assert rendered.count("Avoid:") == 1
         assert rendered.endswith("Avoid: BGM、文字字幕、水印、Logo")
         assert self._render(rendered, content_mode="narration") == rendered
 
     def test_a_hand_edited_avoid_line_is_replaced_by_the_shared_declaration(self):
-        """排除项声明是按产出媒体共享的片段，正文里改写它不会被带到供应商——渲染出口只留那一份。"""
+        """The exclusion declaration is a partial shared per output media; rewriting it in the body is not carried to the provider, and the render exit keeps only that one copy."""
         rendered = self._render("镜头缓缓推近\n\nAvoid: BGM、文字字幕、水印、Logo、红色", content_mode="narration")
 
         assert rendered.count("Avoid:") == 1
         assert rendered.endswith("Avoid: BGM、文字字幕、水印、Logo")
 
     def test_speech_sections_appended_after_an_avoid_line_keep_the_declaration_last(self):
-        """发声声明段追加在正文的 Avoid 行之后时，渲染出口仍把那一行归回末尾。"""
+        """When voicing declaration sections are appended after the body's Avoid line, the render exit still moves that line back to the end."""
         rendered = self._render("镜头缓缓推近\n\nAvoid: BGM、文字字幕、水印、Logo")
 
         assert rendered.count("Avoid:") == 1
@@ -360,7 +372,7 @@ class TestRenderStoryboardVideoPrompt:
         assert "Line: 你来了。" in rendered
 
     def test_speech_sections_already_in_body_are_not_appended_twice(self):
-        """结构化 → 文本以当前渲染结果为初值：正文已带发声声明段时不叠出第二份。"""
+        """Structured → text starts from the current render result: when the body already has voicing declaration sections, a second copy is not stacked."""
         seed = self._render({"action": "起身", "camera_motion": "Static", "ambiance_audio": "风声"})
 
         assert self._render(seed) == seed

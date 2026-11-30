@@ -1,4 +1,4 @@
-"""并发的两次重读装入：开始读得晚的结果不被开始读得早、却读得慢的结果覆盖。"""
+"""Two concurrent reload passes: the result of the read that started later is not overwritten by one that started earlier but read more slowly."""
 
 from __future__ import annotations
 

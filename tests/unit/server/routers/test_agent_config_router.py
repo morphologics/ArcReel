@@ -1,4 +1,4 @@
-"""Agent config 路由测试。"""
+"""Agent config router tests."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ def _make_app(session_factory) -> FastAPI:
             await session.commit()
 
     app.dependency_overrides[get_async_session] = override_session
+    # Auth dependencies are attached at registration; the mini app must attach them the same way as server/app.py, otherwise the real auth behavior is not tested.
     app.include_router(agent_config.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     return app
 
@@ -40,6 +41,7 @@ async def agent_config_client(db_factory):
 @pytest_asyncio.fixture
 async def unauth_client(db_factory, monkeypatch):
     """No dependency override → real auth applies → expects 401/403."""
+    # With AUTH_ENABLED=false, get_current_user directly returns an anonymous admin, so this fixture could not test rejection.
     monkeypatch.setenv("AUTH_ENABLED", "true")
     app = _make_app(db_factory)
     transport = ASGITransport(app=app)
@@ -120,7 +122,7 @@ async def test_create_custom_with_base_url(agent_config_client) -> None:
 
 @pytest.mark.asyncio
 async def test_create_normalizes_full_messages_endpoint(agent_config_client) -> None:
-    """预设凭证覆盖 base_url 时，整条 messages 端点归一为调用根后入库。"""
+    """When a preset credential overrides base_url, a full messages endpoint is normalized to the call root before being stored."""
     body = {
         "preset_id": "deepseek",
         "base_url": "https://proxy.internal/anthropic/v1/messages",
@@ -142,7 +144,7 @@ async def test_create_normalizes_full_messages_endpoint(agent_config_client) -> 
     ],
 )
 async def test_create_rejects_unsupported_base_url(agent_config_client, base_url: str) -> None:
-    """保存入口拒绝带 query / fragment / userinfo 或缺 scheme 的地址，文案不回显 query 值。"""
+    """The save entry point rejects addresses with query / fragment / userinfo or missing a scheme; the message does not echo the query value."""
     resp = await agent_config_client.post(
         "/api/v1/agent/credentials",
         json={"preset_id": "__custom__", "base_url": base_url, "api_key": "sk"},
@@ -153,7 +155,7 @@ async def test_create_rejects_unsupported_base_url(agent_config_client, base_url
 
 @pytest.mark.asyncio
 async def test_update_normalizes_full_messages_endpoint(agent_config_client) -> None:
-    """PATCH 的 base_url 与 POST 走同一归一：整条 messages 端点入库为调用根。"""
+    """PATCH's base_url goes through the same normalization as POST: a full messages endpoint is stored as the call root."""
     cred = (
         await agent_config_client.post(
             "/api/v1/agent/credentials",
@@ -186,7 +188,7 @@ async def test_update_rejects_unsupported_base_url(agent_config_client) -> None:
 
 @pytest.mark.asyncio
 async def test_test_connection_rejects_unsupported_base_url(agent_config_client) -> None:
-    """测试连接入口同样在探测前 422，不发任何出站请求。"""
+    """The test-connection entry point also returns 422 before probing, without sending any outbound request."""
     resp = await agent_config_client.post(
         "/api/v1/agent/test-connection",
         json={"preset_id": "__custom__", "api_key": "sk", "base_url": "https://x/a?api_key=sk-x"},
@@ -216,7 +218,7 @@ async def _stored_credential(db_factory, cred_id: int):
 
 @pytest.mark.asyncio
 async def test_create_from_custom_provider_copies_its_key_and_base_url(agent_config_client, db_factory) -> None:
-    """从自定义供应商导入：服务端复制该供应商的 base_url 与 api_key，响应只含掩码。"""
+    """Import from a custom provider: the server copies that provider's base_url and api_key; the response only contains the mask."""
     provider_id = await _seed_custom_provider(
         db_factory, base_url="https://relay.example.com/anthropic", api_key="sk-provider-secret"
     )
@@ -235,7 +237,7 @@ async def test_create_from_custom_provider_copies_its_key_and_base_url(agent_con
 
 @pytest.mark.asyncio
 async def test_create_from_custom_provider_prefers_request_base_url(agent_config_client, db_factory) -> None:
-    """请求显式给出 base_url 时以请求为准，密钥仍取自供应商。"""
+    """When the request explicitly gives base_url the request wins; the key still comes from the provider."""
     provider_id = await _seed_custom_provider(db_factory, base_url="https://relay.example.com", api_key="sk-p")
     resp = await agent_config_client.post(
         "/api/v1/agent/credentials",
@@ -283,7 +285,7 @@ async def test_create_from_unknown_custom_provider_returns_404(agent_config_clie
 
 @pytest.mark.asyncio
 async def test_create_from_custom_provider_without_key_rejected(agent_config_client, db_factory) -> None:
-    """未配置密钥的供应商不能作为 Agent 凭据来源。"""
+    """A provider without a configured key cannot be a source of Agent credentials."""
     provider_id = await _seed_custom_provider(db_factory, base_url="https://relay.example.com", api_key="")
     resp = await agent_config_client.post(
         "/api/v1/agent/credentials",
@@ -378,6 +380,7 @@ async def test_a_tier_binding_takes_precedence_over_the_model_name(agent_config_
         )
     ).json()
     async with db_factory() as session:
+        # A binding that points to an entry no longer in the catalog does not take effect; fall back to matching by model name
         await AgentCredentialRepository(session).update(
             created["id"], tier_bindings={"model": "anthropic/claude-haiku-4-5", "opus": "acme/gone"}
         )
@@ -392,6 +395,7 @@ async def test_a_tier_binding_takes_precedence_over_the_model_name(agent_config_
         "binding_stale": False,
         "priced": True,
     }
+    # An invalid binding falls back to matching by model name, but the binding is still stored and flagged in the status so the UI can remove it
     assert tiers["opus"]["manually_bound"] is False
     assert tiers["opus"]["binding_stale"] is True
 
@@ -429,6 +433,7 @@ async def test_binding_a_catalog_entry_prices_an_unpriced_tier_and_unbinding_rev
         "binding_stale": False,
         "priced": True,
     }
+    # Only the main model is bound; other tiers use the main model name, have no binding, and still match by name
     assert tiers["haiku"]["manually_bound"] is False
     assert tiers["haiku"]["priced"] is False
     (listed,) = (await agent_config_client.get("/api/v1/agent/credentials")).json()["credentials"]
@@ -478,6 +483,7 @@ async def test_saving_a_credential_can_submit_tier_bindings(agent_config_client)
     assert tiers["opus"]["entry_display_name"] == "Claude Sonnet 4.6"
     assert tiers["haiku"]["manually_bound"] is False
 
+    # Updates merge per tier: given tiers are rebound, null tiers are unbound, tiers not given stay unchanged
     resp = await agent_config_client.patch(
         f"/api/v1/agent/credentials/{created['id']}",
         json={"tier_bindings": {"opus": None, "sonnet": "anthropic/claude-haiku-4-5"}},
@@ -604,7 +610,7 @@ async def test_activate_unknown_id(agent_config_client) -> None:
 
 @pytest.mark.asyncio
 async def test_test_connection_draft_calls_run_test(agent_config_client, monkeypatch) -> None:
-    """POST /agent/test-connection 调 run_test 并把结果序列化为 JSON。"""
+    """POST /agent/test-connection calls run_test and serializes the result as JSON."""
     from unittest.mock import AsyncMock
 
     from lib.config import anthropic_probe as probe_mod

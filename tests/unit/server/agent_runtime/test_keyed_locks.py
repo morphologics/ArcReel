@@ -1,4 +1,4 @@
-"""KeyedLocks — 按键弱引用锁注册表。"""
+"""KeyedLocks: per-key weak-reference lock registry."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ class TestKeyedLocks:
         assert order in (["a-in", "a-out", "b-in", "b-out"], ["b-in", "b-out", "a-in", "a-out"])
 
     async def test_unreferenced_lock_is_collected(self):
-        """无协程持有/等待时锁对象自动回收，不为每个键永久驻留内存。"""
+        """When no coroutine holds/waits, the lock object is collected automatically instead of staying in memory forever for each key."""
         locks = KeyedLocks()
         locks.lock_for("k1")
         gc.collect()

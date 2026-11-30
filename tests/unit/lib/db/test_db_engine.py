@@ -12,7 +12,7 @@ _DB_FILE_SUFFIXES = ("", "-wal", "-shm")
 
 @pytest.fixture
 def default_sqlite(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """未设置 ``DATABASE_URL``、数据根指向临时目录；返回数据根。"""
+    """``DATABASE_URL`` not set, data root pointing at a temp directory; returns the data root."""
     monkeypatch.delenv("DATABASE_URL", raising=False)
     data_root = tmp_path / "data"
     data_root.mkdir()

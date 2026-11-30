@@ -1,7 +1,7 @@
-"""资源路径解析器（模块 A）单元测试。
+"""Unit tests for the resource path resolver (module A).
 
-只断言外部行为：喂 resource_type + resource_id，断言项目内相对路径、扩展名、
-未知类型的处理。纯函数，无 fixture、不读盘。
+Only external behavior is asserted: feed resource_type + resource_id and assert the project-relative
+path, extension, and handling of unknown types. Pure functions, no fixtures, no disk reads.
 """
 
 from __future__ import annotations
@@ -35,6 +35,8 @@ class TestResourceRelativePath:
         assert resource_relative_path(resource_type, resource_id) == expected
 
     def test_only_shot_keyed_types_get_scene_prefix(self) -> None:
+        # Reverse assertion: types not named by shot id must not carry the scene_ prefix (audio uses the
+        # segment_ prefix, verified separately)
         for rt in ("characters", "scenes", "props", "grids", "reference_videos"):
             assert "scene_" not in resource_relative_path(rt, "X")
         assert resource_relative_path("audio", "X").startswith("audio/segment_")

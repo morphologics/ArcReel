@@ -1,11 +1,13 @@
-"""Onboarding 引导状态 APIs.
+"""Onboarding state APIs.
 
-首次使用引导的「已看过」标记。刻意与 `/system/config` 分开：那条路由是配置面板的
-读写白名单，引导标记既不是用户可配置项，也不该被配置页的批量读写带上。
+The "seen" markers of the first-use onboarding. Deliberately separate from `/system/config`: that route is the
+read/write allowlist of the config panel, and onboarding markers are neither user-configurable items nor something
+the config page's batch reads/writes should carry along.
 
-作用域：端点按「当前用户的引导状态」语义设计，身份走 `get_current_user` 解析；
-标记本身今天落在实例级 `SystemSetting`（开源单用户形态）。将来引入多用户时，
-替换下面的读写后端即可，端点契约不变。
+Scope: the endpoints are designed with "the current user's onboarding state" semantics, with identity resolved via
+       `get_current_user`; today the markers themselves live in the instance-level `SystemSetting` (open-source
+       single-user form). When multi-user support arrives, replace the read/write backend below; the endpoint
+       contract stays the same.
 """
 
 from __future__ import annotations

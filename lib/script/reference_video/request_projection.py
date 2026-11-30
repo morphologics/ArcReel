@@ -80,10 +80,11 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class ReferenceRequestOptions:
-    """影响当前 unit 请求投影、但不属于剧本内容的调用选项。
+    """Call options that affect the current unit request projection but are not part of the script content.
 
-    队列只保存用户明确接受的时长档位；worker 再以最新剧本与模型能力重投影，档位变化后旧确认
-    不会继续放行。旧版本入队的选项里可能还带着 ``narration_delivery``，读取时忽略。
+    The queue only stores duration tiers the user explicitly accepted; the worker re-projects with the latest script
+    and model capabilities, so an old confirmation no longer passes after the tier changes. Options enqueued by older
+    versions may still carry ``narration_delivery``, which is ignored on read.
     """
 
     confirmed_request_duration_seconds: int | None = None
@@ -113,7 +114,7 @@ class ReferenceRequestOptions:
         key: str = "reference_request_options",
         legacy_duration_confirmed: bool = False,
     ) -> ReferenceRequestOptions:
-        """宽容读取队列 payload；缺少选项字段时可按调用方兼容语义完成时长确认。"""
+        """Leniently read a queue payload; when option fields are missing, duration confirmation can be completed per the caller's compatibility semantics."""
 
         root = payload if isinstance(payload, dict) else {}
         if key not in root:
@@ -127,7 +128,7 @@ class ReferenceRequestOptions:
 
 @dataclass(frozen=True)
 class ProjectionProblem:
-    """跨 Web、Agent 与队列可比较的结构化问题。"""
+    """Structured problem comparable across Web, Agent and the queue."""
 
     code: str
     blocking: bool
@@ -147,7 +148,7 @@ class ProjectionProblem:
         capability: VideoGenerationType | None = None,
         locations: tuple[tuple[str | int, ...], ...] | None = None,
     ) -> ProjectionProblem:
-        """把视频请求事实的失败折成阻断问题：问题码、参数与修复指引原样保留，只补上所落的桶。"""
+        """Fold a video request facts failure into a blocking problem: problem code, params and fix guidance kept as-is, only the bucket it fell into is added."""
 
         params = {**({"capability": capability} if capability is not None else {}), **failure.parameters()}
         return cls(
@@ -159,7 +160,7 @@ class ProjectionProblem:
         )
 
     def to_payload(self, *, unit_id: str) -> dict[str, object]:
-        """返回 Web、Agent 与报价共用的问题信封。"""
+        """Return the problem envelope shared by Web, Agent and quoting."""
 
         default_action, default_paths = _PROBLEM_PRESENTATION.get(
             self.code,
@@ -198,14 +199,16 @@ class ReferenceProjectionBlockedError(ValueError):
 
 @dataclass(frozen=True)
 class ReferenceUnitRequestProjection:
-    """一个 unit 在调用瞬间的规范请求投影。"""
+    """The canonical request projection of a unit at call time."""
 
     unit_id: str
     declared_references: tuple[ReferenceResource, ...]
     available_assets: tuple[ResolvedReferenceAsset, ...]
     request_assets: tuple[ResolvedReferenceAsset, ...]
+    #: The external payload keys of both are fixed as ``declared_capability`` / ``hydrated_capability`` (API contract).
     declared_generation_type: VideoGenerationType
     hydrated_generation_type: VideoGenerationType
+    #: Video request facts of the bucket the unit falls into; None on evaluation failure, with the failure already folded into a blocking item in ``problems``.
     request_facts: VideoRequestFacts | None
     planned_duration: int
     duration_input: int
@@ -229,7 +232,7 @@ class ReferenceUnitRequestProjection:
         return [problem.to_payload(unit_id=self.unit_id) for problem in self.problems]
 
     def to_advisory_payload(self) -> dict[str, object]:
-        """序列化跨入口可比较的 current-state 投影事实。"""
+        """Serialize current-state projection facts comparable across entry points."""
 
         payload: dict[str, object] = {
             "allowed": not self.blocking_problems,
@@ -250,6 +253,8 @@ class ReferenceUnitRequestProjection:
 
 VideoRequestFactsResult = VideoRequestFacts | VideoRequestFactsFailure
 
+#: Get video request facts by task type bucket. The read side uses :func:`configured_reference_request_facts`, the
+#: execution side hands over the set the lane already evaluated; tests return a prebuilt result or failure object directly.
 ReferenceRequestFactsLookup = Callable[[VideoGenerationType], Awaitable[VideoRequestFactsResult]]
 
 
@@ -264,7 +269,7 @@ def configured_reference_request_facts(
     *,
     initial_facts: Mapping[VideoGenerationType, VideoRequestFactsResult] | None = None,
 ) -> ReferenceRequestFactsLookup:
-    """读侧：以当前配置为身份，对参考路线逐桶求值视频请求事实；同一查找内每个桶只求值一次。"""
+    """Read side: evaluate video request facts per bucket for the reference route using the current config as identity; each bucket is evaluated only once per lookup."""
 
     evaluated: dict[VideoGenerationType, VideoRequestFactsResult] = dict(initial_facts) if initial_facts else {}
 
@@ -285,11 +290,13 @@ def configured_reference_request_facts(
 
 @dataclass(frozen=True)
 class ReferenceUnitHydration:
-    """一个单元的声明引用经水合后的定桶结论——执行侧与读侧共用的判据。
+    """The bucket verdict of a unit's declared references after hydration -- the criterion shared by the execution and read sides.
 
-    ``declared_generation_type`` 只看正文里已登记的声明引用；``hydrated_generation_type`` 看此刻
-    确实能随请求发出的可用参考图，单元实际落哪个桶以它为准。声明与可用参考图分裂（引用未登记、
-    已登记但缺图、桶因此改变）时 ``problems`` 带阻断问题并点名不可用的引用，不静默换桶。
+    ``declared_generation_type`` only looks at registered declared references in the text; ``hydrated_generation_type``
+    looks at the usable reference images that can actually be sent with the request right now, and the unit's actual
+    bucket follows it. When declarations and usable reference images split (reference unregistered, registered but
+    missing image, bucket changes as a result), ``problems`` carries a blocking problem naming the unusable
+    references; the bucket is not switched silently.
     """
 
     declared_references: tuple[ReferenceResource, ...]
@@ -310,9 +317,10 @@ def hydrate_unit_references(
     *,
     catalog: ReferenceCatalog | None = None,
 ) -> ReferenceUnitHydration:
-    """把单元正文的声明引用水合成可用参考图，并据此定桶。
+    """Hydrate the declared references in the unit text into usable reference images, and pick the bucket from them.
 
-    ``catalog`` 是调用方已从同一份 ``project`` 构造的引用目录，批量水合时传入以免逐单元重建。
+    ``catalog`` is the reference catalog the caller already built from the same ``project``; passed in for batch
+    hydration to avoid rebuilding per unit.
     """
 
     if catalog is None:
@@ -324,6 +332,10 @@ def hydrate_unit_references(
     available = hydration.available
 
     problems: list[ProjectionProblem] = []
+    # Unregistered references produce no derived references and so never appear in ``hydration.missing``; they must be
+    # blocked and listed by name separately here. Characters / scenes / props without a sheet need no separate report
+    # here -- they don't fall back to the original image, produce no candidate when expanded, and all land in
+    # ``hydration.missing``.
     admission = _admit_unit_references(catalog, references, unregistered)
     if admission.unregistered:
         problems.append(
@@ -368,9 +380,11 @@ def hydrate_unit_references(
 
 
 def unit_reference_admission(project: dict, unit: dict) -> ReferenceAdmission:
-    """本单元正文的引用准入结论——与分镜路线共用 :mod:`lib.references.reference_admission` 的判定。
+    """Reference admission verdict for this unit's text -- shares the decision of :mod:`lib.references.reference_admission`
+    with the storyboard route.
 
-    单条生成与整批准入都经本投影器，两者因此不会对同一份正文给出相反的答复。
+    Single generation and batch admission both go through this projector, so they never give opposite answers for the
+    same text.
     """
 
     catalog = build_reference_catalog(project)
@@ -431,7 +445,7 @@ def _planned_duration(unit: dict) -> int:
 
 
 class ReferenceUnitRequestProjector:
-    """把当前 unit 意图投影成所有读侧共用的规范请求事实。"""
+    """Project the current unit intent into the canonical request facts shared by every read side."""
 
     def __init__(
         self,
@@ -454,7 +468,7 @@ class ReferenceUnitRequestProjector:
         catalog: ReferenceCatalog | None = None,
         options: ReferenceRequestOptions | None = None,
     ) -> ReferenceUnitRequestProjection:
-        """投影调用瞬间状态；``script`` 显式入参锁定公共缝的完整上下文契约。"""
+        """Project the state at call time; the explicit ``script`` parameter locks in the full context contract of the public seam."""
 
         del script
         hydration = await asyncio.to_thread(
@@ -470,7 +484,7 @@ class ReferenceUnitRequestProjector:
         hydration: ReferenceUnitHydration,
         options: ReferenceRequestOptions | None = None,
     ) -> ReferenceUnitRequestProjection:
-        """在调用方已完成的水合结论上投影；批量调用方可整批水合，只进一次工作线程。"""
+        """Project on hydration verdicts the caller already completed; batch callers can hydrate the whole batch and enter the worker thread only once."""
 
         options = options or ReferenceRequestOptions()
         canonical = hydration.declared_references
@@ -557,6 +571,7 @@ class ReferenceUnitRequestProjector:
         cost: VideoRequestCostFacts | None = None
 
         if facts is not None:
+            # Tier selection shares one implementation with the storyboard route; here its verdict is only mapped to reference-to-video problem codes.
             projected = project_request_duration(
                 planned_duration_seconds=planned_duration,
                 supported_durations=facts.allowed_durations,
@@ -660,6 +675,7 @@ async def project_reference_unit_request(
         asset_links = configured_asset_link_check(project_path=project_path, resolver=resolver)
 
     def current_assets() -> tuple[ReferenceAssetAvailability, tuple[ResolvedReferenceAsset, ...]]:
+        # Building the manifest-aware availability check and expanding candidate paths both touch the filesystem, so they run in a worker thread.
         availability = CurrentReferenceAssets(project_path, project) if shared_assets is None else shared_assets()
         return availability, resolve_reference_assets(project, project_path, unit, expansion=expansion)
 

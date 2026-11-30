@@ -209,7 +209,6 @@ async def invoke_declaration(
     if isinstance(declaration.migration, Blocked) and (problem := await migration_gate(scope, services)) is not None:
         return ToolOutcome(problem=problem)
     # Provider calls the tool makes without a task (text calls) are booked to the caller's client.
-    # 工具不经任务发出的供应商调用（文本调用）记到调用方的客户端名下。
     with call_client_scope(caller.task_source):
         return await declaration.handler(ToolRequest(request), scope, caller, services)
 

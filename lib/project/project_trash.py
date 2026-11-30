@@ -1,14 +1,18 @@
-"""项目回收站：项目内一切删除的唯一出口（``docs/adr/0107``）。
+"""Project trash: the single exit for every deletion within a project (``docs/adr/0107``).
 
-对外只有这几个操作：:func:`record_deletion` 记一次删除、:func:`list_records` 列出、:func:`restore` 恢复、
-:func:`purge` 彻底删除、:func:`empty` 清空、:func:`purge_expired` 过期清理。删除记录是
-``<项目>/.arcreel/trash/<记录 ID>/``：``record.json`` 记对象描述、被删文件、schema 版本、删除时间、发起方与
-占用字节数，被删文件按原相对路径放在 ``files/`` 下；结构删除另把删除前的项目结构文件（:func:`structure_files`）
-按原相对路径复制在 ``snapshot/`` 下，恢复时由 :mod:`lib.project.trash_restore` 的流水线处理。流水线降级恢复后，
-记录只剩无法加回的结构文件，成为只能下载的记录（``download_only``）。目录在项目私有区，
-因此不入归档、不入数据校验、文件视图也不列出；已删除项目整体移动时随项目一起走。
+Only these operations are exposed: :func:`record_deletion` records a deletion, :func:`list_records` lists,
+:func:`restore` restores, :func:`purge` permanently deletes, :func:`empty` empties, :func:`purge_expired` cleans
+up expired records. A deletion record is ``<project>/.arcreel/trash/<record ID>/``: ``record.json`` holds the
+object descriptor, deleted files, schema version, deletion time, initiator and bytes used; deleted files are placed
+under ``files/`` at their original relative paths; a structural deletion additionally copies the project's
+pre-deletion structure files (:func:`structure_files`) under ``snapshot/`` at their original relative paths, which
+the pipeline in :mod:`lib.project.trash_restore` handles on restore. After a degraded restore by the pipeline, the
+record keeps only the structure files that couldn't be added back and becomes a download-only record
+(``download_only``). The directory is in the project's private area, so it isn't archived, isn't data-validated
+and isn't listed by the file view; when a deleted project is moved as a whole, it goes along with the project.
 
-这里是项目数据真正被删掉的地方，``scripts/audit_conventions.py`` 的硬删除检查豁免本模块。
+This is where project data is actually deleted; the hard-delete check in ``scripts/audit_conventions.py`` exempts
+this module.
 """
 
 from __future__ import annotations
@@ -68,6 +72,7 @@ __all__ = [
 
 TRASH_DIRNAME = "trash"
 RETENTION = timedelta(days=30)
+#: Format version of the deletion record itself; unrelated to the project schema version (``schema_version``).
 RECORD_FORMAT = 1
 
 _RECORD_FILE = "record.json"
@@ -79,6 +84,8 @@ _RECORD_ID_RE = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{8}$")
 
 Origin = Literal["user", "agent", "migration"]
 
+#: Project change entry for trash changes: like task terminal states and billing settlement it is a refresh signal,
+#: not a notification or focus target.
 TRASH_ENTITY_TYPE = "trash"
 
 
@@ -88,7 +95,9 @@ def trash_dir(project_dir: Path) -> Path:
 
 @dataclass(frozen=True, slots=True)
 class TrashRecord:
-    """一条删除记录。``object`` 是对象描述，至少含 ``kind``；``files`` 是被删文件删除前的项目内相对路径。"""
+    """One deletion record. ``object`` is the object descriptor, containing at least ``kind``; ``files`` are the deleted
+    files' project-relative paths before deletion.
+    """
 
     id: str
     object: Mapping[str, Any]
@@ -116,7 +125,7 @@ class TrashRecord:
 
 @dataclass(frozen=True, slots=True)
 class RestoredFile:
-    """被恢复的一个文件落在哪里：``as_history`` 为真时它成了 ``resource`` 的一条历史版本。"""
+    """Where one restored file landed: when ``as_history`` is true it became a historical version of ``resource``."""
 
     original: str
     path: str
@@ -128,9 +137,11 @@ class RestoredFile:
 
 @dataclass(frozen=True, slots=True)
 class RestoreResult:
-    """一次恢复的结果。``object`` 是加回后的对象描述（换了名或 ID 时与记录里的不同）。
+    """Result of one restore. ``object`` is the added-back object descriptor (differs from the record's when the name or
+    ID changed).
 
-    ``degraded`` 为真时对象无法按原结构恢复，只加回了其中的文件；``download_only`` 是留在记录里、只能下载的结构文件。
+    When ``degraded`` is true the object couldn't be restored in its original structure and only its files were added
+    back; ``download_only`` are the structure files left in the record, download only.
     """
 
     object: Mapping[str, Any]
@@ -147,7 +158,11 @@ class RestoreResult:
         }
 
 
+#: Single files captured by the structure snapshot: ``project.json``, the artifact manifest and the version history
+#: record.
 _STRUCTURE_FILES = ("project.json", ".arcreel_artifacts.json", "versions/versions.json")
+#: Directories captured by the structure snapshot and the file suffixes within them: scripts, planning drafts, edit
+#: timelines and source text.
 _STRUCTURE_TREES: Mapping[str, frozenset[str]] = {
     "scripts": frozenset({".json"}),
     "drafts": frozenset({".json", ".md", ".txt"}),
@@ -157,7 +172,7 @@ _STRUCTURE_TREES: Mapping[str, frozenset[str]] = {
 
 
 def is_structure_file(rel: str) -> bool:
-    """项目内相对 POSIX 路径 ``rel`` 是否属于结构文件（与 :func:`structure_files` 同一口径）。"""
+    """Whether project-relative POSIX path ``rel`` is a structure file (same basis as :func:`structure_files`)."""
     if rel in _STRUCTURE_FILES:
         return True
     top, *rest = rel.split("/")
@@ -171,9 +186,10 @@ def is_structure_file(rel: str) -> bool:
 
 
 def structure_files(project_dir: Path) -> list[str]:
-    """项目当前的结构文件（项目内相对 POSIX 路径）：结构快照的内容，不含其余媒体。
+    """The project's current structure files (project-relative POSIX paths): the content of a structure snapshot,
+    excluding other media.
 
-    只收普通文件，不跟随符号链接；以 ``.`` 开头的锁与隐藏文件不收。
+    Only regular files, without following symlinks; locks and hidden files starting with ``.`` are excluded.
     """
     found = [rel for rel in _STRUCTURE_FILES if _is_plain_file(project_dir / rel)]
     for top, suffixes in _STRUCTURE_TREES.items():
@@ -237,14 +253,17 @@ def record_deletion(
     download_only: bool = False,
     shared_snapshot: dict[str, Path] | None = None,
 ) -> TrashRecord:
-    """把 ``files``（项目内相对 POSIX 路径，必须是普通文件）移进一条新的删除记录。
+    """Move ``files`` (project-relative POSIX paths, must be regular files) into a new deletion record.
 
-    调用方持有项目锁，并已在同一临界区里确认这些文件可以删除；发起方取当前的变更来源。``snapshot``
-    为真时先把删除前的结构文件复制进记录（结构删除用；被删文件本身不重复复制），恢复时按身份从中取出对象。
-    文件实际不在该路径上时（例如生成结果的暂存文件），``sources`` 给出它的位置，记录里仍记原路径。
-    调用方已在同一临界区里改写过的结构文件（如删集时的 ``project.json``），由 ``before`` 给出删除前的内容。
-    结构删除的对象可以没有被删文件（它只存在于结构文件里）。
-    任一文件移动失败时已移走的文件搬回原处，不留下半条记录；记录建立后提交失败时用 :func:`withdraw` 撤回。
+    The caller holds the project lock and has confirmed in the same critical section that these files may be deleted;
+    the initiator is taken from the current change source. When ``snapshot`` is true, the pre-deletion structure files
+    are first copied into the record (for structural deletion; deleted files themselves aren't copied twice), and on
+    restore the object is taken from them by identity. When a file isn't actually at that path (e.g. a staged file of
+    a generation result), ``sources`` gives its location, and the record still stores the original path. Structure
+    files the caller already rewrote in the same critical section (e.g. ``project.json`` when deleting an episode)
+    get their pre-deletion content from ``before``. The object of a structural deletion may have no deleted files (it
+    exists only in the structure files). If moving any file fails, files already moved are moved back, leaving no
+    half record; if committing fails after the record is created, withdraw it with :func:`withdraw`.
     """
     if "kind" not in obj or not (files or snapshot or archived_bytes):
         raise ValueError("A deletion record needs an object kind and at least one deleted file")
@@ -254,6 +273,7 @@ def record_deletion(
     moved: list[tuple[Path, Path]] = []
     try:
         size = 0
+        # a structural deletion without deleted files also has this directory: the restore pipeline lays out from here
         stored.mkdir(parents=True)
         if snapshot:
             store = VersionManager(project_dir).sqlite
@@ -292,6 +312,7 @@ def record_deletion(
             size=size,
             has_snapshot=snapshot,
         )
+        # record.json is written last: a directory without it isn't a record and is skipped when listing.
         atomic_write_json(record_dir / _RECORD_FILE, {"format": RECORD_FORMAT, **record.to_dict()})
     except BaseException:
         for target, source in reversed(moved):
@@ -313,7 +334,9 @@ def _track_tree(project_dir: Path, directory: Path) -> None:
 
 
 def withdraw(project_dir: Path, record_id: str, *, moved_files: Sequence[str] | None = None) -> None:
-    """撤回同一临界区里刚建立的删除记录：被删文件搬回原处，记录消失。删除提交失败时补偿用；调用方持有项目锁。"""
+    """Withdraw a deletion record just created in the same critical section: deleted files move back and the record
+    disappears. Used as compensation when committing a deletion fails; the caller holds the project lock.
+    """
     record = require_record(project_dir, record_id)
     record_dir = trash_dir(project_dir) / record.id
     for rel in record.files if moved_files is None else moved_files:
@@ -328,7 +351,7 @@ def withdraw(project_dir: Path, record_id: str, *, moved_files: Sequence[str] | 
 
 
 def list_records(project_dir: Path) -> list[TrashRecord]:
-    """全部删除记录，新删除的在前。读不出的记录跳过。"""
+    """All deletion records, newest deletions first. Unreadable records are skipped."""
     root = trash_dir(project_dir)
     if not root.is_dir():
         return []
@@ -337,15 +360,19 @@ def list_records(project_dir: Path) -> list[TrashRecord]:
 
 
 def restore(project_dir: Path, record_id: str) -> RestoreResult:
-    """把一条删除记录加回项目，成功后记录消失；失败时项目与记录都保持恢复前的样子。
+    """Add a deletion record back into the project; on success the record disappears; on failure both project and record
+    stay as before the restore.
 
-    带结构快照的记录走恢复流水线（:mod:`lib.project.trash_restore`），对象无法按原结构恢复时降级为只加回文件。
-    只涉及文件的记录按 :func:`land_files` 的规则加回。只能下载的记录不能恢复。
+    Records with a structure snapshot go through the restore pipeline (:mod:`lib.project.trash_restore`), degrading to
+    adding back only the files when the object can't be restored in its original structure. File-only records are
+    added back by the rules of :func:`land_files`. Download-only records can't be restored.
     """
     record = require_record(project_dir, record_id)
     if record.download_only:
         raise ConflictError("trash_restore_download_only", id=record.id)
     if record.has_snapshot:
+        # The restore pipeline depends on domain modules through each object's landing rules; a top-level import would
+        # create a cycle.
         from lib.project.trash_restore import restore_structural
 
         result = restore_structural(project_dir, record)
@@ -367,10 +394,13 @@ def restore(project_dir: Path, record_id: str) -> RestoreResult:
 def land_files(
     project_dir: Path, files: Sequence[tuple[Path, str]], obj: Mapping[str, Any], *, then: Callable[[], None]
 ) -> list[RestoredFile]:
-    """把 ``(待加回的文件, 项目内相对路径)`` 逐个加回项目，全部成功后执行 ``then``；调用方持有项目锁。
+    """Add ``(file to add back, project-relative path)`` pairs back into the project one by one, then run ``then`` after
+    all succeed; the caller holds the project lock.
 
-    原路径空闲则回原路径；原路径已有文件时，它是某个资源的当前文件就作为该资源的历史版本加回，否则换一个新文件名。
-    从不覆盖现有文件。任一步失败时已落回的文件搬回原处，项目回到加回之前。
+    Back to the original path if free; if a file is already at the original path and it is some resource's current
+    file, add it back as a historical version of that resource, otherwise use a new file name. Never overwrites
+    existing files. If any step fails, files already landed are moved back and the project returns to its state before
+    adding back.
     """
     for _source, rel in files:
         check_restore_target(project_dir, rel)
@@ -387,7 +417,9 @@ def land_files(
 
 
 def keep_for_download(project_dir: Path, record_id: str, files: Sequence[str]) -> None:
-    """降级恢复后把记录改成只剩 ``files``（记录里的结构文件）、只能下载；调用方持有项目锁。"""
+    """After a degraded restore, change the record to contain only ``files`` (the structure files in the record), download
+    only; the caller holds the project lock.
+    """
     record = require_record(project_dir, record_id)
     record_dir = trash_dir(project_dir) / record.id
     stored = record_dir / FILES_DIRNAME
@@ -398,6 +430,8 @@ def keep_for_download(project_dir: Path, record_id: str, files: Sequence[str]) -
         has_snapshot=False,
         download_only=True,
     )
+    # record.json is changed first: if cleanup is interrupted afterwards, the record still lists only the remaining
+    # files.
     atomic_write_json(record_dir / _RECORD_FILE, {"format": RECORD_FORMAT, **kept.to_dict()})
     snapshot_dir = record_dir / SNAPSHOT_DIRNAME
     _track_tree(project_dir, snapshot_dir)
@@ -410,7 +444,7 @@ def keep_for_download(project_dir: Path, record_id: str, files: Sequence[str]) -
 
 
 def open_record_file(project_dir: Path, record_id: str, rel: str) -> tuple[BinaryIO, os.stat_result]:
-    """以不跟随符号链接的方式打开记录里的一个被删文件，供下载；调用方负责关闭句柄。"""
+    """Open one deleted file in a record without following symlinks, for download; the caller closes the handle."""
     from lib.project.file_view import open_project_file
 
     record = require_record(project_dir, record_id)
@@ -434,14 +468,16 @@ def archived_remote_file(project_dir: Path, record_id: str, rel: str):
 
 
 def consume(project_dir: Path, record_id: str) -> None:
-    """恢复流水线落地成功后删去记录；调用方持有项目锁。记录已被并发的恢复或清理拿走时抛 ``trash_record_not_found``。"""
+    """Delete the record after the restore pipeline lands successfully; the caller holds the project lock. Raises
+    ``trash_record_not_found`` when a concurrent restore or cleanup already took the record.
+    """
     directory = trash_dir(project_dir) / require_record(project_dir, record_id).id
     _track_tree(project_dir, directory)
     shutil.rmtree(directory)
 
 
 def purge(project_dir: Path, record_id: str) -> None:
-    """彻底删除一条记录。"""
+    """Permanently delete one record."""
     with project_metadata_lock(project_dir):
         record = require_record(project_dir, record_id)
         shutil.rmtree(trash_dir(project_dir) / record.id)
@@ -449,7 +485,7 @@ def purge(project_dir: Path, record_id: str) -> None:
 
 
 def empty(project_dir: Path) -> int:
-    """清空项目回收站，返回删掉的记录数。"""
+    """Empty the project trash and return the number of records deleted."""
     with project_metadata_lock(project_dir):
         records = list_records(project_dir)
         shutil.rmtree(trash_dir(project_dir), ignore_errors=True)
@@ -458,7 +494,7 @@ def empty(project_dir: Path) -> int:
 
 
 def purge_expired(project_dir: Path, *, now: datetime | None = None) -> int:
-    """清除删除时间早于保留期的记录，返回清除数。"""
+    """Purge records whose deletion time is older than the retention period; return the number purged."""
     if not trash_dir(project_dir).is_dir():
         return 0
     cutoff = (now or datetime.now(UTC)) - RETENTION
@@ -472,10 +508,13 @@ def purge_expired(project_dir: Path, *, now: datetime | None = None) -> int:
 
 
 def _notify(project_dir: Path) -> None:
-    """广播回收站变化，并先替被删或加回的项目文件发一次同来源的 hint。
+    """Broadcast the trash change, first sending one hint with the same source for the project files deleted or added
+    back.
 
-    这批只描述回收站自身；被删文件引起的项目变更（草稿消失、登记变化）由事件服务读盘补扫或轮询发现，
-    来源按读盘前已到达的 hint 结算。hint 要先于这批送达，否则 Web 端的删除会被补扫成外部改动。
+    This batch describes only the trash itself; project changes caused by deleted files (drafts disappearing,
+    registration changes) are found by the event service's disk rescan or polling, with the source settled from hints
+    that arrived before the disk read. The hint must arrive before this batch, otherwise a web-client deletion would be
+    rescanned as an external change.
     """
     emit_project_change_hint(project_dir.name)
     change = {"entity_type": TRASH_ENTITY_TYPE, "action": "updated", "entity_id": "trash", "label": "trash"}
@@ -510,7 +549,7 @@ def _load(record_dir: Path) -> TrashRecord | None:
 
 
 def require_record(project_dir: Path, record_id: str) -> TrashRecord:
-    """按 ID 读一条删除记录，不存在时抛 ``trash_record_not_found``。"""
+    """Read one deletion record by ID; raise ``trash_record_not_found`` when it doesn't exist."""
     record = _load(trash_dir(project_dir) / record_id) if _RECORD_ID_RE.match(record_id) else None
     if record is None:
         raise NotFoundError("trash_record_not_found", id=record_id)
@@ -522,18 +561,25 @@ def _is_plain_file(path: Path) -> bool:
 
 
 def check_restore_target(project_dir: Path, rel: str) -> None:
-    """恢复落点 ``rel`` 的途经目录不能是符号链接，否则抛 ``trash_restore_target_blocked``。"""
+    """Directories along the restore destination ``rel`` must not be symlinks, otherwise raise
+    ``trash_restore_target_blocked``.
+    """
     target = project_dir / rel
     if any(parent.is_symlink() for parent in target.parents if parent.is_relative_to(project_dir)):
+        # Someone replaced a directory along the path with a symlink after deletion: don't follow it and write elsewhere.
         raise ConflictError("trash_restore_target_blocked", path=rel)
 
 
 def _land_file(
     project_dir: Path, stored: Path, rel: str, obj: Mapping[str, Any], moved: list[tuple[Path, Path]]
 ) -> RestoredFile:
-    """加回一个文件；搬出记录的 ``(记录内位置, 落点)`` 追加到 ``moved``，供失败时搬回。"""
+    """Add back one file; the ``(location in record, destination)`` moved out of the record is appended to ``moved`` so it
+    can be moved back on failure.
+    """
     target = project_dir / rel
     if obj.get("kind") == "version" and obj.get("resource_type") in VersionManager.RESOURCE_TYPES:
+        # A deleted historical version is re-registered in version history: only putting the snapshot back at its original
+        # path wouldn't put it in version history.
         resource_type, resource_id = str(obj["resource_type"]), str(obj["resource_id"])
         path = VersionManager(project_dir).add_history_version(
             resource_type,
@@ -559,6 +605,8 @@ def _land_file(
         suffix = f" ({n}){path.suffix}"
         stem = path.stem
         if obj.get("kind") == "memory":
+            # Memory storage depends on the trash; the file-name constraints are read at landing time to avoid a top-level
+            # circular dependency.
             from lib.agent.agent_memory_store import FILENAME_MAX_LENGTH
 
             stem = stem[: FILENAME_MAX_LENGTH - len(suffix)]

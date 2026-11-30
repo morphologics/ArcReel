@@ -1,4 +1,4 @@
-"""ArkImageBackend — 火山方舟 Seedream 图片生成后端。"""
+"""ArkImageBackend — Volcano Engine Ark Seedream image generation backend."""
 
 from __future__ import annotations
 
@@ -25,6 +25,14 @@ from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
+# Seedream `size` parameter: when not passed, 4.x/5.x default to 2048x2048 (1:1), 3.0-t2i defaults to 1024x1024 (1:1).
+# Not passing size explicitly would make the project's aspect_ratio setting completely ineffective.
+#
+# Ark's officially recommended width/height pixel values (method 2):
+#   - 4.x/5.x series 2K tier (total pixels must be ≥ 3_686_400)
+#   - 3.0-t2i series 1K tier (each side ∈ [512, 2048])
+# Reference: https://www.volcengine.com/docs/82379/1666946
+#
 _SEEDREAM_2K_SIZE_MAP: dict[str, str] = {
     "1:1": "2048x2048",
     "4:3": "2304x1728",
@@ -48,7 +56,7 @@ _SEEDREAM_1K_SIZE_MAP: dict[str, str] = {
 
 
 class ArkImageBackend:
-    """Ark (火山方舟) Seedream 图片生成后端。"""
+    """Ark (Volcano Engine Ark) Seedream image generation backend."""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = None
@@ -98,7 +106,7 @@ class ArkImageBackend:
 
     @with_retry_async()
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
-        """异步生成图片（T2I / I2I）。"""
+        """Generate images asynchronously (T2I"""
         kwargs: dict = {
             "model": self._model,
             "prompt": request.prompt,
@@ -128,6 +136,7 @@ class ArkImageBackend:
 
         data = getattr(response, "data", None) or []
         if not data:
+            # Empty data usually means a content safety filter hit or an upstream gateway anomaly; give a clear error to aid troubleshooting
             raise RuntimeError(f"Ark image generation response has empty data (model={self._model}); possibly a content safety filter or an upstream service error")
         await save_image_from_response_item(data[0], request.output_path)
 

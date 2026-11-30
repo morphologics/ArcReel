@@ -6,10 +6,12 @@ import pytest
 
 
 def test_apply_unit_video_assets_distinguishes_failures():
-    """结构损坏与 unit 不存在抛不同异常：还原侧据此区分「脏脚本告警」与「正常跳过」。
+    """Structural damage and a missing unit raise different exceptions: the restore side uses this to tell "dirty
+    script warning" from "normal skip".
 
-    结构损坏的两类异常会经 upload_unit_video 路由回传终端用户，故须带具体 i18n key
-    （默认兜底 key 会让 en/vi 用户只看到无信息的通用句）。
+    The two structural-damage exceptions are returned to end users via the upload_unit_video route, so they must
+    carry a specific i18n key (the default fallback key would show en/vi users only an uninformative generic
+    sentence).
     """
     from lib.script.script_editor import ScriptEditError
     from server.services.tasks.reference_video_tasks import apply_unit_video_assets
@@ -41,7 +43,9 @@ def test_apply_unit_video_assets_distinguishes_failures():
 
 
 def test_apply_unit_video_assets_stamps_video_generated_at():
-    """每次写回 video_clip 都机械戳 video_generated_at（存量过渡横幅的计数依据）。"""
+    """Every write-back of video_clip mechanically stamps video_generated_at (the count basis for the legacy
+    transition banner).
+    """
     from server.services.tasks.reference_video_tasks import apply_unit_video_assets
 
     script = {"video_units": [{"unit_id": "E1U1", "generated_assets": {}}]}
@@ -50,6 +54,7 @@ def test_apply_unit_video_assets_stamps_video_generated_at():
     assert isinstance(first_stamp, str)
     assert first_stamp
 
+    # Regeneration (second write-back) must refresh the timestamp, not reuse the old value
     apply_unit_video_assets(script, "E1U1", video_uri=None, thumb_rel=None)
     second_stamp = script["video_units"][0]["generated_assets"]["video_generated_at"]
     assert isinstance(second_stamp, str)
@@ -57,7 +62,9 @@ def test_apply_unit_video_assets_stamps_video_generated_at():
 
 
 def test_apply_unit_video_assets_preserves_legacy_source_signature_without_reading_it():
-    """遗留来源签名只是历史资产键；生成写回应原样保留，不能再新增、比较或清理它。"""
+    """The legacy source signature is only a historical asset key; generation write-back should keep it as is and
+    never add, compare or clean it.
+    """
     from server.services.tasks.reference_video_tasks import apply_unit_video_assets
 
     script = {"video_units": [{"unit_id": "E1U1", "generated_assets": {"source_signature": "legacy"}}]}
@@ -67,7 +74,9 @@ def test_apply_unit_video_assets_preserves_legacy_source_signature_without_readi
 
 
 def test_apply_unit_video_assets_honors_explicit_generated_at():
-    """版本还原传入被还原版本的原始入库时间，不把旧内容洗成「刚生成」。"""
+    """Version restore passes the restored version's original ingest time, so old content is not laundered into
+    "just generated".
+    """
     from server.services.tasks.reference_video_tasks import apply_unit_video_assets
 
     script = {"video_units": [{"unit_id": "E1U1", "generated_assets": {}}]}

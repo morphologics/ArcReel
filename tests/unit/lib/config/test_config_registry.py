@@ -50,6 +50,7 @@ def test_secret_keys_are_subset_of_required_or_optional():
             assert sk in all_keys, f"{name}: secret key {sk} not in all keys"
 
 
+# Media lane → optional concurrency limit key: whenever a provider's models in the catalog cover a lane, the settings page should be able to configure that lane's concurrency.
 _LANE_WORKER_KEY = {
     "image": "image_max_workers",
     "video": "video_max_workers",
@@ -59,7 +60,7 @@ _LANE_WORKER_KEY = {
 
 @pytest.mark.parametrize("grok_audio", [False, True])
 def test_optional_keys_cover_every_supported_lane_worker(monkeypatch, grok_audio):
-    """每个 provider 支持的每条媒体 lane 都须在 optional_keys 声明对应 *_max_workers。"""
+    """Every media lane each provider supports must declare the matching *_max_workers in optional_keys."""
     if grok_audio:
         data = catalog.catalog_data()
         audio = CatalogEntry(maker="xai", name="grok-tts", media_type="audio", display_name="TTS", facts=AudioFacts())
@@ -93,7 +94,7 @@ def test_optional_keys_cover_every_builtin_endpoint_lane():
 
 
 class TestCredentialGroups:
-    """凭证「二选一」分组声明的 fail-fast 校验。"""
+    """Fail-fast validation of credential "pick one" group declarations."""
 
     def test_default_empty(self):
         meta = ProviderMeta(display_name="t", required_keys=["api_key"], secret_keys=["api_key"])
@@ -137,7 +138,7 @@ class TestCredentialGroups:
 
 
 class TestFullyCoveredCredentialGroups:
-    """ProviderMeta.fully_covered_credential_groups —— 切组判定的核心真值表。"""
+    """ProviderMeta.fully_covered_credential_groups: the core truth table for group switching decisions."""
 
     def _kling_meta(self) -> ProviderMeta:
         return ProviderMeta(
@@ -162,7 +163,7 @@ class TestFullyCoveredCredentialGroups:
         ]
 
     def test_dual_key_group_partially_submitted_not_matched(self):
-        """只提交组内一个 key（如仅轮换 secret_key）不算完整覆盖该组。"""
+        """Submitting only one key of a group (e.g. rotating only secret_key) does not count as fully covering the group."""
         meta = self._kling_meta()
         assert meta.fully_covered_credential_groups({"secret_key": "sk"}) == []
 
@@ -174,7 +175,7 @@ class TestFullyCoveredCredentialGroups:
         ]
 
     def test_empty_string_not_counted_as_covering(self):
-        """空字符串视同未提交，不满足组覆盖。"""
+        """An empty string counts as not submitted and does not satisfy group coverage."""
         meta = self._kling_meta()
         assert meta.fully_covered_credential_groups({"api_key": ""}) == []
 
@@ -208,6 +209,8 @@ class TestDefaultConcurrency:
                 default_concurrency={"vidoe": 1},
             )
 
+    # True is an int subclass equal to 1 and must be blocked explicitly; otherwise a config typo default_concurrency={"video": True}
+    # would silently be taken as concurrency 1.
     @pytest.mark.parametrize("bad_limit", [0, -1, "1", 3.0, True])
     def test_non_positive_int_raises(self, bad_limit):
         with pytest.raises(ValueError, match="integer >= 1"):
@@ -219,6 +222,7 @@ class TestDefaultConcurrency:
 
 
 def test_dashscope_declares_wan3_base_url_key():
+    # The wan3-specific maas domain is a separate key: merging it into the general base_url would change the domain of the other models too
     meta = PROVIDER_REGISTRY["dashscope"]
     assert "wan3_base_url" in meta.optional_keys
     assert "base_url" in meta.optional_keys

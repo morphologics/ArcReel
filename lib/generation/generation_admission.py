@@ -44,6 +44,10 @@ async def generation_admission_lock(
 
 @asynccontextmanager
 async def admission_file_lock(*key: str) -> AsyncGenerator[None]:
+    # Creating the lock directory and opening the lock file run in a worker thread. The handle is registered as soon as it
+    # is opened: if a cancel lands during the open, the return value is lost, and this is what closes it.
+    # The script locator is deliberately absent from the key. Rebinding an episode must not let
+    # a new task select the same resource while compensation for the former binding is in flight.
     handles: list[BinaryIO] = []
 
     def _open_lock_file() -> BinaryIO:

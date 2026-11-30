@@ -72,6 +72,8 @@ class TestRetryArtifactDownload:
             raise RuntimeError("config database unavailable")
 
         monkeypatch.setattr("lib.generation.generation_worker.read_video_poll_timeout_seconds", unavailable)
+        # The polling timeout reads the config DB. If it failed after flipping the status there would be no rollback point and the task would stay running forever:
+        # neither claimed by the queue nor eligible for retry-download anymore. So it must read first, then flip.
         queue = _RetryQueue()
         worker = GenerationWorker(queue=queue, executor=None, resume_executor=None)
         with TestClient(self._app(worker), raise_server_exceptions=False) as client:
@@ -120,7 +122,7 @@ class _RenderQueue:
 
 
 def _display_names(request: Request) -> DisplayNames:
-    """两个供应商使用同一模型 ID，显示名按供应商区分。"""
+    """Two providers use the same model ID; display names are distinguished by provider."""
     return make_display_names(
         get_locale(request),
         providers={"custom-2": "我的中转站", "custom-3": "另一家中转站"},
@@ -373,7 +375,6 @@ class TestTaskErrorLocalization:
         assert by_id["legacy"] == "[restart_lost] image 任务无法接续，需手动重试以避免重复计费"
         assert by_id["ok"] is None
         # Text-task problem codes render a translated summary; the raw detail moves to error_detail.
-        # 文本任务的问题码渲染为译文摘要，原文移入 error_detail。
         refused_row = next(t for t in out if t["task_id"] == "refused")
         assert by_id["refused"] == "The model provider refused this request; adjust the input or settings and try again"
         assert refused_row["error_detail"] == "❌ 源文读取失败"
@@ -403,7 +404,7 @@ class TestTaskErrorLocalization:
 
 
 class TestTaskResourceRefs:
-    """任务的条目 ID 带集 ID：列表附上所属集的标题、播出位置与集内 ID，界面据此指称条目。"""
+    """A task's entry ID carries the episode ID: the list attaches the episode's title, episode order position and in-episode ID, which the UI uses to refer to the entry."""
 
     def test_list_and_cancel_preview_carry_the_episode_title_and_position(self, monkeypatch, tmp_path):
         projects = ProjectManager(tmp_path / "projects")

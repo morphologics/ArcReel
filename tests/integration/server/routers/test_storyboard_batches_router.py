@@ -1,6 +1,8 @@
-"""一集分镜图 / 分镜视频批量的 HTTP 面：预览与提交、跳过项、整批拒绝与错误映射。
+"""HTTP surface of an episode's storyboard image / storyboard video batches: preview and submit, skipped items,
+whole-batch refusal and error mapping.
 
-使用真实项目、产物清单、队列与供应商配置；分镜图费用按测试数据库中的各通道单价计算。
+Uses a real project, artifact manifest, queue and provider config; storyboard image cost is computed from
+per-channel unit prices in the test database.
 """
 
 from __future__ import annotations
@@ -188,6 +190,7 @@ async def test_video_batch_without_a_video_model_is_refused_whole_with_reasons(
     assert body["targets"] == [{"unit_id": "E1S01"}]
     assert body["skipped"] == [{"unit_id": "E1S02", "reason": "missing_storyboard"}]
     assert body["admission"]["decision"] == "blocked"
+    # # No usable video model, so this target cannot be priced: no total given, listed as one unpriced item
     assert body["estimated_cost"] is None
     assert body["unpriced_count"] == 1
     (unit,) = body["admission"]["units"]

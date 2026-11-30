@@ -1,10 +1,10 @@
 """
-数据验证工具
+Data validation tools
 
-验证 project.json 和 episode JSON 的数据结构完整性和引用一致性。
+Validates the structural integrity and reference consistency of project.json and episode JSON.
 
-产出的 errors / warnings 是 locale-neutral 的 ``ValidationMessage``（key + params），由各消费
-边界渲染：归档 router 按请求语言渲染，Agent 与 CLI 走默认语言。
+The errors / warnings produced are locale-neutral ``ValidationMessage`` (key + params), rendered at each consuming
+boundary: the archive router renders in the request language, the Agent and CLI use the default language.
 """
 
 from __future__ import annotations
@@ -80,31 +80,41 @@ __all__ = [
     "validate_project",
 ]
 
+#: One-sided upper-bound tolerance (ratio) of a drama shot's speech volume (dialogue lines + voiceover) against the
+#: shot duration. Speech-rate estimation (single source of truth ``lib.speech.speech_rate``) is approximate; a 20%
+#: margin warns only when the speech clearly exceeds the visual duration (long dialogue stuffed into fixed seconds
+#: can't be finished / speech rate abnormally fast). One-sided upper bound: only warns "can't finish", ignores "too
+#: little speech" -- duration is driven by visuals, pauses are legitimate, and this constraint doesn't rewrite it in
+#: reverse. Consumed only by DataValidator; same order of magnitude and same "warn only, don't block" semantics as the
+#: ad total-duration drift threshold.
 DRAMA_SPEECH_OVERFLOW_TOLERANCE = 0.20
 
 logger = logging.getLogger(__name__)
 
 
 def _m(key: str, **params: Any) -> ValidationMessage:
-    """构造一条校验消息（key + params），产出点不做语言渲染。"""
+    """Build one validation message (key + params); no language rendering at the point of production."""
     return ValidationMessage(key, params)
 
 
 def _asset(asset_type: str) -> MessageRef:
-    """资产类别名词的嵌套翻译键，复用 ``asset_type_*`` 一份词表。"""
+    """Nested translation key for asset category nouns, reusing the single ``asset_type_*`` vocabulary."""
     return MessageRef(f"asset_type_{asset_type}")
 
 
 def _allowed(values: Iterable[str]) -> str:
-    """合法取值列表的稳定文本。集合直接代入会走 ``repr``，字符串 hash 随机化下逐进程变序。"""
+    """Stable text of the list of allowed values. Substituting a set directly would go through ``repr``, and with string
+    hash randomization the order varies per process.
+    """
     return ", ".join(sorted(values))
 
 
 def _pydantic_error_summary(exc: ValidationError) -> MessageJoin:
-    """把 ValidationError 压成 ``字段: 原因`` 摘要片段，供 errors 列表内嵌。
+    """Compress a ValidationError into ``field: reason`` summary fragments, for embedding in the errors list.
 
-    自定义校验器把失败原因以翻译键抛出（见 ``lib.episode.episode_ledger``），这里还原成
-    ``MessageRef`` 让原因跟随请求语言；Pydantic 内置报错无可翻译结构，原样并入。
+    Custom validators raise failure reasons as translation keys (see ``lib.episode.episode_ledger``); these are
+    restored here to ``MessageRef`` so the reason follows the request language; Pydantic's built-in errors have no
+    translatable structure and are merged in as-is.
     """
     parts: list[MessagePart] = []
     for err in exc.errors():
@@ -118,7 +128,7 @@ def _pydantic_error_summary(exc: ValidationError) -> MessageJoin:
 
 
 def _custom_error_key(err: Mapping[str, Any]) -> str | None:
-    """自定义校验器抛出的翻译键；内置报错或未登记文案返回 None。"""
+    """Translation key raised by a custom validator; None for built-in errors or unregistered texts."""
     if err.get("type") != "value_error":
         return None
     candidate = str(err.get("ctx", {}).get("error", ""))
@@ -126,11 +136,11 @@ def _custom_error_key(err: Mapping[str, Any]) -> str | None:
 
 
 def _is_parseable_iso_timestamp(value: str) -> bool:
-    """校验字符串能否被解析为 ISO8601 时间点，而不仅仅是「是字符串」。
+    """Check that the string can be parsed as an ISO8601 point in time, not just "is a string".
 
-    前端 ``computeVoiceLegacyNotice`` 用 ``new Date(iso).getTime()`` 解析这类字段做时刻
-    比较，解析失败得到 ``NaN``——NaN 参与的比较恒为 false，会让横幅静默失效而非报错，
-    比字段类型错误更隐蔽，值本身合法性因此也须校验。
+    The frontend ``computeVoiceLegacyNotice`` parses such fields with ``new Date(iso).getTime()`` for time comparison;
+    a parse failure yields ``NaN`` -- comparisons involving NaN are always false, making the banner silently stop
+    working instead of erroring, which is subtler than a wrong field type, so the value itself must be validated too.
     """
     try:
         datetime.fromisoformat(value)
@@ -140,17 +150,25 @@ def _is_parseable_iso_timestamp(value: str) -> bool:
 
 
 def _validate_source_kind(item: Mapping[str, Any], prefix: str, errors: list[ValidationMessage]) -> None:
-    """源文件类型可缺失（按小说读），只拦截非法值（如 ``screen_play``）。"""
+    """The source file type may be missing (read as novel); only invalid values (such as ``screen_play``) are blocked."""
     value = item.get(SOURCE_KIND_FIELD)
     if value is not None and not is_source_kind(value):
         errors.append(_m("val_source_kind_invalid", prefix=prefix, value=value, allowed=", ".join(SOURCE_KINDS)))
 
 
 class DataValidator:
-    """数据验证器"""
+    """Data validator"""
 
+    # content_mode strictly expresses only the "content type"; the "video source" dimension is expressed by the
+    # project-level generation_mode field. The source of truth for the allowed set is lib.agent.profile_manifest, so the
+    # two enums don't drift apart.
     VALID_CONTENT_MODES: ClassVar[set[str]] = set(_VALID_CONTENT_MODES)
+    # Allowed set of generation modes (storyboard / reference_video); the source of truth is
+    # lib.project.project_manager (the creating writer), so the two enums don't drift apart. Required: existing projects
+    # get an explicit value back-filled by the v4->v5 migration; missing is invalid.
     VALID_GENERATION_MODES: ClassVar[set[str]] = set(_VALID_GENERATION_MODES)
+    # Structural plausibility range of reference-to-video unit durations; same source of truth as above (option
+    # membership checks depend on runtime model capabilities and aren't done at the archive layer).
     VALID_UNIT_DURATION_RANGE = REFERENCE_UNIT_DURATION_RANGE
     ID_PATTERN = STORYBOARD_ITEM_ID_PATTERN
     EXTERNAL_URI_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
@@ -186,10 +204,13 @@ class DataValidator:
 
     def __init__(self, projects_dir: str | Path | None = None):
         """
-        初始化验证器
+        Initialize the validator
 
         Args:
-            projects_dir: 项目目录；默认取当前数据根布局的项目目录。
+            projects_dir: projects directory; defaults to the projects directory of the current data-root layout.
+
+
+        Args:
         """
         if projects_dir is None:
             from lib.infra.data_root_layout import DataRootLayout
@@ -211,7 +232,9 @@ class DataValidator:
         missing_ok: bool = False,
         confine_to_default_dir: bool = False,
     ) -> tuple[str | None, tuple[str, dict[str, Any]] | None]:
-        """返回 ``(相对路径, 失败原因)``；失败原因是 ``(key, params)``，``field`` 由调用方补齐。"""
+        """Return ``(relative path, failure reason)``; the failure reason is ``(key, params)``, and ``field`` is filled in by
+        the caller.
+        """
         normalized = str(raw_path).strip().replace("\\", "/")
         if not normalized:
             return None, ("val_path_empty", {})
@@ -295,11 +318,13 @@ class DataValidator:
 
     @staticmethod
     def _validate_episode_ledger_fields(episode: dict[str, Any], prefix: str, errors: list[ValidationMessage]) -> None:
-        """分集账本字段的形状校验（全部可缺失 = 该集无位置记录），形状真相源复用 lib.episode.episode_ledger 模型。
+        """Shape validation of episode ledger fields (all may be missing = the episode has no position record); the shape's
+        source of truth reuses the lib.episode.episode_ledger model.
 
-        ``ledger_status`` 只校验类型：它是咨询性的消费状态，位置真相在 ``source_range``。
-        当前状态集之外的取值按「无状态」容忍不报错——存量 project.json 可能留有历史版本
-        写入的、现已废弃的状态值，为此把老项目整体判成损坏得不偿失。
+        ``ledger_status`` is only type-checked: it is an advisory consumption state; the position truth is in
+        ``source_range``. Values outside the current status set are tolerated as "no status" without error -- existing
+        project.json files may hold now-obsolete status values written by older versions, and declaring whole old projects
+        corrupt for that isn't worth it.
         """
         ledger_status = episode.get("ledger_status")
         if ledger_status is not None and not isinstance(ledger_status, str):
@@ -348,12 +373,12 @@ class DataValidator:
         content_mode: Any,
         errors: list[ValidationMessage],
     ) -> None:
-        """广告/短片项目的专属字段与恒单集约束。
+        """Fields specific to ad/short projects and the always-single-episode constraint.
 
-        target_duration / brief 仅 ad 项目持有；ad 项目不持有 default_duration
-        （分镜按目标总时长预算逐个规划，单个分镜偏好无意义）与 episode_target_duration
-        （整集体量已由 target_duration 预算表达，两套总量口径并存会互相竞争），
-        episodes 恒为第 1 集单条。
+        target_duration / brief are held only by ad projects; ad projects don't hold default_duration (shots are planned
+        one by one against the target total duration budget, a per-shot preference is meaningless) or
+        episode_target_duration (the whole episode's volume is already expressed by the target_duration budget; two
+        coexisting total-amount bases would compete), and episodes is always a single entry for episode 1.
         """
         if content_mode != "ad":
             if project.get("target_duration") is not None:
@@ -406,6 +431,8 @@ class DataValidator:
                 _m("val_content_mode_invalid", value=content_mode, allowed=_allowed(self.VALID_CONTENT_MODES))
             )
 
+        # Generation mode is a required binary: existing projects get an explicit value back-filled by the v4->v5 migration
+        # (including grid re-encoding); there are no default semantics
         generation_mode = project.get("generation_mode")
         if not generation_mode:
             errors.append(_m("val_missing_field", field="generation_mode"))
@@ -418,6 +445,8 @@ class DataValidator:
         if grid_storyboard is not None and not isinstance(grid_storyboard, bool):
             errors.append(_m("val_field_type_bool", field="grid_storyboard"))
 
+        # Project-level speech rate override (reading units / second): optional; when absent it falls back to the language
+        # default; when present it must be within the hard range.
         speech_rate = project.get(SPEECH_RATE_FIELD)
         if speech_rate is not None:
             if isinstance(speech_rate, bool) or not isinstance(speech_rate, (int, float)):
@@ -433,6 +462,9 @@ class DataValidator:
                     )
                 )
 
+        # Per-episode target duration (seconds): optional; absent means no target set; when present it must be an integer
+        # number of seconds within the hard range. Same shape as SPEECH_RATE_FIELD, only the unit is integer -- float seconds
+        # are reported as a type error, not silently rounded.
         episode_target_duration = project.get(EPISODE_TARGET_DURATION_FIELD)
         if episode_target_duration is not None:
             if isinstance(episode_target_duration, bool) or not isinstance(episode_target_duration, int):
@@ -450,6 +482,12 @@ class DataValidator:
 
         self._validate_ad_project_fields(project, content_mode, errors)
 
+        # Style isn't required: both missing and empty string are valid states (no style chosen, custom style image). When
+        # present it must be a string; explicit null isn't allowed either: the v13->v14 migration keeps non-string values
+        # as-is for this to report, and artifact planning would throw on them. When a style template is selected, style must
+        # be the expanded snapshot (ADR 0023); an empty snapshot would make the generation side drop the chosen style; an
+        # empty-string template id is equivalent to null (the create API decides whether to expand the template by
+        # truthiness).
         style = project.get("style")
         style_template_id = project.get("style_template_id")
         if style_template_id is not None and not isinstance(style_template_id, str):
@@ -473,6 +511,8 @@ class DataValidator:
                 episode_num = episode.get("episode")
                 if not isinstance(episode_num, int) or isinstance(episode_num, bool):
                     errors.append(_m("val_episode_missing_num_at", prefix=prefix))
+                # title may be an empty string: writers (script sync / orphan entry registration) write "" when the title is unknown,
+                # to be named later by the user or the Agent
                 if not isinstance(episode.get("title"), str):
                     errors.append(_m("val_episode_missing_title_at", prefix=prefix))
 
@@ -516,6 +556,9 @@ class DataValidator:
                     continue
                 self._validate_asset_description(char_data, "character", char_name, errors)
                 for field_name in char_extra_fields:
+                    # extra_string_fields declared by the spec (voice_style / reference_image etc.), if present, must be strings (may be
+                    # empty), otherwise downstream consumers (e.g. joining reference_image as a path) crash at runtime. None counts as
+                    # "not set" and passes; non-str types fail loudly.
                     val = char_data.get(field_name)
                     if val is not None and not isinstance(val, str):
                         errors.append(
@@ -537,6 +580,10 @@ class DataValidator:
                                 value=repr(val),
                             )
                         )
+                # voice_updated_at isn't in extra_string_fields (a system-only stamp field, deliberately not open to generic PATCH
+                # overwrites), but its type and value still need validating: if an externally edited/imported project.json writes it
+                # as a non-string or unparseable string, the date parsing in the frontend's computeVoiceLegacyNotice silently yields
+                # NaN.
                 voice_updated_at = char_data.get("voice_updated_at")
                 if voice_updated_at is not None and not isinstance(voice_updated_at, str):
                     errors.append(
@@ -578,10 +625,12 @@ class DataValidator:
         entry_name: str,
         errors: list[ValidationMessage],
     ) -> None:
-        """描述是生成资产图的输入，只在生成那一步要求非空；这里只守类型。
+        """The description is an input for sheet generation and is only required to be non-empty at that step; here only its
+        type is guarded.
 
-        空串与缺省都合法；字段存在时须为字符串，null 同样拒绝。description 是 LLM 直写字段，
-        Agent 误传数字 / 对象须在守卫点拒绝，否则会作为合法资产落盘、下游当文本消费时才崩。
+        Empty string and absence are both valid; when present the field must be a string, null is rejected too.
+        description is a field the LLM writes directly; an Agent mistakenly passing a number / object must be rejected at
+        the guard, otherwise it would be stored as a valid asset and only crash when consumed downstream as text.
         """
         if "description" not in entry:
             return
@@ -604,11 +653,12 @@ class DataValidator:
         entry_name: str,
         errors: list[ValidationMessage],
     ) -> None:
-        """校验开启衍生能力的资产条目里的衍生表结构。
+        """Validate the structure of the derivative table in asset entries with the derivative capability.
 
-        衍生表是「衍生名 → {description, <sheet_field>}」的嵌套 dict：两个字段都被下游当
-        文本消费（description 进图像编辑指令、sheet 字段被拼成路径），非字符串会在消费点
-        才崩。缺失视为未设置放行——迁移会为存量条目补空表，新登记走衍生子资源。
+        The derivative table is a nested dict "derivative name -> {description, <sheet_field>}": both fields are consumed
+        downstream as text (description goes into the image edit instruction, the sheet field is joined into a path), so a
+        non-string would only crash at the point of consumption. Missing counts as not set and passes -- migration adds an
+        empty table to existing entries, and new registrations go through the derivative sub-resource.
         """
         spec = ASSET_SPECS[asset_type]
         kind = _asset(asset_type)
@@ -647,6 +697,9 @@ class DataValidator:
         errors: list[ValidationMessage],
     ) -> None:
         for field_name in list_fields:
+            # extra_list_fields declared by the spec (aliases / reference_images / selling_points etc.), if present, must be lists
+            # of strings: downstream joins elements as paths / injects them into prompts as text, and a mixed-in non-str would
+            # crash at runtime. None counts as "not set" and passes; other types fail loudly.
             val = data.get(field_name)
             if val is None:
                 continue
@@ -684,7 +737,9 @@ class DataValidator:
         if not isinstance(catalog, dict):
             errors.append(_m("val_field_must_be_object", field=field_label))
             return
-        asset_type = field_label.rstrip("s")
+        # scene/prop extra_string_fields are currently both empty tuples (see ASSET_SPECS), but are still taken from the spec
+        # to keep "validator in sync with spec" -- adding extra fields to scenes/props in future needs no change here.
+        asset_type = field_label.rstrip("s")  # "scenes" → "scene"; "products" → "product"
         spec = ASSET_SPECS.get(asset_type)
         extra_fields = spec.extra_string_fields if spec else ()
         extra_list_fields = spec.extra_list_fields if spec else ()
@@ -709,13 +764,15 @@ class DataValidator:
             self._validate_asset_list_fields(data, extra_list_fields, kind, name, errors)
 
     def _unregistered_refs(self, refs: list[Any], registered: Container[str]) -> list[Any]:
-        """按 ``lib.project.asset_types`` 的比对坐标系（NFC）挑出未登记的资产引用。
+        """Pick out unregistered asset references by the comparison coordinates (NFC) of ``lib.project.asset_types``.
 
-        剧本里的名字与 project.json 的资产 key 可以是 NFC/NFD 中的任一形态（登记闸口落
-        NFC，存量剧本与桶均不迁移），两侧归一后才判得准；下游各收集器同样归一后索引，
-        校验层与收集层因此对同一份数据给出一致结论。``registered`` 一律取自
-        :class:`lib.references.reference_catalog.ReferenceCatalog`，其名字已在该坐标系中，本函数只
-        归一剧本一侧。资产引用的判等一律经此，不在各字段处按裸字符串做集合差。"""
+        Names in scripts and asset keys in project.json may be in either NFC or NFD form (the registration gate stores NFC;
+        existing scripts and buckets aren't migrated), so both sides must be normalized to judge correctly; downstream
+        collectors index after normalizing too, so the validation layer and the collection layer reach the same conclusion
+        on the same data. ``registered`` always comes from :class:`lib.references.reference_catalog.ReferenceCatalog`,
+        whose names are already in these coordinates, so this function only normalizes the script side. All asset reference
+        equality goes through here; never take set differences of raw strings at individual fields.
+        """
         return [r for r in refs if not isinstance(r, str) or asset_name_comparison_key(r) not in registered]
 
     def _validate_segment_refs(
@@ -729,7 +786,9 @@ class DataValidator:
         field_label: str,
         asset_type: str,
     ) -> None:
-        """校验可缺省的分镜资产引用字段：缺失给 warning，非数组或引用未登记给 error。"""
+        """Validate optional shot asset reference fields: a warning when missing, an error when not an array or a reference is
+        unregistered.
+        """
         if refs is None:
             warnings.append(_m("val_missing_defaults_empty_array", prefix=prefix, field=field_label))
             return
@@ -749,10 +808,11 @@ class DataValidator:
             )
 
     def validate_project_payload(self, project: dict[str, Any]) -> ValidationResult:
-        """对内存中的 project.json dict 做结构校验（不读盘）。
+        """Structurally validate an in-memory project.json dict (no disk read).
 
-        供写入前校验复用——`patch_project` 在 `update_project` 的 mutation 内 apply 改动后、
-        落盘前调用本方法，非法则中止写入，避免「先写后验、失败仍留脏数据」。
+        Reused for pre-write validation -- `patch_project` calls this inside `update_project`'s mutation after applying
+        changes and before writing; if invalid the write is aborted, avoiding "write first, validate later, leaving dirty
+        data on failure".
         """
         errors: list[ValidationMessage] = []
         warnings: list[ValidationMessage] = []
@@ -766,11 +826,11 @@ class DataValidator:
         return ValidationResult(valid=not errors, error_messages=errors)
 
     def validate_project(self, project_name: str) -> ValidationResult:
-        """验证 project.json"""
+        """Validate project.json"""
         return self.validate_project_dir(self.projects_dir / project_name)
 
     def validate_project_dir(self, project_dir: Path) -> ValidationResult:
-        """验证指定目录中的 project.json。"""
+        """Validate the project.json in the given directory."""
         errors: list[ValidationMessage] = []
         warnings: list[ValidationMessage] = []
 
@@ -835,6 +895,9 @@ class DataValidator:
             default_dir="audio",
         )
 
+        # video_generated_at is what the frontend's computeVoiceLegacyNotice uses to compare, by time, the video generation
+        # time against the character voice update time; a non-string or unparseable string yields NaN when parsed there, and
+        # comparisons involving NaN are always false, so the check silently stops working instead of erroring.
         video_generated_at = assets.get("video_generated_at")
         field_name = f"{prefix}.generated_assets.video_generated_at"
         if video_generated_at is not None and not isinstance(video_generated_at, str):
@@ -851,11 +914,13 @@ class DataValidator:
         item: dict[str, Any],
         errors: list[ValidationMessage],
     ) -> None:
-        """校验分镜条目的尾帧快照路径：越界、缺失、目录外均报 error（缺失即悬空引用，不容忍）。
+        """Validate a shot entry's end-frame snapshot path: out of bounds, missing, or outside the directory all report errors
+        (missing means a dangling reference, not tolerated).
 
-        与 generated_assets 内的路径字段不同：尾帧字段只接受服务层写出的 `end_frames/`
-        快照路径（`confine_to_default_dir`），不接受指向 storyboards/scripts 等其它目录
-        内恰好存在的文件——否则字段等于绕过快照复制直接引用源图，废掉解耦设计。
+        Unlike path fields in generated_assets: the end-frame field only accepts `end_frames/` snapshot paths written by
+        the service layer (`confine_to_default_dir`), not files that happen to exist in other directories like
+        storyboards/scripts -- otherwise the field would bypass the snapshot copy and reference the source image directly,
+        defeating the decoupling design.
         """
         self._validate_local_reference(
             project_dir,
@@ -875,7 +940,7 @@ class DataValidator:
         *,
         project_dir: Path | None = None,
     ) -> None:
-        """验证 segments（旁白/解说）"""
+        """Validate segments (narration)"""
         if not isinstance(segments, list):
             errors.append(_m("val_field_must_be_array", field="segments"))
             return
@@ -958,10 +1023,11 @@ class DataValidator:
         language: str | None = None,
         speech_rate_override: float | None = None,
     ) -> None:
-        """验证 scenes（剧情演绎）。
+        """Validate scenes (drama).
 
-        ``language`` 为项目 ``source_language``（说话量上界 warning 的语速按此取，与字幕派生同口径）；
-        ``speech_rate_override`` 为项目级语速覆盖，None 即回退语言默认。
+        ``language`` is the project's ``source_language`` (the speech rate for the speech-volume upper-bound warning is
+        taken from it, same basis as subtitle derivation); ``speech_rate_override`` is the project-level speech rate
+        override; None falls back to the language default.
         """
         if not isinstance(scenes, list):
             errors.append(_m("val_field_must_be_array", field="scenes"))
@@ -1022,10 +1088,21 @@ class DataValidator:
                 asset_type="prop",
             )
 
+            # utterances are the shot-level ordered speech sources; this layer allows the field to be missing; when present it
+            # validates the structure and the kind <-> speaker constraint, same basis as characters_in_scene above (append per
+            # item, don't raise).
             self._validate_utterances(scene.get("utterances"), prefix, errors)
 
+            # One-sided upper-bound warning of speech volume (dialogue lines + voiceover) against shot duration: when the
+            # estimated speech duration exceeds duration x tolerance, only hint "can't finish"; don't block or rewrite duration
+            # (duration is driven by visuals).
             self._warn_scene_speech_overflow(scene, prefix, language, speech_rate_override, warnings)
 
+            # source_text (verbatim source anchor) and scene_description (visual adaptation description) are filled in by the
+            # script plan and passed through by conversion. Mirrors the str fields of the shared model (explicit null is also
+            # rejected under extra=forbid) -- if the key exists it must be a string, explicit null is rejected as well; a missing
+            # key passes (default empty string, existing data lacks the field). Uses `in` to distinguish missing from explicit
+            # null.
             errors.extend(
                 _m("val_field_must_be_string", field=f"{prefix}: {text_field}")
                 for text_field in ("source_text", "scene_description")
@@ -1043,10 +1120,10 @@ class DataValidator:
 
     @staticmethod
     def _validate_utterances(utterances: Any, prefix: str, errors: list[ValidationMessage]) -> None:
-        """校验剧情演绎分镜级 utterances 的结构与 kind ⇄ speaker 约束（缺失放行）。
+        """Validate the structure of drama shot-level utterances and the kind <-> speaker constraint (missing passes).
 
-        每条须为 ``{kind, speaker, text}``：kind ∈ {dialogue, voiceover}、text 非空字符串；
-        dialogue 必带非空 speaker、voiceover 不得带 speaker。逐项 append、不 raise。
+        Each must be ``{kind, speaker, text}``: kind in {dialogue, voiceover}, text a non-empty string; dialogue must have
+        a non-empty speaker, voiceover must not have a speaker. Append per item, don't raise.
         """
         if utterances is None:
             return
@@ -1066,9 +1143,15 @@ class DataValidator:
                 errors.append(_m("val_utterance_text_invalid", prefix=uprefix))
             speaker = item.get("speaker")
             if speaker is not None and not isinstance(speaker, str):
+                # speaker only allows a string or null (mirroring the type constraint Utterance.speaker: str | None): numbers /
+                # booleans / objects fail type validation at the Pydantic layer, and here they fail loudly on the same basis, so an
+                # invalid shape doesn't silently pass structural validation only to crash in Pydantic. Setting has_speaker=True means
+                # "a speaker was provided", so dialogue doesn't additionally report "missing speaker" (the type error is the root
+                # cause).
                 errors.append(_m("val_utterance_speaker_type", prefix=uprefix))
                 has_speaker = True
             else:
+                # String (empty / whitespace-only normalized to "no speaker" on the same basis as Utterance._normalize_speaker) or None
                 has_speaker = isinstance(speaker, str) and bool(speaker.strip())
             if kind == "dialogue" and not has_speaker:
                 errors.append(_m("val_utterance_dialogue_speaker", prefix=uprefix))
@@ -1083,12 +1166,15 @@ class DataValidator:
         speech_rate_override: float | None,
         warnings: list[ValidationMessage],
     ) -> None:
-        """场景说话量（台词 + 画外音）估算时长超 ``duration ×（1 + 容差）`` 时仅 warn（单向上界，不阻塞）。
+        """Only warn when the scene's estimated speech duration (dialogue lines + voiceover) exceeds
+        ``duration x (1 + tolerance)`` (one-sided upper bound, not blocking).
 
-        说话时长按 ``estimate_spoken_seconds``（语速估算单一真相源）对 utterances 逐条求和，与剧情演绎
-        字幕 span 派生同口径；空 / 纯空白 / 脏数据条目估 0 秒。duration 仍由画面驱动、不被此约束反向
-        改写。单向：只警告「说不完」（估算超上界），不管「说话太少」。duration 非正整数、无 utterances
-        时跳过——与 ad 总时长漂移那条同样「只 warn 不阻塞」、不推前端。
+        Speech duration is the sum over utterances by ``estimate_spoken_seconds`` (single source of truth for speech-rate
+        estimation), same basis as drama subtitle span derivation; empty / whitespace-only / dirty entries count as 0
+        seconds. duration is still driven by visuals and not rewritten in reverse by this constraint. One-sided: only warns
+        "can't finish" (estimate exceeds the upper bound), ignores "too little speech". Skipped when duration isn't a
+        positive integer or there are no utterances -- like the ad total-duration drift check, "warn only, don't block",
+        not pushed to the frontend.
         """
         duration = scene.get("duration_seconds")
         if not isinstance(duration, int) or isinstance(duration, bool) or duration <= 0:
@@ -1125,13 +1211,14 @@ class DataValidator:
         *,
         project_dir: Path | None = None,
     ) -> None:
-        """验证 shots（广告/短片）：平铺分镜列表，口播文案一等，商品按名字引用。
+        """Validate shots (ad/short): a flat list of shots, voice-over copy first-class, products referenced by name.
 
-        storyboard 路径的时长成员校验在生成 schema 层（supported_durations 枚举，校验器
-        拿不到供应商能力、只把关正整数）。参考生视频使用 ``video_units``，不经过本函数。
+        Duration membership checks for the storyboard path are at the generation schema layer (supported_durations enum;
+        the validator can't see provider capabilities and only enforces a positive integer). Reference-to-video uses
+        ``video_units`` and doesn't go through this function.
 
-        资产引用一律按 NFC 归一比对（见 ``_validate_segment_refs``），与两条生成路径的
-        各收集器同口径。
+        Asset references are always compared after NFC normalization (see ``_validate_segment_refs``), same basis as the
+        collectors of both generation paths.
         """
         if not isinstance(shots, list):
             errors.append(_m("val_ad_shots_missing"))
@@ -1201,6 +1288,8 @@ class DataValidator:
                 asset_type="product",
             )
 
+            # Ad/short shots may have empty prompts only while pending authoring; for other shots, missing or empty prompts on
+            # either side mean an incomplete structure.
             if shot.get("pending_authoring") is not True:
                 if not shot.get("image_prompt"):
                     errors.append(_m("val_missing_field_at", prefix=prefix, field="image_prompt"))
@@ -1222,7 +1311,9 @@ class DataValidator:
         shots: Any,
         warnings: list[ValidationMessage],
     ) -> None:
-        """ad 剧本总时长偏离 target_duration 超阈值仅 warn，不阻塞（轻量观察，不推前端）。"""
+        """When the ad script's total duration deviates from target_duration beyond the threshold, only warn, don't block
+        (lightweight observation, not pushed to the frontend).
+        """
         target = project.get("target_duration")
         if not isinstance(target, int) or isinstance(target, bool) or target <= 0:
             return
@@ -1250,9 +1341,9 @@ class DataValidator:
         *,
         missing_key: str,
     ) -> None:
-        """校验单个 unit_id 的存在性与唯一性。
+        """Validate the existence and uniqueness of a single unit_id.
 
-        统一校验 ``video_units`` 的 unit_id 存在性与唯一性。
+        Uniformly validates the existence and uniqueness of ``video_units``' unit_id.
         """
         if not unit_id or not isinstance(unit_id, str):
             errors.append(_m(missing_key, prefix=prefix))
@@ -1269,7 +1360,7 @@ class DataValidator:
         *,
         project_dir: Path | None = None,
     ) -> None:
-        """验证 video_units（参考生视频）"""
+        """Validate video_units (reference-to-video)"""
         if not isinstance(video_units, list):
             errors.append(_m("val_video_units_missing"))
             return
@@ -1335,6 +1426,8 @@ class DataValidator:
         if not isinstance(episode.get("episode"), int):
             errors.append(_m("val_episode_missing_num"))
 
+        # Title may be an empty string: the episode name for an empty title is derived by the presentation layer from the
+        # episode order position.
         if "title" not in episode:
             errors.append(_m("val_missing_field", field="title"))
         elif not isinstance(episode["title"], str):
@@ -1352,25 +1445,45 @@ class DataValidator:
         if novel is not None and not isinstance(novel, dict):
             errors.append(_m("val_novel_must_be_object"))
 
+        # The speech rate for the drama speech-volume upper-bound warning comes from the single source of truth
+        # lib.speech.speech_rate: the project-level override takes priority, otherwise the language default for the project's
+        # source_language (missing / dirty values fall back to the default speech rate).
         source_language = project.get("source_language")
         scene_language = source_language if isinstance(source_language, str) else None
         scene_speech_rate = project_speech_rate_override(project)
 
+        # The "video source" dimension is a project-level fact (generation_mode), not carried by the script; the skeleton kind
+        # is resolved uniformly by resolve_declared_kind. Ad/short reference-to-video uses video_units; with generation mode
+        # `storyboard` it uses shots.
         gen_mode = project.get("generation_mode")
         try:
             kind = resolve_declared_kind(content_mode, gen_mode)
         except ValueError:
+            # content_mode present but invalid (legacy/dirty data): resolve_declared_kind fails loudly on this, but the
+            # validator's contract is to report dirty data as structured errors rather than let exceptions propagate. Skip the
+            # subsequent checks that depend on the skeleton kind -- without a valid kind there's no telling which of
+            # segments/scenes/shots to read.
             errors.append(
                 _m("val_content_mode_invalid", value=content_mode, allowed=_allowed(self.VALID_CONTENT_MODES))
             )
             return
         if validate_route:
             try:
+                # The gate lets through historical forms within the family (narration data under the scenes key) and returns the
+                # script's actual skeleton; subsequent dispatch uses that actual kind -- using the declared kind would read such
+                # scripts via nonexistent segments as empty, validating no data at all.
                 kind = ensure_route_skeleton(episode, content_mode, gen_mode)
             except SkeletonRouteMismatchError as exc:
+                # Mismatched script (skeleton and project generation mode in different families): the array required by the
+                # generation mode isn't in the script at all, and reporting "missing segments" field by field would bury the cause --
+                # give the structural conclusion and re-split guidance directly, and skip the subsequent skeleton-based checks. The
+                # same gate refuses generation at the generation entry point; here the same fact is just reported.
                 errors.append(exc.to_validation_message())
                 return
         else:
+            # The edit/view flow must be able to fix existing scripts with a generation mode mismatch; reference validation
+            # dispatches by the actual on-disk skeleton, and the generation entry point still refuses to put such scripts into
+            # production via the generation mode gate, which is on by default.
             kind = resolve_script_kind(episode)
         artifact_root = project_dir if validate_artifacts else None
         if kind == "video_units":
@@ -1408,11 +1521,12 @@ class DataValidator:
                 language=scene_language,
                 speech_rate_override=scene_speech_rate,
             )
+        # resolve_declared_kind only returns four skeletons; an unhandled fifth raises
         else:  # pragma: no cover - resolve_declared_kind 只回四种骨架；第五种未处置即报错
             raise ValueError(f"Unhandled skeleton kind: {kind!r}")
 
     def validate_episode(self, project_name: str, episode_file: str) -> ValidationResult:
-        """验证 episode JSON"""
+        """Validate episode JSON"""
         return self.validate_episode_file(self.projects_dir / project_name, episode_file)
 
     def validate_episode_payload(
@@ -1449,7 +1563,7 @@ class DataValidator:
         project_dir: Path,
         episode_file: str | Path,
     ) -> ValidationResult:
-        """验证指定目录中的剧本文件。"""
+        """Validate the script file in the given directory."""
         project_dir = Path(project_dir)
         project_path = project_dir / "project.json"
         project = load_json_or_none(project_path)
@@ -1482,9 +1596,9 @@ class DataValidator:
 
     def validate_project_tree(self, project_dir: str | Path) -> ValidationResult:
         """
-        验证完整项目目录。
+        Validate the complete project directory.
 
-        除 project.json / episode 结构外，还会验证本地文件引用和顶层附加文件。
+        Besides the project.json / episode structure, also validates local file references and top-level additional files.
         """
         project_dir = Path(project_dir)
         project_result = self.validate_project_dir(project_dir)
@@ -1572,6 +1686,11 @@ class DataValidator:
                     errors,
                     f"episodes[{index}].script_file",
                     default_dir="scripts",
+                    # The ledger entry's script_file is a forward-looking contract (the real value is back-filled when the script is
+                    # generated); splitting before the script exists is a by-design state; out-of-bounds paths are still reported as
+                    # usual. ledger_status doesn't take part in the decision -- the v2->v3 migration no longer back-fills the field, so
+                    # entries of upgraded old projects may never have ledger_status; a valid shape (episode number parses as a positive
+                    # integer) counts as a normal ledger entry
                     missing_ok=parse_positive_episode_num(episode_meta.get("episode")) is not None,
                 )
                 if not resolved_path:
@@ -1608,7 +1727,7 @@ def validate_project(
     project_name: str,
     projects_dir: str | None = None,
 ) -> ValidationResult:
-    """验证 project.json"""
+    """Validate project.json"""
     validator = DataValidator(projects_dir)
     return validator.validate_project(project_name)
 
@@ -1618,7 +1737,7 @@ def validate_episode(
     episode_file: str,
     projects_dir: str | None = None,
 ) -> ValidationResult:
-    """验证 episode JSON"""
+    """Validate episode JSON"""
     validator = DataValidator(projects_dir)
     return validator.validate_episode(project_name, episode_file)
 

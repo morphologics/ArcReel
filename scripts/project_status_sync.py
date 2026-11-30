@@ -36,6 +36,7 @@ STATUS_OPTIONS = {
     "Done": "98236657",
 }
 
+# Issues with these labels do not take part in status transitions: Status is cleared, and views exclude them with a filter.
 OFF_BOARD_LABELS = {"Spec", "parked"}
 
 MUTATION_BATCH = 20
@@ -59,7 +60,7 @@ def gql(query: str, variables: dict[str, Any] | None = None) -> dict[str, Any]:
 
 
 def derive_status(state: str, labels: set[str], has_assignee: bool, has_open_closing_pr: bool) -> str | None:
-    """按优先级派生 Status；返回 None 表示置空。"""
+    """Derive Status by priority; returning None means clearing it."""
     if labels & OFF_BOARD_LABELS:
         return None
     if state == "CLOSED":
@@ -274,6 +275,7 @@ def sync_all() -> None:
 
     _run_mutation_parts(parts)
 
+    # When auto-add or event sync fails, an open issue may not be on the board; add it during reconciliation.
     missing = _open_issue_numbers() - board_numbers
     for number in sorted(missing):
         sync_issue(number)

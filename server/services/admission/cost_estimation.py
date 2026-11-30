@@ -1,4 +1,4 @@
-"""费用估算服务 — 计算预估 + 汇总实际费用。"""
+"""Cost estimation service: compute estimates + aggregate actual costs."""
 
 from __future__ import annotations
 
@@ -77,35 +77,45 @@ logger = logging.getLogger(__name__)
 CostBreakdown = dict[str, float]
 ActualBySegment = dict[str, dict[str, CostBreakdown]]
 UnpricedCounts = Counter[tuple[str, str, str]]
+# Billing types shown on the cost page; text calls do not write segment_id and only land in the project-level totals.
 ACTUAL_COST_TYPES = ("image", "video", "audio")
 
 
+#: All video task-type buckets the read side must enumerate when assigning buckets. Storyboard-mode projects use the
+#: i2v bucket throughout; reference-to-video is bucketed by the shared request projection based on the assets each unit
+#: can currently use. Both buckets are pre-resolved here, avoiding the complexity of deciding which bucket to resolve
+#: per generation mode and shot branch; there are only two buckets, so the cost is bounded.
 _VIDEO_BUCKETS: tuple[VideoGenerationType, ...] = ("i2v", "r2v")
 
+#: Fields in a script entry's ``generated_assets`` that represent generated media, used to detect "has artifacts but no
+#: local call record".
 _GENERATED_MEDIA_FIELDS = ("storyboard_image", "video_clip", "narration_audio")
 _SCRIPT_ITEM_KEYS = ("segments", "scenes", "shots", "video_units")
 
 
 @dataclass(frozen=True, slots=True)
 class BatchCostEstimate:
-    """一整批生成的预估费用：只合计已定价的部分，另数出算不出价的项数。
+    """Estimated cost of a whole generation batch: totals only the priced part and counts the items that cannot be
+    priced.
 
-    ``total`` 按币种分开；``unpriced_count`` 不为 0 时，``total`` 低于这批的真实费用，界面据此提示，
-    不把偏低的合计当作整批的价。
+    ``total`` is split by currency; when ``unpriced_count`` is not 0, ``total`` is below the batch's real cost, and
+    the UI shows a hint based on that rather than presenting the low total as the batch's price.
     """
 
     total: CostBreakdown
     unpriced_count: int
 
     def to_payload(self) -> dict[str, object]:
-        """批量预览端点里的两个字段；没有任何已定价的项时 ``estimated_cost`` 为 ``None``。"""
+        """The two fields in the batch preview endpoint; ``estimated_cost`` is ``None`` when nothing is priced."""
 
         return {"estimated_cost": self.total or None, "unpriced_count": self.unpriced_count}
 
 
 @dataclass(frozen=True, slots=True)
 class VideoRequestQuote:
-    """一次视频请求按当前价格的报价；``amount`` 为 ``None`` 表示未定价，原因见 ``unpriced_reason``。"""
+    """Quote for one video request at current prices; ``amount`` being ``None`` means unpriced, with the reason in
+    ``unpriced_reason``.
+    """
 
     amount: float | None
     currency: str | None
@@ -127,14 +137,16 @@ class VideoRequestQuote:
 
 @dataclass(frozen=True, slots=True)
 class VideoPriceSource:
-    """视频报价要读库的两项：供应商倍率，以及自定义供应商模型的报价来源（内置供应商为 ``None``）。"""
+    """The two items a video quote reads from the DB: the provider multiplier, and the quote source of a custom
+    provider model (``None`` for built-in providers).
+    """
 
     custom: CustomPriceSource | None
     provider_multiplier: float
 
 
 async def load_video_price_source(session: AsyncSession, provider_id: str, model_id: str) -> VideoPriceSource:
-    """读一个视频模型报价所需的价格来源，与结算同一组读取。"""
+    """Read the price sources needed to quote a video model, the same set of reads as settlement."""
     return VideoPriceSource(
         custom=await load_custom_price_source(session, provider_id, model_id),
         provider_multiplier=await get_provider_multiplier(session, provider_id),
@@ -142,11 +154,13 @@ async def load_video_price_source(session: AsyncSession, provider_id: str, model
 
 
 def quote_video_request_from_price(facts: VideoRequestCostFacts, source: VideoPriceSource) -> VideoRequestQuote:
-    """按与结算同一个目录查询与计算器给一次视频请求报价。
+    """Quote one video request with the same catalog lookup and calculator as settlement.
 
-    内置供应商由调用通道按用量契约给出这次请求的计量（需要换算的计量项用通道的估算函数），再交模型目录的
-    价目表计价；有计量项既不能从请求事实得出、也没有估算函数时记为未定价。自定义供应商的模型按所对应条目的
-    价目表计价，计量取调用端点的声明或通用口径，对应不上条目时记为未定价。
+    For built-in providers the call channel provides this request's metering per the usage contract (metered items
+    needing conversion use the channel's estimation function), then the model catalog's price table prices it; it is
+    recorded as unpriced when a metered item can neither be derived from request facts nor has an estimation
+    function. Custom provider models are priced by their matching entry's price table, with metering taken from the
+    call endpoint's declaration or the generic rules; unmatched entries are recorded as unpriced.
     """
     if is_builtin_provider(facts.provider_id):
         usage = builtin_video_metered_usage(facts.provider_id, facts.model_id, facts.provider_request())
@@ -187,7 +201,9 @@ async def quote_video_request(
     facts: VideoRequestCostFacts,
     session_factory: async_sessionmaker[AsyncSession],
 ) -> VideoRequestQuote | None:
-    """读取当前价格来源，给一次视频请求报价；读库失败或调用通道认不出请求时返回 ``None``。"""
+    """Read the current price sources and quote one video request; returns ``None`` when the DB read fails or the call
+    channel does not recognize the request.
+    """
 
     try:
         async with session_factory() as session:
@@ -205,12 +221,15 @@ async def quote_video_request(
 
 
 def _storyboard_aspect_ratio(project: dict[str, Any]) -> str:
-    """分镜图的比例：``aspect_ratio`` 可能是 str 或按资源类型分的 dict，复用生成任务的解析口径。"""
+    """Aspect ratio of the storyboard image: ``aspect_ratio`` may be a str or a dict keyed by resource type; reuses the
+    generation task's parsing rules.
+    """
     raw_ar = project.get("aspect_ratio")
     if isinstance(raw_ar, str):
         return raw_ar
     if isinstance(raw_ar, dict):
         return raw_ar.get("storyboards", "9:16")
+    # narration/ad default to portrait; drama (including the legacy fallback for unknown values) defaults to landscape
     return "9:16" if project.get("content_mode", "narration") in {"narration", "ad"} else "16:9"
 
 
@@ -272,7 +291,7 @@ def _quote_image(
 
 
 def _has_generated_media(project: dict[str, Any], scripts: dict[str, dict[str, Any]]) -> bool:
-    """项目里是否已有生成出的资产图、分镜图、视频或旁白配音。"""
+    """Whether the project already has generated sheets, storyboard images, videos or narration audio."""
     for spec in ASSET_SPECS.values():
         bucket = project.get(spec.bucket_key)
         if isinstance(bucket, dict) and any(
@@ -324,10 +343,11 @@ def _claim_actual(
     segment_id: str,
     cost_types: tuple[str, ...] = ACTUAL_COST_TYPES,
 ) -> dict[str, CostBreakdown]:
-    """认领一份 segment 实付；同一 (记账 key, 类型) 在一次估算中最多返回一次。
+    """Claim one segment's actual cost; the same (billing key, type) is returned at most once in one estimation.
 
-    认领粒度到类型而非整条 key：调用方只消费其中一部分类型时，剩下的仍是未认领状态，
-    由兜底聚合收进「未归属」，不会被整条认领吞掉。
+    Claiming is per type rather than per whole key: when the caller consumes only some types, the rest stay
+    unclaimed and are collected into "unattributed" by the fallback aggregation, not swallowed by claiming the whole
+    key.
     """
     if not segment_id:
         return {}
@@ -344,10 +364,11 @@ def _claim_actual(
 
 
 def _split_cost_across(cost: CostBreakdown, parts: int) -> list[CostBreakdown]:
-    """把一笔按整体计费的费用均摊成 ``parts`` 份，除不尽的余数补给最后一份。
+    """Split a cost billed as a whole into ``parts`` shares, giving the remainder to the last share.
 
-    补余数是为了让分摊结果的合计与原值分文不差：调用方按分摊后的份额累加集/项目合计，
-    若每份都独立 round，误差会随分镜数放大到用户可见的总价上。
+    The remainder is added so the split shares sum to the original value exactly: callers accumulate episode/project
+    totals from the shares, and if each share were rounded independently, the error would grow with the number of
+    shots into a user-visible total.
     """
     if parts <= 0:
         return []
@@ -404,11 +425,19 @@ class CostEstimationService:
         episodes_meta = project_data.get("episodes", [])
         is_reference_video = is_reference_video_project(project_data)
 
+        # Resolve current model config (sharing a single session). Estimates are based on T2I (T2I/I2I are orthogonal
+        # capability slots; a missing T2I must not fall back to I2I, which would price with the wrong capability's
+        # price list).
+        # The project override priority for image/video is resolved uniformly by ConfigResolver, sharing the same
+        # payload>project>global default chain as the execution path; payload is passed as None here (an estimate has
+        # no historical task payload to drain).
         request_facts_lookup = configured_reference_request_facts(project_data, self._resolver)
         reference_facts: dict[VideoGenerationType, VideoRequestFacts] = {}
         end_frame_facts: VideoRequestFacts | VideoRequestFactsFailure | None = None
         if is_reference_video:
             for generation_type in _VIDEO_BUCKETS:
+                # Units that actually use this bucket get a structured blocker from the projector; config problems of
+                # an unused bucket should not bring down the whole cost page.
                 evaluated = await request_facts_lookup(generation_type)
                 if isinstance(evaluated, VideoRequestFacts):
                     reference_facts[generation_type] = evaluated
@@ -431,6 +460,15 @@ class CostEstimationService:
             except (ValueError, SQLAlchemyError):
                 image_provider, image_model = "unknown", "unknown"
 
+            # T2I slot resolution tier: shares the tier selection of ``grid_resolution`` with route enqueueing and
+            # Agent tools, so the estimated grid count does not drift from the actually enqueued count; the same tier
+            # is also the pricing tier for both storyboard image paths. When grid images are not configured, the floor
+            # tier is taken via ``grid_image_size`` (same source as the tier ``execute_grid_task`` sends); when
+            # regular storyboard images are not configured, no resolution is sent, as on the execution side, and the
+            # price table's default tier is used. Resolved before both paths, so grid and non-grid projects share this
+            # one IO. Pricing and execution use the same T2I slot and the same project config, but different identity
+            # keys (registry ``model_id`` here, the constructed backend model on the execution side); on providers
+            # where the two diverge, the estimated tier may differ from the actually rendered tier.
             image_resolution = await resolve_image_resolution(r, project_data)
             image_quality = project_image_quality(project_data, image_provider, image_model)
             grid_allow_large = large_grid_allowed(image_resolution)
@@ -463,12 +501,16 @@ class CostEstimationService:
                 else ("unknown", "unknown")
             )
 
+        # Get actual costs + quote sources of custom provider models (pre-queried from the DB, same source as actual
+        # billing)
         async with self._session_factory() as session:
             actual_by_segment = await UsageRepository(session).get_actual_costs_by_segment(project_name)
             image_price = await load_custom_price_source(session, image_provider, image_model)
             image_multiplier = await get_provider_multiplier(session, image_provider)
             audio_price = await load_custom_price_source(session, audio_provider, audio_model)
             audio_multiplier = await get_provider_multiplier(session, audio_provider)
+            # The two buckets often resolve to the same model; dedupe by identity before looking up the unit price, so
+            # the DB is not hit twice.
             video_prices: dict[tuple[str, str], VideoPriceSource] = {}
             price_identities = list(video_identity.values())
             if isinstance(end_frame_facts, VideoRequestFacts):
@@ -485,8 +527,14 @@ class CostEstimationService:
 
         grid_enabled = grid_storyboard_enabled(project_data)
         aspect_ratio = _storyboard_aspect_ratio(project_data)
+        # Aspect ratio sent with the video request, same parsing as the generation task; Ark converts video tokens by
+        # it
         video_aspect_ratio = resolve_video_aspect_ratio(project_data)
 
+        # Precompute the unit price of regular storyboard images (by the configured resolution tier; estimates use
+        # text-to-image, without reference images). Grid images are priced one by one within the episode by each
+        # grid's aspect ratio; when resolution is not configured, the tier is taken via ``grid_image_size``, as on the
+        # execution side.
         image_unit_cost = _quote_image(
             image_provider,
             image_model,
@@ -515,6 +563,8 @@ class CostEstimationService:
 
         episodes_result = []
         proj_est: dict[str, CostBreakdown] = {}
+        # Items that should have an estimate but were not counted because the model has no price; together with the
+        # actual side, lets the frontend tell "0" from "unknown"
         estimate_unpriced: UnpricedCounts = Counter()
         proj_act: dict[str, CostBreakdown] = {}
         claimed_actual: set[tuple[str, str]] = set()
@@ -525,7 +575,9 @@ class CostEstimationService:
             ep_est: dict[str, CostBreakdown],
             ep_act: dict[str, CostBreakdown],
         ) -> None:
-            """收下一集的估算结果并并入项目级合计（两条估算路径共用的收尾）。"""
+            """Take one episode's estimation result and merge it into the project-level totals (the shared finishing
+            step of both estimation paths).
+            """
             episodes_result.append(
                 {
                     "episode": ep_meta.get("episode"),
@@ -538,13 +590,24 @@ class CostEstimationService:
                 proj_est[cost_type] = _merge_breakdowns(proj_est.get(cost_type, {}), ep_est.get(cost_type, {}))
                 proj_act[cost_type] = _merge_breakdowns(proj_act.get(cost_type, {}), ep_act.get(cost_type, {}))
 
+        # The reference-to-video path skips the shot step; all content modes are billed and shown per self-contained
+        # reference_unit.
+        #
+        # The generation path takes the project generation mode as the single source of truth; the whole project uses
+        # one generation mode, unchanged per episode (the script carries no generation mode info); bucketing inside
+        # reference-to-video is then split per unit by the request projection based on current assets.
+        #
         availability: ReferenceAssetAvailability = _AssumeResolvedAssetsAvailable()
         expansion: ReferenceExpansionCache | None = None
         asset_links: ReferenceAssetLinkCheck | None = None
         if is_reference_video and self._project_path is not None:
             asset_links = configured_asset_link_check(project_path=self._project_path, resolver=self._resolver)
+            # The whole estimation shares one determination: a manifest snapshot is read at construction, read-only,
+            # and put into the worker thread.
             current = await asyncio.to_thread(CurrentReferenceAssets, self._project_path, project_data)
             availability = MemoizedReferenceAssets(current)
+            # The reference catalog and candidate path resolution are likewise shared by the whole estimation, not
+            # rebuilt per unit.
             expansion = ReferenceExpansionCache(project_data, self._project_path)
 
         for ep_meta in episodes_meta:
@@ -578,15 +641,24 @@ class CostEstimationService:
             try:
                 raw_segments, id_key, _, _, _ = get_storyboard_items(script)
             except ScriptEditError as exc:
+                # A single episode's dirty script (corrupted segments/scenes keys) should not make the whole project
+                # cost estimate 5xx; degrade by estimating that episode as 0 (raw_segments=[]) + a warning so ops
+                # know, and the UI can still show the estimates of the other healthy episodes.
                 logger.warning("Cost estimate skipped invalid script %s: %s", script_file, exc)
                 raw_segments, id_key = [], "segment_id"
 
+            # Grid assembly: precompute the image cost share of each segment. Shares are identified by the entry's
+            # position in ``raw_segments``, the same rule as the actual-cost apportionment below (see the reason
+            # there); groups are cut in order by ``group_scenes_by_segment_break``, contiguous with no overlap or
+            # gaps, so the position is the in-group index plus the lengths of the preceding groups.
             grid_cost_per_index: dict[int, tuple[float, str]] = {}
             grid_unpriced_indices: set[int] = set()
             if grid_enabled:
                 group_offset = 0
                 for group in group_scenes_by_segment_break(raw_segments, id_key):
                     n = len(group)
+                    # The grid count comes from the same source as actual enqueueing (plan_grid_chunks): groups over
+                    # the limit are billed by the count after chunking, so estimation and execution do not drift.
                     plans = plan_grid_chunks(group, aspect_ratio, allow_large_grid=grid_allow_large)
                     quotes = [_grid_quote(layout.grid_aspect_ratio) for _, layout in plans]
                     indices = range(group_offset, group_offset + n)
@@ -598,12 +670,20 @@ class CostEstimationService:
                         grid_unpriced_indices.update(indices)
                     group_offset += n
 
+            # --- Grid actual cost apportionment ---
+            # Apportioned shares are identified by the entry's position in raw_segments, not the entry ID: ADR 0053
+            # accepts multiple entries covered by one grid sharing the same ID; positions are unique while IDs are
+            # not, and only organizing by position lets each entry (including same-ID entries) consume its own share
+            # exactly once.
+            # --- Grid actual cost apportionment ---
             grid_to_indices: dict[str, list[int]] = {}
             for idx, seg in enumerate(raw_segments):
                 gid = get_generated_assets(seg).get("grid_id")
                 if gid and seg.get(id_key, ""):
                     grid_to_indices.setdefault(gid, []).append(idx)
 
+            # Compute each position's share grid by grid; the remainder compensation of ``_split_cost_across`` ensures
+            # the shares sum exactly to the frozen actual cost.
             grid_actual_per_index: dict[int, CostBreakdown] = {}
             for gid, indices in grid_to_indices.items():
                 grid_cost = _claim_actual(actual_by_segment, claimed_actual, gid, ("image",)).get("image", {})
@@ -659,10 +739,14 @@ class CostEstimationService:
                     except ValueError:
                         logger.debug("Cannot compute the video estimate for %s", seg_id, exc_info=True)
 
+                # Narration audio is estimated from novel_text (only narration/commentary segments carry source text)
                 novel_text = seg.get("novel_text")
                 narration_text = novel_text.strip() if isinstance(novel_text, str) else ""
                 narration_chars = len(narration_text)
                 if narration_chars and tts_settings is not None:
+                    # Same catalog lookup and calculator as settlement: characters are counted per the price table's
+                    # "CJK character counts as 2"; models priced by token have no estimation function and are recorded
+                    # as unpriced. Custom provider models are priced by their matching entry's price table.
                     audio_requests = (Usage(text=narration_text),)
                     audio_cost = (
                         audio_price.price(
@@ -731,7 +815,13 @@ class CostEstimationService:
 
             _accumulate_episode(ep_meta, segments_result, ep_est, ep_act)
 
+        # Historical billing not claimed by the current script is still real spending. Canonical segment/unit IDs
+        # carry an E{n} prefix and can be backfilled to their episode; records that cannot be identified or whose
+        # episode no longer exists are still included in the project total.
         episodes_by_number = {ep["episode"]: ep for ep in episodes_result}
+        # Episodes whose script file is missing or not yet generated are not in the estimation result, but their
+        # historical spending still belongs to that episode. Add an episode result containing only the actual cost as
+        # needed, so the money shows on the episode row instead of silently falling back to the project total.
         meta_by_number = {ep_meta.get("episode"): ep_meta for ep_meta in episodes_meta}
 
         def _attribution_target(episode_number: int) -> dict[str, Any] | None:
@@ -769,18 +859,25 @@ class CostEstimationService:
                         episode_actual.get("unassigned", {}),
                         amounts,
                     )
+        # Added episode results are appended at the end; re-sort to the episode order of project.json so episode rows
+        # on the cost page do not jump out of order.
         meta_order = {ep_meta.get("episode"): i for i, ep_meta in enumerate(episodes_meta)}
         episodes_result.sort(key=lambda ep: meta_order.get(ep["episode"], len(meta_order)))
 
+        # Project-level actual costs (characters/scenes/props/products sheets; segment_id is null)
         async with self._session_factory() as session:
             usage_repo = UsageRepository(session)
             project_image_by_type = await usage_repo.get_project_image_costs_by_asset_type(project_name)
+            # Successful calls with a NULL cost are unpriced; calls priced at zero (0) are a real 0 and are not
+            # included.
             actual_unpriced: UnpricedCounts = Counter()
             for call_type, provider, model, calls in await usage_repo.get_unpriced_calls_by_model(project_name):
                 actual_unpriced[call_type, provider, model] += calls
             provider_names = await usage_repo.provider_display_names(
                 {provider for _, provider, _ in (*estimate_unpriced, *actual_unpriced)}
             )
+            # Has artifacts but no local media call record (e.g. imported projects, generated on another machine):
+            # actual cost cannot be computed
             missing_local_calls = not await usage_repo.has_media_calls(project_name) and _has_generated_media(
                 project_data, scripts
             )
@@ -788,6 +885,10 @@ class CostEstimationService:
             bucket = project_image_by_type.get(asset_type)
             if bucket:
                 proj_act[asset_type] = bucket
+        # Among billing records with an empty segment_id, sheets are already listed separately by type, and the rest
+        # is still real spending: images that cannot be classified by output_path, and historical video/audio rows
+        # from before the segment_id column was backfilled. They have no episode attribution clue and are only merged
+        # into the project-level "unattributed".
         project_level_actual = actual_by_segment.get(PROJECT_LEVEL_SEGMENT_KEY, {})
         for amounts in (
             project_image_by_type.get("other", {}),
@@ -829,31 +930,37 @@ class CostEstimationService:
         claimed_actual: set[tuple[str, str]],
         unpriced: UnpricedCounts,
     ) -> tuple[list[dict[str, Any]], dict[str, CostBreakdown], dict[str, CostBreakdown]]:
-        """reference_video 集的估值：unit 本身就是展示与计费颗粒度。
+        """Valuation of a reference_video episode: the unit itself is the display and billing granularity.
 
-        unit 本身就是最小可寻址单位，
-        前端画布与费用面板均按 ``unit_id`` 索引（见 ``ReferenceVideoCanvas`` 读
-        ``cost-store`` 的 ``_segmentIndex.get(unit.unit_id)``），故此处不需要
-        ``_split_cost_across`` 这一步。
+        The unit itself is the smallest addressable unit; the frontend canvas and cost panel both index by
+        ``unit_id`` (see ``ReferenceVideoCanvas`` reading ``_segmentIndex.get(unit.unit_id)`` from ``cost-store``),
+        so the ``_split_cost_across`` step is not needed here.
 
-        取档先水合 unit 引用的当前可用图片（文件存在且产物清单认领，与准入、执行同判据；
-        有图 → r2v，无图退化 unit → i2v），再解析该桶模型的能力；声明引用与实际资产分裂时返回
-        结构化 blocker，不换桶伪报价。
-        请求时长基准是 ``unit.duration_seconds``，按它取档后用同桶模型计费，与执行请求的秒数对齐；
-        旁白交付方式不影响视频请求，也不影响这里的报价。
+        Tier selection first hydrates the currently usable images the unit references (file exists and is claimed by
+        the artifact manifest, the same criterion as admission and execution; has images -> r2v, units degraded to
+        no images -> i2v), then resolves the capabilities of that bucket's model; when declared references and
+        actual assets diverge, a structured blocker is returned instead of switching buckets for a fake quote.
+        The request duration basis is ``unit.duration_seconds``; the tier is chosen by it and billed with the same
+        bucket's model, aligned with the seconds of the execution request; the narration delivery method does not
+        affect the video request or this quote.
 
-        无图片/音频估值维度：该模式跳过分镜步骤（无分镜图），unit 正文是一整段、没有可供
-        独立音频计价的旁白/口播文案字段。实付按 ``actual_by_segment[unit_id]`` 三个维度原样透传——``lib/generation/media_generator.py``
-        对 ``resource_type == "reference_videos"`` 的记账以 unit_id 写入 usage 的 segment_id，
-        与本函数的输出 identity 一致。切换模式前按分镜 ID（``E1S1`` 等）记的历史支出不在此
-        呈现：unit 与分镜之间没有映射关系，无处归属。
+        No image/audio valuation dimensions: this mode skips the shot step (no storyboard images), and the unit body
+        is one whole passage without narration/voice-over text fields that could be priced as audio independently.
+        Actual costs are passed through as-is along the three dimensions of ``actual_by_segment[unit_id]``:
+        ``lib/generation/media_generator.py`` writes unit_id into usage's segment_id when billing ``resource_type ==
+        "reference_videos"``, consistent with this function's output identity. Historical spending recorded by shot
+        ID (``E1S1`` etc.) before switching modes is not shown here: there is no mapping between units and shots, so
+        there is nowhere to attribute it.
 
-        正文为空或命中 ``video_unit_replan_problems`` 的 unit 不产生预估：这些 unit 会被
-        ``video_batch_admission.reference_unit_task_spec`` 拒绝，估值给出非零金额会展示一笔查无实据的
-        费用；判据与入队侧共用同一个正文与重规划问题模型，不能自行另起一套处理否则两处会漂移。但该 unit 仍要整条保留、纳入汇总——不可入队只影响能否产生新预估，不影响该
-        unit 是否曾经成功生成过（``actual_by_segment[unit_id]`` 记的是历史实付，与 unit 当前编辑状态
-        无关）：unit 曾成功生成、随后剧本被编辑成不可入队状态，其历史支出不能因此从段级/集级/项目级
-        合计里消失。
+        Units with an empty body or hitting ``video_unit_replan_problems`` produce no estimate: these units would be
+        rejected by ``video_batch_admission.reference_unit_task_spec``, and a non-zero valuation would display a
+        cost with no basis; the criterion shares the same body and replan problem model as the enqueue side and must
+        not set up its own handling, or the two would drift. But the unit is still kept in full and included in the
+        totals: not being enqueueable only affects whether new estimates are produced, not whether the unit was ever
+        successfully generated (``actual_by_segment[unit_id]`` records historical actual cost, unrelated to the
+        unit's current edit state): if a unit was generated successfully and the script was later edited into a
+        non-enqueueable state, its historical spending must not disappear from the segment/episode/project totals
+        because of that.
         """
         segments_result: list[dict[str, Any]] = []
         ep_est: dict[str, CostBreakdown] = {}
@@ -862,20 +969,32 @@ class CostEstimationService:
         projector = ReferenceUnitRequestProjector(request_facts_lookup, availability, asset_links)
 
         def _screen_candidates() -> list[tuple[dict[str, Any], str, bool]]:
+            # (unit, unit_id, enqueueable); filter valid units first, and hydrate only the enqueueable ones.
             candidates: list[tuple[dict[str, Any], str, bool]] = []
             for unit in units:
                 if not isinstance(unit, dict):
                     continue
+                # unit_id must originally be a string: at enqueue execution the unit is located by comparing this
+                # string with the script's raw (unconverted) value (``execute_reference_video_task``); bare truthy
+                # values like numbers/booleans pass this estimate after str(), but at execution the unit would never
+                # be found due to the type mismatch; the estimate must not show a cost that can never actually run.
                 raw_unit_id = unit.get("unit_id")
                 if not isinstance(raw_unit_id, str) or not raw_unit_id:
                     continue
+                # Non-string text (e.g. a bare "text": true/1) likewise must not let a single dirty record abort the
+                # whole estimate.
                 text = unit.get("text")
                 enqueueable = isinstance(text, str) and bool(text.strip()) and not video_unit_replan_problems(unit)
                 candidates.append((unit, raw_unit_id, enqueueable))
             return candidates
 
+        # Scripts edited by the Agent or externally may contain non-numeric duration_seconds (e.g. "bad"/list/dict);
+        # invalid content of a single unit should not fail the whole project estimate, so ValueError/TypeError from
+        # asset resolution, hydration and request projection only skip that unit. Capability resolution errors are
+        # turned into structured blockers by the projector and kept normally in that unit's quote result.
         def _hydrate_episode() -> tuple[list[tuple[dict[str, Any], str, bool]], list[ReferenceUnitHydration | None]]:
             candidates = _screen_candidates()
+            # Aligned item by item with candidates; None at positions that are not enqueueable or failed hydration.
             hydrations: list[ReferenceUnitHydration | None] = []
             for unit, unit_id, enqueueable in candidates:
                 hydration = None
@@ -907,6 +1026,9 @@ class CostEstimationService:
                 hydrations.append(hydration)
             return candidates, hydrations
 
+        # Parsing dialogue lines and mentions per unit is heavy CPU work, and expanding candidates and availability
+        # checks touch the filesystem; filtering and hydration of the whole episode go into the worker thread at once,
+        # not queued unit by unit.
         candidates, hydrations = await asyncio.to_thread(_hydrate_episode)
 
         for (unit, unit_id, enqueueable), hydration in zip(candidates, hydrations, strict=True):
@@ -1002,12 +1124,15 @@ async def estimate_image_batch_cost(
     resolver: ConfigResolver,
     session_factory: async_sessionmaker[AsyncSession],
 ) -> BatchCostEstimate:
-    """一批图片生成按当前项目配置的预估费用：合计已定价的部分，并数出未定价的张数。
+    """Estimated cost of an image generation batch under the current project config: totals the priced part and counts
+    the unpriced images.
 
-    每张图按自己的生图通道计价：文生图与图生图是两个正交的能力槽，可能配置成不同的模型。
-    分辨率档与执行侧同样按通道解析出的模型取，取不到时不下发，按价目表的默认档计。``aspect_ratio`` 是这批
-    图下发的比例（按尺寸计价的模型要用）。供应商解析不出、读库失败或算不出价的通道，它名下的每一张都
-    计入未定价。
+    Each image is priced by its own image-generation channel: text-to-image and image-to-image are two orthogonal
+    capability slots and may be configured with different models.
+    The resolution tier is taken from the model resolved by the channel, as on the execution side; if not available
+    it is not sent, and the price table's default tier is used. ``aspect_ratio`` is the ratio sent for this batch of
+    images (needed by models priced by size). For a channel whose provider cannot be resolved, whose DB read fails
+    or that cannot be priced, every image under it counts as unpriced.
     """
 
     counts = Counter(lanes)
@@ -1094,7 +1219,9 @@ async def _quote_image_lane(
     resolver: ConfigResolver,
     session_factory: async_sessionmaker[AsyncSession],
 ) -> tuple[float, str] | None:
-    """一条生图通道上每张图的预估单价；通道解析不出、读库失败或未定价时返回 ``None``。"""
+    """Estimated unit price per image on one image-generation channel; returns ``None`` when the channel cannot be
+    resolved, the DB read fails or it is unpriced.
+    """
 
     try:
         from lib.config.resolver import project_resolution
@@ -1112,6 +1239,8 @@ async def _quote_image_lane(
                 multiplier=await get_provider_multiplier(session, provider),
                 image_size=resolution,
                 aspect_ratio=aspect_ratio,
+                # Image-to-image only knows it uses reference images, not how many: price tables that need the
+                # reference image count are recorded as unpriced.
                 reference_count=0 if lane == "t2i" else None,
                 stored_quality=project_image_quality(project, provider, model),
             )

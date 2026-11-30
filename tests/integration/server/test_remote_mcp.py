@@ -201,7 +201,9 @@ async def test_remote_mcp_always_rejects_anonymous(remote_server, monkeypatch, a
 
 @pytest.mark.parametrize("path", ["/mcp", "/mcp/"])
 async def test_remote_mcp_serves_endpoint_without_redirect(remote_server, path: str) -> None:
-    """规范端点 ``/mcp`` 与兼容入口 ``/mcp/`` 都直接处理：不跟随 POST 重定向的客户端也能接入。"""
+    """Both the canonical endpoint ``/mcp`` and the compatibility entry ``/mcp/`` are handled directly: clients
+    that do not follow POST redirects can connect too.
+    """
     app = _mounted(remote_server)
     async with (
         remote_server.session_manager.run(),
@@ -220,7 +222,9 @@ async def test_remote_mcp_serves_endpoint_without_redirect(remote_server, path: 
     "metadata_path", ["/.well-known/oauth-protected-resource/mcp", "/mcp/.well-known/oauth-protected-resource"]
 )
 async def test_remote_mcp_does_not_advertise_oauth_discovery(remote_server, metadata_path: str) -> None:
-    """只认静态 arc- API Key、没有授权服务器：401 是普通 Bearer challenge，也不提供受保护资源元数据。"""
+    """Only static arc- API Keys, no authorization server: 401 is a plain Bearer challenge, and no protected
+    resource metadata is offered.
+    """
     app = _mounted(remote_server)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
         challenge = await client.post(
@@ -247,7 +251,9 @@ _INITIALIZE_REQUEST = {
 
 
 async def test_remote_mcp_accepts_non_loopback_host_header(remote_server) -> None:
-    """任意 Host 都能到达端点：边界由每请求强制的 arc- API Key 承担，不由 Host 白名单承担。"""
+    """Any Host can reach the endpoint: the boundary is carried by the arc- API Key enforced on every request, not by
+    a Host allowlist.
+    """
     app = _mounted(remote_server)
     async with (
         remote_server.session_manager.run(),
@@ -276,10 +282,11 @@ async def test_remote_mcp_accepts_non_loopback_host_header(remote_server) -> Non
 async def test_remote_mcp_mount_inherits_app_cors_allowlist(
     remote_server, monkeypatch, origin: str, allowed: bool
 ) -> None:
-    """浏览器型客户端的跨源防护由应用级 CORSMiddleware 单点承担，``/mcp`` 挂载被一并覆盖。
+    """Cross-origin protection for browser-type clients is carried at a single point by the app-level
+    CORSMiddleware, and the ``/mcp`` mount is covered with it.
 
-    MCP 的 POST 带 Authorization 与 JSON body，浏览器必先发预检；不在 ``CORS_ORIGINS`` 里的
-    Origin 在预检阶段即被拒，实际请求不会发出。
+    MCP POSTs carry Authorization and a JSON body, so browsers must send a preflight first; an Origin not in
+    ``CORS_ORIGINS`` is refused at the preflight stage and the actual request is never sent.
     """
     monkeypatch.setenv("CORS_ORIGINS", "https://arcreel.example.com")
     host = RemoteMCPHost(server_factory=lambda: remote_server)
@@ -576,6 +583,7 @@ async def test_remote_grid_list_only_returns_preview_without_a_batch(
 ) -> None:
     project = remote_projects.load_project("demo")
     project["grid_storyboard"] = True
+    # Preview rendering of grid records located by episode: the script must already be bound to an episode number
     project["episodes"] = [{"episode": 1, "script_file": "episode_1.json"}]
     remote_projects.save_project("demo", project)
 
@@ -606,7 +614,9 @@ async def test_remote_grid_list_only_returns_preview_without_a_batch(
 async def test_remote_media_runtime_validates_shared_schema_and_forwards_nested_instruction(
     remote_batch_server, remote_projects: ProjectManager
 ) -> None:
-    """远程 adapter 按共享 schema 校验，并把嵌套编辑指令完整转发给 handler。"""
+    """The remote adapter validates against the shared schema and forwards the nested edit instruction to the
+    handler in full.
+    """
     remote_batch_server, queue = remote_batch_server
     instruction = "把头发改成红色，保留原有发型"
     args = {
@@ -980,6 +990,7 @@ async def test_remote_mcp_text_generation_and_script_patch_return_structured_con
     assert refused.isError
     assert refused_problem["code"] == "script_overwrite_required"
     assert refused_problem["params"]["script_overwrite"]["entries"] == []
+    # The receipt body is the server-generated loss listing, the same text as in params.
     assert refused_problem["params"]["script_overwrite"]["text"] in refused_problem["detail"]
     assert not confirmed.isError
     assert confirmed.structuredContent["text_generation"]["message"]
@@ -1149,6 +1160,7 @@ def _plant_migration_failure(project_dir: Path, origin: str) -> None:
             ),
             encoding="utf-8",
         )
+    # The decision record itself cannot be read: the OSError text carries the record file's absolute path
     else:
         (project_dir / MIGRATION_FAILURE_FILENAME).mkdir()
 
@@ -1157,7 +1169,9 @@ def _plant_migration_failure(project_dir: Path, origin: str) -> None:
 async def test_remote_workflow_plan_names_migration_failures_by_project_relative_path(
     remote_projects: ProjectManager, origin: str
 ) -> None:
-    """迁移失败原因经成功返回值回给远程 Agent：只带项目内相对路径，仍能定位问题文件。"""
+    """Migration failure reasons go back to the remote Agent via the success return value: only project-relative
+    paths, still enough to locate the problem file.
+    """
     project_dir = remote_projects.get_project_path("demo")
     _plant_migration_failure(project_dir, origin)
 

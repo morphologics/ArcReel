@@ -1,15 +1,16 @@
-"""衍生资产图随改名一起搬迁：图、版本历史与产物清单键（见 ``docs/adr/0072``）。
+"""Derivative sheets move along with renames: the image, version history and artifact-manifest key (see
+``docs/adr/0072``).
 
-衍生资产图的落盘坐标完全由两段名字决定（``characters/derivatives/{本体}/{衍生}.png``、
-版本资源 id ``本体/衍生``、清单键 ``asset_sheet("character", "本体/衍生")``）。任一段名字
-一改，这三样都得跟着走，否则改名后那张图既不在新坐标下，也不再被任何登记引用。
+A derivative sheet's on-disk coordinates are fully determined by the two name segments
+rename the image is neither under the new coordinates nor referenced by any registration.
 
-本体改名与衍生改名只差在改的是哪一段，落盘动作同形，因此共用同一份规划：调用方给出
-（旧本体名 → 新本体名）与一组（旧衍生名 → 新衍生名），本模块把全部动作算齐再交还，
-让「零写入的预检」与「按序落盘」落在调用方的同一把锁与同一次正式事务里。
+Renaming the base look and renaming a derivative differ only in which segment changes; the disk actions have the
+same shape, so they share one plan: the caller gives (old base name -> new base name) and a set of (old
+derivative name -> new derivative name); this module computes all actions and hands them back, so the "zero-write
+pre-check" and "ordered write to disk" happen under the caller's same lock and the same formal transaction.
 
-与 :mod:`lib.project.asset_trash` 是一对：那边是登记消失时三样一起进项目回收站，这边是登记
-改名时三样一起搬。
+Paired with :mod:`lib.project.asset_trash`: there, all three go into the project trash together when the
+registration disappears; here, all three move together when the registration is renamed.
 """
 
 from __future__ import annotations
@@ -42,10 +43,11 @@ _SHEET_FIELD = ASSET_SPECS[DERIVATIVE_ASSET_TYPE].sheet_field
 
 @dataclass(frozen=True, slots=True)
 class DerivativeSheetRelocation:
-    """一次改名要对衍生资产图做的全部落盘动作，规划期算齐、落盘期照做。
+    """All disk actions a rename must perform on derivative sheets, computed at planning time and executed at write time.
 
-    ``relocate`` 搬图与版本历史，``commit_manifest`` 在调用方的正式事务里重键清单。
-    两步都幂等：源已不在就跳过，中途失败重跑同一次改名即可收敛。
+    ``relocate`` moves images and version history, ``commit_manifest`` re-keys the manifest in the caller's formal
+    transaction. Both steps are idempotent: a missing source is skipped, and after a mid-way failure rerunning the
+    same rename converges.
     """
 
     moves: tuple[tuple[Path, Path], ...]
@@ -56,7 +58,7 @@ class DerivativeSheetRelocation:
     _version_manager: VersionManager
 
     def relocate(self) -> None:
-        """搬图与版本快照，最后收掉空掉的旧目录。"""
+        """Move images and version snapshots, finally removing the emptied old directories."""
         for source, destination in self.moves:
             if source.exists():
                 destination.parent.mkdir(parents=True, exist_ok=True)
@@ -65,11 +67,15 @@ class DerivativeSheetRelocation:
         for old_id, new_id in self.version_renames:
             self._version_manager.rename_resource(CHARACTER_DERIVATIVE_RESOURCE_TYPE, old_id, new_id)
         for directory in self.retired_dirs:
+            # Non-empty, nonexistent or no permission are not errors: the directory is only a container, leaving it affects no
+            # registration.
             with contextlib.suppress(OSError):
                 directory.rmdir()  # hard-delete: infra -- 衍生图搬走后的空目录
 
     def commit_manifest(self) -> None:
-        """把每个衍生的清单条目重键到新 id。各计划的键互不相交，逐个 CAS 提交安全。"""
+        """Re-key each derivative's manifest entry to the new id. The plans' keys are disjoint, so committing each by CAS is
+        safe.
+        """
         for plan in self.manifest_plans:
             plan.commit()
 
@@ -83,18 +89,24 @@ def plan_derivative_sheet_relocation(
     renames: Sequence[tuple[str, str]],
     carry_unlisted: bool = True,
 ) -> DerivativeSheetRelocation:
-    """规划一组衍生资产图的搬迁；只读，不写任何字节。
+    """Plan the relocation of a set of derivative sheets; read-only, writes no bytes.
 
-    ``renames`` 是（旧衍生名 → 新衍生名）：本体改名时每对两段同名，衍生改名时只有一对。
-    本体改名时额外把旧本体目录下**全部**文件一并搬走并收掉旧目录——与
-    :func:`lib.project.asset_rename.plan_asset_file_renames` 同理，字段未写全的生成中间产物
-    不该顶着旧名残留；本体没换名时只动被改名的那一个衍生，同本体的兄弟图不受牵连。
-    ``carry_unlisted=False`` 时只搬 ``renames`` 列出的衍生、不收旧目录：资产合并只迁走一部分衍生，
-    其余的由调用方另行清理。
+    ``renames`` is (old derivative name -> new derivative name): when renaming the base look both segments of each
+    pair are the same; when renaming a derivative there is only one pair. When renaming the base look, additionally
+    move **all** files under the old base directory and remove the old directory -- same reasoning as
+    :func:`lib.project.asset_rename.plan_asset_file_renames`: in-progress generation intermediates with incomplete
+    fields shouldn't remain under the old name; when the base look isn't renamed, only the renamed derivative is
+    touched and sibling images of the same base look are unaffected. With ``carry_unlisted=False`` only the
+    derivatives listed in ``renames`` are moved and the old directory is not removed: an asset merge moves only some
+    derivatives, and the caller cleans up the rest separately.
 
     Raises:
-        AssetRenameFileCollisionError: 某个迁移目标路径已被他人占用。
-        AssetRenameHistoryCollisionError: 新 id 下已有属于别的衍生的版本历史。
+        AssetRenameFileCollisionError: a target path of the move is already taken by someone else.
+        AssetRenameHistoryCollisionError: the new id already has version history belonging to another derivative.
+
+
+
+    Raises:
     """
     owner_moved = normalize_asset_name(old_owner) != normalize_asset_name(new_owner)
     stem_map = {normalize_asset_name(old): new for old, new in renames}
@@ -130,6 +142,8 @@ def plan_derivative_sheet_relocation(
         new_id = derivative_artifact_id(new_owner, new_name)
         if old_id == new_id:
             continue
+        # dry-run turns "someone else's history already under the new id" into a zero-write stop here, same basis as base
+        # look renames.
         snapshots += version_manager.rename_resource(CHARACTER_DERIVATIVE_RESOURCE_TYPE, old_id, new_id, dry_run=True)
         version_renames.append((old_id, new_id))
         if manifest is not None:
@@ -149,6 +163,8 @@ def plan_derivative_sheet_relocation(
         moves=tuple(moves),
         version_renames=tuple(version_renames),
         manifest_plans=tuple(manifest_plans),
+        # The base look was renamed, so the old base's two container directories are obsolete; derivative renames within
+        # the same base look don't touch directories.
         retired_dirs=(
             (source_dir, project_dir / derivative_version_dir(old_owner)) if owner_moved and carry_unlisted else ()
         ),
@@ -164,16 +180,19 @@ def rewrite_derivative_sheet_paths(
     new_owner: str,
     renames: Sequence[tuple[str, str]],
 ) -> int:
-    """就地把衍生条目里的资产图路径改到新坐标，返回改写数。
+    """Rewrite sheet paths in derivative entries to the new coordinates in place; return the number rewritten.
 
-    只动值恰好等于旧坐标规范路径的字段——与 :func:`lib.project.asset_rename.rewrite_entry_paths`
-    同一条判断：指到别处的路径不在搬迁范围内，改了字段反而把一条有效引用指空。
+    Only touch fields whose value exactly equals the canonical path of the old coordinates -- same rule as
+    :func:`lib.project.asset_rename.rewrite_entry_paths`: paths pointing elsewhere are outside the move, and changing
+    the field would instead blank a valid reference.
     """
     table = entry.get(DERIVATIVES_FIELD)
     if not isinstance(table, dict):
         return 0
     count = 0
     for old_name, new_name in renames:
+        # The entry's key may already have been changed to the new name by the caller, or still be the old name (derivative
+        # names don't change when the base look is renamed).
         derivative = table.get(new_name) if new_name in table else table.get(old_name)
         if not isinstance(derivative, dict):
             continue
@@ -190,7 +209,9 @@ def rewrite_derivative_sheet_paths(
 
 
 def owner_derivative_renames(entry: Mapping[str, Any] | None) -> tuple[tuple[str, str], ...]:
-    """本体改名时的改名对：每个衍生自身不改名，只随本体换目录。"""
+    """Rename pairs when the base look is renamed: each derivative keeps its own name and only moves directory with the
+    base look.
+    """
     return tuple((name, name) for name in derivative_table(entry))
 
 

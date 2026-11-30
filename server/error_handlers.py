@@ -94,13 +94,11 @@ VALIDATION_FAILED_CODE = "validation_failed"
 
 _CODE_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
 # Param names whose values are never echoed in ``params`` (credentials). ``max_tokens`` / ``key_id`` stay.
-# 值永不回显到 ``params`` 的参数名（凭证）。``max_tokens`` / ``key_id`` 保留。
 _SECRET_PARAM = re.compile(
     r"(?:^|_)(?:api_?key|secret|password|passwd|token|credential|credentials|authorization|cookie)$", re.IGNORECASE
 )
 # Absolute server paths inside a param value (POSIX with two or more segments, Windows drive paths). Relative project
 # paths (``scripts/episode_1.json``) and URLs stay.
-# 参数值里的服务器绝对路径（两段以上的 POSIX 路径、Windows 盘符路径）。项目相对路径与 URL 保留。
 _ABSOLUTE_PATH = re.compile(r"(?<![\w.:/~-])/(?:[^\s/'\"]+/)+[^\s'\"]*|\b[A-Za-z]:[\\/][^\s'\"]*")
 _PATH_PLACEHOLDER = "<path>"
 
@@ -123,7 +121,6 @@ class ErrorResponse(BaseModel):
 
 
 #: App-level OpenAPI ``responses``: every operation may answer 4XX / 5XX with ``ErrorResponse``.
-#: app 级 OpenAPI ``responses``：每个操作都可能以 ``ErrorResponse`` 回 4XX / 5XX。
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     "4XX": {"model": ErrorResponse, "description": "Client error"},
     "5XX": {"model": ErrorResponse, "description": "Server error"},
@@ -171,7 +168,6 @@ def _json_safe(value: Any) -> Any:
     key, params = getattr(value, "key", None), getattr(value, "params", None)
     if isinstance(key, str) and isinstance(params, Mapping):
         # A nested locale-neutral message (``ValidationMessage``): its code and params, not its repr.
-        # 嵌套的 locale-neutral 消息（``ValidationMessage``）：取其码与参数，不取 repr。
         return {"code": key, "params": _json_safe(params)}
     return str(value)
 
@@ -273,11 +269,12 @@ def _validation_errors(errors: Sequence[Any]) -> list[dict[str, Any]]:
 
 
 def script_edit_detail(exc: ScriptEditError, _t: Callable[..., str]) -> str:
-    """``ScriptEditError`` → 用户可见 detail 的单点映射。
+    """Single-point mapping of ``ScriptEditError`` → user-visible detail.
 
-    reason 走 ``exc.key``/``exc.params`` 按请求语言翻译，不嵌 ``str(exc)``——后者文案固定
-    中文，会在 en/vi 响应里混入中文原文。仍自行 ``except ScriptEditError`` 的路由与本模块
-    的全局 handler 共用本函数，避免同一表达式散落多处各自演化。
+    reason is translated in the request language via ``exc.key``/``exc.params`` and does not embed ``str(exc)`` --
+    the latter has fixed Chinese text and would mix Chinese into en/vi responses. Routes that still do their own
+    ``except ScriptEditError`` share this function with this module's global handler, so the same expression is not
+    scattered around evolving separately.
     """
     return _t("script_data_corrupted", reason=_t(exc.key, **exc.params))
 
@@ -288,14 +285,14 @@ def _cors_headers_for(
     allow_origins: Sequence[str],
     allow_credentials: bool,
 ) -> dict[str, str]:
-    """为兜底 500 响应手工补 CORS 头，逻辑对齐 Starlette ``CORSMiddleware.send()``。
+    """Manually add CORS headers to the fallback 500 response, logic aligned with Starlette ``CORSMiddleware.send()``.
 
-    ``ServerErrorMiddleware`` 发送未预期异常的 500 响应时用的是最外层原始
-    ``send``（闭包参数），绕过所有内层中间件的 send 包装——包括注册在更内层的
-    ``CORSMiddleware``。跨域前端因此只会看到 network error，看不到真正的
-    500 body。调整中间件注册顺序无效（``Exception``/500 恒定路由到
-    ``ServerErrorMiddleware``），只能在 handler 内按与 app 一致的 CORS 配置
-    手工计算并附加响应头。
+    When ``ServerErrorMiddleware`` sends the 500 response for an unexpected exception, it uses the outermost raw
+    ``send`` (closure parameter), bypassing every inner middleware's send wrapper -- including ``CORSMiddleware``
+    registered further inside. A cross-origin frontend therefore only sees a network error, not the real 500 body.
+    Reordering middleware registration does not help (``Exception``/500 always routes to ``ServerErrorMiddleware``),
+    so the only option is to compute and attach the headers by hand in the handler with the same CORS config as the
+    app.
     """
     origin = request.headers.get("origin")
     if origin is None:
@@ -321,11 +318,11 @@ def register_error_handlers(
     cors_allow_origins: Sequence[str] = ("*",),
     cors_allow_credentials: bool = False,
 ) -> None:
-    """注册全部 app 级异常处理器。测试中对 bare ``FastAPI()`` 同样适用。
+    """Register all app-level exception handlers. Also works on a bare ``FastAPI()`` in tests.
 
-    ``cors_allow_origins``/``cors_allow_credentials`` 须与 app 上实际注册的
-    ``CORSMiddleware`` 配置一致（见 ``_handle_unexpected`` 内的说明与
-    ``server/app.py`` 调用处），默认值对应「未配置 CORS」的保守场景。
+    ``cors_allow_origins``/``cors_allow_credentials`` must match the ``CORSMiddleware`` config actually registered
+    on the app (see the notes in ``_handle_unexpected`` and the call site in ``server/app.py``); the defaults
+    correspond to the conservative "CORS not configured" case.
     """
 
     @app.exception_handler(ApiError)
@@ -334,7 +331,6 @@ def register_error_handlers(
         names = await request_display_names(request)
         # code = the i18n key (or the problem code raised as the key); params = the raw render params (machine IDs,
         # not display names).
-        # code = i18n key（或作为 key 抛出的问题码）；params = 原始渲染参数（机器 ID，不是显示名）。
         content = error_body(
             render_generation_input_error(exc.key, exc.params, _t, names),
             _as_code(exc.key) or generic_error_code(exc.status_code),
@@ -347,14 +343,12 @@ def register_error_handlers(
 
     # YouReel (G4): registered on Starlette's base class, so the router's own 404 / 405 (raised as Starlette
     # HTTPException, not FastAPI's subclass) carry a code too.
-    # YouReel（G4）：注册在 Starlette 基类上，路由器自身的 404 / 405（Starlette HTTPException）同样带码。
     @app.exception_handler(StarletteHTTPException)
     async def _handle_http_error(request: Request, exc: StarletteHTTPException) -> Response:
         if exc.status_code in {204, 304}:
             # Bodiless statuses, as Starlette's default handler. / 无响应体的状态，同 Starlette 默认处理。
             return Response(status_code=exc.status_code, headers=exc.headers)
         # Code and params come from the detail as raised, before presentation rewrites the text.
-        # 码与参数按抛出时的 detail 取，在呈现改写文案之前。
         code, params = http_exception_code_and_params(request, exc)
         detail = await present_request_diagnostics(exc.detail, request, get_translator(request))
         detail = with_problem_locations(request, detail)
@@ -370,7 +364,6 @@ def register_error_handlers(
             if key in error_types:
                 return JSONResponse(status_code=422, content=error_body(_t(key), key))
         # detail stays FastAPI's list (the studio UI joins its ``msg``s); params.errors repeats it compactly.
-        # detail 保持 FastAPI 的列表（studio UI 拼接其 ``msg``）；params.errors 精简复述。
         return JSONResponse(
             status_code=422,
             content=error_body(
@@ -390,12 +383,13 @@ def register_error_handlers(
 
     @app.exception_handler(ModelNotInCatalogError)
     async def _handle_model_not_in_catalog(request: Request, exc: ModelNotInCatalogError) -> JSONResponse:
+        # A built-in model referenced in settings or the project is no longer in the provider's model list (delisted):
+        # prompt the user to choose again, do not treat it as a server error
         _t = get_translator(request)
         names = await request_display_names(request)
         message = render_message(failure_message_key(exc.code, exc.params), exc.params, _t, names)
         detail = await present_request_diagnostics(message, request, _t)
         # code = the stable failure code (model_not_in_provider_catalog / provider_unsupported_media), as the worker
-        # persists it. / code = 稳定失败码，与 worker 落库一致。
         return JSONResponse(status_code=400, content=error_body(detail, exc.code, machine_params(request, exc.params)))
 
     @app.exception_handler(ActiveTaskRequestConflict)
@@ -421,7 +415,6 @@ def register_error_handlers(
         _t = get_translator(request)
         detail = await present_request_diagnostics(script_edit_detail(exc, _t), request, _t)
         # The reason's own key and params ride along as reason_code / reason_params.
-        # reason 自身的 key 与 params 以 reason_code / reason_params 附带。
         params = {
             "reason_code": _as_code(exc.key) or "script_edit_error",
             "reason_params": machine_params(request, exc.params),
@@ -430,19 +423,20 @@ def register_error_handlers(
 
     @app.exception_handler(FileNotFoundError)
     async def _handle_file_not_found(request: Request, exc: FileNotFoundError) -> JSONResponse:
+        # Do not return str(exc): exception messages from load_script etc. contain absolute server paths, log only
         logger.warning("resource not found: %s %s (%s)", request.method, request.url.path, exc)
         _t = get_translator(request)
         return JSONResponse(status_code=404, content=error_body(_t("resource_not_found"), "resource_not_found"))
 
     @app.exception_handler(Exception)
     async def _handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
-        # 未预期异常的消息可能含服务器路径等内部细节，一律通用 500。
-        # Starlette 发送本响应后会 re-raise，堆栈由 request_logging_middleware /
-        # uvicorn 记录，此处不重复打印。
+        # Messages of unexpected exceptions may contain internal details such as server paths, so always return a
+        # generic 500. Starlette re-raises after sending this response, and the stack is logged by
+        # request_logging_middleware / uvicorn, so it is not printed again here.
+        # ServerErrorMiddleware always sends this response with the outermost raw send, bypassing CORSMiddleware (see
+        # the _cors_headers_for docs) -- add the CORS headers by hand, otherwise a cross-origin frontend would treat
+        # this 500 as a network error.
         #
-        # ServerErrorMiddleware 恒定用最外层原始 send 发送本响应，绕过
-        # CORSMiddleware（见 _cors_headers_for 文档）——手工补上 CORS 头，
-        # 否则跨域前端会把这个 500 当成 network error。
         _t = get_translator(request)
         headers = _cors_headers_for(
             request,

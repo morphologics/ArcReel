@@ -1,8 +1,9 @@
-"""端点测试三模式共用的输入值对象：调用参数、凭证、素材。
+"""Input value objects shared by the three endpoint test modes: call parameters, credentials, materials.
 
-参数集与 ``VideoGenerationRequest`` 同名，唯独没有 seed——产品界面无处设置它，试跑里恒为 null
-只会让模板把键删掉，留一个永远走不到的分支。素材不落资产库、不进项目：调用方读进内存交给这里，
-用完即丢。
+The parameter set has the same names as ``VideoGenerationRequest``, except there is no seed -- the product UI has
+nowhere to set it, and always null in a trial run would only make the template delete the key, leaving a branch that
+is never reached. Materials do not go into the asset library or the project: the caller reads them into memory and
+hands them here, discarded after use.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from dataclasses import dataclass, field
 
 from arcreel_market_core.endpoint_definition import AssetData
 
+#: Mapping from material source name (enum of ``inputs.*.source``) to "is list-type"; the multipart field name is the source name.
 ASSET_SOURCES: Mapping[str, bool] = {
     "start_image": False,
     "end_image": False,
@@ -22,7 +24,7 @@ ASSET_SOURCES: Mapping[str, bool] = {
 
 @dataclass(frozen=True)
 class EndpointTestParameters:
-    """一次端点测试的调用参数。"""
+    """Call parameters of one endpoint test."""
 
     model: str
     prompt: str
@@ -34,7 +36,7 @@ class EndpointTestParameters:
 
 @dataclass(frozen=True)
 class EndpointTestCredentials:
-    """内联凭证。按 ``provider_id`` 读库的入口在服务边界换成同一个值对象。"""
+    """Inline credentials. The entry point that reads from the DB by ``provider_id`` converts to the same value object at the service boundary."""
 
     base_url: str
     api_key: str
@@ -51,13 +53,13 @@ class EndpointTestAssets:
         return self.by_source.get(source)
 
     def items(self, source: str) -> list[AssetData]:
-        """列表型来源的素材；缺席或单值来源取空列表。"""
+        """Materials of a list-type source; empty list when absent or for single-value sources."""
         value = self.by_source.get(source)
         if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
             return list(value)
         return []
 
     def single(self, source: str) -> AssetData | None:
-        """单值型来源的素材；缺席即 ``None``。"""
+        """Material of a single-value source; ``None`` when absent."""
         value = self.by_source.get(source)
         return value if isinstance(value, AssetData) else None

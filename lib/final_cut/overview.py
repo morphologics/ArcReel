@@ -1,7 +1,8 @@
-"""一集的剪辑概况：制作进度面板「剪辑」行陈述的现状与提醒。
+"""An episode's edit overview: current state and reminders shown in the "Edit" row of the workflow status panel.
 
-剪辑时间线条数、最近修改那条的问题数（与剪辑时间线读取结果的 issues 同一份），以及成片已落后于
-剪辑时间线的那几条：渲染过的任一版本落后就算。从未出片的剪辑时间线不算落后。
+Number of edit timelines, the issue count of the most recently modified one (the same issues as in the edit
+timeline readout), and the edit timelines whose final cut is behind: any rendered variant being behind counts.
+Edit timelines that were never rendered do not count as behind.
 """
 
 from __future__ import annotations
@@ -60,6 +61,7 @@ async def episode_edit_overview(projects: ProjectManager, project_name: str, epi
     stale: list[TimelineRef] = []
     for summary in summaries:
         for variant in FINAL_CUT_VARIANTS:
+            # Only compare rendered variants: variants without a file read as missing and need no basis rebuild.
             if (summary.id, variant) not in rendered:
                 continue
             status = await final_cuts.status(

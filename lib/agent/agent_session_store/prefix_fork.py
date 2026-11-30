@@ -1,11 +1,12 @@
-"""前缀分叉：把会话 transcript 在锚点之前的部分复制到新 session_id 下。
+"""Prefix fork: copy the part of a session transcript before the anchor under a new session_id.
 
-「以拼装出的前缀供 SDK resume」是非官方用法，风险与知识收敛在本模块（见
-``docs/adr/0058``）。只依赖 SessionStore 协议的 ``load`` / ``append`` /
-``list_subkeys``，不碰 SQL——seq 分配与 summary fold 由 store 自己维护。
+"Feeding an assembled prefix to SDK resume" is an unofficial usage; its risks and knowledge are contained in this module
+(see ``docs/adr/0058``). It only depends on the SessionStore protocol's ``load`` / ``append`` / ``list_subkeys`` and
+doesn't touch SQL -- seq allocation and summary fold are maintained by the store itself.
 
-条目 uuid 原样保留：唯一索引与 SDK 物化目录都以 session_id 分域，跨会话同
-uuid 不照面，因此 parentUuid 链、sidechain 独立图与交叉引用都无需重映射。
+Entry uuids are kept as is: both the unique index and the SDK materialization directory are scoped by session_id, so
+the same uuid across sessions never collides; the parentUuid chain, sidechain independent graphs and cross-references
+need no remapping.
 """
 
 from __future__ import annotations
@@ -20,15 +21,17 @@ from claude_agent_sdk import SessionKey, SessionListSubkeysKey, SessionStoreEntr
 SUBAGENT_SUBPATH_ROOT = "subagents/"
 SUBAGENT_LEAF_PREFIX = "agent-"
 
+# Conversation entry types: a prefix containing none of them is treated as empty. Transcripts often start with
+# non-conversation metadata lines like file-history-snapshot, so a non-zero line count does not mean there is a conversation.
 _CONVERSATION_ENTRY_TYPES = frozenset({"user", "assistant"})
 
 
 class InvalidAnchorError(ValueError):
-    """锚点不是原会话主时间线上的用户消息。"""
+    """The anchor is not a user message on the original session's main timeline."""
 
 
 class SessionStoreLike(Protocol):
-    """本模块用到的 SessionStore 子集。"""
+    """The subset of SessionStore used by this module."""
 
     async def load(self, key: SessionKey) -> list[SessionStoreEntry] | None: ...
 
@@ -41,7 +44,7 @@ class SessionStoreLike(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class PrefixCopyResult:
-    """复制结果。``entries_copied == 0`` 即空前缀，新会话无 transcript 可 resume。"""
+    """Copy result. ``entries_copied == 0`` means an empty prefix; the new session has no transcript to resume."""
 
     entries_copied: int
     subagent_subpaths: tuple[str, ...]
@@ -55,16 +58,17 @@ async def copy_session_prefix(
     anchor_uuid: str,
     new_session_id: str,
 ) -> PrefixCopyResult:
-    """把 ``session_id`` 中锚点之前的条目复制到 ``new_session_id`` 下。
+    """Copy the entries of ``session_id`` before the anchor under ``new_session_id``.
 
-    ``anchor_uuid`` 指向原会话主时间线上的一条用户消息，切片**不含**该条本身
-    ——语义是「回到这条消息发出前」。锚点固定在用户消息边界，前一轮次必然完整
-    收尾，tool_use / tool_result 配对与 subagent 子时间线的完整性由此保证。
+    ``anchor_uuid`` points to a user message on the original session's main timeline; the slice does **not** include
+    that message itself -- the semantics are "go back to before this message was sent". Since the anchor is fixed at a
+    user message boundary, the previous turn is always fully closed, which guarantees tool_use / tool_result pairing and
+    the integrity of subagent sub-timelines.
 
-    命中前缀的 subagent 子时间线整段随行：从前缀内 tool_result 的
-    ``toolUseResult.agentId`` 收集 agent id，对应子路径全量复制。子路径按末段
-    ``agent-<id>`` 匹配，SDK 自身也这么找——它既可能是 ``subagents/agent-<id>``，
-    也可能嵌套在 ``subagents/workflows/<runId>/`` 下。
+    Subagent sub-timelines hit by the prefix come along whole: agent ids are collected from ``toolUseResult.agentId``
+    of tool_results in the prefix and the corresponding subpaths are copied in full. Subpaths are matched by the last
+    segment ``agent-<id>``, as the SDK itself does -- it may be ``subagents/agent-<id>`` or nested under
+    ``subagents/workflows/<runId>/``.
     """
     main_entries = await store.load({"project_key": project_key, "session_id": session_id}) or []
     prefix = _prefix_before_anchor(main_entries, anchor_uuid)
@@ -74,7 +78,7 @@ async def copy_session_prefix(
 
     origin = {"sessionId": session_id, "messageUuid": anchor_uuid}
     rebound = [_rebind(entry, new_session_id=new_session_id, origin=origin) for entry in prefix]
-    # 末条重打时间戳：SDK 自身的 fork 同样如此，供 resume 时的叶子节点判定。
+    # Re-stamp the timestamp of the last entry: the SDK's own fork does the same, for leaf-node detection on resume.
     rebound[-1] = {**rebound[-1], "timestamp": _now_iso()}
 
     await store.append({"project_key": project_key, "session_id": new_session_id}, rebound)
@@ -106,6 +110,9 @@ def _prefix_before_anchor(entries: list[SessionStoreEntry], anchor_uuid: str) ->
         if _entry_type(entry) != "user":
             raise InvalidAnchorError(f"anchor {anchor_uuid} is a {_entry_type(entry)!r} entry, not a user message")
         if _carries_tool_result(entry):
+            # The transcript also writes tool receipts as type:"user" entries, and those with mixed-in text can't be told apart from
+            # real user messages by entry type. Using one as the anchor would leave the paired tool_use dangling at the end of the
+            # prefix, so it is rejected as an invalid anchor.
             raise InvalidAnchorError(f"anchor {anchor_uuid} carries tool results, not a plain user message")
         return entries[:index]
     raise InvalidAnchorError(f"anchor {anchor_uuid} is not on the main timeline of session")
@@ -138,20 +145,22 @@ def _prefix_agent_ids(prefix: list[SessionStoreEntry]) -> set[str]:
 
 
 def _rebind(entry: SessionStoreEntry, *, new_session_id: str, origin: dict[str, str]) -> SessionStoreEntry:
-    """改写条目归属。
+    """Rewrite entry ownership.
 
-    ``sessionId`` 仅在原条目已有时改写，``forkedFrom`` 仅加在 transcript 行上
-    ——subagent 子路径里的 ``agent_metadata`` 条目会被 SDK 原样写成 .meta.json
-    旁车文件，多出的字段会跟着落进去。
+    ``sessionId`` is only rewritten when the original entry has it; ``forkedFrom`` is only added on transcript lines --
+    ``agent_metadata`` entries in subagent subpaths are written by the SDK verbatim as .meta.json sidecar files, and
+    extra fields would end up there too.
     """
     rebound = entry.copy()
     if "sessionId" in rebound:
         rebound["sessionId"] = new_session_id
     if entry.get("uuid"):
+        # SessionStoreEntry only declares type/uuid/timestamp; the transcript's other fields pass through as is per SDK convention, and a TypedDict can't declare such extension keys
         rebound["forkedFrom"] = origin  # pyright: ignore[reportGeneralTypeIssues]  # SessionStoreEntry 只声明 type/uuid/timestamp，transcript 的其余字段按 SDK 约定原样透传，TypedDict 无法声明这类扩展键
     return rebound
 
 
+# The type of historical payloads is not guaranteed to be a string; treat it as object when reading.
 def _entry_type(entry: Mapping[str, object]) -> str:
     entry_type = entry.get("type")
     return entry_type if isinstance(entry_type, str) else ""

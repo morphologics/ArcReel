@@ -1,19 +1,26 @@
 """
-视频项目管理 WebUI - FastAPI 主应用
+Video project management WebUI - FastAPI main application
 
-启动方式:
+How to start:
     cd ArcReel
     uv run uvicorn server.app:app --reload --reload-dir server --reload-dir lib --port 1241
 
-注意：必须用 --reload-dir 限定监视目录，否则 watchfiles 会扫描
-node_modules / .venv / .git / .worktrees 等十几万个文件，单核 CPU 50%+。
+Note: --reload-dir must be used to limit the watched directories, otherwise watchfiles scans over a hundred thousand
+      files in node_modules / .venv / .git / .worktrees etc., at 50%+ of one CPU core.
 
-Windows 原生环境不要加 --reload：uvicorn 启用 reload 时在 Windows 上改用
-SelectorEventLoop，它不支持子进程，内置 Agent 无法拉起 Claude Code。改用：
+On native Windows do not add --reload: when uvicorn enables reload on Windows it switches to SelectorEventLoop,
+which does not support subprocesses, so the built-in Agent cannot launch Claude Code. Use instead:
     uv run uvicorn server.app:app --port 1241
 
-也可以 ``uv run python -m server.app``：监听地址取 LISTEN_HOST / LISTEN_PORT，
-Windows 上自动不开 reload，其他平台开启 reload 并只监视 server 与 lib。
+You can also use ``uv run python -m server.app``: the listen address comes from LISTEN_HOST / LISTEN_PORT; on
+Windows reload is automatically off, on other platforms reload is on and only server and lib are watched.
+
+
+    cd ArcReel
+    uv run uvicorn server.app:app --reload --reload-dir server --reload-dir lib --port 1241
+
+
+    uv run uvicorn server.app:app --port 1241
 """
 
 import asyncio
@@ -147,10 +154,10 @@ from server.shutdown import ShutdownController
 
 
 def assert_no_provider_secrets_in_environ() -> None:
-    """父进程禁止持有任何 provider 密钥；违反即 fail-fast。
+    """The parent process must not hold any provider secret; violating this fails fast.
 
-    Bash 沙箱子进程通过 fork 继承父 env，父进程必须把 provider secrets
-    全部下线到 DB，由 SDK options.env 显式注入子进程。
+    Bash sandbox subprocesses inherit the parent env via fork, so the parent process must move all provider secrets
+    offline into the DB, and the SDK's options.env injects them into the subprocess explicitly.
     """
     leaked = sorted(k for k in PROVIDER_SECRET_KEYS if os.environ.get(k))
     if leaked:
@@ -173,11 +180,11 @@ def _read_sysctl(path: Path) -> str | None:
 
 
 def _diagnose_bwrap_failure() -> str:
-    """根据 host sysctl 状态给出 bwrap 失败的精确修复路径。
+    """Give the precise fix path for a bwrap failure based on the host sysctl state.
 
-    procfs 是宿主机共享的，容器内同样能读到 host sysctl 值，所以这套
-    诊断在 docker 内外都能跑。优先级：Ubuntu 24.04 AppArmor 限制 >
-    传统 unprivileged_userns_clone > max_user_namespaces > 兜底容器配置。
+    procfs is shared with the host, so host sysctl values are readable inside containers too, and this diagnosis
+    works both inside and outside docker. Priority: Ubuntu 24.04 AppArmor restriction > traditional
+    unprivileged_userns_clone > max_user_namespaces > fallback container config.
     """
     parts: list[str] = []
 
@@ -230,14 +237,14 @@ def check_sandbox_available(
     executable_which: Callable[[str], str | None] | None = None,
     subprocess_run: Callable[..., subprocess.CompletedProcess[bytes]] | None = None,
 ) -> bool:
-    """启动期检测 sandbox 工具可用性。
+    """Detect sandbox tool availability at startup.
 
-    返回 ``True`` 表示沙箱可用且必须启用；返回 ``False`` 表示 SDK 不支持
-    当前平台（仅 Windows，官方平台约束见
-    https://code.claude.com/docs/en/sandboxing#platform-and-tool-compatibility），server
-    仍可启动但 sandbox 关闭，Bash 工具回退到
-    ``AgentAccessPolicy.WINDOWS_BASH_PREFIX_WHITELIST`` 代码白名单。
-    macOS / Linux 工具缺失仍硬失败（受支持平台禁止降级）。
+    Returning ``True`` means the sandbox is available and must be enabled; returning ``False`` means the SDK does
+    not support the current platform (Windows only; official platform constraints at
+    https://code.claude.com/docs/en/sandboxing#platform-and-tool-compatibility): the server can still start but with
+    the sandbox off, and the Bash tool falls back to the code allowlist
+    ``AgentAccessPolicy.WINDOWS_BASH_PREFIX_WHITELIST``. Missing tools on macOS / Linux still fail hard (no
+    degradation allowed on supported platforms).
     """
     system = (platform_system or platform.system)()
     which = executable_which or shutil.which
@@ -251,6 +258,8 @@ def check_sandbox_available(
             )
         return True
     if system == "Linux":
+        # Linux dependencies per https://code.claude.com/docs/en/sandboxing#set-up-linux-and-wsl2: both must be
+        # installed (bwrap for process/file isolation, socat for network proxy forwarding).
         missing = [name for name in ("bwrap", "socat") if which(name) is None]
         if missing:
             raise RuntimeError(
@@ -261,13 +270,13 @@ def check_sandbox_available(
                 "  Fedora:        sudo dnf install bubblewrap socat\n"
                 "  Arch:          sudo pacman -S bubblewrap socat"
             )
-        # bwrap 装了不代表跑得起来。两类常见失败：
-        # 1) 创建 user namespace 被拒：seccomp / apparmor / sysctl 屏蔽
+        # bwrap being installed does not mean it can run. Two common failures:
+        # 1) Creating a user namespace is denied: blocked by seccomp / apparmor / sysctl
+        # 2) Loopback config inside a new net namespace is denied: the container lacks CAP_NET_ADMIN
+        # Do a trial run with unshare arguments close to the SDK's actual call, catching it at startup, so the Agent
+        # does not fail mysteriously on its first Bash call.
         #    → "No permissions to create new namespace"
-        # 2) 新 net namespace 内 loopback 配置被拒：容器缺 CAP_NET_ADMIN
         #    → "loopback: Failed RTM_NEWADDR: Operation not permitted"
-        # 用与 SDK 实际调用接近的 unshare 参数试跑，启动期就拦下来，
-        # 避免 Agent 第一次调 Bash 才神秘失败。
         probe_cmd = [
             "bwrap",
             "--unshare-user",
@@ -312,9 +321,9 @@ def detect_docker_environment(
     dockerenv_path: Path | None = None,
     cgroup_path: Path | None = None,
 ) -> bool:
-    """启动期一次性检测当前是否在 Docker / Podman 容器内。
+    """Detect once at startup whether we are inside a Docker / Podman container.
 
-    用于决定是否启用 ``SandboxSettings.enableWeakerNestedSandbox``。
+    Used to decide whether to enable ``SandboxSettings.enableWeakerNestedSandbox``.
     """
     docker_marker = dockerenv_path or _DOCKERENV_PATH
     cgroup = cgroup_path or _CGROUP_PATH
@@ -327,17 +336,21 @@ def detect_docker_environment(
     return "docker" in content or "podman" in content
 
 
+# Initialize logging: at module import only attach the stream handler. The file handler is deferred to lifespan, which
+# must first run migrate_legacy_log_dir() to move old logs from the code directory into the data root; otherwise the
+# handler would first open a log file with the same name in the new location and the old file could not be moved over.
+# This also avoids side effects on the real file system when pytest imports server.app during collection.
 setup_logging(file=False)
 logger = logging.getLogger(__name__)
 
 
 def _log_profile_sync_outcome(stats: dict, *, log: logging.Logger = logger) -> None:
-    """根据 ``sync_all_agent_profiles`` 返回的 stats 决定打 info 还是 warning。
+    """Decide between info and warning from the stats returned by ``sync_all_agent_profiles``.
 
-    ``stats["aborted"]`` 是 bool；而 bool 是 int 的子类——简单的
-    ``isinstance(v, int) and v > 0`` 会把 ``aborted=True`` 当成"物化完成"的正向
-    信号，与实际状态相反。先单独处理 abort 信号，再用 ``type(v) is int``（严格
-    类型相等）仅统计真正的整数计数。
+    ``stats["aborted"]`` is a bool, and bool is a subclass of int -- a naive ``isinstance(v, int) and v > 0`` would
+    treat ``aborted=True`` as a positive "materialization done" signal, the opposite of the real state. Handle the
+    abort signal separately first, then use ``type(v) is int`` (strict type equality) to count only real integer
+    counts.
     """
     if stats.get("aborted"):
         log.warning("agent_runtime profile materialization aborted: %s", stats)
@@ -351,9 +364,10 @@ async def _migrate_source_encoding_on_startup(
     *,
     migrate_source_encoding: Callable[[Path], Any] | None = None,
 ) -> dict[str, dict]:
-    """对每个项目执行幂等编码迁移。失败被捕获并写日志，不阻塞启动。"""
+    """Run the idempotent encoding migration on each project. Failures are caught and logged and do not block startup."""
     summary: dict[str, dict] = {}
     migrate = migrate_source_encoding or migrate_project_source_encoding
+    # one-off existence check at startup, local metadata
     if not projects_dir.exists():  # noqa: ASYNC240 -- 启动期一次性存在性检查，本地元数据
         return summary
 
@@ -366,7 +380,7 @@ async def _migrate_source_encoding_on_startup(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    """应用生命周期管理"""
+    """Application lifespan management"""
     shutdown = ShutdownController()
     app.state.shutdown_controller = shutdown
     reads = RequestCoalescer(asyncio.get_running_loop())
@@ -386,17 +400,27 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
 @asynccontextmanager
 async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGenerator[None]:
+    # Startup
+    # Security red-line checks: first sanitize the parent process env, then sandbox tool availability, then docker
+    # detection
+    # Startup
     assert_no_provider_secrets_in_environ()
     sandbox_enabled = check_sandbox_available()
+    # detect_docker_environment only makes sense on platforms where the sandbox is available (Linux path probing);
+    # skipped on the Windows fallback to avoid pointless file system calls.
     is_docker = detect_docker_environment() if sandbox_enabled else False
     logger.info("Sandbox runtime: enabled=%s docker=%s", sandbox_enabled, is_docker)
 
     app.state.in_docker = is_docker
     app.state.sandbox_enabled = sandbox_enabled
 
+    # Self-check the bundled ffmpeg once, caching the verdict in the process; unavailability does not block startup.
     await asyncio.to_thread(log_ffmpeg_status)
 
     if os.environ.get("ARCREEL_SKIP_LEGACY_LOG_MIGRATION") != "1":
+        # Log file persistence: first move old logs from the code directory into the data root, then attach the file
+        # handler. Order matters -- the handler creates arcreel.log in the new location, and attaching it early would
+        # leave the old same-named file behind due to the conflict.
         await asyncio.to_thread(migrate_legacy_log_dir)
     attach_file_handler()
     warn_if_log_dir_env_set()
@@ -405,16 +429,26 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     ensure_auth_password()
     warn_if_auth_disabled()
 
+    # Run Alembic migrations (auto-creates tables on first start)
     await init_db()
 
+    # Data root layout migration: after attaching the file log handler (the migration writes to the log) and Alembic
+    # (steps rewrite the DB), and before every step that iterates projects -- those steps find projects by the current
+    # layout and must not run on a half-migrated data root. Failure aborts startup.
     layout = DataRootLayout.current()
     await migrate_data_root_layout(
         layout.root,
         session_factory=async_session_factory,
         sdk_config_dir=default_sdk_config_dir(),
     )
+    # The signing key may live under runtime/ in the data root and must be resolved after the layout migration: a
+    # project named runtime in the old layout is moved into projects/, and a key file written earlier would go into
+    # the project directory with it.
     await asyncio.to_thread(ensure_token_secret)
 
+    # Source file encoding migration (idempotent; failure does not block startup). Runs before the schema migration:
+    # all sources are first converted to UTF-8, so every chain that reads sources as UTF-8 afterwards (episode
+    # planning, derived file reconciliation) gets uniform input.
     source_migration_summary = await _migrate_source_encoding_on_startup(layout.projects_dir)
     migrated_total = sum(len(s.get("migrated") or []) for s in source_migration_summary.values())
     failed_total = sum(len(s.get("failed") or []) for s in source_migration_summary.values())
@@ -457,6 +491,9 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         pre_upgrade = await pre_upgrade_recommendations.capture(session)
     install_bare_provider_models(pre_upgrade.model)
 
+    # Run any pending project.json schema migrations (file-based).
+    # Both calls are synchronous filesystem walks — offload to a worker thread
+    # so they don't block the event loop during uvicorn startup.
     migration_summary = await asyncio.to_thread(
         run_project_migrations,
         layout.projects_dir,
@@ -471,6 +508,13 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         )
     await asyncio.to_thread(cleanup_stale_backups, layout.projects_dir, 7)
 
+    # Session store key alignment (idempotent; failure does not block startup): after the data root moves to a new
+    # absolute path, the sessions' Agent context moves under keys derived from the current project directory. After
+    # the data root layout migration: the layout migration moves old-layout keys to directories under projects/, and
+    # only then are they recomputed here by the current layout. Before the local transcript import: the import lists
+    # local sessions by the current key and checks whether they were already imported by the current key; with
+    # unaligned keys it would import another copy under the new key, leaving records for the same session under two
+    # keys, and alignment would no longer change it.
     try:
         await align_session_keys(
             async_session_factory,
@@ -481,6 +525,8 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     except Exception:
         logger.exception("Session store key alignment failed (does not block startup)")
 
+    # Migrate any pre-existing local SDK jsonl transcripts into the DbSessionStore.
+    # Runs once (marker-gated); failures are non-fatal and logged.
     if session_store_enabled():
         try:
             store = DbSessionStore(async_session_factory)
@@ -488,6 +534,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         except Exception:
             logger.exception("session-store transcript migration failed (non-fatal)")
 
+    # Migrate legacy .system_config.json → DB (no-op if file doesn't exist or already migrated)
     try:
         from lib.config.migration import migrate_json_to_db
 
@@ -496,6 +543,8 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     except Exception as exc:
         logger.warning("JSON→DB config migration failed (non-fatal): %s", exc)
 
+    # Old task-level text backend keys → tier keys (docs/adr/0051). Placed after the JSON→DB migration: same-named
+    # keys in old JSON that landed in the DB via the catch-all can also be absorbed by this migration
     try:
         from lib.config.migration import migrate_text_tier_settings
 
@@ -504,6 +553,8 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     except Exception as exc:
         logger.warning("text tier settings migration failed (non-fatal): %s", exc)
 
+    # Rewrite renamed models in settings to their successor models (retired model mapping). Placed after the tier
+    # migration: old task-level keys absorbed into tier keys are rewritten too
     try:
         from lib.config.recommended_models import freeze_effective_defaults
 
@@ -520,6 +571,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     except Exception as exc:
         logger.warning("official market source seed failed (non-fatal): %s", exc)
 
+    # Materialize agent_runtime_profile into existing projects (file I/O → worker thread)
     from lib.project.project_manager import get_project_manager
 
     _pm = get_project_manager()
@@ -528,6 +580,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
 
     await startup_http_client()
 
+    # Initialize async services
     await assistant.assistant_service.startup(in_docker=is_docker, sandbox_enabled=sandbox_enabled)
     session_manager = assistant.assistant_service.session_manager
     session_manager.reset_streams()
@@ -552,8 +605,12 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         project_event_service.publish_assistant_session_resumed
     )
 
+    # The stall probe goes after the startup steps: synchronous startup work such as migrations does not count as an
+    # online stall, avoiding false alarms.
     stall_probe = start_loop_stall_probe()
     catalog_sync = start_catalog_sync(async_session_factory)
+    # Expiry cleanup of the project trash and deleted projects: once at startup, then periodically; cancelled on app
+    # shutdown
     from server.services.project.trash_expiry import start_trash_expiry, stop_trash_expiry
 
     trash_expiry = start_trash_expiry(layout)
@@ -561,7 +618,8 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     material_maintenance = start_material_maintenance(
         async_session_factory, layout.projects_dir, layout.deleted_projects_dir, data_root=layout.root
     )
-    # 剪辑视图的流片段提前生成：每分钟扫一遍各时间线，按空闲优先级补齐缺的片段；随应用关停取消
+    # Pre-generation of stream segments for the edit view: scan every timeline once a minute and fill missing segments
+    # at idle priority; cancelled on app shutdown
     from lib.project.project_manager import get_project_manager
     from server.services.presentation.timeline_stream import start_stream_prebuild, stop_stream_prebuild
 
@@ -581,8 +639,11 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         await stop_stream_prebuild(stream_prebuild)
         await stop_trash_expiry(trash_expiry)
         await stop_official_sync(catalog_sync)
+        # Also stop the probe on runtime exceptions or when shutdown is cancelled, so the shutdown phase is not
+        # misreported as a stall.
         await stop_loop_stall_probe(stall_probe)
 
+        # Shutdown
         assistant.assistant_service.session_manager.set_autonomous_turn_listener(None)
         logger.info("Stopping ProjectEventService...")
         await project_event_service.shutdown()
@@ -595,6 +656,8 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
             return_exceptions=True,
         )
 
+        # Test-connection runs cannot resume: dying with the event loop would leave the ledger's pending rows forever, so
+        # settle them via the cancel path before shutdown.
         from lib.custom_provider.endpoint_test import shutdown_trial_runs
 
         await shutdown_trial_runs()
@@ -619,8 +682,14 @@ app = FastAPI(
     responses=ERROR_RESPONSES,
 )
 
+# CORS config (env-driven, parsed in server/cors_config.py; the remote MCP mount shares the same allowlist). Must be
+# computed before register_error_handlers(app): the 500 for unexpected exceptions is sent by the ServerErrorMiddleware
+# fallback, bypassing CORSMiddleware (see server/error_handlers.py::_cors_headers_for), and the handler needs this
+# config to add the CORS headers by hand.
 _allow_origins, _allow_credentials = resolve_cors_policy()
 
+# App-level exception handlers: the single point for the exception → status code → detail mapping (see
+# server/error_handlers.py)
 register_error_handlers(app, cors_allow_origins=_allow_origins, cors_allow_credentials=_allow_credentials)
 
 # Engine token (env ENGINE_PROXY_TOKEN; off when unset): for reverse-proxy deployments with login off, every request
@@ -647,21 +716,25 @@ app.add_middleware(PromptLanguageMiddleware)
 
 
 def _resolve_listen_addr() -> tuple[str, int]:
-    """解析 ``LISTEN_HOST`` / ``LISTEN_PORT``，供 ``__main__`` 块与测试共用。
+    """Parse ``LISTEN_HOST`` / ``LISTEN_PORT``, shared by the ``__main__`` block and tests.
 
-    **作用范围**：仅当通过 ``python server/app.py`` 直接执行（走下方 ``__main__``）
-    时生效。通过 ``uvicorn server.app:app`` 这种标准 ASGI CLI 启动时，listen 地址
-    由 uvicorn 进程自身的 ``--host`` / ``--port`` 参数决定，本函数不参与 —— 因为
-    ASGI app 模块在 import 时无法回头改 uvicorn 进程的绑定。Docker、systemd 等
-    部署需要把 host/port 作为 uvicorn CLI 参数显式传入。
+    **Scope**: only takes effect when run directly via ``python server/app.py`` (going through ``__main__`` below).
+    When started with a standard ASGI CLI like ``uvicorn server.app:app``, the listen address is decided by the
+    uvicorn process's own ``--host`` / ``--port`` arguments and this function plays no part -- an ASGI app module
+    cannot go back and change the uvicorn process's binding at import time. Deployments such as Docker and systemd
+    must pass host/port explicitly as uvicorn CLI arguments.
 
-    truthy 默认（``or``）兜底，覆盖 ``.env`` 误写空值（如 ``LISTEN_PORT=``）的场景。
+    The truthy default (``or``) is a fallback that covers a ``.env`` mistakenly set to an empty value (such as
+    ``LISTEN_PORT=``).
     """
     host = os.environ.get("LISTEN_HOST") or "0.0.0.0"
     port = int(os.environ.get("LISTEN_PORT") or "1241")
     return host, port
 
 
+# The frontend polls the endpoints below every 3s for task status; in steady state, successful responses would drown
+# out real errors/slow requests, so 2xx + fast responses are lowered to DEBUG, while errors/slow responses still go to
+# INFO for observability.
 _QUIET_POLL_ENDPOINTS: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/api/v1/tasks"),
@@ -711,6 +784,12 @@ async def request_logging_middleware(
     return response
 
 
+# Register API routes
+#
+# This block is the single source of truth for auth requirements: routers with dependencies require a Bearer token;
+# CurrentUser in an endpoint signature only means "the handler needs the user object" and does not carry
+# authorization. The two groups without the dependency are explained separately, see the group comments below.
+#
 app.include_router(projects.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Projects"])
 app.include_router(characters.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Characters"])
 app.include_router(scenes.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Scenes"])
@@ -898,9 +977,13 @@ app.include_router(
     prompt_overrides.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Prompt templates"]
 )
 
+# Public endpoints: reachable anonymously. The login entry is the prerequisite for getting a token, and static media
+# is loaded via <img src> / <video src>.
 app.include_router(auth_router.public_router, prefix="/api/v1", tags=["Auth"])
 app.include_router(files.public_router, prefix="/api/v1", tags=["Files"])
 
+# Self-authenticating endpoints: native browser download navigation cannot carry an Authorization header, so the
+# endpoint checks a short-lived download token via verify_download_token (see docs/adr/0071).
 app.include_router(projects.self_auth_router, prefix="/api/v1", tags=["Projects"])
 app.include_router(edit_timelines.self_auth_router, prefix="/api/v1", tags=["Edit timelines"])
 
@@ -957,6 +1040,8 @@ async def serve_agent_installation_guide(request: Request) -> Response:
     if not exists:
         return PlainTextResponse("Agent install guide not found", status_code=404)
 
+    # Infer the base URL from the request; only trust x-forwarded-proto (standard reverse proxy header); host uses the
+    # connection's actual target address and does not accept x-forwarded-host, which users can forge.
     forwarded_proto = request.headers.get("x-forwarded-proto")
     scheme = forwarded_proto or request.url.scheme or "http"
     host = request.url.netloc
@@ -966,22 +1051,27 @@ async def serve_agent_installation_guide(request: Request) -> Response:
     return PlainTextResponse(content, media_type="text/markdown; charset=utf-8")
 
 
+#: Resource directory with content hashes in the frontend build output (Vite's default assetsDir). File names change
+#: with content, so they can be cached forever; files from public/ at the dist root (favicon, style-thumbnails, etc.)
+#: carry no hash and are not included.
 _HASHED_FRONTEND_ASSETS_PREFIX = "/assets/"
 _SPA_SHELL_CACHE_CONTROL = "no-store, no-cache, must-revalidate, max-age=0"
 _HASHED_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable"
 
 
 class FrontendCacheHeadersMiddleware:
-    """前端构建产物的缓存头。
+    """Cache headers for the frontend build output.
 
-    - SPA 入口 HTML 外壳禁止浏览器缓存：覆盖 spa_deep_link 与 app.frontend 原生 fallback
-      两条路径共用的响应特征（text/html），否则重新部署后浏览器可能沿用旧壳加载已被删除的
-      旧哈希资源，导致白屏——按 content-type 而非按路由判定，才能同时管住 "/"、"/login" 等
-      落在原生 fallback 上的入口。
-    - ``/assets/`` 下的哈希资源（含 304 再验证响应）设 immutable；404 等失败响应不缓存。
+    - The SPA entry HTML shell must not be cached by the browser: this covers the response trait (text/html) shared
+      by both paths, spa_deep_link and the app.frontend native fallback; otherwise after a redeploy the browser may
+      keep the old shell and load old hashed resources that were deleted, causing a white screen -- deciding by
+      content-type rather than by route is what covers entries like "/" and "/login" that land on the native
+      fallback.
+    - Hashed resources under ``/assets/`` (including 304 revalidation responses) are set immutable; failure
+      responses such as 404 are not cached.
 
-    纯 ASGI 实现而非 BaseHTTPMiddleware：这是个作用于全部请求的全局中间件，
-    BaseHTTPMiddleware 的 anyio TaskGroup + contextvars 复制机制会给每个请求引入额外开销。
+    Pure ASGI implementation rather than BaseHTTPMiddleware: this is a global middleware acting on every request,
+    and BaseHTTPMiddleware's anyio TaskGroup + contextvars copying would add extra overhead to each request.
     """
 
     def __init__(self, app):
@@ -1010,12 +1100,13 @@ app.add_middleware(FrontendCacheHeadersMiddleware)
 
 
 class ResponseCompressionMiddleware:
-    """JSON / JS / CSS / HTML 等文本响应的 gzip 压缩。
+    """gzip compression for text responses such as JSON / JS / CSS / HTML.
 
-    沿用 Starlette GZip 的默认排除清单（text/event-stream 与 image/audio/video 等已压缩的
-    媒体类型），206 分段响应原样透传；流式响应按块 Z_SYNC_FLUSH，不攒批。排除类型的响应头
-    由 Starlette（>= 1.8）即时放行，事件流在首个事件前就能收到响应头。compresslevel 取 zlib 默认档 6：
-    JSON/JS 的体积收益与 9 相差无几，CPU 开销低得多。
+    Reuses Starlette GZip's default exclusion list (text/event-stream and already compressed media types such as
+    image/audio/video); 206 partial responses pass through as is; streaming responses use Z_SYNC_FLUSH per chunk
+    without batching. Response headers of excluded types are released immediately by Starlette (>= 1.8), so event
+    streams receive headers before the first event. compresslevel uses zlib's default level 6: the size gain on
+    JSON/JS is nearly the same as 9, at much lower CPU cost.
     """
 
     def __init__(self, app: ASGIApp):
@@ -1033,21 +1124,27 @@ class ResponseCompressionMiddleware:
         await responder(scope, receive, send)
 
 
+# Outermost: the frontend cache header middleware rewrites response headers, and compression does not change
+#            content-type, so their order does not matter
 app.add_middleware(ResponseCompressionMiddleware)
 
 
-# 挂载条件必须检查 index.html 而非目录：app.frontend 在启动期校验 fallback 文件，
-# 构建产物不完整时会抛 RuntimeError 拖垮整个应用（含全部 API）
+# Frontend build output: SPA static file serving. The fallback only applies to GET/HEAD, so write requests that stray
+# onto page paths no longer return the page. The mount condition must check index.html rather than the directory:
+# app.frontend validates the fallback file at startup, and an incomplete build output would raise RuntimeError and
+# take down the whole app (including all APIs)
 frontend_dist_dir = PROJECT_ROOT / "frontend" / "dist"
 
 if (frontend_dist_dir / "index.html").is_file():
 
     def _spa_deep_link_response(rest: str) -> FileResponse:
-        # SPA 深链末段可能带扩展名（如 /app/projects/x/source/chapter1.txt），
-        # app.frontend 的 fallback 会将其判为静态资源请求返回 404，此处显式兜底回 SPA 外壳。
-        # 本路由注册在 app.frontend 之前，/app/ 下任何请求都会先到这里——若构建产物中
-        # 恰好存在 dist/app/... 下的真实静态文件（URL 路径与 app.frontend 的映射规则一致，
-        # 即相对 dist 根目录同路径），须优先返回该文件，避免被无条件遮蔽。
+        # The last segment of an SPA deep link may carry an extension (such as /app/projects/x/source/chapter1.txt);
+        # app.frontend's fallback would treat it as a static resource request and return 404, so explicitly fall back
+        # to the SPA shell here. This route is registered before app.frontend, so any request under /app/ reaches here
+        # first -- if the build output happens to contain a real static file under dist/app/... (URL path following
+        # the same mapping as app.frontend, i.e. the same path relative to the dist root), that file must be returned
+        # first so it is not unconditionally shadowed. rest is a user-controlled URL segment: anything escaping the
+        # root degrades to the SPA shell, never exposing files outside dist
         candidate = try_safe_join(frontend_dist_dir / "app", rest, require_file=True)
         if candidate is not None:
             return FileResponse(candidate)
@@ -1055,6 +1152,8 @@ if (frontend_dist_dir / "index.html").is_file():
 
     @app.get("/app/{_rest:path}", include_in_schema=False)
     async def spa_deep_link(_rest: str) -> FileResponse:
+        # Probing the static file and constructing FileResponse (the first guess_type loads the system mime table)
+        # both touch disk, so the whole thing is offloaded to a thread.
         return await asyncio.to_thread(_spa_deep_link_response, _rest)
 
     app.frontend("/", directory=frontend_dist_dir, fallback="index.html")
@@ -1063,10 +1162,11 @@ else:
 
 
 def _main_uvicorn_args(platform_name: str = sys.platform) -> tuple[str | FastAPI, dict[str, Any]]:
-    """``__main__`` 交给 ``uvicorn.run`` 的应用与参数。
+    """App and arguments that ``__main__`` hands to ``uvicorn.run``.
 
-    reload 只接受导入字符串。Windows 上 uvicorn 一旦启用 reload 就改用不支持子进程的
-    SelectorEventLoop，内置 Agent 拉不起 Claude Code CLI，因此 Windows 不开 reload。
+    reload only accepts an import string. On Windows, once uvicorn enables reload it switches to SelectorEventLoop,
+    which does not support subprocesses, so the built-in Agent cannot launch the Claude Code CLI; hence no reload on
+    Windows.
     """
     host, port = _resolve_listen_addr()
     options = {"host": host, "port": port, "timeout_graceful_shutdown": 10}

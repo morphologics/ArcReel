@@ -1,5 +1,6 @@
-"""AudioBackend 家族测试：registry 注册/创建 + DashScopeAudioBackend（mock httpx，同步端点）
-+ OpenAIAudioBackend（mock SDK client，/v1/audio/speech）+ extract_audio_url。"""
+"""AudioBackend family tests: registry register/create + DashScopeAudioBackend (mock httpx, sync endpoint)
++ OpenAIAudioBackend (mock SDK client, /v1/audio/speech) + extract_audio_url.
+"""
 
 from __future__ import annotations
 
@@ -98,10 +99,10 @@ def _dashscope_audio_routes(
     audio_url: str = _AUDIO_URL,
     synth_url: str = _SYNTH_URL,
 ) -> Generator[_DashScopeRoutes]:
-    """DashScope TTS 的两条出站流：合成 POST 与音频 GET。
+    """The two outbound flows of DashScope TTS: the synthesis POST and the audio GET.
 
-    走 respx 在 transport 层拦截，断言对象是真实序列化后的请求（URL 拼接、鉴权头、body 编码
-    都在断言范围内），而不是客户端替身记录的调用参数。
+    Intercepted by respx at the transport layer; the assertions target the real serialized request (URL joining,
+    auth headers and body encoding are all covered), not the call arguments recorded by a client stand-in.
     """
     with capture_http() as router:
         synth_route = router.post(synth_url)
@@ -138,6 +139,7 @@ class TestDashScopeAudioBackend:
         ids = [v.id for v in voices]
         assert len(ids) == len(set(ids))
         assert all(v.label for v in voices)
+        # The caller (voices endpoint) relies on getting an independent list each time, not one shared mutable object.
         assert voices is not b.list_voices()
         assert {"Cherry", "Eldric Sage"} <= set(ids)
 
@@ -234,6 +236,7 @@ class TestDashScopeAudioBackend:
         assert routes.synthesize.call_count == routes.download.call_count == 1
 
     async def test_speed_param_ignored(self, tmp_path: Path):
+        # speed is only supported by realtime; sync models ignore it (no error, no speed in the request body).
         from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 
         with _dashscope_audio_routes() as routes:
@@ -247,6 +250,8 @@ class TestDashScopeAudioBackend:
         assert "speech_rate" not in body["input"]
 
     async def test_http_error_raises(self, tmp_path: Path):
+        # 4xx surfaces httpx.HTTPStatusError (same as the other backends) without embedding the response body in the
+        # exception message; the submit is not retryable per status code.
         from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 
         with _dashscope_audio_routes(synth=httpx.Response(400, text="bad request")) as routes:
@@ -254,14 +259,20 @@ class TestDashScopeAudioBackend:
             with pytest.raises(httpx.HTTPStatusError) as excinfo:
                 await b.synthesize(AudioSynthesisRequest(text="x", output_path=tmp_path / "e.wav", voice="Cherry"))
 
+        # 4xx fails fast by status_code: the billed synthesis POST is sent only once and does not trigger a download.
         assert type(excinfo.value) is httpx.HTTPStatusError
         assert "bad request" not in str(excinfo.value)
         assert routes.synthesize.call_count == 1
         assert routes.download.call_count == 0
 
     async def test_submit_4xx_with_transient_substring_no_retry(self, tmp_path: Path, poll_clock):
+        # The 4xx error message contains the substring "503" (request URL/task_id): the old string fallback would
+        # misjudge it as retryable until timeout; the new status-code predicate reads only response.status_code and
+        # fails fast on 400 -- the billed synthesis POST is sent once and no download follows.
         from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 
+        # Put 503 in the host so the exception text hits the transient substring -- in reality it is a number
+        # appearing in the request URL / task_id.
         host = "https://dashscope-503.example.com"
         with _dashscope_audio_routes(
             synth=httpx.Response(400, text="bad request"),
@@ -271,12 +282,15 @@ class TestDashScopeAudioBackend:
             with pytest.raises(httpx.HTTPStatusError) as ei:
                 await b.synthesize(AudioSynthesisRequest(text="x", output_path=tmp_path / "e.wav", voice="Cherry"))
 
+        # The exception string really contains the transient substring (the premise for the old fallback's wrong
+        # retry); the new predicate fails fast once based on the status code.
         assert "503" in str(ei.value)
         assert ei.value.response.status_code == 400
         assert routes.synthesize.call_count == 1
         assert routes.download.call_count == 0
 
     async def test_download_failure_does_not_rebill_synthesis(self, tmp_path: Path, poll_clock):
+        # A transient download failure retries only the GET, never re-runs the synthesis POST that would bill again.
         from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 
         with _dashscope_audio_routes(
@@ -286,11 +300,15 @@ class TestDashScopeAudioBackend:
             out = tmp_path / "d.wav"
             await b.synthesize(AudioSynthesisRequest(text="hi", output_path=out, voice="Cherry"))
 
+        # The synthesis POST is sent only once (not re-run by the download retry -> no double billing); the download
+        # GET succeeds on the 2nd attempt.
         assert routes.synthesize.call_count == 1
         assert routes.download.call_count == 2
         assert out.read_bytes() == b"ok"
 
     async def test_empty_download_retried_then_rejected_no_file(self, tmp_path: Path, poll_clock):
+        # 200 with an empty body counts as transient: retry until the shared download failure budget is exhausted,
+        # then fail; no 0-byte wav is written and the synthesis POST is not re-run.
         from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
         from lib.backends.backend_runtime import VIDEO_POLL_MAX_CONSECUTIVE_FAILURES
 
@@ -305,6 +323,7 @@ class TestDashScopeAudioBackend:
         assert not out.exists()
 
     async def test_empty_download_transient_recovers(self, tmp_path: Path, poll_clock):
+        # Empty body once, then recovery: the retry gets the bytes and writes them; the synthesis POST is not re-run.
         from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 
         with _dashscope_audio_routes(
@@ -319,6 +338,9 @@ class TestDashScopeAudioBackend:
         assert out.read_bytes() == b"ok"
 
     async def test_download_http_error_raises(self, tmp_path: Path, poll_clock):
+        # Download 4xx: surfaces httpx.HTTPStatusError, writes no file, is not misjudged as retryable, and the
+        # synthesis POST is not re-run; the exception text does not carry the presigned query (equivalent to a
+        # download credential while valid).
         from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 
         signed_url = "https://x/out.wav?Expires=1&Signature=topsecret"
@@ -336,6 +358,9 @@ class TestDashScopeAudioBackend:
         assert not out.exists()
 
     async def test_download_write_settles_through_cancellation(self, tmp_path: Path):
+        # The provider has returned and the audio bytes are in hand: when cancellation lands during the staging
+        # write, the write settles first and the cancellation disappears; the caller
+        # MediaGenerator.generate_audio_async does its artifact commit and finally-cleanup after the write completes.
         from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 
         gate = WriteGate()
@@ -378,10 +403,11 @@ class TestDashScopeAudioBackend:
 
 
 class _RecordingSpeechClient:
-    """OpenAI 兼容 TTS 客户端替身：记录每次流式 speech.create 的请求参数，回固定字节。
+    """Stand-in for an OpenAI-compatible TTS client: records the request params of each streaming speech.create
+    call and returns fixed bytes.
 
-    上线参数、落盘格式这些契约都是「发出去的请求长什么样」，断言落在 ``requests`` 里的
-    请求内容上，而不是替身的调用对象。
+    Contracts such as the sent params and the on-disk format are about "what the outgoing request looks like",
+    so assertions target the request contents captured in ``requests``, not the stand-in's call objects.
     """
 
     def __init__(self, content: bytes = b"RIFFwavbytes", headers: dict[str, str] | None = None) -> None:
@@ -424,6 +450,8 @@ class TestOpenAIAudioBackend:
         assert result.output_path == out
 
     async def test_write_settles_through_cancellation(self, tmp_path: Path):
+        # Synthesis already billed and bytes in hand: when cancellation lands during the disk write, the write
+        # settles first, the cancellation disappears, and the later artifact commit runs as usual.
         gate = WriteGate()
         out = GatedWritePath(tmp_path / "o.wav").attach(gate)
         written = tmp_path / "o.wav"
@@ -446,6 +474,8 @@ class TestOpenAIAudioBackend:
             b = OpenAIAudioBackend(api_key="sk", model="gpt-4o-mini-tts")
             assert b.name == PROVIDER_OPENAI
             assert b.model == "gpt-4o-mini-tts"
+            # Speech rate is passed to /v1/audio/speech with the request; the settings page enables the voiceover speech
+            # rate input based on this.
             assert b.capabilities == {AudioCapability.TEXT_TO_SPEECH, AudioCapability.SPEECH_SPEED}
 
     def test_provider_name_override(self):
@@ -539,6 +569,7 @@ class TestOpenAIAudioBackend:
             assert mock_client.requests[-1]["speed"] == 1.5
 
     async def test_language_type_not_sent(self, tmp_path: Path):
+        # /v1/audio/speech has no language field (DashScope-specific); it must not leak into the request.
         mock_client = _mock_speech_client()
         with captured_openai_clients(mock_client):
             from lib.backends.audio_backends.openai import OpenAIAudioBackend
@@ -574,12 +605,14 @@ class TestOpenAIAudioBackend:
         assert not out.exists()
 
     async def test_write_failure_does_not_rebill_synthesis(self, tmp_path: Path, poll_clock):
+        # A transient disk-write failure (message matching a retryable pattern) must not re-run the synthesis call that bills again.
         mock_client = _mock_speech_client()
         with captured_openai_clients(mock_client):
             from lib.backends.audio_backends.openai import OpenAIAudioBackend
 
             b = OpenAIAudioBackend(api_key="sk", model="tts-1")
             out_dir = tmp_path / "missing-dir"
+            # Parent dir missing -> write_bytes raises OSError; fake a message containing "timed out" to take the worst path.
             req = AudioSynthesisRequest(text="hi", output_path=out_dir / "o.wav", voice="alloy")
             with (
                 patch.object(type(req.output_path), "write_bytes", side_effect=OSError("Connection timed out")),

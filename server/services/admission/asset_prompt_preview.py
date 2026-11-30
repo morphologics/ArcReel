@@ -32,7 +32,9 @@ def _with_draft_description(
     derivative_key: str | None,
     description: str,
 ) -> dict[str, Any]:
-    """项目载荷的副本，目标条目的描述换成草稿；只复制草稿所在的那条路径。"""
+    """A copy of the project payload with the target entry's description replaced by the draft; only the path where the
+    draft sits is copied.
+    """
 
     bucket_key = ASSET_SPECS[asset_type].bucket_key
     draft = dict(project)
@@ -56,9 +58,10 @@ async def render_asset_prompt(
     derivative_key: str | None,
     description: str,
 ) -> RenderedPrompt:
-    """按资产执行口径渲染草稿描述：衍生只编辑本体外观，画风由本体图承载。
+    """Render the draft description by the asset execution rules: a derivative only edits the base look's appearance,
+    and the art style is carried by the base-look image.
 
-    ``asset_key`` / ``derivative_key`` 是资产表与衍生表里的落盘真名。
+    ``asset_key`` / ``derivative_key`` are the real on-disk names in the asset table and derivative table.
     """
 
     def _assemble() -> AssetSheetInput | DerivativeSheetInput:

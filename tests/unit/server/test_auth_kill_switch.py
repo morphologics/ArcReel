@@ -22,7 +22,7 @@ def isolated_auth_env():
 
 
 class TestIsAuthEnabled:
-    """``is_auth_enabled()`` 解析 AUTH_ENABLED env 值。"""
+    """``is_auth_enabled()`` parses the AUTH_ENABLED env value."""
 
     @pytest.mark.parametrize(
         ("raw", "expected"),
@@ -40,6 +40,7 @@ class TestIsAuthEnabled:
             ("0", False),
             ("no", False),
             ("off", False),
+            # Empty string is treated as unconfigured -> fall back to the default (enabled), fail-closed
             ("", True),
             ("  ", True),
             ("  false  ", False),
@@ -115,7 +116,7 @@ class TestVerifyDownloadTokenKillSwitch:
 
 
 class TestGetCurrentUserKillSwitch:
-    """这些 dep 函数是 async；用 asyncio.run 直接调用。"""
+    """These dep functions are async; call them directly with asyncio.run."""
 
     @pytest.mark.asyncio
     async def test_disabled_returns_anonymous_admin_without_token(self):
@@ -145,7 +146,7 @@ class TestLoginRouteKillSwitch:
     @pytest.mark.asyncio
     @pytest.mark.usefixtures("app_lifespan_stubs")
     async def test_disabled_login_succeeds_with_any_password(self):
-        """端到端：AUTH_ENABLED=false 时 /auth/token 接受任意凭据。"""
+        """End to end: with AUTH_ENABLED=false, /auth/token accepts any credentials."""
         from fastapi.testclient import TestClient
 
         from server.app import app

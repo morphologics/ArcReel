@@ -1,40 +1,50 @@
-"""测试期的事件循环阻塞护栏：lib/server 代码在事件循环线程上的阻塞调用让用例失败。
+"""Event-loop blocking guard for tests: blocking calls made by lib/server code on the event-loop thread fail the test.
 
-由根 conftest 的 ``pytest_plugins`` 加载，会话内全程启用，同步与异步用例都覆盖：同步
-``TestClient`` 的应用代码跑在 anyio portal 线程自己的事件循环上，同样受检。
+Loaded by the root conftest's ``pytest_plugins`` and active for the whole session, covering both sync and async
+tests: the app code of a sync ``TestClient`` runs on the anyio portal thread's own event loop and is checked too.
 
-检测借用 blockbuster 的拦截点（文件、``os``、socket、sqlite、``time.sleep``、有竞争的
-``threading.Lock``），另补四类锁等待：阻塞模式的 portalocker 文件锁（项目文件锁、生成准入
-同步锁等）、产物清单锁的轮询等待、版本管理的线程锁。非阻塞的尝试加锁不算违规。
+Detection borrows blockbuster's interception points (files, ``os``, socket, sqlite, ``time.sleep``, contended
+``threading.Lock``) and adds four kinds of lock waits: blocking-mode portalocker file locks (project file lock,
+generation-admission sync lock, etc.), the polling wait of the artifact manifest lock, and the version-management
+thread lock. Non-blocking try-locks are not violations.
 
-**记录而不抛错。** blockbuster 默认在拦截点抛 ``BlockingError``，业务代码的宽泛异常捕获会把
-它吞掉（推算失败回退默认值、执行器把异常记成任务失败），违规就此隐身。这里把每个拦截点的
-放行谓词换成「判定、记录、放行」：调用照常执行，违规记进当前用例，用例每个阶段出报告时
-把豁免清单外的违规改判为失败，没有别的豁免途径。
+**Record, don't raise.** By default blockbuster raises ``BlockingError`` at an interception point; broad exception
+handling in business code swallows it (an inference failure falls back to a default, an executor records the
+exception as a task failure), and the violation disappears. Here each interception point's allow predicate is
+replaced with "judge, record, allow": the call proceeds as usual, the violation is recorded on the current test,
+and when the test reports each phase, violations not on the exemption list turn it into a failure. There is no
+other way to exempt.
 
-**归属。** 从阻塞点沿调用栈向外找，第一个 lib/server 的 async 函数就是违规条目（文件 +
-限定名），途中经过 ``tests/`` 的帧也一样：lib/server 的 async 函数调用的替身在 ``tests/`` 下
-读写磁盘，换成生产依赖后同一位置同样阻塞事件循环。替身自身做了生产实现不会做的 I/O 时，
-把替身改成内存实现。整条栈没有 lib/server 的 async 帧时，经过 ``tests/`` 帧说明阻塞由
-测试自身驱动（测试直接调同步 lib 代码），不计；否则是事件循环直接回调的同步函数，取最外层的
-lib/server 帧。测试内联的 ``to_thread`` 在工作线程上执行，本就不受检。
+**Attribution.** Walking outward from the blocking point along the call stack, the first lib/server async function
+is the violation entry (file + qualified name), even when the walk passes ``tests/`` frames: a test double that a
+lib/server async function calls reads and writes disk under ``tests/``, and with the production dependency the same
+place blocks the event loop just the same. When the double itself does I/O the production implementation would not,
+make the double an in-memory implementation. When the whole stack has no lib/server async frame, passing through a
+``tests/`` frame means the test itself drives the blocking (the test calls sync lib code directly) and it does not
+count; otherwise it is a sync function called back directly by the event loop, and the outermost lib/server frame
+is taken. A ``to_thread`` inlined in a test runs on a worker thread and is not checked anyway.
 
-**始终放行**：日志落盘、traceback 取源码行、``realpath`` 解析符号链接、函数内的延迟 import、
-asyncpg 建连时解析连接参数、coverage 记录覆盖数据时等待自身的数据锁，以及模块级的无上限缓存
-（``functools.cache``）或无参缓存加载器的函数体。后两类每个进程只执行一次，首次调用落在哪个用例
-取决于调度顺序；有容量上限、按参数缓存的函数会被淘汰后重读，不放行。
+**Always allowed**: writing logs to disk, traceback reading source lines, ``realpath`` resolving symlinks, deferred
+imports inside functions, asyncpg parsing connection parameters when connecting, coverage waiting for its own data
+lock while recording coverage data, and the bodies of module-level unbounded caches (``functools.cache``) or
+parameterless cached loaders. The last two run only once per process, and which test hits the first call depends
+on scheduling order; functions with a bounded, per-argument cache get evicted and re-read, so they are not allowed.
 
-**栈预览。** 报错列出 lib/server/tests 帧，另按真实调用顺序保留拦截点到第一个仓库帧之间最内层的
-几条非仓库帧（标准库、第三方包），阻塞由业务代码 await 处被调起的非仓库代码触发时，靠它们分辨是谁。
+**Stack preview.** The error lists lib/server/tests frames, and additionally keeps, in real call order, the
+innermost few non-repo frames (stdlib, third-party packages) between the interception point and the first repo
+frame; when the blocking is triggered by non-repo code invoked at a business-code await, they show who it was.
 
-永久豁免清单 ``exemptions.toml`` 只收应用启动与关停路径上的一次性阻塞，每条写明理由。
-完整运行（未做任何选择或筛选）结束时，豁免清单里本次未触发的条目让会话以失败收场；带
-``--blocking-guard-expect-all-exemptions`` 时筛选过的运行也一样（CI 只有 unit job 带它）：
-启动与关停路径改了就同步删掉对应条目。
+The permanent exemption list ``exemptions.toml`` holds only one-off blocking on the app startup and shutdown paths,
+each with a stated reason. At the end of a full run (no selection or filtering), entries on the exemption list that
+were not triggered make the session fail; with ``--blocking-guard-expect-all-exemptions`` a filtered run does the
+same (in CI only the unit job passes it): when the startup and shutdown paths change, delete the matching entries
+along with them.
 
-**已知局限。** 无上限缓存的放行分不清键集合固定与键随输入增长：后者每个新键都阻塞一次，
-靠审查按「事件循环线程只做调度」识别。护栏只覆盖用例跑到的路径：没有用例的路由，或用例把
-文件系统整体换成替身的路由，阻塞照样漏网；给这类路由补用例时让替身保留真实 I/O 的那一步。
+**Known limits.** The unbounded-cache allowance cannot tell a fixed key set from keys that grow with input: the
+latter block once per new key, which review must catch by the rule "the event-loop thread only schedules". The
+guard only covers paths the tests run: routes without tests, or routes whose tests replace the whole file system
+with a double, still let blocking slip through; when adding tests for such routes, keep the real-I/O step in the
+double.
 """
 
 from __future__ import annotations
@@ -67,6 +77,7 @@ _GUARD_DIR = str(Path(__file__).resolve().parent) + os.sep
 _GUARD_MODULE = __name__
 _LOGGING_DIR = str(Path(logging.__file__).resolve().parent) + os.sep
 _BLOCKBUSTER_DIR = str(Path(blockbuster.__file__).resolve().parent) + os.sep
+# Non-repo frames drop these prefixes in the preview, keeping only the path relative to the package or stdlib.
 _STDLIB_DIRS = tuple(
     sorted(
         {
@@ -79,16 +90,22 @@ _STDLIB_DIRS = tuple(
     )
 )
 
-# realpath 逐段 lstat（不在拦截点内），只有路径经过符号链接时才 readlink：macOS 的临时目录
-# 在 /var -> /private/var 之下，Linux 不是，不放行会让同一段代码只在 macOS 上违规。
-# asyncpg 解析连接参数时在事件循环上探测 ~/.pgpass 与 ~/.postgresql 下的证书文件，每条新连接
-# 一次。违规会记到恰好让连接池新建连接的调用方头上，随运行顺序变化，也只在 PostgreSQL 下出现，
-# 只在 PostgreSQL 下出现的违规在 SQLite 的运行里看不到。
-# coverage 的 tracer 每进入或恢复一个被测帧，都经 lock_data 阻塞地获取自身的数据锁（concurrency 含
-# thread 时才有这把锁），工作线程上的 tracer 恰好持锁时事件循环线程就等它。违规会随线程交错落在任意
-# 被测协程头上，常见的是生成队列 worker 主循环在 await 处恢复的那一刻；这把锁只在开 coverage 的运行里
-# 存在，生产路径上没有。只放行经 lock_data 的这一条；栈里没有 lock_data 的 lock.acquire 照常记为违规，
-# 拿锁的非仓库帧见栈预览。
+# Frames allowed on any stack, unrelated to business blocking: writing logs to disk, traceback reading source lines,
+# deferred imports inside functions.
+# realpath lstat()s segment by segment (not an interception point) and only calls readlink when the path goes through
+# a symlink: the macOS temp dir lives under /var -> /private/var and Linux's does not, so without allowing it the same
+# code would violate only on macOS.
+# When parsing connection parameters, asyncpg probes ~/.pgpass and the certificate files under ~/.postgresql on the
+# event loop, once per new connection. The violation would be charged to whichever caller happened to make the pool
+# open a new connection, varying with run order, and it only shows up under PostgreSQL; violations that only show up
+# under PostgreSQL are invisible in SQLite runs.
+# Each time coverage's tracer enters or resumes a traced frame, it acquires its own data lock blocking via lock_data
+# (the lock exists only when concurrency includes thread); when a tracer on a worker thread happens to hold the lock,
+# the event-loop thread waits for it. The violation lands on an arbitrary traced coroutine depending on thread
+# interleaving, commonly the generation-queue worker main loop at the moment it resumes at an await; this lock only
+# exists in coverage runs and not on production paths. Only this one path through lock_data is allowed; a
+# lock.acquire without lock_data on the stack is still recorded as a violation, and the non-repo frame taking the lock
+# is shown in the stack preview.
 _ALWAYS_ALLOWED_FRAMES: tuple[tuple[str, frozenset[str] | None], ...] = (
     ("posixpath.py", frozenset({"realpath", "_joinrealpath"})),
     ("<frozen posixpath>", frozenset({"realpath", "_joinrealpath"})),
@@ -99,13 +116,16 @@ _ALWAYS_ALLOWED_FRAMES: tuple[tuple[str, frozenset[str] | None], ...] = (
     ("coverage/collector.py", frozenset({"lock_data"})),
 )
 
+# The two budgets of the stack preview do not crowd each other out: at most this many repo frames (lib/server/tests),
+# enough to see the caller; the non-repo frames between the interception point and the first repo frame get their own
+# innermost few, enough to see what actually blocked, with the number of omitted frames noted.
 _REPO_PREVIEW_FRAMES = 6
 _NON_REPO_PREVIEW_FRAMES = 4
 
 
 @dataclass(frozen=True, slots=True)
 class Violation:
-    """一次被拦截的阻塞调用。"""
+    """One intercepted blocking call."""
 
     key: str
     call: str
@@ -115,7 +135,7 @@ class Violation:
 
 @dataclass(slots=True)
 class BlockingGuard:
-    """会话级状态：拦截点、待结算的违规与豁免清单的触发情况。"""
+    """Session-level state: interception points, violations pending settlement, and which exemptions were triggered."""
 
     root: Path
     exemptions: dict[str, str]
@@ -134,7 +154,8 @@ class BlockingGuard:
 
     def activate(self) -> None:
         blockbuster = BlockBuster()
-        # 绝对路径的 abspath 只做字符串规范化，不碰文件系统；相对路径才会读 cwd。
+        # abspath of an absolute path only normalizes the string and does not touch the file system; only relative paths read
+        # cwd.
         blockbuster.functions["os.path.abspath"].can_block_predicate = _absolute_path_arg
         self._blockbuster = blockbuster
         self._extra_functions = _lock_rules(self._restore)
@@ -156,8 +177,8 @@ class BlockingGuard:
         call = function.full_name
 
         def predicate(*args: Any, **kwargs: Any) -> bool:
-            # blockbuster 只在当前线程有运行中的事件循环时才走到这里，并在谓词期间
-            # 屏蔽了嵌套拦截；返回 True 即放行原调用，所以这里只判定和记录，从不抛错。
+            # blockbuster only gets here when the current thread has a running event loop, and suppresses nested interception
+            # during the predicate; returning True allows the original call, so this only judges and records, never raises.
             if not allowed(*args, **kwargs):
                 self._inspect(call, allowed_frames, sys._getframe(1))
             return True
@@ -181,6 +202,8 @@ class BlockingGuard:
             if _is_guard_frame(candidate):
                 continue
             if self._is_tests_frame(candidate):
+                # Frames of doubles and test helpers do not end the search: if there is a lib/server async function further out, the
+                # same place would block the event loop with production dependencies too, so it is charged to that function.
                 driven_by_tests = True
                 continue
             if filename.startswith(self.scanned_prefixes):
@@ -189,7 +212,9 @@ class BlockingGuard:
                     break
                 outermost_scanned = candidate
         if key is None:
-            # （测试直接调同步 lib 代码），不计；否则是事件循环直接回调的同步函数，取最外层。
+            # No lib/server async function wraps the blocking point: passing through a tests/ frame means the test itself drives it
+            # (the test calls sync lib code directly), so it does not count; otherwise it is a sync function called back directly
+            # by the event loop, and the outermost frame is taken.
             if outermost_scanned is None or driven_by_tests:
                 return
             key = self._key(outermost_scanned)
@@ -197,7 +222,9 @@ class BlockingGuard:
         self.pending.append(Violation(key, call, threading.current_thread().name, self._stack_preview(frames)))
 
     def _stack_preview(self, frames: list[FrameType]) -> tuple[str, ...]:
-        """由内向外的栈预览：拦截点到第一个仓库帧之间最内层的非仓库帧，接着是仓库帧。"""
+        """Stack preview from inside out: the innermost non-repo frames between the interception point and the first repo
+        frame, followed by the repo frames.
+        """
         non_repo: list[FrameType] = []
         repo: list[FrameType] = []
         for frame in frames:
@@ -227,7 +254,8 @@ class BlockingGuard:
         return self._relpath(filename)
 
     def _is_tests_frame(self, frame: FrameType) -> bool:
-        # 模块名兜底：pytest 断言重写的缓存不修正 co_filename，跨机器复用缓存时路径对不上。
+        # Module-name fallback: pytest's assertion-rewrite cache does not fix co_filename, so paths do not match when the cache
+        # is reused across machines.
         return frame.f_code.co_filename.startswith(self.tests_prefix) or frame.f_globals.get("__name__", "").startswith(
             f"{TESTS_DIR}."
         )
@@ -239,7 +267,9 @@ class BlockingGuard:
         return f"{self._relpath(frame.f_code.co_filename)}::{frame.f_code.co_qualname}"
 
     def settle(self) -> list[Violation]:
-        """取走待结算的违规，登记豁免的触发情况，返回豁免之外的部分。"""
+        """Take the violations pending settlement, record which exemptions were triggered, and return the part outside the
+        exemptions.
+        """
         drained, self.pending[:] = list(self.pending), []
         unexpected = []
         for violation in drained:
@@ -257,12 +287,12 @@ def _is_guard_frame(frame: FrameType) -> bool:
 
 
 def _runs_once_per_process(frame: FrameType) -> bool:
-    """帧是否是模块级、每个进程按参数只执行一次的缓存加载器的函数体。
+    """Whether the frame is the body of a module-level cached loader that runs once per process per argument.
 
-    这类加载器（随包分发的 schema、规则表）与函数内的延迟 import 同类，首次调用落在哪个用例
-    取决于 xdist 的调度，不放行会让违规随运行顺序出现或消失。只认无上限的 ``functools.cache``
-    （``lru_cache(maxsize=None)``）和无参函数：有容量上限、按参数缓存的函数会淘汰后重读，
-    每次重读都是一次真实的阻塞。
+    Such loaders (packaged schemas, rule tables) are like deferred imports inside functions: which test hits the first
+    call depends on xdist scheduling, and without allowing them violations would appear or vanish with run order. Only
+    unbounded ``functools.cache`` (``lru_cache(maxsize=None)``) and parameterless functions are recognized: functions
+    with a bounded, per-argument cache get evicted and re-read, and every re-read is a real blocking call.
     """
     code = frame.f_code
     candidate = frame.f_globals.get(code.co_name)
@@ -291,9 +321,11 @@ def _frame_allowed(filename: str, function: str, allowed_frames: Iterable[tuple[
 
 
 class _WatchedRLock:
-    """包住版本管理的 ``RLock``，让 ``with`` 加锁经过可拦截的 Python 层 ``acquire``。
+    """Wrap version management's ``RLock`` so that ``with`` locking goes through an interceptable Python-level
+    ``acquire``.
 
-    C 实现的 ``RLock.__enter__`` 不走 ``acquire`` 属性，blockbuster 的锁规则也不覆盖 RLock。
+    The C implementation of ``RLock.__enter__`` does not go through the ``acquire`` attribute, and blockbuster's lock
+    rules do not cover RLock either.
     """
 
     __slots__ = ("_lock",)
@@ -315,7 +347,9 @@ class _WatchedRLock:
 
 
 def _lock_rules(restore: list[Callable[[], None]]) -> list[BlockBusterFunction]:
-    """项目文件锁、生成准入锁、产物清单锁、版本管理锁的阻塞等待规则。"""
+    """Blocking-wait rules for the project file lock, generation-admission lock, artifact manifest lock and
+    version-management lock.
+    """
     import portalocker
     import portalocker.portalocker as portalocker_impl
 
@@ -328,12 +362,15 @@ def _lock_rules(restore: list[Callable[[], None]]) -> list[BlockBusterFunction]:
     def rlock_nonblocking(_lock: object, blocking: bool = True, timeout: float = -1) -> bool:
         return not blocking or timeout == 0
 
+    # The version-management lock caches an RLock per versions.json path; swap in an interceptable wrapper at the factory,
+    # and instances still share the same lock.
     original_factory = version_manager._get_versions_file_lock
 
     watched: dict[int, _WatchedRLock] = {}
 
     def watched_factory(versions_file: Path) -> Any:
-        # 原工厂按路径缓存且从不释放，同一把锁的 id 稳定；包装同样按锁复用，保持「同一文件同一把锁」。
+        # The original factory caches per path and never releases, so the same lock has a stable id; the wrapper is likewise
+        # reused per lock, keeping "same file, same lock".
         lock = original_factory(versions_file)
         return watched.setdefault(id(lock), _WatchedRLock(lock))
 
@@ -341,6 +378,8 @@ def _lock_rules(restore: list[Callable[[], None]]) -> list[BlockBusterFunction]:
     restore.append(lambda: setattr(version_manager, "_get_versions_file_lock", original_factory))
 
     rules = [
+        # The project file lock, ProjectManager.file_lock and the generation-admission sync lock all end up in flock via
+        # portalocker's blocking mode.
         (
             "文件锁（portalocker 阻塞模式）",
             BlockBusterFunction(portalocker, "lock", can_block_predicate=portalocker_nonblocking),
@@ -349,6 +388,8 @@ def _lock_rules(restore: list[Callable[[], None]]) -> list[BlockBusterFunction]:
             "文件锁（portalocker 阻塞模式）",
             BlockBusterFunction(portalocker_impl, "lock", can_block_predicate=portalocker_nonblocking),
         ),
+        # The artifact manifest lock polls with a non-blocking try plus time.sleep, waiting at most 10 seconds; entering it is
+        # one lock wait.
         ("产物清单锁（轮询等待）", BlockBusterFunction(ProjectArtifactManifestAdapter, "_locked")),
         ("版本管理锁（RLock）", BlockBusterFunction(_WatchedRLock, "acquire", can_block_predicate=rlock_nonblocking)),
     ]
@@ -393,11 +434,12 @@ def _is_xdist_controller(config: pytest.Config) -> bool:
 
 
 def _executes_tests(config: pytest.Config) -> bool:
+    # --collect-only/--setup-only/--setup-plan do not run tests and cannot record any violation.
     return not any(getattr(config.option, name, None) for name in ("collectonly", "setuponly", "setupplan"))
 
 
 def _selects_whole_suite(config: pytest.Config) -> bool:
-    """命令行是否选中了整个 testpaths 且没有任何筛选。"""
+    """Whether the command line selects all of testpaths without any filtering."""
     root = config.rootpath.resolve()
     targets = {root, *((root / p).resolve() for p in config.getini("testpaths"))}
     for arg in config.args:
@@ -407,7 +449,8 @@ def _selects_whole_suite(config: pytest.Config) -> bool:
         resolved = (path if path.is_absolute() else config.invocation_params.dir / path).resolve()
         if resolved not in targets:
             return False
-    # --ignore/--ignore-glob 在收集期跳过路径，既不改 config.args，也不经过 pytest_deselected。
+    # --ignore/--ignore-glob skip paths at collection time; they neither change config.args nor go through
+    # pytest_deselected.
     filters = ("keyword", "markexpr", "lf", "stepwise", "testmon", "deselect", "ignore", "ignore_glob")
     return not any(getattr(config.option, name, None) for name in filters)
 
@@ -507,6 +550,8 @@ def pytest_testnodedown(node: Any, error: object) -> None:
 
 
 def _finish(config: pytest.Config, session: pytest.Session, totals: _SessionTotals) -> None:
+    # The explicit option declares "this batch of tests should trigger every exemption"; filtered-out tests do not affect
+    # the verdict.
     complete = (
         (totals.expect_all or (totals.full_run and totals.deselected == 0))
         and not session.shouldstop

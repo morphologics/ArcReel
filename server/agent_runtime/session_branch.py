@@ -1,8 +1,8 @@
-"""分支会话服务：消息改写的单一入口（见 ``docs/adr/0058``）。
+"""Branch session service: the single entry point for message rewriting (see ``docs/adr/0058``).
 
-给定原会话与锚点（该会话内某条用户消息），把锚点之前的 transcript 前缀复制
-到新 session_id 下，原会话标记 superseded 并记录指向新会话的指针。调用方只
-拿到一个可承接首条输入的新 session_id，不感知前缀是怎么拼出来的。
+Given the original session and an anchor (a user message in that session), copy the transcript prefix before the
+anchor under a new session_id, mark the original session superseded and record a pointer to the new session. The
+caller only gets a new session_id ready to take the first input, unaware of how the prefix was assembled.
 """
 
 from __future__ import annotations
@@ -23,24 +23,25 @@ logger = logging.getLogger(__name__)
 
 
 class SessionBranchError(RuntimeError):
-    """分支会话无法建立。"""
+    """The branch session could not be created."""
 
 
 class BranchAnchorError(SessionBranchError):
-    """锚点不是该会话内一条可分叉的用户消息。
+    """The anchor is not a forkable user message in this session.
 
-    与其余失败分开，是因为它是调用方能改正的坏请求：事件日志解析不出锚点，
-    或解析出的 uuid 在 transcript 里查无此条 / 载有 tool_result 被切片拒绝。
+    Kept separate from the other failures because it is a bad request the caller can correct: the event log cannot
+    resolve the anchor, or the resolved uuid is not found in the transcript / carries a tool_result and is refused
+    by slicing.
     """
 
 
 @dataclass(frozen=True, slots=True)
 class BranchedSession:
-    """分支结果：一个已备好、等待首条输入的新会话。
+    """Branch result: a prepared new session waiting for its first input.
 
-    ``resumable`` 为真时前缀已落库，以 ``resume=session_id`` 启动；为假即空前缀
-    （改写的是第一条消息），新会话就是一个全新会话，以 ``session_id=`` 预指定
-    该 id 启动即可——两条路径的会话身份都是本字段。
+    When ``resumable`` is true the prefix is persisted, start with ``resume=session_id``; when false the prefix is
+    empty (the first message was rewritten) and the new session is a brand-new session, started with ``session_id=``
+    presetting that id -- in both paths this field is the session identity.
     """
 
     session_id: str
@@ -48,7 +49,7 @@ class BranchedSession:
 
 
 class SessionBranchService:
-    """把「从某条用户消息处分叉」收敛为一次调用。"""
+    """Collapse "fork at a given user message" into a single call."""
 
     def __init__(
         self,
@@ -64,11 +65,11 @@ class SessionBranchService:
         self._resolve_project_cwd = resolve_project_cwd
 
     async def branch(self, session_id: str, anchor_user_entry_uuid: str) -> BranchedSession:
-        """从 ``anchor_user_entry_uuid`` 处分叉 ``session_id``，返回新会话。
+        """Fork ``session_id`` at ``anchor_user_entry_uuid`` and return the new session.
 
-        ``anchor_user_entry_uuid`` 是事件日志里那条用户条目的 uuid，由事件日志
-        解析成 transcript 域的锚点；解析不出即拒绝——锚点必须是本会话自己的
-        一条用户消息。本服务不感知两个 uuid 域的差异。
+        ``anchor_user_entry_uuid`` is the uuid of that user entry in the event log, resolved from the event log into
+        a transcript-domain anchor; if it cannot be resolved it is refused -- the anchor must be a user message of
+        this session itself. This service is unaware of the difference between the two uuid domains.
         """
         store = self._store
         if store is None:
@@ -88,10 +89,13 @@ class SessionBranchService:
         if anchor_uuid is None:
             raise BranchAnchorError(f"anchor {anchor_user_entry_uuid} is not a user message of session {session_id}")
 
-        # SDK 以 session_id 作路径分量并校验 UUID 形态，非 UUID 会被静默当作
-        # 无此会话；新 id 必须是规范 uuid4 字符串。
+        # The SDK uses session_id as a path component and checks the UUID shape; a non-UUID is silently treated as no
+        # such session, so the new id must be a canonical uuid4 string.
         new_session_id = str(uuid4())
         project_key = make_project_key(project_cwd)
+        # From here until the pointer is written is one transition that either holds entirely or is rolled back
+        # entirely: each store append commits on its own, a failure midway leaves half a transcript, and transcript
+        # rows are visible to the store's session enumeration without depending on the metadata row.
         try:
             copied = await copy_session_prefix(
                 store,
@@ -100,6 +104,10 @@ class SessionBranchService:
                 anchor_uuid=anchor_uuid,
                 new_session_id=new_session_id,
             )
+            # Create the new session row before writing the pointer, so the pointer always points to an existing
+            # session. The fork lineage is persisted with the row: it is an immutable fact at branch time, the inverse
+            # of "who superseded the original session" expressed by superseded_by; the latter can be rewritten by a
+            # deletion takeover, the former cannot.
             await self._meta_store.create(
                 meta.project_name,
                 new_session_id,
@@ -126,11 +134,12 @@ class SessionBranchService:
         return BranchedSession(session_id=new_session_id, resumable=copied.entries_copied > 0)
 
     async def discard(self, origin_session_id: str, new_session_id: str) -> None:
-        """撤回一次已发布的分支，让原会话回到可再次改写的状态。
+        """Roll back a published branch so the original session can be rewritten again.
 
-        供编排层在「分支已建好、改写后的消息却没能派发出去」时收尾：那一步失败
-        即整次改写失败，分支不该留下——原会话的 superseded 指针不撤，用户就再也
-        改写不了它，而那个空转的新会话会顶替它出现在会话列表里。
+        Used by the orchestration layer to clean up when "the branch is built but the rewritten message failed to
+        dispatch": that step failing means the whole rewrite failed, and the branch should not remain -- if the
+        original session's superseded pointer is not withdrawn, the user can never rewrite it again, and the idle
+        new session would replace it in the session list.
         """
         store = self._store
         if store is None:
@@ -145,17 +154,21 @@ class SessionBranchService:
     async def _discard(
         self, store: SessionStoreLike, project_key: str | None, origin_session_id: str, new_session_id: str
     ) -> None:
-        """撤回半成品分支：原会话的指针、新会话的 transcript 与元数据行都清掉。
+        """Roll back a half-built branch: clear the original session's pointer and the new session's transcript and
+        metadata row.
 
-        清理自身的失败只记日志，不掩盖触发撤回的原始错误。先撤指针再删数据：
-        指针若已落库（例如提交后当场被取消），留着会让原会话指向一个即将不存在
-        的会话，且自己也从会话列表里消失。
+        Failures of the cleanup itself are only logged and do not mask the original error that triggered the
+        rollback. Withdraw the pointer before deleting data: if the pointer was already persisted (e.g. cancelled
+        right after commit), keeping it would make the original session point to a session about to disappear, and
+        it would vanish from the session list itself.
         """
         try:
             await self._meta_store.clear_superseded(origin_session_id, new_session_id)
         except Exception:
             logger.exception("failed to discard superseded pointer of session %s", origin_session_id)
         if project_key is None:
+            # The metadata row is gone, so the project_key the transcript belongs to cannot be located; the remaining
+            # rows become orphaned data and can only be traced through the log.
             logger.warning("cannot locate transcript of incomplete branch %s: project key unresolved", new_session_id)
         else:
             try:

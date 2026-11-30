@@ -1,4 +1,4 @@
-"""GeminiAudioBackend：respx 拦截 generateContent，验证 PCM→WAV 封装与请求体。"""
+"""GeminiAudioBackend: respx intercepts generateContent; verifies the PCM->WAV wrapping and the request body."""
 
 from __future__ import annotations
 
@@ -37,6 +37,7 @@ async def backend():
     from google import genai
 
     backend = GeminiAudioBackend(api_key="sk-test", model="gemini-3.8-flash-tts", provider_name="custom-7")
+    # With aiohttp installed the SDK does not use httpx by default; inject an httpx client so respx can intercept.
     async with httpx.AsyncClient() as http_client:
         backend._client = genai.Client(api_key="sk-test", http_options={"httpx_async_client": http_client})
         yield backend
@@ -56,6 +57,7 @@ async def test_pcm_is_wrapped_as_wav_matching_rate_and_channels(backend, tmp_pat
 
     body = request_json(only_request(route))
     assert body["generationConfig"]["responseModalities"] == ["AUDIO"]
+    # google-genai 2.25 serializes the inner speechConfig as snake_case; the server accepts both proto3 JSON field name styles.
     voice_config = _field(body["generationConfig"]["speechConfig"], "voice_config")
     assert _field(_field(voice_config, "prebuilt_voice_config"), "voice_name") == "Kore"
     assert body["contents"][0]["parts"][0]["text"] == "你好，世界"

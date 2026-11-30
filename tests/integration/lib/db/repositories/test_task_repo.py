@@ -15,7 +15,7 @@ from tests.factories import make_display_names
 
 
 async def stored_calls(session) -> list[ApiCall]:
-    """按 started_at 倒序读回 api_calls 行。"""
+    """Read back api_calls rows in descending started_at order."""
     stmt = select(ApiCall).order_by(ApiCall.started_at.desc(), ApiCall.id.desc())
     return list((await session.execute(stmt)).scalars().all())
 
@@ -74,6 +74,9 @@ class TestTaskRepository:
             (call_id, "pending"),
             (older_call_id, "failed"),
         ]
+        # The reopened row no longer carries the previous download's raw failure text and machine code: after a successful
+        # retry, resume settlement only flips the status, and keeping them would leave this success row hanging with
+        # download_failed.
         reopened = (
             await db_session.execute(
                 select(ApiCall.error_message, ApiCall.error_code, ApiCall.error_params).where(ApiCall.id == call_id)
@@ -82,6 +85,8 @@ class TestTaskRepository:
         assert tuple(reopened) == (None, None, None)
 
     async def test_retry_artifact_download_reopens_api_call_left_pending_by_resume(self, db_session):
+        # Tasks that ended in artifact_download_failed with their ApiCall stuck at pending also accept a retry;
+        # not accepting it would mean the artifact can only be rerun from scratch and charged again.
         usage = UsageRepository(db_session)
         repo = TaskRepository(db_session)
         task = await repo.enqueue(
@@ -108,6 +113,8 @@ class TestTaskRepository:
     async def test_retry_artifact_download_leaves_undispatchable_task_failed(self, db_session):
         usage = UsageRepository(db_session)
         repo = TaskRepository(db_session)
+        # A task without provider_id has no dispatch target: after flipping to running no one picks it up, so eligibility
+        # should refuse it.
         task = await repo.enqueue(
             project_name="demo",
             task_type="video",
@@ -130,7 +137,9 @@ class TestTaskRepository:
         assert (await stored_calls(db_session))[0].status == "failed"
 
     async def test_retry_artifact_download_rejects_task_without_linked_call(self, db_session):
-        """调用行按 api_calls.task_id 反查；历史任务的调用没有这层关联时拒绝重试，不新开计费行。"""
+        """Call rows are looked up via api_calls.task_id; when a historical task's calls lack that link, refuse the retry
+        rather than opening a new billing row.
+        """
         usage = UsageRepository(db_session)
         repo = TaskRepository(db_session)
         task = await repo.enqueue(
@@ -186,7 +195,9 @@ class TestTaskRepository:
         assert done["status"] == "succeeded"
 
     async def test_enqueue_dedupe_respects_resource_type(self, db_session):
-        """同名不同资产类型（如角色和道具都叫「玉佩」）不应互相去重。"""
+        """Same name with different asset types (e.g. a character and a prop with the same name) should not deduplicate each
+        other.
+        """
         repo = TaskRepository(db_session)
 
         character_edit = await repo.enqueue(
@@ -210,6 +221,7 @@ class TestTaskRepository:
         assert not prop_edit["deduped"]
         assert prop_edit["task_id"] != character_edit["task_id"]
 
+        # Enqueuing again with the same resource_type should still deduplicate normally (regression guard).
         character_edit_again = await repo.enqueue(
             project_name="demo",
             task_type="image_edit",
@@ -245,6 +257,9 @@ class TestTaskRepository:
             payload={"prompt": "unit1"},
             script_file="ep1.json",
         )
+        # For each dimension of the dedupe key, place an active decoy task with the same resource_id: if any dimension were
+        # left out of the query, its decoy would leak into the result, miscounting in-flight state of other projects/task
+        # types as a conflict for this one.
         decoys = [
             {"project_name": "other-demo"},
             {"task_type": "video"},
@@ -278,10 +293,10 @@ class TestTaskRepository:
         assert found[0]["status"] == "queued"
 
     async def test_get_active_tasks_for_resources_covers_every_active_status(self, db_session):
-        """queued / running 两个活动态都算冲突，终态不算。
+        """Both active states queued / running count as conflicts; terminal states do not.
 
-        探测的状态维度直接取自 ``ACTIVE_TASK_STATUSES``，与 ``idx_tasks_dedupe_active``
-        同口径；少一个状态就会让该状态下的 unit 被判为"空闲"而放行重复入队。
+        The probed status dimension comes straight from ``ACTIVE_TASK_STATUSES``, same basis as ``idx_tasks_dedupe_active``;
+        missing a status would judge units in that status "idle" and allow duplicate enqueues.
         """
 
         async def _enqueue(resource_id: str):
@@ -296,6 +311,8 @@ class TestTaskRepository:
 
         repo = TaskRepository(db_session)
 
+        # Enqueue one at a time and immediately advance to the target status: claim_next takes the queue head, so the next
+        # claim only lands on the newly enqueued one after the previous one leaves queued.
         done = await _enqueue("E1U0")
         await repo.claim_next("video")
         await repo.mark_succeeded(done["task_id"], {"file": "unit0.mp4"})
@@ -365,7 +382,9 @@ class TestTaskRepository:
         )
 
     async def test_cascade_with_long_structured_root_reason_stays_renderable(self, db_session):
-        """根任务的失败原因本身是带长 detail 的结构化编码时，级联包裹后仍须是合法可解析的 JSON。"""
+        """When the root task's failure reason is itself a structured code with a long detail, it must still be valid,
+        parseable JSON after cascade wrapping.
+        """
         repo = TaskRepository(db_session)
 
         first = await repo.enqueue(
@@ -403,7 +422,9 @@ class TestTaskRepository:
             assert "resume_expired_detail" not in rendered
 
     async def test_deep_dependency_cascade_stays_renderable(self, db_session):
-        """10 层依赖链级联失败：编码不应因深度嵌套被截断成非法 JSON。"""
+        """Cascade failure along a 10-level dependency chain: the encoding must not be truncated into invalid JSON by deep
+        nesting.
+        """
         repo = TaskRepository(db_session)
 
         chain_length = 10
@@ -592,7 +613,7 @@ class TestTaskRepository:
         assert dep_task["cancelled_by"] == "cascade"
 
     async def test_cancel_running_task_is_rejected(self, db_session):
-        """取消只对 queued 开放：执行中的任务被拒绝，状态不变。"""
+        """Cancel is only open to queued: a running task is refused and its status unchanged."""
         repo = TaskRepository(db_session)
 
         task = await repo.enqueue(
@@ -659,10 +680,12 @@ class TestTaskRepository:
             payload={},
             script_file="ep1.json",
         )
+        # Claim one task so it becomes running
         await repo.claim_next("image")
 
         result = await repo.cancel_all_queued("demo")
-        assert result["cancelled_count"] == 1
+        assert result["cancelled_count"] == 1  # only the queued video task
+        # The running task was claimed before querying queued, so it does not count as skipped
         assert result["skipped_running_count"] == 0
 
         task = await repo.get(t2["task_id"])
@@ -687,7 +710,7 @@ class TestTaskRepository:
 
 
 class TestCancelCascade:
-    """A→B→C 依赖链：取消只作用于排队中的节点，级联只涉及排队中的下游。"""
+    """A->B->C dependency chain: cancel only acts on queued nodes, and the cascade only involves queued downstream nodes."""
 
     async def _chain_3(self, repo: TaskRepository) -> tuple[str, str, str]:
         a = await repo.enqueue(
@@ -731,7 +754,7 @@ class TestCancelCascade:
         assert (await repo.get(c))["status"] == "queued"
 
     async def test_cancel_queued_head_cascades_to_grandchildren(self, db_session):
-        """取消排队中的 A → A/B/C 全 cancelled；下游与发起方在 cancelled_by 上可区分。"""
+        """Cancel queued A -> A/B/C all cancelled; downstream nodes and the initiator are distinguishable by cancelled_by."""
         repo = TaskRepository(db_session)
         a, b, c = await self._chain_3(repo)
 
@@ -744,7 +767,7 @@ class TestCancelCascade:
             assert t["cancelled_by"] == expected
 
     async def test_interrupted_running_head_cascades_to_queued_dependents(self, db_session):
-        """进程级打断把 running 的 A 落 cancelled，排队中的下游随之级联取消。"""
+        """A process-level interrupt sets running A to cancelled, and queued downstream nodes are cascade-cancelled with it."""
         repo = TaskRepository(db_session)
         a, b, c = await self._chain_3(repo)
         await repo.claim_next("image")
@@ -757,7 +780,7 @@ class TestCancelCascade:
             assert t["cancelled_by"] == expected
 
     async def test_cancel_records_each_terminal_event_at_most_once(self, db_session):
-        """每个 task 的终态推送（project_events SSE 依赖的 terminal_events）不重复记账。"""
+        """Each task's terminal push (the terminal_events project_events SSE relies on) is recorded at most once."""
         repo = TaskRepository(db_session)
         a, b, c = await self._chain_3(repo)
         await repo.cancel_task(a)
@@ -772,7 +795,9 @@ class TestCancelCascade:
 
 
 class ResourceScopedTaskRepository(TaskRepository):
-    """只看得到 resource_id 为 ``visible`` 的任务，用来验证取消与下载重试路径的目标行查询经过 ``_scope_query``。"""
+    """Sees only tasks whose resource_id is ``visible``, to verify that the target-row queries of the cancel and download
+    retry paths go through ``_scope_query``.
+    """
 
     def _scope_query(self, stmt, model):
         return stmt.where(Task.resource_id == "visible")
@@ -780,7 +805,9 @@ class ResourceScopedTaskRepository(TaskRepository):
 
 class TestRetryDownloadRespectsScope:
     async def _seed_download_failed(self, db_session, resource_id: str) -> tuple[str, int]:
-        """落一个满足全部重试资格的下载失败任务，返回任务 id 与其 failed 调用行 id。"""
+        """Insert a download-failed task meeting every retry eligibility condition; returns the task id and the id of its
+        failed call row.
+        """
         repo = TaskRepository(db_session)
         usage = UsageRepository(db_session)
         task = await repo.enqueue(
@@ -893,6 +920,7 @@ class TestCancelRespectsScope:
         remaining = await self._enqueue(repo, "E1S02")
         fired: list[bool] = []
 
+        # After the target rows are queried and before the UPDATE, a worker claims one of the tasks
         def claim_before_update(orm_execute_state):
             if orm_execute_state.is_update and not fired:
                 fired.append(True)

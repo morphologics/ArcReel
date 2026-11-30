@@ -667,6 +667,8 @@ class PresentationReadModelService:
                     current_video = replace(current_video, target=selected_video.target)
                 if current_video != selected_video:
                     raise _PresentationSelectionChanged
+                # The outer admission guard keeps the hashed immutable selection stable. Under
+                # the version lock only the current manifest pointer needs to be revalidated.
                 self._require_current_manifest_pointer(
                     project_path=project_path,
                     resource_type=result.resource_type,

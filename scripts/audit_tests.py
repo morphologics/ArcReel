@@ -1,35 +1,42 @@
 #!/usr/bin/env python3
-"""静态审计 tests/ 中两类可机械识别的负价值测试形态。
+"""Statically audit `tests/` for two mechanically detectable kinds of negative-value tests.
 
-类 1「测 mock 本身」：一个 test 函数内所有断言都作用于替身对象的调用记录
-（`assert_called*` / `assert_awaited*` / `call_args*` / `call_count` / `await_count`，
-或 monkeypatch 注入的调用记录容器），没有任何针对返回值、状态、副作用的断言。
+Class 1 "tests the mock itself": every assertion in a test function targets the call records of a
+test double (`assert_called*` / `assert_awaited*` / `call_args*` / `call_count` / `await_count`,
+or a call-record container injected by monkeypatch), with no assertion on return values, state or
+side effects.
 
-类 2「patch 被测公共入口或私有符号」：`patch(...)` / `patch.object(...)` /
-`monkeypatch.setattr(...)` 的目标以生产包（`lib.` / `server.` / `arcreel_market_core.`）开头且命中
-`_` 前缀私有符号；
-以及 integration 标记用例 patch 了被测 module 自身的公共入口。
+Class 2 "patches a public entry point or private symbol of the code under test": the target of
+`patch(...)` / `patch.object(...)` / `monkeypatch.setattr(...)` starts with a production package
+(`lib.` / `server.` / `arcreel_market_core.`) and hits a `_`-prefixed private symbol;
+also integration-marked cases that patch the public entry point of the module under test itself.
 
-类 3「共享设施结构」：conftest 被 import；测试文件定义与生效 conftest 同名的 fixture；
-同名 fixture 在 ≥3 个测试文件重复定义；局部 conftest 与祖先 conftest 同名 fixture。
-只统计模块顶层 fixture——类内 fixture 的作用域限于该类，不构成跨文件的共享设施重复。
-同一 `patch` / `patch.object` 目标出现在 ≥3 个测试文件；`tests/fakes.py` 与
-`tests/factories.py` 的公开符号被少于 2 个其他测试文件使用。
+Class 3 "shared infrastructure structure": conftest is imported; a test file defines a fixture with the
+same name as an effective conftest; a same-named fixture is defined in 3 or more test files; a local
+conftest and an ancestor conftest define a same-named fixture.
+Only module-level fixtures are counted; a fixture inside a class is scoped to that class and is not
+cross-file duplication of shared infrastructure.
+The same `patch` / `patch.object` target appears in 3 or more test files; public symbols of
+`tests/fakes.py` and `tests/factories.py` are used by fewer than 2 other test files.
 
-类 4「文件形态」：`_more` / `_full` / `_coverage` / `_extra` / `_additional` 分裂后缀；
-单文件 3000 行熔断；前端测试文件位于 `__tests__/` 目录。后端 `tests/**/*.py` 与前端
-`frontend/src/**/*.test.*` 同受此类约束，前端语义类规则归 eslint、不在本脚本内。
+Class 4 "file shape": split suffixes `_more` / `_full` / `_coverage` / `_extra` / `_additional`;
+the 3000-line per-file circuit breaker; frontend test files located under a `__tests__/` directory.
+Backend `tests/**/*.py` and frontend `frontend/src/**/*.test.*` are both bound by this class;
+frontend semantic rules belong to eslint and are not in this script.
 
-类 5「重复用例」：同一测试文件内，两个用例去掉 docstring 后函数体的 `ast.unparse` 规范化
-表示相同；或一条用例的函数体等同于同文件某个 `@parametrize` 用例参数表中的一行。判定限定
-同文件，并要求形参名（含默认值）、非参数化装饰器与类级上下文全部相同。
+Class 5 "duplicate cases": within one test file, two cases whose function bodies, with the docstring
+removed, have the same `ast.unparse` normalized form; or one case whose body equals one row of the
+`@parametrize` table of another case in the same file. The check is limited to the same file and
+requires identical parameter names (with defaults), non-parametrize decorators and class-level context.
 
-`--check` 是闸门形态：以 `规则号 file:line 修复指引` 列出上述全部命中，非零即退出码 1。
-零容忍，无基线、无豁免标注——误报通过修改本脚本解决。
+`--check` is the gate form: it lists all hits above as `rule-number file:line fix-guidance` and exits
+with code 1 if there is any. Zero tolerance, no baseline, no exemption annotations: false positives are
+fixed by changing this script.
 
-后端测试目录缺省为 `tests/` 与 workspace 子包的 `packages/*/tests/`，可用 `--tests` 重复指定。
+The default backend test directories are `tests/` and the workspace subpackages' `packages/*/tests/`;
+repeat `--tests` to specify them.
 
-零第三方依赖，只用 `ast`。用法见 `--help`。
+No third-party dependencies, only `ast`. See `--help` for usage.
 """
 
 from __future__ import annotations
@@ -94,6 +101,7 @@ DOUBLE_ATTRS = {
     "call_list",
 }
 
+# Assertion helper functions: a call counts as a substantive assertion (conservative, leaning toward lowering class 1 false positives).
 ASSERT_HELPER_PREFIXES = ("assert", "_assert", "check_", "_check", "verify_", "_verify", "expect_")
 
 FAIL_ASSERT_CALLS = {"fail"}
@@ -102,13 +110,13 @@ PYTEST_MODULE = "pytest"
 
 
 class PytestAssertNames(NamedTuple):
-    """本模块内 pytest 断言 API 的可见拼写：模块别名 + 直接导入名到规范名的映射。"""
+    """Visible spellings of the pytest assertion API in this module: module aliases + directly imported names mapped to canonical names."""
 
     module_aliases: set[str]
     direct: dict[str, str]
 
     def canonical(self, fname: str) -> str | None:
-        """把调用点的点路径还原为 pytest 断言的规范名，非 pytest 出身的返回 None。"""
+        """Resolve the dotted path of a call site to the canonical name of a pytest assertion; return None for anything not from pytest."""
         if "." in fname:
             root, last = fname.split(".", 1)[0], fname.split(".")[-1]
             return last if root in self.module_aliases else None
@@ -116,10 +124,11 @@ class PytestAssertNames(NamedTuple):
 
 
 def resolve_pytest_asserts(tree: ast.Module) -> PytestAssertNames:
-    """解析 `import pytest [as pt]` 与 `from pytest import fail [as ...]`。
+    """Parse `import pytest [as pt]` and `from pytest import fail [as ...]`.
 
-    只按方法名末段判定会把任意对象的同名方法（`worker.fail("network")`）当成断言，
-    在必过闸门下等于给 NO-ASSERTION 开了一个按名字即可绕过的口子。
+    Judging only by the last segment of the method name would treat a same-named method of any object
+    (`worker.fail("network")`) as an assertion, which under a must-pass gate opens a hole in
+    NO-ASSERTION that can be bypassed just by naming.
     """
     module_aliases: set[str] = set()
     direct: dict[str, str] = {}
@@ -167,6 +176,7 @@ BUILTIN_NAMES = {
     "re",
 }
 
+# Class 2 motivation tiers. Matched in order: polling/retry > external I/O > logic under test itself.
 TIMING_RE = re.compile(
     r"(?i)(sleep|poll|interval|delay|timeout|backoff|retry|retries|max_attempts|attempts"
     r"|wait|deadline|_seconds$|_secs$|_ms$|tick|schedule|monotonic|perf_counter)"
@@ -198,9 +208,12 @@ MOTIVE_TIMING = "bypass polling/retry wait constants"
 MOTIVE_IO = "bypass external I/O"
 MOTIVE_LOGIC = "bypass the logic under test itself"
 
-# 正则只看符号名，命中率有限。下表是逐符号读过生产代码后的人工判定，覆盖正则判错的目标；
-# 其余目标按正则归档。改动这张表就改动了报告里的三档数字，增删条目请附判定依据。
+# The regexes look only at symbol names, so their hit rate is limited. The table below is a manual
+# judgment made after reading the production code symbol by symbol, covering targets the regexes get wrong;
+# all other targets are filed by regex. Changing this table changes the three-tier numbers in the report;
+# please attach the basis for the judgment when adding or removing entries.
 MOTIVE_OVERRIDES = {
+    # Name does not look like I/O, but actually goes through ConfigResolver / the filesystem / remote probing.
     "server.media_tools.image_edits._i2i_provider_available": MOTIVE_IO,
     "lib.artifacts.artifact_manifest._O_NOFOLLOW": MOTIVE_IO,
     "server.routers.system_config._read_app_version": MOTIVE_IO,
@@ -224,9 +237,10 @@ MONKEYPATCH_SETTERS = {"setattr", "delattr"}
 
 
 def monkeypatch_context_aliases(tree: ast.Module) -> dict[str, list[tuple[int, int]]]:
-    """`with monkeypatch.context() as m` / `with pytest.MonkeyPatch.context() as m` 绑定的别名及其 with 块行范围。
+    """Aliases bound by `with monkeypatch.context() as m` / `with pytest.MonkeyPatch.context() as m` and the line range of their with block.
 
-    只在别名所属 with 块内的调用才算 monkeypatch，同名变量在别处的 setattr 不计入。
+    Only calls inside the with block that owns the alias count as monkeypatch; a same-named variable's
+    setattr elsewhere is not counted.
     """
     aliases: dict[str, list[tuple[int, int]]] = {}
     for node in ast.walk(tree):
@@ -271,6 +285,7 @@ class PatchSite:
     module_under_test: str | None
     hits_module_under_test: bool
     motive: str
+    # The target root was resolved to an import (string-literal targets are always true); when false, the root is a local object and the same name does not mean the same object.
     import_rooted: bool
 
 
@@ -293,7 +308,7 @@ class FileStat:
 
 
 def dotted(node: ast.expr | None) -> str | None:
-    """把 Name / Attribute 链还原成点分字符串。"""
+    """Resolve a Name / Attribute chain into a dotted string."""
     if node is None:
         return None
     parts: list[str] = []
@@ -323,8 +338,10 @@ def is_patch_object_call(node: ast.Call) -> bool:
 
 
 def is_patch_call(node: ast.Call) -> bool:
-    """严格白名单。不能按 `.patch` 后缀判定：`client.patch(...)` 是 HTTP 方法，
-    误判会把真实 HTTP 响应当成替身，进而把大量有效用例错划进类 1。"""
+    """Strict allowlist. It cannot be decided by the `.patch` suffix: `client.patch(...)` is an HTTP method,
+    and a misjudgment would treat a real HTTP response as a test double and wrongly file many valid cases
+    under class 1.
+    """
     name = call_name(node)
     return name in PATCH_FUNCS or name in PATCH_OBJECT_FUNCS
 
@@ -355,10 +372,12 @@ COLLECTED_TEST_FILE_GLOBS = ("test_*.py", "*_test.py")
 
 
 def is_collected_test_module(path: Path, tree: ast.Module) -> bool:
-    """pytest 只从 `test_*.py` / `*_test.py` 收集用例，且模块级 `__test__ = False` 一律退出。
+    """pytest collects cases only from `test_*.py` / `*_test.py`, and a module-level `__test__ = False` always opts out.
 
-    conftest 与支持模块里 `test` 开头的函数是工具函数，按名字当成用例会虚增类 1 计数。
-    模块的收集走 `PyCollector.collect`，与类同一段代码读 `__test__`，故两级标记等效。
+    Functions starting with `test` in conftest and support modules are utility functions; treating them as
+    cases by name would inflate the class 1 count.
+    Module collection goes through `PyCollector.collect`, which reads `__test__` in the same code as for
+    classes, so the two levels of the marker are equivalent.
     """
     if not any(fnmatch(path.name, pattern) for pattern in COLLECTED_TEST_FILE_GLOBS):
         return False
@@ -370,12 +389,14 @@ UNITTEST_BASES = ("TestCase", "IsolatedAsyncioTestCase")
 
 
 def resolve_unittest_cases(imports: list[ast.Import | ast.ImportFrom], classes: list[ast.ClassDef]) -> set[str]:
-    """模块内可解析的 unittest 用例类名：import 别名 + 本模块内的继承闭包。
+    """Names of unittest case classes resolvable within the module: import aliases + the inheritance closure within this module.
 
-    判定文法到此为止：只认本模块可见的证据。跨模块继承（基类在别的模块里继承
-    `TestCase`）无从解析，按不匹配处理——那是有意保留的假阴性残留，兜底是人工
-    review；相反方向（把同名的非 unittest 基类误判成用例类）会在必过闸门上卡红
-    合法代码，代价更高，所以宁可漏不可误。
+    The judgment grammar stops there: only evidence visible in this module is accepted. Cross-module
+    inheritance (a base class in another module that inherits `TestCase`) cannot be resolved and is
+    treated as a non-match; this is a deliberately kept false-negative residue, backstopped by manual
+    review. The opposite direction (misjudging a same-named non-unittest base class as a case class)
+    would turn legitimate code red on a must-pass gate, which costs more, so it is better to miss than
+    to misreport.
     """
     direct: set[str] = set()
     module_aliases: set[str] = set()
@@ -412,7 +433,7 @@ def _is_unittest_base(base: ast.expr, known: set[str], module_aliases: set[str])
 
 
 class CollectionScope(NamedTuple):
-    """模块级预解析的收集口径：`is_collected_test_class` 逐类判定时要用的全模块证据。"""
+    """Module-level pre-parsed collection criteria: the whole-module evidence that `is_collected_test_class` needs when judging each class."""
 
     unittest_cases: frozenset[str]
     opted_out_classes: frozenset[str]
@@ -421,11 +442,13 @@ class CollectionScope(NamedTuple):
 
 
 def resolve_collection_scope(tree: ast.Module) -> CollectionScope:
-    """一趟 `ast.walk` 取齐各条口径的全模块证据：逐条各走一遍在 500 个文件的规模上是可观的重复遍历。
+    """One `ast.walk` pass gathers the whole-module evidence for every criterion: walking once per criterion is considerable repeated traversal at the scale of 500 files.
 
-    同名类（不同外层作用域下的嵌套类）在这里按裸名合并——基类引用写的就是裸名，静态还原
-    不出各自的词法归属。合并一律偏保守：任一同名类退出收集 / 抽象 / 带构造器，该名字就整体
-    按不收集处理，与本段其它口径同向，宁可漏不可误。
+    Same-named classes (nested classes under different outer scopes) are merged here by bare name: base
+    class references are written as bare names, so their lexical ownership cannot be statically
+    recovered. Merging is always conservative: if any same-named class opts out of collection / is
+    abstract / has a constructor, the name as a whole is treated as not collected, in the same direction
+    as the other criteria in this section: better to miss than to misreport.
     """
     classes: list[ast.ClassDef] = []
     imports: list[ast.Import | ast.ImportFrom] = []
@@ -446,10 +469,10 @@ def resolve_collection_scope(tree: ast.Module) -> CollectionScope:
 
 
 def base_names(node: ast.ClassDef) -> list[str]:
-    """本模块内可解析的基类名。
+    """Base class names resolvable within this module.
 
-    泛型基类 `Base[int]` 是 `ast.Subscript`，真正的基类在 `.value` 上；点分基类来自别的
-    模块，静态无从解析，按不匹配处理。
+    A generic base class `Base[int]` is an `ast.Subscript` whose real base is on `.value`; a dotted base
+    class comes from another module, cannot be resolved statically and is treated as a non-match.
     """
     out: list[str] = []
     for base in node.bases:
@@ -460,7 +483,7 @@ def base_names(node: ast.ClassDef) -> list[str]:
 
 
 def _inherited(by_name: dict[str, list[ast.ClassDef]], seeds: set[str]) -> frozenset[str]:
-    """种子集合沿本模块内可解析的继承链向下传播到全部子类。"""
+    """The seed set propagates down the inheritance chain resolvable within this module to all subclasses."""
     known = set(seeds)
     changed = True
     while changed:
@@ -475,14 +498,18 @@ def _inherited(by_name: dict[str, list[ast.ClassDef]], seeds: set[str]) -> froze
 
 
 def resolve_opted_out_classes(tree: ast.Module, by_name: dict[str, list[ast.ClassDef]]) -> frozenset[str]:
-    """模块内 `__test__ = False` 生效的类名，含本模块可解析的继承。
+    """Names of classes in this module for which `__test__ = False` is in effect, including inheritance resolvable within the module.
 
-    pytest 读的是类对象上的属性（`safe_getattr`），基类标了退出、子类没覆盖同样不收集。
-    子类显式写回 `__test__ = True` 时收集恢复，故沿继承链取第一个显式取值而非只看有无。
+    pytest reads the attribute on the class object (`safe_getattr`); if a base class opts out and the
+    subclass does not override it, the subclass is likewise not collected.
+    Collection resumes when a subclass explicitly writes `__test__ = True` back, so take the first
+    explicit value along the inheritance chain rather than just checking whether one exists.
 
-    多重继承按深度优先取第一个显式取值，不解 C3 MRO：两条分支给出相反取值时可能多判一次
-    退出，方向是漏报，与本段其它口径同向。
+    With multiple inheritance, take the first explicit value depth-first without solving C3 MRO: when two
+    branches give opposite values it may opt out one time too many; the direction is under-reporting,
+    the same direction as the other criteria in this section.
     """
+    # `TestFoo.__test__ = ...` outside the class body executes after the class definition and overrides the value inside the class body.
     overrides = collection_overrides(tree.body)
     own = {name: _merge_flags(collection_flag(node.body) for node in nodes) for name, nodes in by_name.items()}
 
@@ -503,7 +530,7 @@ def resolve_opted_out_classes(tree: ast.Module, by_name: dict[str, list[ast.Clas
 
 
 def _merge_flags(flags: Iterable[bool | None]) -> bool | None:
-    """同名类的取值合并：任一退出即退出，其余取显式写过的取值。"""
+    """Merge of values for same-named classes: opt out if any opts out, otherwise take the explicitly written value."""
     seen = [flag for flag in flags if flag is not None]
     if not seen:
         return None
@@ -511,18 +538,22 @@ def _merge_flags(flags: Iterable[bool | None]) -> bool | None:
 
 
 def is_collected_test_class(node: ast.ClassDef, scope: CollectionScope) -> bool:
-    """pytest 从 `Test*` 类与 unittest 用例类的子类收集用例。
+    """pytest collects cases from `Test*` classes and from subclasses of unittest case classes.
 
-    同 `is_collected_test_module` 的口径下沉一层：支持类（fake、client 包装）上
-    `test` 开头的方法是普通 API，按名字当成用例会虚增类 1 计数并误报闸门。
+    The same criteria as `is_collected_test_module`, one level down: methods starting with `test` on
+    support classes (fakes, client wrappers) are ordinary APIs; treating them as cases by name would
+    inflate the class 1 count and misreport the gate.
 
-    两条分支不可合并：unittest 用例类不受名字与构造器约束，收集由 unittest 自身完成；
-    而 `Test*` 类带显式 `__init__` 或 `__new__` 时 pytest 拒绝收集并只发一条收集期告警。
-    名字规则也不沿继承传递——`class Sub(TestHelpers)` 不因基类名叫 `Test*` 就被收集。
-    抽象类两条分支都不收集：实例化不出来，收了也没法跑。
+    The two branches cannot be merged: unittest case classes are not bound by name or constructor, and
+    collection is done by unittest itself; whereas when a `Test*` class has an explicit `__init__` or
+    `__new__`, pytest refuses to collect it and emits only one collection-time warning.
+    The name rule is also not inherited: `class Sub(TestHelpers)` is not collected just because its base
+    class is named `Test*`.
+    Abstract classes are not collected in either branch: they cannot be instantiated, so collecting them
+    would be pointless.
 
-    构造器与抽象性都按继承取值：pytest 查的是 `getattr(obj, ...)`，从支持基类继承来的
-    `__new__` 同样让 `hasnew` 成立。
+    Both constructors and abstractness are taken by inheritance: pytest looks up `getattr(obj, ...)`, so a
+    `__new__` inherited from a support base class also makes `hasnew` true.
     """
     if node.name in scope.opted_out_classes or node.name in scope.abstract_classes:
         return False
@@ -540,11 +571,13 @@ def is_fixture(dec: ast.expr) -> bool:
 def is_test_function(
     node: ast.stmt, overrides: Mapping[str, bool] = MappingProxyType({})
 ) -> TypeGuard[ast.FunctionDef | ast.AsyncFunctionDef]:
-    """pytest 按 `test` 前缀收集用例函数；`@pytest.fixture` 装饰的同名函数注册为 fixture，不收集。
+    """pytest collects case functions by the `test` prefix; a same-named function decorated with `@pytest.fixture` is registered as a fixture and not collected.
 
-    `overrides` 是所在作用域里 `test_x.__test__ = ...` 给出的取值。只认退出方向：写成 `True`
-    的作用仅是取消退出，不让不带 `test` 前缀的名字进入收集——那条 opt-in（`isnosetest`）是
-    增加报告的方向，且 unittest 分支走 `TestLoader` 只认前缀，语义与这里不同。
+    `overrides` holds the values given by `test_x.__test__ = ...` in the enclosing scope. Only the
+    opt-out direction is honored: writing `True` merely cancels the opt-out and does not bring names
+    without the `test` prefix into collection; that opt-in (`isnosetest`) is a direction that adds to the
+    report, and the unittest branch goes through `TestLoader`, which recognizes only the prefix, so its
+    semantics differ from here.
     """
     if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) or not node.name.startswith("test"):
         return False
@@ -562,7 +595,7 @@ def _assign_targets(stmt: ast.stmt) -> list[ast.expr]:
 
 
 def collection_flag(body: list[ast.stmt]) -> bool | None:
-    """作用域体内 `__test__` 的显式取值；没写或不是布尔字面量时 `None`。"""
+    """Explicit value of `__test__` in a scope body; `None` if not written or not a boolean literal."""
     flag: bool | None = None
     for stmt in body:
         if not any(isinstance(t, ast.Name) and t.id == "__test__" for t in _assign_targets(stmt)):
@@ -574,18 +607,21 @@ def collection_flag(body: list[ast.stmt]) -> bool | None:
 
 
 def opts_out_of_collection(body: list[ast.stmt]) -> bool:
-    """`__test__ = False`：pytest 的显式退出收集标记，模块与类同一套读法。
+    """`__test__ = False`: pytest's explicit opt-out-of-collection marker, read the same way for modules and classes.
 
-    这是支持模块 / 支持类被闸门误伤时的标准逃生口，必须认——否则被误报的人无路可走。
+    This is the standard escape hatch when a support module / support class is hit by the gate by
+    mistake and must be honored; otherwise the misreported person has no way out.
     """
     return collection_flag(body) is False
 
 
 def collection_overrides(body: list[ast.stmt]) -> dict[str, bool]:
-    """作用域体内 `X.__test__ = <bool>` 对名字 X 的取值，按源码顺序取最后一次。
+    """Value of `X.__test__ = <bool>` for name X in a scope body, taking the last one in source order.
 
-    这是函数与方法唯一的退出写法：函数体内没有类体那样的命名空间可放 `__test__`。pytest 读
-    的是收集期的属性终值，先关后开（`test_x.__test__ = False` 后又 `= True`）照常收集。
+    This is the only way to opt out for functions and methods: a function body has no namespace like a
+    class body in which to put `__test__`. pytest reads the final value of the attribute at collection
+    time, so turning it off and then on (`test_x.__test__ = False` followed by `= True`) is collected
+    as usual.
     """
     out: dict[str, bool] = {}
     for stmt in body:
@@ -609,14 +645,17 @@ ABSTRACT_DECORATORS = ("abstractmethod", "abstractproperty")
 
 
 def resolve_abstract_classes(by_name: dict[str, list[ast.ClassDef]]) -> frozenset[str]:
-    """`inspect.isabstract` 的静态近似：站在 ABCMeta 上，且本类体内留有未实现的抽象成员。
+    """Static approximation of `inspect.isabstract`: stands on ABCMeta and the class body itself leaves unimplemented abstract members.
 
-    元类沿继承传递，故 ABC 的资格用继承闭包解——`class Sub(TestContract)` 里新写的
-    `@abstractmethod` 同样让 `__abstractmethods__` 非空；只有本类体内声明才算，抽象成员由
-    基类声明、本类未实现的情形无从静态解析，按可收集处理，与其它收集口径同向。
+    The metaclass is inherited along the chain, so ABC qualification is resolved with the inheritance
+    closure: a newly written `@abstractmethod` in `class Sub(TestContract)` also makes
+    `__abstractmethods__` non-empty. Only declarations in the class body itself count; the case where
+    abstract members are declared by a base class and not implemented by this class cannot be resolved
+    statically and is treated as collectable, in the same direction as the other collection criteria.
 
-    只带 `@abstractmethod` 而不站在 ABCMeta 上的类不算：`__abstractmethods__` 由 ABCMeta
-    填，普通类照样实例化，pytest 也照收。
+    A class that has only `@abstractmethod` but does not stand on ABCMeta does not count:
+    `__abstractmethods__` is filled by ABCMeta, an ordinary class can still be instantiated, and pytest
+    collects it as usual.
     """
     on_abc = _inherited(by_name, {name for name, nodes in by_name.items() if any(_declares_abc_root(n) for n in nodes)})
     return frozenset(name for name in on_abc if name in by_name and any(_declares_abstract(n) for n in by_name[name]))
@@ -638,6 +677,7 @@ def _declares_abstract(node: ast.ClassDef) -> bool:
 
 TIER_MARKS = ("unit", "integration", "e2e")
 
+# Top-level package of production code -> source directory relative to the repo root. Workspace subpackages use a src layout, so the source is not directly under the repo root.
 PRODUCTION_PACKAGES: Mapping[str, str] = {
     "lib": ".",
     "server": ".",
@@ -646,14 +686,15 @@ PRODUCTION_PACKAGES: Mapping[str, str] = {
 }
 PRODUCTION_PREFIXES = tuple(f"{name}." for name in PRODUCTION_PACKAGES)
 
+# Backend test directories scanned by default: besides the main repo's `tests/`, each workspace subpackage has its own test directory.
 DEFAULT_TESTS_DIRS = ("tests", "packages/arcreel-market-core/tests", "packages/arcreel-catalog-core/tests")
 
 
 def tier_from_path(path: Path, tests_dir: Path) -> str | None:
-    """档位 marker 取 `tests/unit|integration|e2e/` 的第一段目录名。
+    """The tier marker is the first directory name under `tests/unit|integration|e2e/`.
 
-    该 marker 由 `tests/conftest.py` 在收集期按路径注入、从不写成装饰器，因此只能
-    从路径还原，扫描装饰器永远拿不到。
+    This marker is injected by `tests/conftest.py` at collection time based on the path and is never
+    written as a decorator, so it can only be recovered from the path; scanning decorators never finds it.
     """
     try:
         rel = path.relative_to(tests_dir)
@@ -675,7 +716,7 @@ def _is_empty_container(node: ast.expr) -> bool:
 
 
 def alias_map_from(node: ast.AST) -> dict[str, str]:
-    """收集一个 AST 子树里的 import 别名 -> 点分模块映射。"""
+    """Collect the import alias -> dotted module mapping in an AST subtree."""
     out: dict[str, str] = {}
     for sub in ast.walk(node):
         if isinstance(sub, ast.Import):
@@ -685,13 +726,14 @@ def alias_map_from(node: ast.AST) -> dict[str, str]:
                 else:
                     out[alias.name.split(".")[0]] = alias.name.split(".")[0]
         elif isinstance(sub, ast.ImportFrom) and sub.module and sub.level == 0:
+            # The module of a relative import is not a top-level dotted path, so the absolute module name cannot be recovered.
             for alias in sub.names:
                 out[alias.asname or alias.name] = f"{sub.module}.{alias.name}"
     return out
 
 
 class AliasIndex:
-    """把测试文件里的 import 还原成 别名 -> 点分模块 的映射（模块级视角）。"""
+    """Restore the imports of a test file as an alias -> dotted module mapping (module-level view)."""
 
     def __init__(self, tree: ast.Module) -> None:
         self.alias_to_module: dict[str, str] = alias_map_from(tree)
@@ -707,6 +749,7 @@ class AliasIndex:
                 self.imported_modules.add(node.module)
                 if node.module.split(".")[0] in PRODUCTION_PACKAGES:
                     for alias in node.names:
+                        # `from lib.x import y`: y may be a submodule or a symbol, so register both.
                         self.import_counter[f"{node.module}.{alias.name}"] += 1
 
     def resolve(self, name: str, overrides: dict[str, str] | None = None) -> str:
@@ -717,15 +760,17 @@ class AliasIndex:
         return f"{base}.{rest}" if rest else base
 
     def module_under_test(self, path: Path, is_module: Callable[[str], bool]) -> str | None:
-        """被测 module 启发式：测试文件名去掉 `test_` 前缀后与文件内 `lib.` / `server.`
-        import 的模块末段做前缀匹配，取匹配最长者；无匹配时取被 import 次数最多的
-        `lib.` / `server.` 模块。候选先用磁盘上是否存在同名模块文件过滤掉符号 import。"""
+        """Heuristic for the module under test: strip the `test_` prefix from the test file name and prefix-match
+        it against the last segment of the `lib.` / `server.` modules imported in the file, taking the longest
+        match; with no match, take the `lib.` / `server.` module imported most often. Candidates are first
+        filtered by whether a same-named module file exists on disk, to drop symbol imports.
+        """
         stem = path.stem
         if stem.startswith("test_"):
             stem = stem[5:]
         pool = {m for m in self.imported_modules if m.startswith(PRODUCTION_PREFIXES)}
         pool |= {m for m in self.import_counter if m.startswith(PRODUCTION_PREFIXES)}
-        # 必须排序后遍历：并列长度下不定的迭代顺序会让「被测 module」在多次运行间抖动。
+        # Must iterate in sorted order: with tied lengths, an unstable iteration order would make the "module under test" jitter between runs.
         candidates = sorted(m for m in pool if is_module(m))
         best: str | None = None
         best_len = 0
@@ -744,7 +789,7 @@ class AliasIndex:
 
 
 class TestFunctionAnalyzer:
-    """在单个 test 函数体内识别替身绑定并给断言分类。"""
+    """Identify test-double bindings within a single test function body and classify assertions."""
 
     def __init__(
         self, func: ast.FunctionDef | ast.AsyncFunctionDef, pytest_asserts: PytestAssertNames | None = None
@@ -797,8 +842,10 @@ class TestFunctionAnalyzer:
                 self.doubles.update(targets)
 
     def _collect_recorders(self) -> None:
-        """monkeypatch / patch 注入的调用记录容器：函数体内 `x = []`，且在嵌套
-        lambda / def 中被 append / add / 下标赋值，同时该函数确实做过替身注入。"""
+        """Call-record containers injected by monkeypatch / patch: `x = []` in the function body that is
+        appended to / added to / subscript-assigned inside a nested lambda / def, and the function really did
+        inject a test double.
+        """
         containers = {
             t.id
             for node in ast.walk(self.func)
@@ -835,7 +882,7 @@ class TestFunctionAnalyzer:
                     self.recorders.add(inner.target.id)
 
     def classify(self) -> tuple[int, int, list[str], list[str]]:
-        """返回 (替身断言数, 实质断言数, 替身断言证据, 被断言的替身主体)。"""
+        """Return (test-double assertion count, substantive assertion count, test-double assertion evidence, test-double subjects asserted on)."""
         double_hits = 0
         real_hits = 0
         evidence: list[str] = []
@@ -888,15 +935,16 @@ class TestFunctionAnalyzer:
         return "real"
 
     def _is_functional_assert(self, fname: str, call: ast.Call) -> bool:
-        """pytest 的非 with 形式断言：`pytest.raises(Exc, fn, ...)` 与 `pytest.fail(...)`。
+        """pytest's non-`with` form of assertions: `pytest.raises(Exc, fn, ...)` and `pytest.fail(...)`.
 
-        `raises` / `warns` 只按上下文管理器识别会漏掉函数式写法；`pytest.fail` 作为
-        哨兵（`except X: pytest.fail(...)`）常常是一条用例的唯一断言。闸门必过后，
-        这两种合法写法会被 NO-ASSERTION 卡红。
+        Recognizing `raises` / `warns` only as context managers would miss the functional form;
+        `pytest.fail` used as a sentinel (`except X: pytest.fail(...)`) is often the only assertion of a case.
+        Once the gate is must-pass, these two legitimate forms would be turned red by NO-ASSERTION.
 
-        必须按接收者判定而非只看方法名末段：`worker.fail("network")` 不是断言，
-        只按名字认会给闸门开一个改个方法名就能绕过的口子。`raises` / `warns` 另外
-        要求带被调对象，单参数的裸调用是无效写法，不计入。
+        The decision must be by receiver rather than only the last segment of the method name:
+        `worker.fail("network")` is not an assertion, and recognizing by name alone would give the gate a
+        hole that can be bypassed by renaming a method. `raises` / `warns` additionally require a callable
+        argument; a bare call with a single argument is invalid usage and is not counted.
         """
         canonical = self.pytest_asserts.canonical(fname)
         if canonical is None:
@@ -906,12 +954,13 @@ class TestFunctionAnalyzer:
         return canonical in CALLABLE_ASSERT_CALLS and len(call.args) >= 2
 
     def _record_attr_owners(self, test: ast.expr, double_names: set[str]) -> set[str]:
-        """替身记录属性的属主，只取属主确为替身的那些。
+        """Owners of test-double record attributes, taking only those whose owner is indeed a test double.
 
-        `called` / `call_count` 同样是域对象的合法属性名，只按属性名分类会把
-        `assert result.called` 这类真实断言判成替身断言；`--check` 升格为必过闸门
-        后，这类误判会直接卡红合法用例。属主无法解析（如 `Foo(called=True).called`）
-        时按非替身处理，落回名字规则。
+        `called` / `call_count` are also legitimate attribute names on domain objects; classifying by
+        attribute name alone would judge a real assertion like `assert result.called` as a test-double
+        assertion; after `--check` is promoted to a must-pass gate, such misjudgments would turn legitimate
+        cases red directly. When the owner cannot be resolved (e.g. `Foo(called=True).called`), treat it as
+        not a test double and fall back to the name rule.
         """
         owners: set[str] = set()
         for sub in ast.walk(test):
@@ -946,7 +995,7 @@ def is_private_target(target: str) -> bool:
 
 
 def target_module_prefix(target: str, known_modules: set[str]) -> str:
-    """取点分目标里最长的、已知是模块的前缀；否则退化为「去掉最后一段」。"""
+    """Take the longest prefix of a dotted target that is known to be a module; otherwise fall back to "drop the last segment"."""
     parts = target.split(".")
     for cut in range(len(parts) - 1, 0, -1):
         prefix = ".".join(parts[:cut])
@@ -956,9 +1005,12 @@ def target_module_prefix(target: str, known_modules: set[str]) -> str:
 
 
 class ProductionIndex:
-    """按 `lib/` `server/` 源码判定 patch 目标落在哪个模块、符号是模块自身定义还是
-    从别处 import 进来的引用。区分二者是关键：`patch("被测module.自身符号")` 是把被测
-    实现挖空，`patch("被测module.协作者")` 只是在既有 import 边界上换实现。"""
+    """Using the `lib/` `server/` source, determine which module a patch target falls in and whether the
+    symbol is defined by the module itself or is a reference imported from elsewhere. Telling the two
+    apart is the key: `patch("module-under-test.own-symbol")` hollows out the implementation under test,
+    while `patch("module-under-test.collaborator")` just swaps the implementation at an existing import
+    boundary.
+    """
 
     ORIGIN_DEFINED = "defined"
     ORIGIN_IMPORTED = "imported"
@@ -980,7 +1032,7 @@ class ProductionIndex:
         return None
 
     def _load(self, module: str) -> tuple[dict[str, str], dict[str, set[str]]] | None:
-        """返回 (顶层名 -> defined/imported, 类名 -> 成员集合)。"""
+        """Return (top-level name -> defined/imported, class name -> member set)."""
         if module in self._cache:
             return self._cache[module]
         path = self._module_file(module)
@@ -1022,7 +1074,7 @@ class ProductionIndex:
         return result
 
     def split(self, target: str) -> tuple[str | None, str]:
-        """把点分目标切成 (模块, 模块内符号路径)。取最长的、磁盘上存在的模块前缀。"""
+        """Split a dotted target into (module, symbol path within the module). Take the longest module prefix that exists on disk."""
         parts = target.split(".")
         for cut in range(len(parts) - 1, 0, -1):
             module = ".".join(parts[:cut])
@@ -1131,9 +1183,11 @@ class FileScanner:
             )
 
     def _enclosing_map(self) -> dict[int, tuple[str, list[str], dict[str, str]]]:
-        """行号 -> (所属函数限定名, 生效的 marks, 该函数内的 import 别名覆盖)。
-        函数内 `from x import y as mod` 这类局部 import 必须覆盖模块级同名别名，
-        否则同一文件里反复重绑定的 `mod` 会被解析成最后一次 import 的模块。"""
+        """Line number -> (qualified name of the enclosing function, effective marks, import-alias overrides within that function).
+        A local import inside a function such as `from x import y as mod` must override a module-level alias
+        of the same name; otherwise a `mod` rebound repeatedly in the same file would be resolved to the
+        module of the last import.
+        """
         out: dict[int, tuple[str, list[str], dict[str, str]]] = {}
 
         def walk(body: list[ast.stmt], class_marks: list[str], class_name: str | None) -> None:
@@ -1145,7 +1199,7 @@ class FileScanner:
                     qual = f"{class_name}::{node.name}" if class_name else node.name
                     local = alias_map_from(node)
                     end = node.end_lineno or node.lineno
-                    # 起点取装饰器行：`@patch(...)` 写在 def 上方，落在函数区间外会被归到 <module>
+                    # Start at the decorator line: `@patch(...)` is written above the def and would fall outside the function range and be attributed to <module>.
                     start = min([node.lineno] + [d.lineno for d in node.decorator_list])
                     for line in range(start, end + 1):
                         out.setdefault(line, (qual, marks, local))
@@ -1236,9 +1290,9 @@ class StructureFinding:
 
 
 def module_level_fixtures(tree: ast.Module) -> list[tuple[str, int]]:
-    """模块顶层的 fixture 定义 (name, lineno)。
+    """Fixture definitions at module top level (name, lineno).
 
-    `@pytest.fixture(name="x")` 以 name= 为准；类内 fixture 不计入。
+    `@pytest.fixture(name="x")` is judged by name=; fixtures inside classes are not counted.
     """
     out: list[tuple[str, int]] = []
     for node in tree.body:
@@ -1260,7 +1314,7 @@ def module_level_fixtures(tree: ast.Module) -> list[tuple[str, int]]:
 
 
 def conftest_import_lines(tree: ast.Module) -> list[tuple[int, str]]:
-    """import 到 conftest 的语句 (lineno, 模块名)。"""
+    """Statements that import into conftest (lineno, module name)."""
     out: list[tuple[int, str]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -1279,13 +1333,15 @@ def conftest_import_lines(tree: ast.Module) -> list[tuple[int, str]]:
 
 
 def scan_shared_facilities(root: Path, parsed: list[tuple[Path, ast.Module]]) -> list[StructureFinding]:
-    """扫描共享设施三角色的结构违规。
+    """Scan for structural violations among the three roles of shared infrastructure.
 
-    conftest 的生效范围按目录祖先关系判定：`tests/unit/lib/conftest.py` 的 fixture 对
-    `tests/unit/lib/**` 生效，测试文件与其祖先 conftest 同名即构成覆写。
+    The effective scope of a conftest is judged by directory ancestry: the fixtures of
+    `tests/unit/lib/conftest.py` apply to `tests/unit/lib/**`, and a test file with the same name as a
+    fixture of its ancestor conftest constitutes an override.
 
-    `parsed` 由主循环给出，是 `tests/` 下解析成功的全部文件与其 AST——本类规则要看整棵
-    目录树，重新遍历一遍就是第二次全量 parse。
+    `parsed` is supplied by the main loop and is all successfully parsed files under `tests/` with their
+    ASTs; the rules of this class need to look at the whole directory tree, and traversing again would be a
+    second full parse.
     """
     conftest_fixtures: dict[Path, dict[str, int]] = {}
     test_fixtures: dict[Path, list[tuple[str, int]]] = {}
@@ -1373,8 +1429,8 @@ def scan_shared_facilities(root: Path, parsed: list[tuple[Path, ast.Module]]) ->
 
 PATCH_SPREAD_THRESHOLD = 3
 PATCH_SPREAD_KINDS = {"patch", "patch.object", "monkeypatch.setattr"}
-#: 文件系统边界上逐文件替换的目标：每个用例注入的失败或探针形状各不相同，收编成共享替身只会是一层透传。
-#: 值写明豁免理由；新增条目前先确认确实提不出共享 helper 或 seam。
+# Targets replaced file by file at filesystem boundaries: the failure or probe shape injected differs in every case, and folding them into a shared test double would only be a pass-through layer.
+# The value states the exemption reason; before adding an entry, first confirm that a shared helper or seam really cannot be extracted.
 PATCH_SPREAD_ALLOWED: Mapping[str, str] = {
     "pathlib.Path.mkdir": "mkdir failure injection (disk full, permissions) and concurrency barriers; each case has a different trigger path and failure shape",
     "pathlib.Path.open": "read counting, lock-file open gates, chunked read probes; each case observes different behaviour",
@@ -1384,10 +1440,11 @@ PATCH_SPREAD_ALLOWED: Mapping[str, str] = {
 
 
 def scan_patch_spread(patches: Sequence[PatchSite]) -> list[StructureFinding]:
-    """同一 `patch` / `patch.object` / `monkeypatch.setattr` 目标出现在 ≥3 个测试文件：缺一个共享替身或 seam。
+    """The same `patch` / `patch.object` / `monkeypatch.setattr` target appears in 3 or more test files: a shared test double or seam is missing.
 
-    每个文件只报该目标的第一处。根部是局部对象的 `patch.object` / `monkeypatch.setattr` 目标只在文件内
-    有意义，不跨文件聚合；`PATCH_SPREAD_ALLOWED` 里的文件系统边界目标豁免。
+    Each file reports only the first occurrence of that target. `patch.object` / `monkeypatch.setattr`
+    targets rooted at a local object are meaningful only within the file and are not aggregated across
+    files; filesystem-boundary targets in `PATCH_SPREAD_ALLOWED` are exempt.
     """
     first_site: dict[str, dict[str, int]] = defaultdict(dict)
     for site in patches:
@@ -1418,7 +1475,7 @@ SHARED_SYMBOL_MIN_USERS = 2
 
 
 def shared_symbol_users(tree: ast.Module, module: str) -> set[str]:
-    """本文件从 *module* 用到的符号名：`from m import x` 与 `import m` / `from pkg import m` 后的 `m.x`。"""
+    """Symbol names this file uses from *module*: `from m import x`, and `m.x` after `import m` / `from pkg import m`."""
     package, _, leaf = module.rpartition(".")
     used: set[str] = set()
     aliases: set[str] = set()
@@ -1438,7 +1495,7 @@ def shared_symbol_users(tree: ast.Module, module: str) -> set[str]:
 
 
 def top_level_names(node: ast.stmt) -> list[str]:
-    """顶层语句定义的名字：函数、类、类型别名，以及赋值给裸名的常量。"""
+    """Names defined by top-level statements: functions, classes, type aliases, and constants assigned to bare names."""
     if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
         return [node.name]
     if isinstance(node, ast.TypeAlias):
@@ -1448,7 +1505,7 @@ def top_level_names(node: ast.stmt) -> list[str]:
 
 
 def bound_names(target: ast.expr) -> list[str]:
-    """赋值目标绑定的名字：递归解包 `A, (B, *C)`；`X[k] = …`、`x.attr = …` 是修改已有对象，不绑定新名字。"""
+    """Names bound by an assignment target: recursively unpack `A, (B, *C)`; `X[k] = ...` and `x.attr = ...` modify an existing object and do not bind a new name."""
     if isinstance(target, ast.Name):
         return [target.id]
     if isinstance(target, ast.Starred):
@@ -1459,9 +1516,10 @@ def bound_names(target: ast.expr) -> list[str]:
 
 
 def scan_shared_symbol_usage(root: Path, parsed: Sequence[tuple[Path, ast.Module]]) -> list[StructureFinding]:
-    """`tests/fakes.py`、`tests/factories.py`、`tests/auth_deps.py` 与 `tests/**/*_support.py`（非 `test_` 开头）的公开顶层符号须被 ≥2 个其他测试文件使用。
+    """Public top-level symbols of `tests/fakes.py`, `tests/factories.py`, `tests/auth_deps.py` and `tests/**/*_support.py` (not starting with `test_`) must be used by 2 or more other test files.
 
-    只被一个文件用的移回该文件，模块内部自用的改下划线名，无人使用的删除。
+    Move back into the file those used by only one file, rename with an underscore those only used
+    internally by the module, and delete those no one uses.
     """
     trees = {path.relative_to(root).as_posix(): tree for path, tree in parsed}
     findings: list[StructureFinding] = []
@@ -1505,10 +1563,10 @@ FRONTEND_TEST_MARKER = "test"
 
 
 def file_stem(path: Path) -> str:
-    """去掉测试扩展名后的基名：`Foo.drama.test.tsx` → `Foo.drama`、`test_x_more.py` → `test_x_more`。
+    """Base name after removing the test extension: `Foo.drama.test.tsx` -> `Foo.drama`, `test_x_more.py` -> `test_x_more`.
 
-    前端只剥 `.test.<ext>`：按点逐段剥会把 `ShotDetail.drama` 这类语义化主题后缀一并吃掉，
-    使 `ShotDetail.drama_more.test.tsx` 逃过分裂后缀禁令。
+    The frontend strips only `.test.<ext>`: stripping dot by dot would also eat a semantic topic suffix
+    like `ShotDetail.drama`, letting `ShotDetail.drama_more.test.tsx` escape the split-suffix ban.
     """
     name = path.name
     marker = f".{FRONTEND_TEST_MARKER}."
@@ -1518,9 +1576,10 @@ def file_stem(path: Path) -> str:
 
 
 def scan_file_shape(root: Path, paths: list[Path]) -> list[StructureFinding]:
-    """分裂命名后缀禁令与单文件 3000 行熔断。后端与前端测试文件共用同一判定。
+    """Ban on split naming suffixes and the 3000-line per-file circuit breaker. Backend and frontend test files share the same judgment.
 
-    后缀锚定基名结尾，`test_usage_extraction.py` 这类含子串的文件名不命中。
+    The suffix is anchored at the end of the base name, so file names that merely contain the substring,
+    such as `test_usage_extraction.py`, do not hit.
     """
     findings: list[StructureFinding] = []
     for path in sorted(paths):
@@ -1557,7 +1616,7 @@ def frontend_test_files(frontend_src: Path) -> list[Path]:
 
 
 def scan_frontend_layout(root: Path, paths: list[Path]) -> list[StructureFinding]:
-    """前端测试文件与源文件同级并放，不使用 `__tests__/` 目录。"""
+    """Frontend test files sit alongside their source files and do not use a `__tests__/` directory."""
     return [
         StructureFinding(
             "FE-TESTS-DIR",
@@ -1575,7 +1634,7 @@ PARAMETRIZE_NAME = "parametrize"
 
 
 def strip_docstring(body: list[ast.stmt]) -> list[ast.stmt]:
-    """去掉首条 docstring——说明文字不是行为，只差 docstring 的两条用例仍是重复。"""
+    """Drop the first docstring: explanatory text is not behavior, and two cases differing only in docstring are still duplicates."""
     head = body[0] if body else None
     if isinstance(head, ast.Expr) and isinstance(head.value, ast.Constant) and isinstance(head.value.value, str):
         return body[1:]
@@ -1583,7 +1642,7 @@ def strip_docstring(body: list[ast.stmt]) -> list[ast.stmt]:
 
 
 def unparse_block(body: list[ast.stmt]) -> str:
-    """语句序列的规范化文本：`ast.unparse` 抹平换行、括号与引号风格的差异。"""
+    """Normalized text of a statement sequence: `ast.unparse` flattens differences in line breaks, parentheses and quote style."""
     return ast.unparse(ast.Module(body=list(body), type_ignores=[]))
 
 
@@ -1596,7 +1655,7 @@ def is_parametrize(dec: ast.expr, aliases: Container[str] = frozenset()) -> bool
 
 
 def parametrize_aliases(tree: ast.Module) -> frozenset[str]:
-    """模块级 `_TABLE = pytest.mark.parametrize(...)`：`@_TABLE` 与直接写 parametrize 等价。"""
+    """Module-level `_TABLE = pytest.mark.parametrize(...)`: `@_TABLE` is equivalent to writing parametrize directly."""
     out: set[str] = set()
     for node in tree.body:
         if isinstance(node, ast.Assign) and is_parametrize(node.value):
@@ -1605,10 +1664,12 @@ def parametrize_aliases(tree: ast.Module) -> frozenset[str]:
 
 
 def param_names(node: ast.FunctionDef | ast.AsyncFunctionDef, *, is_method: bool) -> list[str]:
-    """形参名：pytest 按名注入 fixture，名字集合不同即上下文不同。
+    """Parameter names: pytest injects fixtures by name, so differing name sets mean different contexts.
 
-    类内方法去掉绑定的接收者（按位置而非按名字，`self` / `cls` 在模块级是普通 fixture 名）。
-    带默认值的形参 pytest 不视为 fixture 请求，取值直接参与执行，故连同默认值一并记入。
+    For methods in a class, drop the bound receiver (by position rather than by name, since `self` / `cls`
+    are ordinary fixture names at module level).
+    Parameters with defaults are not treated by pytest as fixture requests and their values take part in
+    execution directly, so they are recorded together with their defaults.
     """
     args = node.args
     positional = [*args.posonlyargs, *args.args]
@@ -1630,7 +1691,7 @@ def param_names(node: ast.FunctionDef | ast.AsyncFunctionDef, *, is_method: bool
 
 
 def parametrize_argnames(dec: ast.Call) -> list[str] | None:
-    """`@parametrize("a,b", ...)` 或 `(["a", "b"], ...)` 的形参名。非字面量返回 None。"""
+    """Parameter names of `@parametrize("a,b", ...)` or `(["a", "b"], ...)`. Returns None for non-literals."""
     if not dec.args:
         return None
     literal = const_str(dec.args[0])
@@ -1649,7 +1710,7 @@ def parametrize_argnames(dec: ast.Call) -> list[str] | None:
 
 
 def is_literal(node: ast.expr) -> bool:
-    """节点是否静态可求值。负数是 `UnaryOp`、容器是 `List` / `Dict`，都不是 `Constant`。"""
+    """Whether the node is statically evaluable. A negative number is a `UnaryOp` and containers are `List` / `Dict`; neither is a `Constant`."""
     try:
         ast.literal_eval(node)
     except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
@@ -1658,11 +1719,12 @@ def is_literal(node: ast.expr) -> bool:
 
 
 def parametrize_rows(dec: ast.Call, arity: int) -> list[list[ast.expr]] | None:
-    """参数表逐行的字面量。`indirect`、`pytest.param(...)`、表达式取值一律返回 None。
+    """Row-by-row literals of the parameter table. `indirect`, `pytest.param(...)` and expression values all return None.
 
-    `indirect` 也可按位置传（`parametrize` 的第三个位置参数），此时参数表的取值经 fixture
-    转换后才进入用例，与字面量代入不等价。返回 None 即放弃判定：闸门零容忍，无法静态求值
-    时宁可漏报也不能误报。
+    `indirect` can also be passed positionally (the third positional argument of `parametrize`); then the
+    values of the parameter table enter the case only after fixture conversion, which is not equivalent to
+    literal substitution. Returning None gives up the judgment: the gate has zero tolerance, so when
+    static evaluation is impossible it is better to under-report than to misreport.
     """
     if len(dec.args) > 2 or any(kw.arg == "indirect" for kw in dec.keywords):
         return None
@@ -1685,7 +1747,7 @@ def parametrize_rows(dec: ast.Call, arity: int) -> list[list[ast.expr]] | None:
 
 
 class ParamSubstituter(ast.NodeTransformer):
-    """把参数化形参名在读取位置替换成该行的字面量。"""
+    """Replace the parametrized parameter names at read positions with the literals of that row."""
 
     def __init__(self, values: dict[str, ast.expr]) -> None:
         self.values = values
@@ -1698,16 +1760,17 @@ class ParamSubstituter(ast.NodeTransformer):
 
 
 class ParametrizedBodies(NamedTuple):
-    """参数化用例逐行代入后的形态：代入文本 -> 该行取值。"""
+    """Form of a parametrized case after row-by-row substitution: substituted text -> values of that row."""
 
     argnames: list[str]
     by_body: dict[str, tuple[str, ...]]
 
 
 def rebinds(node: ast.AST, names: set[str]) -> bool:
-    """节点是否把 `names` 里的名字重新绑定：赋值与 for / with 目标、lambda 与嵌套函数形参、
-    嵌套 def / class 名、except 与 import 别名、match 捕获、global / nonlocal 声明。
-    名字被遮蔽后代入会取到错误的值。
+    """Whether the node rebinds any name in `names`: assignment and for / with targets, lambda and nested
+    function parameters, nested def / class names, except and import aliases, match captures,
+    global / nonlocal declarations.
+    Once a name is shadowed, substitution would pick up the wrong value.
     """
     if isinstance(node, ast.Name):
         return node.id in names and not isinstance(node.ctx, ast.Load)
@@ -1727,7 +1790,7 @@ def rebinds(node: ast.AST, names: set[str]) -> bool:
 
 
 def expanded_bodies(node: ast.FunctionDef | ast.AsyncFunctionDef) -> ParametrizedBodies | None:
-    """把单个 `@parametrize` 逐行代入函数体。无法静态展开时返回 None。"""
+    """Substitute a single `@parametrize` row by row into the function body. Returns None when it cannot be expanded statically."""
     decorators = [d for d in node.decorator_list if is_parametrize(d)]
     if len(decorators) != 1 or not isinstance(decorators[0], ast.Call):
         return None
@@ -1750,11 +1813,12 @@ def expanded_bodies(node: ast.FunctionDef | ast.AsyncFunctionDef) -> Parametrize
 
 
 def class_context(node: ast.ClassDef) -> str:
-    """类级上下文：装饰器、基类与类关键字（`metaclass=` 等），以及类体内一切非测试成员
-    （`setup_method`、类级 fixture、`pytestmark`）。
+    """Class-level context: decorators, base classes and class keywords (`metaclass=` etc.), and every
+    non-test member of the class body (`setup_method`, class-level fixtures, `pytestmark`).
 
-    判据只比函数体，两个类的 setup 不同却函数体相同时会误报；闸门零容忍、无豁免，
-    故上下文必须一并相等才认定重复。
+    The criterion compares only function bodies; two classes with different setup but identical function
+    bodies would be misreported. The gate has zero tolerance and no exemptions, so the context must also
+    be equal before declaring a duplicate.
     """
     overrides = collection_overrides(node.body)
     members = [n for n in strip_docstring(node.body) if not is_test_function(n, overrides)]
@@ -1780,7 +1844,7 @@ class DuplicateCandidate(NamedTuple):
 
     @property
     def scope(self) -> tuple[str, tuple[str, ...], bool]:
-        """可比较的上下文：类级 setup、非参数化装饰器、协程与否。"""
+        """Comparable context: class-level setup, non-parametrize decorators, and whether it is a coroutine."""
         return (self.context, self.decorators, self.is_async)
 
 
@@ -1821,9 +1885,10 @@ def render_row(argnames: list[str], values: tuple[str, ...]) -> str:
 
 
 def scan_module_duplicates(rel: str, tree: ast.Module, scope: CollectionScope) -> list[StructureFinding]:
-    """同一文件内函数体等同的测试用例。跨文件不判——局部辅助函数同名会造成整批假阳。
+    """Test cases with equivalent function bodies within the same file. Not judged across files: same-named local helper functions would cause a whole batch of false positives.
 
-    只扫后端：本脚本零第三方依赖、只用 `ast`，无法解析 TS/TSX，前端同类判断按分工归 eslint。
+    Backend only: this script has zero third-party dependencies and uses only `ast`, so it cannot parse
+    TS/TSX; by the division of labor, the same judgment on the frontend belongs to eslint.
     """
     cases = collect_test_cases(tree, scope)
     parametrized = [c for c in cases if c.is_parametrized]
@@ -1855,6 +1920,7 @@ def scan_module_duplicates(rel: str, tree: ast.Module, scope: CollectionScope) -
         expanded = expanded_bodies(owner.node)
         if expanded is None:
             continue
+        # Parameters are encoded in `params` together with their defaults; compare by base name when removing parametrized parameters.
         owner_params = tuple(sorted(p for p in owner.params if p.partition("=")[0] not in expanded.argnames))
         for case in plain:
             if case.qual in reported or case.scope != owner.scope or case.params != owner_params:
@@ -2018,7 +2084,7 @@ class Violation:
 
 
 def gate_violations(result: dict[str, object]) -> list[Violation]:
-    """把审计结果压平成闸门违规清单。零容忍：任一条命中即闸门红。"""
+    """Flatten the audit results into the list of gate violations. Zero tolerance: any hit turns the gate red."""
     out: list[Violation] = []
 
     def rows(key: str) -> list[dict[str, object]]:

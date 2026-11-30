@@ -98,8 +98,12 @@ from server.services.tasks.video_caps import reference_request_facts_lookup, sto
 
 logger = logging.getLogger(__name__)
 
+# Length limit for Agent-supplied instructions: overly long input makes token usage run away and dilutes the model's
+# handling of the source text, so exceeding it is rejected early as a parameter error. The limit is generous enough
+# for instruction text and only blocks pathological input; shared by text generation and episode planning.
 MAX_INSTRUCTIONS_LEN = 4000
 
+#: Refusal message given by the prompt authoring tool's request model when it receives the removed ``scope`` parameter.
 SCOPE_REMOVED_MESSAGE = (
     "the scope parameter has been removed: generate_episode_script by default authors only the entries of the final "
     "script that are still pending; to overwrite entries that already have prompts, name them in entry_ids and pass "
@@ -114,24 +118,32 @@ class TextGenerationRequest:
     instructions: str | None = None
     dry_run: bool = False
     entry_ids: tuple[str, ...] = ()
+    #: Prompt authoring explicitly rewrites all visual layers of the entries in scope; when False, only fills missing
+    #: visual layer fields.
     rewrite: bool = False
+    #: Fingerprint of the final script the user approved overwriting, taken from ``prompt_overwrite.revision``; for a
+    #: whole redo, taken from ``script_overwrite.revision``.
     overwrite_revision: str | None = None
     regenerate: bool = False
 
     def __post_init__(self) -> None:
         if not is_int(self.episode, minimum=1):
             raise ValueError("episode must be a positive integer")
+        # After a JSON round trip of the queue payload, entry_ids is a list: normalize it to a tuple here so the two
+        # paths "constructed from the tool entry" and "restored from the payload" get the same value, and the task
+        # fact comparison does not diverge on container type.
         entry_ids = tuple(self.entry_ids)
         if any(not is_str(entry_id) or not entry_id for entry_id in entry_ids):
             raise ValueError("entry_ids must be non-empty strings")
         object.__setattr__(self, "entry_ids", entry_ids)
 
     def to_payload(self) -> dict[str, object]:
-        """队列任务 payload：只用 JSON 原生类型。
+        """Queue task payload: only JSON-native types.
 
-        ``asdict`` 会把 ``entry_ids`` 留成 tuple，而从数据库读回来的同一份 payload 是 list；
-        「本次请求与在跑任务是否同一件事」的比对按值相等判定，两种容器类型会让同一个请求
-        判成不同，把幂等提交变成一次任务冲突。
+        ``asdict`` leaves ``entry_ids`` as a tuple, while the same payload read back from the database is a list;
+        the comparison "is this request the same thing as the running task" is by value equality, and the two
+        container types would make the same request look different, turning an idempotent submit into a task
+        conflict.
         """
         return {**asdict(self), "entry_ids": list(self.entry_ids)}
 
@@ -139,8 +151,15 @@ class TextGenerationRequest:
 @dataclass(frozen=True, slots=True)
 class TextGenerationResult:
     message: str
+    #: Locale-neutral ``{"key", "params"}`` warning entries (such as ``@[name]`` in a visual description without a
+    #: bound reference image), the same shape as the task's ``result.warnings``; the read side renders them per
+    #: language.
     warnings: list[dict[str, Any]] = dataclass_field(default_factory=list)
+    #: New assets and derivatives registered by this ad/short whole generation (``{"type", "name"}``), handed to the
+    #: Web with the task result for listing.
     new_assets: list[dict[str, str]] = dataclass_field(default_factory=list)
+    #: Prompt authoring had no entries pending authoring and did not call the text model; the Web uses this to prompt
+    #: the user to tick overwrite and rewrite.
     no_pending_authoring: bool = False
     blocking_issues: list[dict[str, Any]] = dataclass_field(default_factory=list)
 
@@ -157,11 +176,15 @@ class TextGenerationError(Exception):
 
 
 class UnexpectedTextGenerationError(TextGenerationError):
-    """生成过程中的意外失败，原异常在 ``__cause__``：调用方据此区分供应商拒绝与可重试的任务失败。"""
+    """Unexpected failure during generation, with the original exception in ``__cause__``: callers use it to tell a
+    provider refusal from a retryable task failure.
+    """
 
 
 class PromptAuthoringInputError(TextGenerationError):
-    """提示词编写的输入没有通过调用文本模型前的预判，修改输入后才能编写；携带任务失败的问题码与参数。"""
+    """The prompt authoring input did not pass the pre-check before calling the text model and can only be authored
+    after the input is changed; carries the task failure's problem code and parameters.
+    """
 
     def __init__(self, message: str, *, code: str, params: dict[str, Any]) -> None:
         super().__init__(message)
@@ -170,7 +193,9 @@ class PromptAuthoringInputError(TextGenerationError):
 
 
 class PromptOverwriteRequiredError(TextGenerationError):
-    """提示词显式重写会替换已有视觉层内容，而调用方未认可覆盖；携带丢失清单（含 ``text``）。"""
+    """An explicit prompt rewrite would replace existing visual layer content, and the caller has not approved
+    overwriting; carries the loss list (including ``text``).
+    """
 
     def __init__(self, message: str, overwrite: dict[str, Any]) -> None:
         super().__init__(message)
@@ -189,7 +214,9 @@ def _prompt_overwrite_error(episode_label: str, exc: PromptOverwriteRequired) ->
 
 
 class AdScriptRejectedError(TextGenerationError):
-    """广告/短片整份生成的产出违约：任务失败，正式脚本、资产与草稿都不变；携带逐条违约。"""
+    """Output violations of an ad/short whole generation: the task fails, and the final script, assets and draft all
+    stay unchanged; carries per-item violations.
+    """
 
     def __init__(self, message: str, problems: Sequence[str]) -> None:
         super().__init__(message)
@@ -197,9 +224,11 @@ class AdScriptRejectedError(TextGenerationError):
 
 
 class VideoRequestFactsUnavailableError(TextGenerationError):
-    """视频请求事实解析不出（模型能力不满足、时长档位缺失等），文本任务无法继续；携带失败对象。
+    """The video request facts cannot be resolved (model capability not met, duration options missing, etc.), so the
+    text task cannot continue; carries the failure object.
 
-    ``failure`` 的问题码、参数与修复指引原样进入工具问题与任务失败，读侧按问题码渲染原因。
+    The problem code, parameters and fix guidance of ``failure`` go into the tool problem and task failure as is;
+    the read side renders the reason by problem code.
     """
 
     def __init__(self, failure: VideoRequestFactsFailure) -> None:
@@ -208,7 +237,9 @@ class VideoRequestFactsUnavailableError(TextGenerationError):
 
 
 class ScriptOverwriteRequiredError(TextGenerationError):
-    """内容确认会覆盖该集已有的正式脚本，而调用方未认可覆盖；携带将被移除的条目与产物摘要。"""
+    """Content review would overwrite the episode's existing final script, and the caller has not approved overwriting;
+    carries the summary of entries and artifacts to be removed.
+    """
 
     def __init__(self, message: str, overwrite: dict[str, Any] | None) -> None:
         super().__init__(message)
@@ -364,7 +395,9 @@ async def _commit_generated_plan(
 
 
 def plan_item_ids(path: Path) -> list[str]:
-    """盘上那份脚本规划的条目编号（按顺序）；文件不在或读不出时为空。参考生视频规划的单元数组键是 ``units``。"""
+    """Entry numbers (in order) of the script plan on disk; empty when the file is missing or unreadable. The unit
+    array key of a reference-to-video plan is ``units``.
+    """
     try:
         content = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(content, dict) and "units" in content:
@@ -391,7 +424,7 @@ def _instructions(value: Any) -> str | None:
 
 
 def _project_default_duration(project: dict[str, Any]) -> int | None:
-    """用户在项目里配置的默认秒数原样值；非法值按未配置。"""
+    """The raw default seconds value the user configured in the project; invalid values count as unconfigured."""
     raw = project.get("default_duration")
     if isinstance(raw, bool):
         return None
@@ -403,9 +436,10 @@ def _project_default_duration(project: dict[str, Any]) -> int | None:
 
 
 def video_facts_failure_text(failure: VideoRequestFactsFailure) -> str:
-    """视频请求事实解析不出时回给 Agent 的说明：按问题码陈述原因与出路，附问题码与参数摘要。
+    """Explanation returned to the Agent when the video request facts cannot be resolved: states the reason and way out
+    per problem code, with a summary of the problem code and parameters.
 
-    问题码与参数就是失败契约，与预检、执行同码。
+    The problem code and parameters are the failure contract, same codes as preflight and execution.
     """
     params: dict[str, Any] = failure.parameters()
     return f"❌ {translate(failure.code, **params)} ({failure.summary()})"
@@ -416,16 +450,20 @@ async def fetch_storyboard_durations(
     *,
     config_resolver: ConfigResolver | None = None,
 ) -> tuple[int | None, list[int]]:
-    """分镜路线剧本规划的 ``(default_duration, supported_durations)``，档位取分镜桶的视频请求事实。
+    """``(default_duration, supported_durations)`` for storyboard-route script planning, with options from the
+    storyboard bucket's video request facts.
 
-    ``supported_durations`` 已按项目分辨率经时长联动约束收窄（时长由端点固定时借规划档位），与
-    分镜预检、执行同一份结果：型号声明的全集不含「分辨率↔时长」约束，未收窄的集合交给 LLM 会产出
-    执行期必然被拒的时长。事实解析不出（未配置模型、档位缺失 / 无效、收成空集）即抛
-    :class:`VideoRequestFactsError`，不回退到任何档位。
+    ``supported_durations`` has already been narrowed by the duration linkage constraint for the project resolution
+    (borrowing the planning options when the duration is fixed by the endpoint), the same result as storyboard
+    preflight and execution: the full set declared by the model does not include the "resolution↔duration"
+    constraint, and handing an un-narrowed set to the LLM would produce durations certain to be rejected at
+    execution. If the facts cannot be resolved (model not configured, options missing / invalid, narrowed to an
+    empty set), :class:`VideoRequestFactsError` is raised with no fallback to any option.
 
-    ``default_duration`` 非档位成员时按 None 处理（即回到「auto」档，由模型按内容节奏选）：项目存的
-    是用户配置的原样值，收窄后它可能落在集合外，而 ``build_normalize_prompt`` 对非成员 default 是
-    fail-loud 的——不归 None 会把「已保存的越界默认时长」变成整个工具的硬失败。
+    A ``default_duration`` that is not an option member is treated as None (i.e. back to the "auto" option, letting
+    the model pick by content pacing): the project stores the user's raw configured value, which may fall outside
+    the set after narrowing, and ``build_normalize_prompt`` is fail-loud for a non-member default -- not mapping it
+    to None would turn "a saved out-of-range default duration" into a hard failure of the whole tool.
     """
     facts = require_video_request_facts(await storyboard_request_facts(project, config_resolver))
     durations = planning_durations(facts)
@@ -434,14 +472,17 @@ async def fetch_storyboard_durations(
 
 
 def _parse_script_plan_json(response_text: str, model: type[BaseModel], *, label: str, top_shape: str) -> dict:
-    """解析并校验 script_plan 结构化响应为 dict；校验失败 fail-loud 抛 ValueError，不返回未校验内容。
+    """Parse and validate the script_plan structured response into a dict; on validation failure fail loud with
+    ValueError, never returning unvalidated content.
 
-    ``model`` 取自调用处用 ``supported_durations`` 构造的同一份动态 schema（即 response_schema），
-    令本地校验与 response_schema 同口径：即使 backend 未严格执行 schema，超出 supported_durations
-    的时长、缺字段也在此被拦截。校验失败抛错而非降级保留原始 JSON——否则未校验内容会被当成正式
-    script_plan 文件落盘（下游读取仅守最外层形状、放行），把非法时长 / 缺字段拖到 prompt_authoring 或最终
-    save_script 才暴露。与 narration 的 _load_narration_script_plan 严格读取同口径：只有经 schema
-    校验的内容才成为持久化的 script_plan 真值源。
+    ``model`` is the same dynamic schema (i.e. response_schema) the call site builds from ``supported_durations``,
+    so local validation matches response_schema: even if the backend does not strictly enforce the schema, durations
+    outside supported_durations and missing fields are caught here. Validation failure raises instead of degrading
+    to keep the raw JSON -- otherwise unvalidated content would be written to disk as the final script_plan file
+    (downstream reads only guard the outermost shape and let it through), dragging invalid durations / missing
+    fields until prompt_authoring or the final save_script before they surface. Same convention as narration's
+    strict read in _load_narration_script_plan: only schema-validated content becomes the persisted script_plan
+    source of truth.
     """
     text = strip_json_code_fences(response_text)
     try:
@@ -457,7 +498,7 @@ def _parse_script_plan_json(response_text: str, model: type[BaseModel], *, label
 
 
 def _parse_normalized_content(response_text: str, model: type[BaseModel]) -> dict:
-    """drama script_plan（normalize）响应解析：见 ``_parse_script_plan_json``。"""
+    """Parse the drama script_plan (normalize) response: see ``_parse_script_plan_json``."""
     return _parse_script_plan_json(response_text, model, label="script_plan normalized content", top_shape="{title, scenes}")
 
 
@@ -481,7 +522,9 @@ def load_script_plan_source_with_basis(
 
 
 class OperationNotAdmittedError(TextGenerationError):
-    """AI 操作的结构准入不成立；``reason`` 与制作状态 ``operations`` 里同一操作的理由码一致。"""
+    """Structural admission of the AI operation does not hold; ``reason`` matches the reason code of the same operation
+    in the workflow status ``operations``.
+    """
 
     def __init__(self, operation: str, admission: OperationAdmission, message: str) -> None:
         super().__init__(message)
@@ -499,7 +542,9 @@ def _refusal_text(reason: AdmissionReason | None, episode: int | None, detail: s
 def require_admitted(
     operation: str, admission: OperationAdmission, *, episode: int | None = None, detail: str = ""
 ) -> None:
-    """准入不成立时拒绝：理由码与制作状态同源，文案只作转述；``detail`` 补充入口自己知道的处置方式。"""
+    """Refuse when admission does not hold: the reason code shares its source with the workflow status and the text
+    only relays it; ``detail`` adds the remedy the entry point itself knows.
+    """
     if not admission.admitted:
         raise OperationNotAdmittedError(operation, admission, _refusal_text(admission.reason, episode, detail))
 
@@ -523,7 +568,9 @@ def _ad_overwrite_error(
 def _regenerate_preflight(
     project_path: Path, episode: int, *, content_mode: str | None, formal_present: bool, overwrite_revision: str | None
 ) -> None:
-    """整份重做的准入与覆盖确认：只适用于广告/短片，已有正式脚本时须认可它的丢失清单。"""
+    """Admission and overwrite confirmation of a whole redo: only applies to ad/short, and when a final script exists
+    its loss list must be approved.
+    """
     if content_mode != "ad":
         raise TextGenerationError(
             "❌ regenerate only applies to ads/shorts; to redo a whole episode of another project type, rerun script planning and confirm the content again"
@@ -668,6 +715,8 @@ async def generate_episode_script(
             project_path,
             config_resolver=config_resolver,
         )
+        # When a final script exists, only author entries; an ad project generates the whole thing only when it has no
+        # final script yet.
         formal_existed = await asyncio.to_thread(_formal_script_exists, project_path, generator.project_json, episode)
         rewritten: list[str] = []
         skipped: list[str] = []
@@ -699,6 +748,8 @@ async def generate_episode_script(
     except PromptAuthoringUnitRejected as exc:
         raise PromptAuthoringInputError(str(exc), code=exc.code, params=exc.params) from exc
     except PromptAuthoringTargetError as exc:
+        # A named entry not in the final script is the caller's error: report "generation refused" rather than letting
+        # it surface as internal_error, which would lead the Agent to retry the same certain-to-fail parameters as is.
         raise TextGenerationError(f"❌ Invalid authoring scope: {exc}") from exc
     except VideoRequestFactsError as exc:
         raise VideoRequestFactsUnavailableError(exc.failure) from exc
@@ -752,13 +803,17 @@ def _rewritten_mention_warnings(
     result_path: Path,
     rewritten: Sequence[str],
 ) -> list[dict[str, Any]]:
-    """本次重写条目的画面描述里没绑定参考图的 ``@[名称]``；剧本读不回来时不阻断回执。"""
+    """``@[name]`` without a bound reference image in the visual descriptions of the entries rewritten this time; if
+    the script cannot be read back, the receipt is not blocked.
+    """
     if not rewritten:
         return []
     try:
         project = projects.load_project(project_name)
         script = projects.load_script_readonly(project_name, result_path.name)
     except (OSError, ValueError):
+        # The script is already on disk; the receipt must not fail because reading it back failed (file missing, I/O
+        # fault, invalid JSON).
         return []
     return storyboard_mention_warnings(project, script, unit_ids=rewritten)
 
@@ -911,20 +966,26 @@ async def fetch_reference_split_caps(
     *,
     config_resolver: ConfigResolver | None = None,
 ) -> ReferenceSplitCaps:
-    """解析 rv 拆分所需的视频能力（见 ``ReferenceSplitCaps``），读 r2v 与 i2v 两桶的视频请求事实。
+    """Resolve the video capabilities needed for rv splitting (see ``ReferenceSplitCaps``), reading the video request
+    facts of both the r2v and i2v buckets.
 
-    unit 是一次生成调用的单元，拆分阶段定的时长就是真正发给供应商的那个值，故档位取**经时长
-    联动约束收窄后**的集合（时长由端点固定的桶借规划档位）：不收窄的话（海螺 1080p 只接受 6 秒）
-    script_plan 会按全集拆出超标的 unit，prompt_authoring 的枚举 schema 再把它判非法。
+    A unit is the unit of one generation call, and the duration set at split time is the value actually sent to the
+    provider, so the options are the set **after narrowing by the duration linkage constraint** (buckets whose
+    duration is fixed by the endpoint borrow the planning options): without narrowing (Hailuo 1080p only accepts 6
+    seconds), script_plan would split out units exceeding the limit by the full set, and prompt_authoring's enum
+    schema would then judge them invalid.
 
-    收窄逐 unit 分两套：「参考图↔时长」约束只对真的带参考图的请求生效，整集一律按带图收窄会把无
-    引用 unit 本可申请的短档也收掉。schema 枚举与 prompt 候选取两套的并集——落在任一套内的时长都
-    可能合法，具体归属由该 unit 正文提及且此刻可用的参考图决定，在正文解析之后逐 unit 判（见
-    ``collect_reference_flat_violations``）。``max_duration`` 随之是并集的最大值。
+    Narrowing is done as two per-unit sets: the "reference image↔duration" constraint only applies to requests that
+    really carry reference images, and narrowing the whole episode as if all had images would also remove short
+    options units without references could request. The schema enum and prompt candidates take the union of the two
+    -- a duration in either set may be valid, and which applies is decided by the reference images mentioned in the
+    unit body and usable at that moment, judged per unit after the body is parsed (see
+    ``collect_reference_flat_violations``). ``max_duration`` is accordingly the maximum of the union.
 
-    r2v 桶（本路线的主桶）解析不出即抛 :class:`VideoRequestFactsError`，不回退到任何档位；i2v 桶
-    解析不出时无图档位为空、失败原样带在 ``text_problem`` 里，落 i2v 的 unit 逐条报违约。
-    ``default_duration`` 非并集成员（用户配置漂移）按 None 处理，避免 prompt 自相矛盾。
+    If the r2v bucket (this route's main bucket) cannot be resolved, :class:`VideoRequestFactsError` is raised with
+    no fallback to any option; if the i2v bucket cannot be resolved, the no-image options are empty and the failure
+    is carried as is in ``text_problem``, and units landing on i2v each report a violation. A ``default_duration``
+    not in the union (user config drift) is treated as None, so the prompt does not contradict itself.
     """
     request_facts = reference_request_facts_lookup(project, config_resolver)
     with_ref_facts = require_video_request_facts(await request_facts("r2v"))
@@ -968,11 +1029,12 @@ def build_reference_units_from_flat(
 
 
 def render_soft_violation_lines(soft_violations: list[SoftViolation]) -> list[str]:
-    """把软违约渲染成回给 Agent 的文本行。
+    """Render soft violations into text lines returned to the Agent.
 
-    声音降级跨 unit 去重、保持首现顺序：同一个角色没配参考音频，在每个 unit 各报一遍只是噪音。
-    未引用场景不去重、带 unit 定位：每个未引用场景的 unit 都要各自被指名，合并成一条 Agent 无从
-    定位要改哪几个。
+    Voice degradation is deduplicated across units, keeping first-appearance order: the same character without
+    reference audio reported once per unit is just noise. No-scene-referenced is not deduplicated and carries the
+    unit location: each unit without a scene reference must be named individually; merged into one line the Agent
+    could not locate which ones to change.
     """
     seen: set[tuple[str, str]] = set()
     lines: list[str] = []
@@ -989,7 +1051,9 @@ def render_soft_violation_lines(soft_violations: list[SoftViolation]) -> list[st
 
 
 def soft_violation_entries(soft_violations: list[SoftViolation]) -> list[dict[str, Any]]:
-    """软违约 → 下发给 Web 的结构化条目；``message`` 由呈现边界按请求语言以 ``code`` + ``params`` 成文。"""
+    """Soft violation → structured entry sent to the Web; ``message`` is written by the presentation boundary from
+    ``code`` + ``params`` in the request language.
+    """
     return [
         {"code": soft.code, "params": soft.params, "item_index": soft.item_index, "item_id": soft.item_id}
         for soft in soft_violations
@@ -1032,7 +1096,7 @@ def reference_result_text(script_plan_path: Path, units: list[dict], soft_violat
 
 
 def narration_script_plan_path(project_path: Path, episode: int) -> Path:
-    """该集正式 narration script_plan 的路径（``drafts/episode_N/script_plan_segments.json``）。"""
+    """Path of the episode's final narration script_plan (``drafts/episode_N/script_plan_segments.json``)."""
     return episode_drafts_dir(project_path, episode) / SCRIPT_PLAN_FILENAMES["narration"]
 
 

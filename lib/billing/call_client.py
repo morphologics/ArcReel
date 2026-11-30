@@ -26,7 +26,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 #: Accepted client labels: 1-32 characters of lower-case ASCII letters, digits, ``.``, ``_`` and ``-``.
-#: 可接受的客户端标签：1–32 个小写 ASCII 字母、数字、``.``、``_``、``-``。
 CLIENT_NAME_PATTERN = re.compile(r"[a-z0-9._-]{1,32}")
 
 _current_client: ContextVar[str | None] = ContextVar("arcreel_call_client", default=None)

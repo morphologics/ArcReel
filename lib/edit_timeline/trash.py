@@ -1,8 +1,10 @@
-"""剪辑时间线进出项目回收站：删除成为一条带结构快照的删除记录，恢复按落地规则加回。
+"""Edit timelines into and out of the project trash: deletion becomes a deletion record with a structural snapshot; restore adds it back by the landing rules.
 
-一条记录收时间线文档与它在 ``renders/`` 下的成片、剪映草稿（含渲染记录）。恢复时原 ID 空闲（没有同 ID 的文档，
-渲染目录也不在）就沿用，渲染产物的清单登记取自迁移后的临时项目，照常按产物时效判定；ID 被占用时发新 ID，
-渲染文件随新 ID 加回、不带登记。显示名在集内被占用时加「 (n)」后缀。
+A record holds the timeline document and its final cuts and JianYing drafts under ``renders/`` (including render
+records). On restore, if the original ID is free (no document with that ID and no render directory), it is reused
+and the render artifacts' manifest registration is taken from the migrated temp project, with freshness judged as
+usual; if the ID is taken, a new ID is issued and render files are added back under it without registration. If the
+display name is taken within the episode, a " (n)" suffix is added.
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ _RENDER_KINDS = frozenset({ArtifactKind.EPISODE_FINAL_CUT, ArtifactKind.EPISODE_
 
 
 def delete_edit_timeline(project_dir: Path, document: EditTimelineDocument) -> project_trash.TrashRecord:
-    """把一条剪辑时间线连同它的渲染产物移进项目回收站；调用方依次持有该集的锁与项目锁。"""
+    """Move an edit timeline together with its render artifacts into the project trash; the caller holds the episode lock and then the project lock."""
     renders = timeline_renders_dir(document.episode, document.id)
     files = [document_relpath(document.episode, document.id), *_files_under(project_dir, renders)]
     record = project_trash.record_deletion(
@@ -46,13 +48,14 @@ def delete_edit_timeline(project_dir: Path, document: EditTimelineDocument) -> p
         files,
         snapshot=True,
     )
+    # Timeline IDs are not reused and the identities of final cuts and JianYing drafts hang on them: once the timeline is gone, the registration has no owner.
     forget_timeline_render_artifacts(project_dir, document.id)
     _remove_empty_dirs(project_dir / renders)
     return record
 
 
 def take_edit_timeline(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restoration:
-    """按时间线 ID 从迁移后的临时项目取出文档、渲染文件与它们的清单登记。"""
+    """Take the document, render files and their manifest registrations out of the migrated temp project by timeline ID."""
     timeline_id = str(obj.get("id"))
     document = next(
         (
@@ -67,8 +70,10 @@ def take_edit_timeline(project_dir: Path, staged: Path, obj: Mapping[str, Any]) 
     projects = ProjectManager.for_project_dir(project_dir)
 
     def require_episode() -> None:
+        # A timeline added back after its episode was deleted cannot be opened: if the episode is still in the project trash it can only be restored with the episode, otherwise degrade as object not retrievable.
         require_live_episode(project_dir, document.episode, timeline_id)
 
+    # Check again inside the lock when landing; an episode deleted in the meantime makes this restore fail and keeps the record.
     require_episode()
     staged_renders = timeline_renders_dir(document.episode, document.id)
     render_files = _files_under(staged, staged_renders)
@@ -100,6 +105,7 @@ def take_edit_timeline(project_dir: Path, staged: Path, obj: Mapping[str, Any]) 
         for rel in render_files:
             landing.place(staged / rel, renders + rel[len(staged_renders) :], original=rel)
         if landed.id == document.id and claims:
+            # Re-registration: taken from the manifest before deletion (after migration); the basis digest is unchanged, so inputs that changed since read as stale as usual.
             register_artifact_entries_atomically(
                 project_dir,
                 {key: ArtifactManifestEntry(entry.artifact_path, entry.basis_digest) for key, entry in claims.items()},
@@ -128,7 +134,7 @@ def _free_name(name: str, taken: set[str]) -> str:
 
 
 def _files_under(root: Path, rel_dir: str) -> list[str]:
-    """``rel_dir`` 下的普通文件（项目内相对 POSIX 路径），不跟随符号链接。"""
+    """Regular files under ``rel_dir`` (project-relative POSIX paths); symlinks are not followed."""
     found: list[str] = []
     for dirpath, _dirnames, filenames in os.walk(root / rel_dir):
         for name in filenames:

@@ -1,13 +1,19 @@
-"""宫格、尾帧与角色参考音频进出项目回收站（``docs/adr/0107``）。
+"""Grids, end frames and character reference audio moving into and out of the project trash (``docs/adr/0107``).
 
-三类对象都挂在上级对象上：宫格属于集，尾帧属于剧本里的分镜，参考音频属于角色。删除成为一条带结构快照的删除记录；
-恢复时上级对象已不在，按取不出对象降级为只加回文件；落地时在锁内再核对一次，期间上级被删则本次恢复失败、记录保留。
-宫格所属的集也在项目回收站里时不降级：先恢复集、再恢复宫格（:func:`~lib.episode.episode_trash.require_live_episode`）。
+All three kinds of objects hang off a parent object: a grid belongs to an episode, an end frame to a shot in a
+script, reference audio to a character. Deletion becomes one deletion record with a structure snapshot; on
+restore, if the parent object is gone, it degrades as an object that can't be taken to adding back only the
+files; at write time it is re-checked under the lock, and if the parent was deleted meanwhile this restore fails
+and the record is kept. When the grid's episode is also in the project trash it does not degrade: restore the
+episode first, then the grid (:func:`~lib.episode.episode_trash.require_live_episode`).
 
-- 宫格：记录收宫格记录、联合图与它的版本历史快照。原 ID 空闲时整体加回，版本历史与产物清单登记取自迁移后的临时项目，
-  照常按产物时效判定；ID 被占用时按取不出对象降级。
-- 尾帧、参考音频：原位置空闲则回原位，被占用则换新名加回。回原位且上级对象此刻没有指向可用文件时重新指向加回的文件，
-  否则加回的文件不被引用。
+- Grid: the record holds the grid record, the grid composite and its version-history snapshot. When the original
+  ID is free it is added back as a whole; version history and artifact-manifest registrations come from the
+  migrated temporary project and are judged by artifact currency as usual; when the ID is taken it degrades as an
+  object that can't be taken.
+- End frame, reference audio: back to the original location if free, otherwise added back under a new name. When
+  back at the original location and the parent object currently points to no usable file, it is repointed to the
+  added-back file; otherwise the added-back file is unreferenced.
 """
 
 from __future__ import annotations
@@ -53,9 +59,11 @@ _GRID_TYPE = "grids"
 
 
 def trash_grid(project_dir: Path, grid_id: str, episode: int | None) -> project_trash.TrashRecord:
-    """把一条宫格记录连同联合图与版本历史移进项目回收站；调用方持项目锁与该宫格的记录锁。
+    """Move a grid record together with its grid composite and version history into the project trash; the caller holds
+    the project lock and that grid's record lock.
 
-    ``episode`` 为空（记录读不出）时没有可证明的清单登记，只移走文件。
+    When ``episode`` is empty (record unreadable) there is no provable manifest registration; only the files are
+    moved.
     """
     versions = VersionManager(project_dir)
     resource = [(_GRID_TYPE, grid_id)]
@@ -65,6 +73,8 @@ def trash_grid(project_dir: Path, grid_id: str, episode: int | None) -> project_
         *versions.snapshot_files(versions.resource_records(resource)),
     ]
     files = [rel for rel in dict.fromkeys(candidates) if _is_plain_file(project_dir / rel)]
+    # Take the snapshot first: version history and manifest registrations stay in the snapshot and are taken from the
+    # migrated temporary project on restore.
     record = project_trash.record_deletion(
         project_dir,
         {"kind": GRID_KIND, "id": grid_id, "episode": episode},
@@ -86,10 +96,12 @@ def trash_grid(project_dir: Path, grid_id: str, episode: int | None) -> project_
 def trash_end_frame(
     project_dir: Path, script_file: str, shot_id: str, script: Mapping[str, Any]
 ) -> project_trash.TrashRecord:
-    """把分镜的尾帧快照移进项目回收站；调用方持该剧本的锁与项目锁，字段已在同一临界区里置空。
+    """Move a shot's end-frame snapshot into the project trash; the caller holds the script's lock and the project lock,
+    and the field has already been cleared in the same critical section.
 
-    ``script`` 是同一临界区里写回的剧本：记录带上分镜所在的集与它此刻的位置、正文摘录，回收站凭它们称呼分镜。
-    剧本内没有整数 ``episode`` 时，集号取自规范的 ``script_file`` 文件名。
+    ``script`` is the script written back in the same critical section: the record carries the shot's episode, its
+    current position and a body excerpt, which the trash uses to name the shot. When the script has no integer
+    ``episode``, the episode number is taken from the canonical ``script_file`` file name.
     """
     rel = resource_relative_path(END_FRAME_RESOURCE_TYPE, shot_id)
     episode = script.get("episode")
@@ -107,13 +119,17 @@ def trash_end_frame(
 
 
 def trash_reference_audio(project_dir: Path, character: str, rel: str) -> project_trash.TrashRecord:
-    """把角色不再引用的参考音频移进项目回收站；调用方持项目锁，字段已在同一临界区里改掉。"""
+    """Move reference audio no longer referenced by a character into the project trash; the caller holds the project
+    lock and the field has already been changed in the same critical section.
+    """
     obj = {"kind": REFERENCE_AUDIO_KIND, "character": character, "path": rel}
     return project_trash.record_deletion(project_dir, obj, [rel], snapshot=True)
 
 
 def take_grid(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restoration:
-    """按宫格 ID 从迁移后的临时项目取出宫格记录、联合图、版本历史与清单登记。"""
+    """Take the grid record, grid composite, version history and manifest registrations by grid ID from the migrated
+    temporary project.
+    """
     grid_id = str(obj.get("id"))
     try:
         grid = GridGeneration.from_dict(json.loads((staged / f"grids/{grid_id}.json").read_text(encoding="utf-8")))
@@ -144,6 +160,8 @@ def take_grid(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restor
         if any(not _free(project_dir, rel) for rel in rels) or versions.resource_records(resource):
             raise _failed(grid_id)
 
+    # Here an object that can't be taken degrades (episode fully deleted, location taken) or is refused (episode is in
+    # the trash); it is re-checked under the lock at write time.
     require_free()
 
     def land(landing: Landing) -> None:
@@ -153,6 +171,8 @@ def take_grid(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restor
         with formal_write_transaction(versions.versions_file):
             versions.attach_resources(history)
             if claim is not None:
+                # Back-fill: registrations come from the pre-deletion (migrated) manifest with unchanged basis digests; inputs that
+                # changed since read as stale as usual.
                 register_artifact_entries_atomically(
                     project_dir, {key: ArtifactManifestEntry(claim.artifact_path, claim.basis_digest)}
                 )
@@ -161,7 +181,9 @@ def take_grid(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restor
 
 
 def take_end_frame(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restoration:
-    """取出分镜的尾帧快照：原位置空闲则回原位并让分镜重新指向它，被占用则换新名、不改分镜。"""
+    """Take a shot's end-frame snapshot: back to the original location if free and repoint the shot to it; if taken, use
+    a new name and leave the shot unchanged.
+    """
     rel, script_file, shot_id = str(obj.get("path")), str(obj.get("script_file")), str(obj.get("shot_id"))
     if not _is_plain_file(staged / rel):
         raise _failed(rel)
@@ -202,7 +224,9 @@ def take_end_frame(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> R
 
 
 def take_reference_audio(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restoration:
-    """取出角色的参考音频：原位置空闲则回原位、被占用则换新名；回原位且角色没有可用参考音频时重新关联。"""
+    """Take a character's reference audio: back to the original location if free, otherwise a new name; when back at
+    the original location and the character has no usable reference audio, re-link it.
+    """
     rel, character = str(obj.get("path")), str(obj.get("character"))
     if not _is_plain_file(staged / rel):
         raise _failed(rel)
@@ -229,6 +253,7 @@ def take_reference_audio(project_dir: Path, staged: Path, obj: Mapping[str, Any]
 
         with formal_write_transaction(project_dir / ProjectManager.PROJECT_FILE):
             landing.place(staged / rel, target, original=rel)
+            # A renamed file is not under the character's own name, so it can't be re-linked as reference audio.
             if link and target == rel:
                 projects.update_project_locked(project_dir.name, relink)
         return {**obj, "path": target}

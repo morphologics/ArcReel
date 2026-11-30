@@ -1,7 +1,7 @@
-"""自定义供应商管理 API 测试。
+"""Custom provider management API tests.
 
-通过 TestClient + dependency_overrides 测试 CRUD、模型管理、
-模型发现和连接测试端点。使用内存 SQLite 数据库。
+Tests CRUD, model management, model discovery and connection-test endpoints
+via TestClient + dependency_overrides. Uses an in-memory SQLite database.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ _EXAMPLE_TEMPLATE_PATH = (
 
 
 def _example_template_definition() -> dict[str, Any]:
-    """随版分发的示例模板，本文件借它当一份合法的声明式定义用。"""
+    """The bundled example template; this file borrows it as a valid declarative definition."""
     return json.loads(_EXAMPLE_TEMPLATE_PATH.read_text(encoding="utf-8"))
 
 
@@ -100,6 +100,7 @@ class TestCreateProvider:
         assert body["display_name"] == "Test Provider"
         assert body["discovery_format"] == "openai"
         assert body["base_url"] == "https://api.example.com/v1"
+        # api_key must be masked
         assert "sk-test-key-12345678" not in body["api_key_masked"]
         assert body["api_key_masked"].startswith("sk-t")
         assert len(body["models"]) == 1
@@ -120,7 +121,7 @@ class TestCreateProvider:
         assert resp.json()["models"] == []
 
     def test_create_openai_discovery_format_provider(self, custom_providers_client: TestClient):
-        """POST /custom-providers 接受 discovery_format=openai 且持久化正确字段。"""
+        """POST /custom-providers accepts discovery_format=openai and persists the right fields."""
         resp = custom_providers_client.post(
             "/api/v1/custom-providers",
             json={
@@ -154,6 +155,7 @@ class TestListProviders:
         assert resp.json() == {"providers": []}
 
     def test_lists_created_providers(self, custom_providers_client: TestClient):
+        # Create two providers
         custom_providers_client.post(
             "/api/v1/custom-providers",
             json={
@@ -181,7 +183,7 @@ class TestListProviders:
 
 
 class TestEndpointCatalog:
-    """GET /endpoints 暴露 ENDPOINT_REGISTRY 作为前端单一真相源。"""
+    """GET /endpoints exposes ENDPOINT_REGISTRY as the frontend's single source of truth."""
 
     def test_lists_all_endpoints(self, custom_providers_client: TestClient):
         resp = custom_providers_client.get("/api/v1/custom-providers/endpoints")
@@ -282,9 +284,9 @@ class TestEndpointCatalog:
             assert entry["request_path_template"].startswith("/")
 
     def test_endpoints_expose_kind_and_display_name(self, custom_providers_client: TestClient):
-        """kind 区分两种实现形态：前端按它决定「复制为我的 / 查看定义」是否可见。
+        """kind distinguishes the two implementation forms: the frontend uses it to decide whether "Copy as mine / View definition" is visible.
 
-        声明式端点的显示名取定义里的 meta.name，Python 内置照旧走 display_name_key 的 i18n 文案。
+        Declarative endpoints take their display name from meta.name in the definition; Python built-ins still use the display_name_key i18n message.
         """
         resp = custom_providers_client.get("/api/v1/custom-providers/endpoints")
         assert resp.status_code == 200
@@ -299,8 +301,9 @@ class TestEndpointCatalog:
                 assert entry["display_name_key"]
 
     def test_endpoints_expose_end_image_capable(self, custom_providers_client: TestClient):
-        """catalog 带出 end_image_capable：前端据此禁用不下传尾帧的 endpoint 的 last_frame 强制开，
-        用户不必撞上写入侧的 422 才知道这条路不通。非 video 类恒为 False。"""
+        """The catalog includes end_image_capable: the frontend uses it to disable force-enabling last_frame for endpoints that do not pass the end frame,
+        so users need not hit a 422 on the write side to learn this path is closed. Always False for non-video.
+        """
         resp = custom_providers_client.get("/api/v1/custom-providers/endpoints")
         assert resp.status_code == 200
         by_key = {e["key"]: e for e in resp.json()["endpoints"]}
@@ -311,7 +314,7 @@ class TestEndpointCatalog:
             assert by_key[key]["end_image_capable"] is spec.end_image_capable
 
     def test_endpoints_expose_image_capabilities(self, custom_providers_client: TestClient):
-        """每个 entry 上返回 image_capabilities：image 类填能力数组，其他为 None。"""
+        """Each entry returns image_capabilities: an array of capabilities for image types, None otherwise."""
         resp = custom_providers_client.get("/api/v1/custom-providers/endpoints")
         assert resp.status_code == 200
         by_key = {e["key"]: e for e in resp.json()["endpoints"]}
@@ -322,13 +325,13 @@ class TestEndpointCatalog:
         assert sorted(by_key["gemini-image"]["image_capabilities"]) == ["image_to_image", "text_to_image"]
 
     def test_endpoint_route_not_shadowed_by_provider_id(self, custom_providers_client: TestClient):
-        """/endpoints 必须先于 /{provider_id} 注册，不能被解析为整型 provider_id。"""
+        """/endpoints must be registered before /{provider_id} so it is not parsed as an integer provider_id."""
         resp = custom_providers_client.get("/api/v1/custom-providers/endpoints")
         assert resp.status_code == 200, resp.text
 
 
 class TestEndpointDefinition:
-    """GET /endpoints/{key}/definition 取内置声明式定义，供「复制为我的」原样提交成副本。"""
+    """GET /endpoints/{key}/definition fetches a built-in declarative definition, for "Copy as mine" to submit unchanged as a copy."""
 
     def test_returns_the_definition_verbatim(
         self, custom_providers_client: TestClient, monkeypatch: pytest.MonkeyPatch
@@ -454,6 +457,7 @@ class TestDeleteProvider:
         resp = custom_providers_client.delete(f"/api/v1/custom-providers/{pid}")
         assert resp.status_code == 204
 
+        # Verify it's gone
         get_resp = custom_providers_client.get(f"/api/v1/custom-providers/{pid}")
         assert get_resp.status_code == 404
 
@@ -491,7 +495,7 @@ class TestDiscoverModels:
         assert resp.json()["models"][0]["model_id"] == "gpt-4"
 
     def test_discover_refuses_a_metadata_destination_with_a_redacted_reason(self, custom_providers_client: TestClient):
-        """出站目的地被拒按 502 回显，正文是截断脱敏后的失败串，与上游故障同一条出口。"""
+        """A refused outbound destination is echoed as 502, with the truncated, redacted failure string as body, the same exit as upstream failures."""
         with capture_http() as router:
             route = router.get("http://169.254.169.254/v1/models").respond(json={"data": []})
             resp = custom_providers_client.post(
@@ -505,7 +509,7 @@ class TestDiscoverModels:
         assert "sk-secret" not in detail
 
     def test_discover_google(self, custom_providers_client: TestClient):
-        """google discovery_format 透传到 discover_models。"""
+        """google discovery_format is passed through to discover_models."""
         fake_models = [
             {
                 "model_id": "gemini-2.0-flash",
@@ -533,7 +537,7 @@ class TestDiscoverModels:
         assert mock_discover.call_args.kwargs["discovery_format"] == "google"
 
     def test_discover_rejects_credential_bearing_base_url(self, custom_providers_client: TestClient):
-        """带查询串 / 权限段凭证的 anthropic base_url 在发起请求前就被拒，回给前端的文案不含凭证。"""
+        """An anthropic base_url carrying credentials in the query string / authority section is rejected before any request; the message returned to the frontend contains no credentials."""
         base_url = "https://ant-user:sk-leaked-userinfo@relay.example.com/anthropic?api_key=sk-leaked-query"
         with capture_http() as http:
             route = http.get(host="relay.example.com").respond(status_code=401, text="unauthorized")
@@ -553,7 +557,7 @@ class TestDiscoverModels:
         assert "sk-leaked-query" not in detail
 
     def test_discover_invalid_format(self, custom_providers_client: TestClient):
-        """discover_models 抛 UnsupportedDiscoveryFormatError 时返回 400。"""
+        """Returns 400 when discover_models raises UnsupportedDiscoveryFormatError."""
         from lib.custom_provider.discovery import UnsupportedDiscoveryFormatError
 
         with patch(
@@ -572,7 +576,7 @@ class TestDiscoverModels:
         assert resp.status_code == 400
 
     def test_discover_sdk_value_error_returns_502_not_400(self, custom_providers_client: TestClient):
-        """SDK 内部校验（如 Google 凭证被拒绝）抛的普通 ValueError 不应被误判为格式错误 -> 502。"""
+        """An ordinary ValueError raised by SDK-internal validation (e.g. Google rejecting credentials) must not be misjudged as a format error -> 502."""
         with patch(
             "lib.custom_provider.discovery.discover_models",
             new_callable=AsyncMock,
@@ -606,7 +610,7 @@ class TestDiscoverModels:
 
 
 class TestDiscoverModelsByStoredProvider:
-    """编辑已保存供应商时，前端无法重新提交明文 api_key，需用 stored 凭证调用 by-id 端点。"""
+    """When editing a saved provider, the frontend cannot resubmit the plaintext api_key and must call the by-id endpoint with the stored credentials."""
 
     def _create(self, custom_providers_client: TestClient) -> int:
         resp = custom_providers_client.post(
@@ -621,7 +625,7 @@ class TestDiscoverModelsByStoredProvider:
         return resp.json()["id"]
 
     def test_uses_stored_credentials(self, custom_providers_client: TestClient):
-        """by-id discover 应把 stored discovery_format/base_url/api_key 透传到 discover_models。"""
+        """by-id discover should pass the stored discovery_format/base_url/api_key through to discover_models."""
         pid = self._create(custom_providers_client)
         fake_models = [
             {
@@ -640,6 +644,7 @@ class TestDiscoverModelsByStoredProvider:
             resp = custom_providers_client.post(f"/api/v1/custom-providers/{pid}/discover")
         assert resp.status_code == 200
         assert resp.json()["models"][0]["model_id"] == "gpt-4"
+        # Verify the stored credentials are passed through (the plaintext api_key, not the masked one)
         kwargs = mock_discover.call_args.kwargs
         assert kwargs["discovery_format"] == "openai"
         assert kwargs["base_url"] == "https://api.example.com/v1"
@@ -661,12 +666,12 @@ class TestDiscoverModelsByStoredProvider:
 
 
 def _openai_models_page(count: int) -> dict[str, object]:
-    """OpenAI ``GET /models`` 的响应体形状。"""
+    """Response body shape of OpenAI ``GET /models``."""
     return {"object": "list", "data": [{"id": f"m{i}", "object": "model"} for i in range(count)]}
 
 
 def _google_models_page(count: int) -> dict[str, object]:
-    """Google genai ``GET /v1beta/models`` 的响应体形状。"""
+    """Response body shape of Google genai ``GET /v1beta/models``."""
     return {"models": [{"name": f"models/m{i}"} for i in range(count)]}
 
 
@@ -704,7 +709,7 @@ class TestConnectionTest:
         assert body["model_count"] == 10
 
     def test_openai_format_probes_openai_endpoint(self, custom_providers_client: TestClient):
-        """discovery_format=openai 走 OpenAI 探测：出站落在 /models 且带 Bearer 凭证。"""
+        """discovery_format=openai uses the OpenAI probe: outbound lands on /models with a Bearer credential."""
         with capture_http(assert_all_called=True) as http:
             route = http.get("https://openai.example.com/v1/models").respond(json=_openai_models_page(42))
             resp = custom_providers_client.post(
@@ -722,7 +727,7 @@ class TestConnectionTest:
         assert only_request(route).headers["authorization"] == "Bearer sk-openai-conn"
 
     def test_unsupported_format_returns_false(self, custom_providers_client: TestClient):
-        """不支持的 discovery_format 应返回 success=False。"""
+        """An unsupported discovery_format should return success=False."""
         resp = custom_providers_client.post(
             "/api/v1/custom-providers/test",
             json={
@@ -736,7 +741,7 @@ class TestConnectionTest:
         assert body["success"] is False
 
     def test_connection_failure(self, custom_providers_client: TestClient):
-        """探测抛错时端点软失败：仍返回 200，success=False 且带上游错误摘要。"""
+        """When the probe raises, the endpoint fails softly: still returns 200, success=False with an upstream error summary."""
         with capture_http(assert_all_called=True) as http:
             http.get("https://api.example.com/v1/models").mock(side_effect=httpx.ConnectError("Connection refused"))
             resp = custom_providers_client.post(
@@ -778,7 +783,7 @@ _PROVIDER_PAYLOAD = {
 
 
 class TestDeleteProviderCleansGlobalSettings:
-    """删除 provider 时应清理全局 DB 中引用该 provider 的 default_*_backend。"""
+    """Deleting a provider should clean up default_*_backend entries in the global DB that reference it."""
 
     async def test_global_settings_cleaned_on_delete(
         self, custom_providers_client: TestClient, db_session: AsyncSession
@@ -793,6 +798,7 @@ class TestDeleteProviderCleansGlobalSettings:
         await svc.set_setting("default_video_backend", "gemini-aistudio/veo-3")
         await db_session.commit()
 
+        # Project-level cleanup uses the real implementation; the project list under the isolated data root is empty, so only global settings cleanup remains
         del_resp = custom_providers_client.delete(f"/api/v1/custom-providers/{pid}")
         assert del_resp.status_code == 204
 
@@ -803,7 +809,7 @@ class TestDeleteProviderCleansGlobalSettings:
 
 
 class TestDeleteProviderCleansProjectRefs:
-    """删除 provider 时应清理项目级 project.json 中的悬空引用。"""
+    """Deleting a provider should clean up dangling references in project-level project.json."""
 
     def test_project_refs_cleaned_on_delete(self, custom_providers_client: TestClient, monkeypatch):
         resp = custom_providers_client.post("/api/v1/custom-providers", json=_PROVIDER_PAYLOAD)
@@ -822,6 +828,7 @@ class TestDeleteProviderCleansProjectRefs:
         mock_pm.update_project.assert_called_once()
         call_args = mock_pm.update_project.call_args
         assert call_args[0][0] == "project-a"
+        # Run mutate_fn to verify the cleanup logic: covers project-level media override keys (named differently from the global settings keys)
         mutate_fn = call_args[0][1]
         test_proj = {
             "text_backend_complex": f"{prefix}gpt-4o",
@@ -841,7 +848,7 @@ class TestDeleteProviderCleansProjectRefs:
 
 
 class TestFullUpdateCleansStaleModelRefs:
-    """设置页保存走 PUT /{provider_id} 整表替换模型：全局默认里指向被删模型的键随之清空。"""
+    """Saving the settings page uses PUT /{provider_id} to replace the models wholesale: keys in the global defaults pointing to deleted models are cleared along with it."""
 
     async def test_only_refs_to_deleted_models_of_this_provider_are_cleared(
         self, custom_providers_client: TestClient, db_session: AsyncSession
@@ -853,6 +860,7 @@ class TestFullUpdateCleansStaleModelRefs:
         await svc.set_setting("default_text_backend", f"custom-{pid}/gpt-4o")
         await svc.set_setting("default_image_backend", f"custom-{pid}/dall-e-3")
         await svc.set_setting("text_backend_simple", f"custom-{other_pid}/gpt-4o")
+        # Dangling references in video bucket keys are backstopped by the resolution gate's error; the write side does not cascade cleanup
         await svc.set_setting("default_video_backend_i2v", f"custom-{pid}/gpt-4o")
         await db_session.commit()
 
@@ -881,7 +889,7 @@ class TestFullUpdateCleansStaleModelRefs:
 
 
 class TestEmptyModelIdRejected:
-    """启用模型必须有非空 model_id。"""
+    """An enabled model must have a non-empty model_id."""
 
     def test_create_with_empty_model_id(self, custom_providers_client: TestClient):
         resp = custom_providers_client.post(
@@ -915,7 +923,7 @@ class TestEmptyModelIdRejected:
 
 
 class TestUnknownEndpointRejected:
-    """写入路径用未注册 endpoint key 应被 AfterValidator 拦下，返回 422。"""
+    """Using an unregistered endpoint key on the write path should be stopped by the AfterValidator, returning 422."""
 
     def test_create_with_unknown_endpoint(self, custom_providers_client: TestClient):
         resp = custom_providers_client.post(
@@ -940,7 +948,7 @@ class TestUnknownEndpointRejected:
 
 
 class TestDuplicateModelIdRejected:
-    """同一供应商下不允许重复 model_id。"""
+    """Duplicate model_id under the same provider is not allowed."""
 
     def test_create_with_duplicate(self, custom_providers_client: TestClient):
         resp = custom_providers_client.post(
@@ -961,7 +969,7 @@ class TestDuplicateModelIdRejected:
 
 
 class TestFullUpdateProvider:
-    """PUT 全量更新端点应原子更新 provider + models。"""
+    """The PUT full-update endpoint should update provider + models atomically."""
 
     def test_full_update(self, custom_providers_client: TestClient):
         create_resp = custom_providers_client.post("/api/v1/custom-providers", json=_PROVIDER_PAYLOAD)
@@ -1005,7 +1013,7 @@ class TestFullUpdateProvider:
         assert resp.status_code == 422
 
     def test_full_update_without_models_keeps_models(self, custom_providers_client: TestClient):
-        """详情页的模型经供应商模型接口逐个保存；保存供应商设置时不回传模型，已有模型原样保留。"""
+        """The detail page saves models one by one via the provider model API; saving provider settings does not send models back, and existing models are kept as is."""
         create_resp = custom_providers_client.post("/api/v1/custom-providers", json=_PROVIDER_PAYLOAD)
         pid = create_resp.json()["id"]
         before = [(m["model_id"], m["is_enabled"]) for m in create_resp.json()["models"]]
@@ -1032,7 +1040,7 @@ class TestFullUpdateProvider:
 
 
 class TestConcurrencyFields:
-    """image/video/audio_max_workers 经 POST / PUT 保存后回显，留空 → null，0/负值 → 422。"""
+    """image/video/audio_max_workers are echoed after saving via POST / PUT; empty -> null, 0/negative -> 422."""
 
     def test_create_echoes_workers(self, custom_providers_client: TestClient):
         resp = custom_providers_client.post(
@@ -1100,6 +1108,7 @@ class TestConcurrencyFields:
             },
         )
         pid = create_resp.json()["id"]
+        # PUT without image_max_workers is treated as null (authoritative clear); video overridden to 9
         resp = custom_providers_client.put(
             f"/api/v1/custom-providers/{pid}",
             json={
@@ -1117,12 +1126,13 @@ class TestConcurrencyFields:
 
 
 class TestValidateBackendValueCustomPrefix:
-    """validate_backend_value 应接受 custom-* 前缀。"""
+    """validate_backend_value should accept the custom-* prefix."""
 
     def test_custom_prefix_accepted(self):
         from lib.infra.api_errors import BadRequestError
         from server.routers._validators import validate_backend_value
 
+        # The custom- prefix is not in PROVIDER_REGISTRY but must still be allowed (per-model capabilities are gated by the provider API)
         with pytest.raises(BadRequestError):
             validate_backend_value("custom3/gpt-4o", "default_text_backend")
         assert validate_backend_value("custom-3/gpt-4o", "default_text_backend") is None
@@ -1138,10 +1148,10 @@ class TestValidateBackendValueCustomPrefix:
 
 
 class TestDuplicateDefaultRejected:
-    """同一 media_type 下最多只能有一个 is_default=True 的模型。"""
+    """At most one model with is_default=True per media_type."""
 
     def test_create_with_duplicate_defaults(self, custom_providers_client: TestClient):
-        """创建供应商时同一 media_type 有两个 is_default=true 的模型，期望 422。"""
+        """Creating a provider with two is_default=true models of the same media_type is expected to give 422."""
         resp = custom_providers_client.post(
             "/api/v1/custom-providers",
             json={
@@ -1171,7 +1181,7 @@ class TestDuplicateDefaultRejected:
         assert "默认模型" in resp.json()["detail"]
 
     def test_single_default_per_type_allowed(self, custom_providers_client: TestClient):
-        """不同 media_type 各一个 default，期望 201 成功。"""
+        """One default per different media_type is expected to succeed with 201."""
         resp = custom_providers_client.post(
             "/api/v1/custom-providers",
             json={
@@ -1208,7 +1218,7 @@ class TestDuplicateDefaultRejected:
 
 
 class TestModelPricingFields:
-    """模型按所对应条目计价：表单只填模型倍率与条目绑定，响应带出对应到的条目（docs/adr/0100、0105、0106）。"""
+    """Models are priced by their matched entry: the form only fills the model multiplier and entry binding, and the response includes the matched entry (docs/adr/0100, 0105, 0106)."""
 
     @staticmethod
     def _create(client: TestClient, models: list[dict[str, Any]]):
@@ -1266,7 +1276,7 @@ class TestModelPricingFields:
         assert resp.status_code == 422
 
     def test_a_binding_to_an_entry_no_longer_in_the_catalog_is_kept(self, custom_providers_client: TestClient):
-        """只校验形状：官方删掉条目后，存量绑定随整表回传不能把无关编辑堵在 422 上。"""
+        """Only the shape is validated: after the official side removes an entry, existing bindings sent back with the whole table must not block unrelated edits with a 422."""
         resp = self._create(
             custom_providers_client,
             [{"model_id": "m1", "display_name": "M1", "endpoint": "openai-chat", "entry_binding": "acme/gone"}],
@@ -1277,7 +1287,7 @@ class TestModelPricingFields:
         assert (model["entry_binding"], model["matched_entry"]) == ("acme/gone", None)
 
     def test_legacy_price_and_capability_fields_are_ignored(self, custom_providers_client: TestClient):
-        """旧客户端还会带上价格、可选时长与最大输出 token：忽略，不落库也不回显。"""
+        """Old clients still send price, selectable durations and max output tokens: ignored, neither persisted nor echoed."""
         resp = self._create(
             custom_providers_client,
             [
@@ -1299,7 +1309,7 @@ class TestModelPricingFields:
 
 
 class TestResolutionField:
-    """验证 ModelInput / ModelResponse 的 resolution 字段贯通读写。"""
+    """Verify the resolution field of ModelInput / ModelResponse round-trips through read and write."""
 
     def test_create_with_resolution_and_read_back(self, custom_providers_client: TestClient):
         resp = custom_providers_client.post(
@@ -1331,7 +1341,7 @@ class TestResolutionField:
         assert models[0]["resolution"] == "720p"
 
     def test_resolution_defaults_to_null_when_omitted(self, custom_providers_client: TestClient):
-        """未指定 resolution 时应返回 None。"""
+        """When resolution is not specified, None should be returned."""
         resp = custom_providers_client.post(
             "/api/v1/custom-providers",
             json={
@@ -1357,7 +1367,7 @@ class TestResolutionField:
         assert resp.json()["models"][0]["resolution"] is None
 
     def test_full_update_clears_resolution_to_null(self, custom_providers_client: TestClient):
-        """PUT /{provider_id} 整表保存时省略 resolution 即清为 null。"""
+        """Omitting resolution when saving the whole table via PUT /{provider_id} clears it to null."""
         resp = custom_providers_client.post(
             "/api/v1/custom-providers",
             json={
@@ -1438,7 +1448,7 @@ async def test_create_provider_unknown_discovery_format_returns_422(custom_provi
 
 @pytest.mark.asyncio
 async def test_default_conflict_grouped_by_endpoint_media(custom_providers_client):
-    """两条 endpoint 不同但推算 media_type 相同的模型不能同时 is_default。"""
+    """Two models with different endpoints but the same derived media_type cannot both be is_default."""
     payload = {
         "display_name": "X",
         "discovery_format": "openai",
@@ -1467,7 +1477,7 @@ async def test_default_conflict_grouped_by_endpoint_media(custom_providers_clien
 
 @pytest.mark.asyncio
 async def test_split_image_endpoints_may_both_be_default(custom_providers_client):
-    """同 provider 内 -generations 与 -edits 两条都设默认 → 允许（capability 不交叠）。"""
+    """Within the same provider, setting both -generations and -edits as default is allowed (capabilities do not overlap)."""
     payload = {
         "display_name": "X",
         "discovery_format": "openai",
@@ -1497,18 +1507,18 @@ async def test_split_image_endpoints_may_both_be_default(custom_providers_client
 
 
 def _builtin_specs(models) -> dict[str, EndpointSpec]:
-    """内置端点的 spec 表，形状与 `_resolve_model_endpoint_specs` 的产出一致。"""
+    """Spec table of built-in endpoints, shaped like the output of `_resolve_model_endpoint_specs`."""
     return {m.endpoint: get_endpoint_spec(m.endpoint) for m in models}
 
 
 def _custom_endpoint_spec(key: str, media_type: str) -> EndpointSpec:
-    """一条 ce- 端点的 spec，媒体类型按需改写——键前缀推不出媒体类型，只能由 spec 带过来。"""
+    """Spec of a ce- endpoint with the media type overridden as needed: the key prefix cannot imply the media type, so only the spec can carry it."""
     spec = declarative_endpoint_spec(key, custom_endpoint_definition(), source="custom")
     return replace(spec, media_type=media_type)
 
 
 def test_check_unique_defaults_reads_the_media_type_from_the_resolved_spec():
-    """两条 ce- 默认模型冲不冲突，取决于 spec 的媒体类型，而不是键前缀。"""
+    """Whether two ce- default models conflict depends on the spec's media type, not the key prefix."""
     from fastapi import HTTPException
 
     from server.routers.custom_providers import ModelInput, _check_unique_defaults
@@ -1531,9 +1541,9 @@ def test_check_unique_defaults_reads_the_media_type_from_the_resolved_spec():
 
 
 def test_check_unique_defaults_refuses_two_image_defaults_that_declare_no_capabilities():
-    """能力集为空的图像端点分不开彼此：两条这样的默认放过去，取默认模型时会一次查出两行。
+    """Image endpoints with an empty capability set cannot be told apart: letting two such defaults through would return two rows when fetching the default model.
 
-    ``ce-`` 端点的能力位内置查表查不到，此前整条被跳过，于是这类默认从不参与互斥校验。
+    The capability bits of ``ce-`` endpoints are not found in the built-in lookup table, so previously they were skipped entirely and such defaults never took part in the exclusivity check.
     """
     from fastapi import HTTPException
 
@@ -1555,7 +1565,7 @@ def test_check_unique_defaults_refuses_two_image_defaults_that_declare_no_capabi
 
 
 def _comfyui_image_spec(key: str, *, reference_slots: int) -> EndpointSpec:
-    """一条 ComfyUI 图像端点的 spec：参考图格子决定它落在 t2i 还是 i2i 那一格。"""
+    """Spec of a ComfyUI image endpoint: the reference image slot decides whether it lands in the t2i or i2i cell."""
     from lib.custom_provider.endpoints import comfyui_endpoint_spec
     from tests.factories import comfyui_endpoint_definition
 
@@ -1569,7 +1579,7 @@ def _comfyui_image_spec(key: str, *, reference_slots: int) -> EndpointSpec:
 
 
 def test_check_unique_defaults_separates_two_comfyui_image_endpoints_by_capability():
-    """一份文生图 workflow 与一份图生图 workflow 各设默认：能力集不相交，互不冲突。"""
+    """A text-to-image workflow and an image-to-image workflow each set as default: the capability sets are disjoint, so no conflict."""
     from server.routers.custom_providers import ModelInput, _check_unique_defaults
 
     models = [
@@ -1585,7 +1595,7 @@ def test_check_unique_defaults_separates_two_comfyui_image_endpoints_by_capabili
 
 
 def test_check_unique_defaults_rejects_two_comfyui_text_to_image_defaults():
-    """两份都只会文生图：同一格里两个默认，取默认模型时会一次查出两行。"""
+    """Both can only do text-to-image: two defaults in the same cell would return two rows when fetching the default model."""
     from fastapi import HTTPException
 
     from server.routers.custom_providers import ModelInput, _check_unique_defaults
@@ -1606,7 +1616,7 @@ def test_check_unique_defaults_rejects_two_comfyui_text_to_image_defaults():
 
 
 def test_check_unique_defaults_allows_one_image_default_without_capabilities():
-    """一条这样的默认没有分不开的对象，照常放行。"""
+    """A single such default has nothing to be confused with, so it is allowed as usual."""
     from server.routers.custom_providers import ModelInput, _check_unique_defaults
 
     models = [ModelInput(model_id="m1", display_name="m1", endpoint="ce-7", is_default=True)]
@@ -1615,7 +1625,7 @@ def test_check_unique_defaults_allows_one_image_default_without_capabilities():
 
 
 def test_check_unique_defaults_rejects_two_generations_defaults():
-    """同 provider 内两条 -generations 都设默认 → 422。"""
+    """Two -generations defaults within the same provider -> 422."""
     from fastapi import HTTPException
 
     from server.routers.custom_providers import ModelInput, _check_unique_defaults
@@ -1634,7 +1644,7 @@ def test_check_unique_defaults_rejects_two_generations_defaults():
 
 
 def test_check_unique_defaults_rejects_wildcard_with_split():
-    """通配 + -generations 同时默认 → 不允许（通配占 T2I 槽与 -generations 冲突）。"""
+    """Wildcard + -generations both default is not allowed (the wildcard occupies the T2I slot and conflicts with -generations)."""
     from fastapi import HTTPException
 
     from server.routers.custom_providers import ModelInput, _check_unique_defaults
@@ -1652,7 +1662,7 @@ def test_check_unique_defaults_rejects_wildcard_with_split():
 
 
 def test_check_unique_defaults_text_still_media_type_exclusive():
-    """text/video 维持旧规则：同一 media_type 只能有一个默认。"""
+    """text/video keep the old rule: only one default per media_type."""
     from fastapi import HTTPException
 
     from server.routers.custom_providers import ModelInput, _check_unique_defaults
@@ -1671,7 +1681,7 @@ def test_check_unique_defaults_text_still_media_type_exclusive():
 
 class TestDiscoverAnthropic:
     def test_explicit_credentials(self, custom_providers_client: TestClient):
-        """显式传入 base_url + api_key，调用 _run_discover('anthropic', ...)。"""
+        """Explicitly passing base_url + api_key calls _run_discover('anthropic', ...)."""
         mock_models = [
             {"model_id": "claude-x", "display_name": "X", "endpoint": "", "is_default": False, "is_enabled": True}
         ]
@@ -1693,7 +1703,7 @@ class TestDiscoverAnthropic:
         assert kwargs["api_key"] == "sk-ant"
 
     async def test_falls_back_to_stored_api_key(self, custom_providers_client: TestClient, db_session: AsyncSession):
-        """请求未带 api_key 时，从 active AgentAnthropicCredential fallback。"""
+        """When the request has no api_key, fall back to the active AgentAnthropicCredential."""
         from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
 
         repo = AgentCredentialRepository(db_session)
@@ -1721,6 +1731,7 @@ class TestDiscoverAnthropic:
     @pytest.mark.parametrize(
         ("stored_base_url", "expected_discovery_base"),
         [
+            # Preset defaults do not count as an override: the model list is fetched from the preset catalog's discovery_url
             ("https://api.deepseek.com/anthropic", "https://api.deepseek.com"),
             ("https://proxy.internal/anthropic", "https://proxy.internal/anthropic"),
         ],
@@ -1764,7 +1775,7 @@ class TestDiscoverAnthropic:
         ],
     )
     def test_rejects_unsupported_base_url(self, custom_providers_client: TestClient, base_url: str):
-        """Agent 发现入口拒绝带 query / fragment / userinfo 或缺 scheme 的地址，文案不回显 query 值。"""
+        """The Agent discovery entry point rejects addresses with query / fragment / userinfo or missing a scheme; the message does not echo the query value."""
         resp = custom_providers_client.post(
             "/api/v1/custom-providers/discover-anthropic",
             json={"base_url": base_url, "api_key": "sk-ant"},
@@ -1773,7 +1784,7 @@ class TestDiscoverAnthropic:
         assert "sk-x" not in resp.text
 
     def test_returns_400_when_no_key_anywhere(self, custom_providers_client: TestClient):
-        """请求未带 api_key 且 DB 也没有 → 400。"""
+        """Request has no api_key and the DB has none either -> 400."""
         resp = custom_providers_client.post("/api/v1/custom-providers/discover-anthropic", json={})
         assert resp.status_code == 400
         assert "API Key" in resp.json()["detail"]
@@ -1781,7 +1792,7 @@ class TestDiscoverAnthropic:
     async def test_whitespace_only_api_key_falls_back_to_stored(
         self, custom_providers_client: TestClient, db_session: AsyncSession
     ):
-        """body.api_key 仅含空白时按缺失处理，回退至 active credential 而非送上游空白 key。"""
+        """A body.api_key of only whitespace is treated as missing, falling back to the active credential instead of sending a blank key upstream."""
         from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
 
         repo = AgentCredentialRepository(db_session)
@@ -1810,7 +1821,7 @@ class TestDiscoverAnthropic:
 
 class TestProviderSecretReadback:
     def test_stored_api_key_has_no_readback_route(self, custom_providers_client: TestClient):
-        """供应商密钥只以掩码形式出现在响应中，不提供按 id 读回明文的路由。"""
+        """Provider keys only appear masked in responses; there is no route to read the plaintext back by id."""
         create_resp = custom_providers_client.post(
             "/api/v1/custom-providers",
             json={
@@ -1831,7 +1842,7 @@ class TestProviderSecretReadback:
 
 
 class TestDurationsAndOutputLimitAsOverrides:
-    """可选时长与最大输出 token 只以能力覆盖保存，保存时不预填名字预设（docs/adr/0105、0106）。"""
+    """Selectable durations and max output tokens are only saved as capability overrides, without prefilling name presets on save (docs/adr/0105, 0106)."""
 
     @staticmethod
     def _create(client: TestClient, models: list[dict[str, Any]]):

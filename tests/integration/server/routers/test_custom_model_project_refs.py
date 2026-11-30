@@ -1,8 +1,10 @@
-"""自定义供应商改模型 ID / 删除模型 / 删除供应商时，项目级与全局的模型引用同步。
+"""When a custom provider changes a model ID / deletes a model / deletes the provider, project-level and global model
+references are synced.
 
-改 ID 是同一个模型换了标识：项目的全部 10 个引用键、``model_settings`` 与全局设置都改写成新 ID。
-删除按 docs/adr/0054 不清理视频桶键，但被删模型的 ``model_settings`` 一定清掉，
-否则之后同 ID 的新模型会接管这些引用。
+Changing the ID is the same model with a new identifier: all 10 project reference keys, ``model_settings`` and the
+global settings are rewritten to the new ID. Deletion, per docs/adr/0054, does not clear video bucket keys, but the
+deleted model's ``model_settings`` are always cleared, otherwise a later new model with the same ID would take over
+those references.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ from server.services.tasks.generation_tasks import execute_tts_task
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import bind_session_factory, use_project_manager
 
+#: ADR 0054: video bucket keys deliberately not cleared on deletion.
 VIDEO_BUCKET_KEYS = ("video_provider_i2v", "video_provider_r2v")
 CLEARED_ON_DELETE = tuple(k for k in PROJECT_MODEL_SETTING_KEYS if k not in VIDEO_BUCKET_KEYS)
 
@@ -125,14 +128,18 @@ def _assert_deleted_model_refs_cleared(model_refs_pm: ProjectManager, name: str,
     ref = f"{pid}/{model_id}"
     refs = _refs(model_refs_pm, name)
     assert all(key not in refs or refs[key] is None for key in CLEARED_ON_DELETE), refs
+    # ADR 0054: video bucket keys are not cascade-cleared; the resolution gate is the safety net
     assert all(refs[key] == ref for key in VIDEO_BUCKET_KEYS), refs
     assert {"audio_backend", "narration_voice", "narration_speed"}.isdisjoint(model_refs_pm.load_project(name))
+    # The deleted model's resolution overrides are always cleared; other models' overrides are kept
     assert _model_settings_keys(model_refs_pm, name) == ["other/keep"]
 
 
 def _assert_not_hijacked_by_readded(
     model_refs_client: TestClient, model_refs_pm: ProjectManager, name: str, pid: str, model_id: str
 ) -> None:
+    # Video bucket keys are kept per ADR 0054 and would match a model with the same ID (the resolution gate is the safety
+    # net); wipe them first, and none of the remaining references should be taken over
     model_refs_pm.update_project(name, lambda p: [p.pop(key, None) for key in VIDEO_BUCKET_KEYS])
     added = model_refs_client.post(
         f"/api/v1/providers/{pid}/models", json={"model_id": model_id, "endpoint": "openai-chat"}
@@ -158,6 +165,7 @@ async def test_rename_rewrites_project_model_settings_and_global_refs(model_refs
     }
     assert await _globals(db_factory) == dict.fromkeys(GLOBAL_MODEL_SETTING_KEYS, f"{pid}/new-a")
 
+    # Another model renamed to the old ID: does not take over the rewritten references
     assert (
         model_refs_client.patch(f"/api/v1/providers/{pid}/models/keep", json={"model_id": "old-a"}).status_code == 200
     )

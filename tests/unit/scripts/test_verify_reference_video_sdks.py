@@ -105,7 +105,9 @@ def test_render_report_contains_header_and_rows():
 
     assert "# Reference-to-Video SDK verification report" in md
     assert "2026-04-20" in md
+    # Table header
     assert "| Provider | Model | Refs | Duration | Multi-shot | Result | Elapsed | Bytes | Note |" in md
+    # Rows
     assert "| ark |" in md
     assert "| sora |" in md
     assert "FAIL" in md
@@ -136,7 +138,7 @@ class _FakeBackend:
 
 
 class _NoWriteFakeBackend(_FakeBackend):
-    """模拟：backend 返回成功但未落盘文件，用于 false-positive 校验。"""
+    """Simulation: backend returns success but writes no file; used for the false-positive check."""
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
         return VideoGenerationResult(
@@ -191,7 +193,7 @@ async def test_run_once_multi_shot_prompt(tmp_path: Path):
 
 @pytest.mark.asyncio
 async def test_run_once_flags_missing_output_as_failure(tmp_path: Path):
-    """backend.generate 成功返回但文件未落盘 → 应判 FAIL 而非 false-PASS。"""
+    """backend.generate returns success but the file was not written → should be judged FAIL, not a false PASS."""
     result = await run_once(
         provider=Provider.ARK,
         backend=_NoWriteFakeBackend(),
@@ -245,7 +247,7 @@ def test_clamp_refs_backend_without_reference_support():
 
 
 def test_resolve_backend_delegates_to_create_backend(monkeypatch):
-    """resolve_backend 应把 Provider 映射到 lib.backends.video_backends 名称并调用 create_backend。"""
+    """resolve_backend should map Provider to a lib.backends.video_backends name and call create_backend."""
     called: list[str] = []
     monkeypatch.setattr(mod, "create_backend", lambda name: called.append(name) or _FakeBackend())
 
@@ -298,14 +300,14 @@ async def test_run_with_backend_returns_2_on_failure(tmp_path: Path, monkeypatch
 
 
 class _CappedFakeBackend(_FakeBackend):
-    """max_reference_images=2，会触发 clamp note 分支。"""
+    """max_reference_images=2, triggers the clamp note branch."""
 
     video_capabilities = VideoCapabilities(max_reference_images=2)
 
 
 @pytest.mark.asyncio
 async def test_run_with_backend_note_written_when_clamped(tmp_path: Path, monkeypatch):
-    """请求 5 refs 但 backend max=2，note 应被写入报告。"""
+    """Request 5 refs but backend max=2; the note should be written into the report."""
     monkeypatch.setattr(mod, "resolve_backend", lambda p: _CappedFakeBackend())
     code = await mod.run_with_backend(
         provider=mod.Provider.ARK,
@@ -322,7 +324,7 @@ async def test_run_with_backend_note_written_when_clamped(tmp_path: Path, monkey
 
 @pytest.mark.asyncio
 async def test_run_with_backend_appends_existing_rows(tmp_path: Path, monkeypatch):
-    """第二次运行时，旧数据行应被保留（追加模式）。"""
+    """On the second run, old data rows should be kept (append mode)."""
     monkeypatch.setattr(mod, "resolve_backend", lambda p: _FakeBackend())
     report_dir = tmp_path / "reports"
     work_dir = tmp_path / "work"
@@ -366,7 +368,7 @@ def test_extract_data_rows_skips_header_and_separator():
 
 
 def test_extract_data_rows_keeps_error_with_provider_keyword():
-    """回归：Result 字段含 'Provider' 关键字的数据行不应被误过滤。"""
+    """Regression: a data row whose Result field contains the keyword 'Provider' must not be filtered out by mistake."""
     lines = [
         "| Provider | Model | Refs | Duration | Multi-shot | Result | Elapsed | Bytes | Note |",
         "|---|---|---|---|---|---|---|---|---|",
@@ -378,7 +380,7 @@ def test_extract_data_rows_keeps_error_with_provider_keyword():
 
 
 def test_extract_data_rows_keeps_note_with_dashes():
-    """回归：Note 字段含 '---' 的数据行不应被误过滤。"""
+    """Regression: a data row whose Note field contains '---' must not be filtered out by mistake."""
     lines = [
         "| Provider | Model | Refs | Duration | Multi-shot | Result | Elapsed | Bytes | Note |",
         "|---|---|---|---|---|---|---|---|---|",

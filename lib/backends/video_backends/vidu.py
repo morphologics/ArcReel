@@ -1,7 +1,12 @@
-"""ViduVideoBackend — Vidu 视频生成后端。
+"""ViduVideoBackend — Vidu video generation backend.
 
-按 request 字段分派到 4 个 Vidu API 端点：
-- 仅 prompt              → ``/text2video``
+Dispatches to 4 Vidu API endpoints by request fields:
+- prompt only            → ``/text2video``
+- ``start_image``        → ``/img2video``
+- ``start_image + end``  → ``/start-end2video``
+- ``reference_images``   → ``/reference2video``
+
+
 - ``start_image``        → ``/img2video``
 - ``start_image + end``  → ``/start-end2video``
 - ``reference_images``   → ``/reference2video``
@@ -190,7 +195,7 @@ _ENDPOINTS_WITH_ASPECT_RATIO = frozenset({"/text2video", "/reference2video"})
 
 
 class ViduVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
-    """Vidu 视频生成后端，按 request 字段分派到不同端点。"""
+    """Vidu video generation backend, dispatching to different endpoints by request fields."""
 
     endpoint = VIDU_Q3_TURBO
 
@@ -244,10 +249,13 @@ class ViduVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
         return self.video_capabilities_for_model(self._model, self._catalog_entry)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
+        # Vidu does not support resume: polling is fully inlined in generate, with no separate polling entry to resume from.
+        # The orphan handler marks [resume_unsupported] on NotImplementedError
         raise NotImplementedError("ViduVideoBackend does not support resume_video yet")
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
         endpoint, body = await asyncio.to_thread(self._build_request, request)
+        # _build_request has already normalized duration into body["duration"]; use it throughout to avoid None crashes and inconsistent results.
         coerced_duration = int(body["duration"])
 
         async with create_vidu_client(
@@ -278,6 +286,7 @@ class ViduVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
                 ),
             )
             url = extract_vidu_url(final)
+            # credits=0 is a legal value and cannot be merged with `or`; check None explicitly and fall back to the top-level credits.
             final_credits = final.get("credits")
             actual_credits = final_credits if final_credits is not None else credits
 
@@ -338,6 +347,12 @@ class ViduVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
 
         duration = _coerce_duration(profile, endpoint, request.duration_seconds)
 
+        # 3) prompt length (reference2video limit 2000, others 5000)
+        # Overflow is always rejected, no more client-side truncation: truncation would produce a final video not matching the
+        # intent while still billing, without the user knowing, consistent with gate_video_request's rule "the same violation
+        # only fails hard, never silently degrades". The model-level limit (the one declared by video_capabilities_for_model)
+        # is already blocked by the gate before paying; this is the execution-time defense for the narrower endpoint-level
+        # limit — the gate's static declaration does not cover multi-endpoint models going to /reference2video.
         prompt = request.prompt or ""
         prompt_max = profile.prompt_limit(endpoint)
         if len(prompt) > prompt_max:
@@ -355,9 +370,11 @@ class ViduVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
             "duration": duration,
         }
 
+        # 4) resolution follows the model catalog entry and is passed through as is; out-of-range tiers are rejected upstream (docs/adr/0104)
         if request.resolution:
             body["resolution"] = request.resolution
 
+        # 5) seed
         if request.seed is not None:
             body["seed"] = request.seed
 
@@ -436,6 +453,11 @@ class ViduVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
             endpoint,
             format_kwargs_for_log(safe_body_for_log(body)),
         )
+        # create is a non-idempotent "create + bill" call: submit_post turns ambiguous states (ReadTimeout etc., "the request
+        # may have reached the server") into a terminal AmbiguousSubmitError failure with no retry; only connection
+        # failures where "the request definitely did not arrive" go to should_retry_submit for retry, avoiding duplicate tasks + duplicate billing.
+        # 4xx like 413 surface via raise_for_status as httpx.HTTPStatusError (keeping status_code),
+        # so the choke point can recognize 413 and retry with a downgrade; submit_post logs the body to keep it diagnosable.
         resp = await submit_post(lambda: client.post(endpoint, json=body), provider=PROVIDER_VIDU, request=request)
         data = resp.json()
         if not data.get("task_id"):
@@ -443,16 +465,17 @@ class ViduVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
         return data
 
     async def _download_video(self, url: str, output_path: Path) -> None:
-        """下载 CDN 上的成片，重试走共用的产物下载预算。
+        """Download the final video from the CDN; retries use the shared artifact download budget.
 
-        取件是普通 URL GET（不是 SDK 调用），抛的就是 ``HTTPStatusError``，故用共用谓词：
-        终态刚签发的地址可能尚未在 CDN 侧传播，403/404 要重试而不是判死一条已付费的成片。
+        Retrieval is a plain URL GET (not an SDK call) and raises ``HTTPStatusError`` itself, so the shared predicate is used:
+        an address just issued at the terminal state may not have propagated on the CDN yet, and 403/404 must be retried
+        rather than declaring an already paid video dead.
         """
         await download_video(url, output_path, label="Vidu", retryable_errors=VIDU_RETRYABLE_ERRORS)
 
 
 def _endpoint_for(request: VideoGenerationRequest) -> str:
-    """请求派发到哪个端点：有参考图 → 参考生视频；首尾帧 → 首尾帧生视频；首帧 → 图生视频；否则文生视频。"""
+    """Which endpoint the request is dispatched to: reference images → reference-to-video; first + end frame → first/end-frame-to-video; first frame → image-to-video; otherwise text-to-video."""
     if any(request.reference_images or []):
         return "/reference2video"
     if request.start_image is not None and request.end_image is not None:
@@ -463,7 +486,7 @@ def _endpoint_for(request: VideoGenerationRequest) -> str:
 
 
 def _reference_images(request: VideoGenerationRequest) -> list[Path]:
-    """参考生视频发出的参考图（张数上限由 ``_build_request`` 校验）。"""
+    """Reference images sent for reference-to-video (the count limit is checked by ``_build_request``)."""
     return [Path(p or "") for p in (request.reference_images or [])]
 
 

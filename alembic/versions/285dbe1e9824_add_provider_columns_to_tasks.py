@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 from lib.db.migration_helpers import preserve_sqlite_indexes
 
+# revision identifiers, used by Alembic.
 revision: str = "285dbe1e9824"
 down_revision: str | Sequence[str] | None = "8b1e8a1290ca"
 branch_labels: str | Sequence[str] | None = None
@@ -34,8 +35,10 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Downgrade schema.
 
-    本迁移自己建的索引在重建表之外先删——``preserve_sqlite_indexes`` 分不清有意删除与静默丢失，
-    放在它里面会被当作丢失回放，而 provider_id 此时已不在表上，回放必然报错。
+        Drop the indexes this migration created before the table rebuild: `preserve_sqlite_indexes` cannot tell an intentional drop from a silent loss,
+        so if the drop were inside it, it would be replayed as a loss, and provider_id is no longer on the table at that point, so the replay would certainly fail.
+
+    Downgrade schema.
     """
     op.drop_index("idx_tasks_status_provider_queued", table_name="tasks")
     with preserve_sqlite_indexes("tasks"), op.batch_alter_table("tasks", schema=None) as batch_op:

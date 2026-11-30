@@ -141,6 +141,8 @@ def pending_migration_record(schema_version: int) -> MigrationFailureRecord:
         f"project schema v{schema_version} has not been upgraded to "
         f"v{CURRENT_PROJECT_SCHEMA_VERSION}; produced artifacts cannot be read until it is"
     )
+    # When the project has no failed attempt, leave ``failed_at`` empty: this field is passed through as-is to the user
+    # and the Agent; filling in the current time would fake a failure that never happened.
     return MigrationFailureRecord(
         schema_version=schema_version,
         failed_at="",
@@ -262,6 +264,9 @@ def _write_atomically(path: Path, record: MigrationFailureRecord) -> None:
             handle.write(payload)
         os.replace(tmp_name, path)
     except OSError as exc:
+        # Without the record on disk the project is not blocked anywhere, so a
+        # failed write is louder than the migration failure it was recording:
+        # generation stays open on data the migration already refused.
         logger.error("Cannot write the migration failure record; the project will not be blocked: %s (%s)", path, exc)
         Path(tmp_name).unlink(missing_ok=True)  # hard-delete: temp -- 原子写的临时文件
         raise

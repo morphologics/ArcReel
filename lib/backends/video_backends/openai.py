@@ -1,4 +1,4 @@
-"""OpenAIVideoBackend — OpenAI Sora 视频生成后端。"""
+"""OpenAIVideoBackend — OpenAI Sora video generation backend."""
 
 from __future__ import annotations
 
@@ -45,9 +45,16 @@ from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
+# Sora's input_reference only takes a single file; the first frame and reference images share this one slot; both the capability declaration and the pre-submit check read it.
 _INPUT_REFERENCE_SLOTS = 1
 
 
+# Legal sora sizes are tiered by model capability + resolution tier (OpenAI official changelog / model pages):
+# - sora-2 (base): 720p only — 9:16 720x1280 / 16:9 1280x720.
+# - sora-2-pro: 720p as above + 1080p — 9:16 1080x1920 / 16:9 1920x1080.
+# The SDK's VideoSize Literal lags behind (only lists 720/1024 tiers, misses 1080); the official model page wins;
+# legal tiers exclude 1024x1792 / 1792x1024 (4:7, violates ratio-first; the exact 1080p tier already covers that use).
+# Not arbitrary WxH, only snapping to legal tiers: pick the tier ratio-first; the resolution tier only decides the 720p vs 1080p subset (sharpness second).
 _SORA_SIZES_720P: tuple[str, ...] = ("720x1280", "1280x720")
 _SORA_SIZES_1080P: tuple[str, ...] = ("1080x1920", "1920x1080")
 _SORA_LEGAL_SIZES: tuple[str, ...] = _SORA_SIZES_720P + _SORA_SIZES_1080P
@@ -55,22 +62,24 @@ _SORA_1080P_MIN_SHORT = 1080
 
 
 def _video_status(video: object) -> ProviderJobStatus:
-    """SDK Video 对象 → canonical 状态。
+    """SDK Video object → canonical status.
 
-    本端点同时服务内置 Sora 与自定义供应商的 openai-video 协议：官方 Sora 只发
-    ``queued`` / ``in_progress`` / ``completed`` / ``failed``，而 OpenAI 兼容代理网关转发
-    非 Sora 型号时会透传底层厂商的状态串（如 ``succeeded``），故一律过共享归一。
+    This endpoint serves both built-in Sora and custom providers' openai-video protocol: official Sora only sends
+    ``queued`` / ``in_progress`` / ``completed`` / ``failed``, but OpenAI-compatible proxy gateways forwarding non-Sora
+    models pass through the underlying vendor's status strings (e.g. ``succeeded``), so everything goes through the
+    shared normalization.
     """
     return normalize_provider_status(getattr(video, "status", None))
 
 
 def _video_error_message(video: object) -> str:
-    """SDK Video 对象 → 供应商失败原因文本；取不到返回 unknown。
+    """SDK Video object → provider failure reason text; unknown when unavailable.
 
-    这句话原样落进 ``task.error_message``，是用户在任务面板读到的全部原因，故显式取字段而不是
-    插值整个对象：``Video.error`` 是带 ``code`` / ``message`` 的模型，直接插值会把类名与字段名
-    一并写给用户；``None``（网关只给 status 不给 error 的常见形态）会写出一句没有原因的失败。
-    代理网关透传的裸 dict / 裸字符串同样认，认不出的形态一律 unknown。
+    This sentence goes verbatim into ``task.error_message`` and is the whole reason the user reads in the task panel, so
+    fields are taken explicitly instead of interpolating the whole object: ``Video.error`` is a model with ``code`` /
+    ``message``, and interpolating it directly would write class and field names to the user; ``None`` (the common form
+    where the gateway gives only status, no error) would write a failure without a reason. Bare dicts / bare strings
+    passed through by proxy gateways are recognized too; unrecognized forms are all unknown.
     """
     err = getattr(video, "error", None)
     if err is None:
@@ -84,8 +93,10 @@ def _video_error_message(video: object) -> str:
     for value in candidates:
         if isinstance(value, str) and value.strip():
             return value.strip()
+        # Numeric error codes (bare HTTP codes are common from gateways) are reasons too; don't drop them just because they are not strings
         if isinstance(value, int) and not isinstance(value, bool):
             return str(value)
+    # If an unrecognized form gives no reason, say unknown: writing the object's own repr into the task panel says nothing
     return "unknown"
 
 
@@ -109,6 +120,7 @@ def _resolve_size(
     achieved_short = min(supported_shorts, key=lambda s: (abs(s - short), -s))
     legal = _SORA_SIZES_1080P if achieved_short == _SORA_1080P_MIN_SHORT else _SORA_SIZES_720P
     if short > achieved_short:
+        # Request above the model's reachable tier (base asking 1080p, or pro asking 4K): cap it and note that sharpness yields
         logger.warning(
             "OpenAI video: model=%s cannot meet resolution request %s (short edge %d), output capped at %dp (aspect ratio wins over sharpness)",
             model,
@@ -122,6 +134,8 @@ def _resolve_size(
         return abs(w / h - target), -(w * h)
 
     chosen = min(legal, key=_score)
+    # 9:16 / 16:9 match exactly; other ratios (e.g. 1:1 / 21:9) have no sora tier, so the ratio necessarily deviates after
+    # snapping; warn regardless of the upstream protocol, to avoid silently producing wrong-ratio video (the image path also warns when out of bounds).
     cw, ch = (int(x) for x in chosen.split("x"))
     if abs(cw / ch - target) > 0.01:
         logger.warning(
@@ -129,12 +143,13 @@ def _resolve_size(
             aspect_ratio,
             chosen,
         )
+    # Postcondition invariant: only return sizes within the full set of legal sora tiers, so future tier logic changes cannot silently produce an illegal size.
     assert chosen in _SORA_LEGAL_SIZES, f"_resolve_size produced illegal sora size: {chosen}"
     return chosen
 
 
 class OpenAIVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, ProviderJobIdPersistenceMixin):
-    """OpenAI Sora 视频生成后端。"""
+    """OpenAI Sora video generation backend."""
 
     def __init__(
         self,
@@ -177,15 +192,16 @@ class OpenAIVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
 
     @property
     def _request_base_url(self) -> str:
-        """本实例请求实际发往的域名，取自 SDK client 的公开属性（SDK 会补尾斜杠，此处去掉）。"""
+        """The domain this instance's requests are actually sent to, from the SDK client's public attribute (the SDK adds a trailing slash, removed here)."""
         return str(self._client.base_url).rstrip("/")
 
     def _client_for(self, request: VideoGenerationRequest) -> AsyncOpenAI:
-        """轮询与取件用的 client：续跑且提交域名与当下配置不同时，派生一个绑定提交域名的。
+        """Client for polling and retrieval: when resuming and the submit domain differs from the current config, derive one bound to the submit domain.
 
-        任务 id 只在创建它的 endpoint 上可查，用户在途改 base_url 后按新域名去轮旧任务会 404，
-        被 ``resume_video`` 误判成过期。``with_options`` 派生的 client 沿用同一份凭据、超时、重试
-        配置与连接池。提交路径的 ``submitted_base_url`` 恒 None，沿用实例 client。
+        A task id can only be queried on the endpoint that created it; after the user changes base_url mid-flight, polling
+        the old task on the new domain would 404 and be misjudged as expired by ``resume_video``. A client derived via
+        ``with_options`` keeps the same credentials, timeout, retry config and connection pool. On the submit path
+        ``submitted_base_url`` is always None and the instance client is used.
         """
         submitted = request.submitted_base_url
         if not submitted or submitted.rstrip("/") == self._request_base_url:
@@ -222,10 +238,12 @@ class OpenAIVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
             .has_audio_track
         ):
             raise VideoCapabilityError("video_audio_switch_not_supported", provider=self.name, model=self._model)
+        # Sora request bodies have no end frame or reference audio fields; even when the user overrides capabilities to loosen them they cannot be sent, so reject before paying instead of silently dropping them.
         if request.end_image:
             raise VideoCapabilityError("video_last_frame_unsupported", provider=self.name, model=self._model)
         if request.reference_audio_files:
             raise VideoCapabilityError("video_reference_audio_unsupported", provider=self.name, model=self._model)
+        # When the first frame and reference images together exceed the slot, the excess would be dropped or rejected upstream; reject before paying.
         input_count = bool(request.start_image) + len(request.reference_images or [])
         if input_count > _INPUT_REFERENCE_SLOTS:
             raise VideoCapabilityError(
@@ -252,6 +270,7 @@ class OpenAIVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
             entry=self.catalog_entry,
         )
 
+        # Collect all reference images (start_image + reference_images): existence checks and image reads are blocking I/O; offload the whole thing to a thread
         refs = await asyncio.to_thread(_encode_input_references, request, self._model)
         if refs:
             (kwargs["input_reference"],) = refs
@@ -260,18 +279,23 @@ class OpenAIVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
         logger.info("calling %s video SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
 
         video = await self._create_video(**kwargs)
+        # Persist job_id right after a successful submit; a persistence failure raises → finally mark_failed.
+        # On non-worker paths (grid / direct generation / tests) request.task_id is None, and persistence is skipped at the single point.
+        # Also write back the domain actually requested this time: resume replays it, otherwise a mid-flight base_url change would query the old task on the new domain.
         await self._persist_provider_job_id(
             request, video.id, provider=PROVIDER_OPENAI, endpoint=self._request_base_url
         )
         final = await self._poll_until_complete(self._client, video.id, request.poll_timeout_seconds)
 
+        # On the generate path, expired is a "provider error / input parameters expired" kind of failure;
+        # raise RuntimeError so the worker does mark_failed (without the [resume_expired] prefix).
         if _video_status(final) is ProviderJobStatus.EXPIRED:
             raise RuntimeError(f"OpenAI Sora job expired during generate: {final.id}")
 
         return await self._download_and_build_result(self._client, final, request, kwargs)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """接续已 submit 的 OpenAI job：仅 poll + 下载，不调 videos.create；轮询与取件按提交域名回放。"""
+        """Resume an already submitted OpenAI job: only poll + download, no videos.create; polling and retrieval replay the submit domain."""
         client = self._client_for(request)
         try:
             final = await self._poll_until_complete(client, job_id, request.poll_timeout_seconds)
@@ -280,6 +304,8 @@ class OpenAIVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
                 raise ResumeExpiredError(job_id=job_id, provider=PROVIDER_OPENAI) from exc
             raise
 
+        # On the resume path, expired = the provider has forgotten it / input assets expired; classify as
+        # [resume_expired] so the worker prefixes the error and no longer tries restart self-healing
         if _video_status(final) is ProviderJobStatus.EXPIRED:
             raise ResumeExpiredError(
                 job_id=job_id,
@@ -315,15 +341,22 @@ class OpenAIVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
 
     @with_retry_async(retryable_errors=OPENAI_RETRYABLE_ERRORS)
     async def _create_video(self, **kwargs):
-        """仅创建视频任务（带重试）；轮询交由 _poll_until_complete 自管。"""
+        """Only create the video task (with retries); polling is handled by _poll_until_complete itself."""
         return await self._client.videos.create(**kwargs)
 
     async def _poll_until_complete(self, client: AsyncOpenAI, video_id: str, poll_timeout_seconds: int):
-        """轮询任务直到状态归一到终态。
+        """Poll the task until its status normalizes to a terminal state.
 
-        不复用 SDK 的 client.videos.poll：它仅识别 in_progress/queued/completed/failed，
-        对接返回非标状态（如 NOT_START）的 OpenAI 兼容网关时会提前退出，导致下载未就绪任务。
+        Does not reuse the SDK's client.videos.poll: it only recognizes in_progress/queued/completed/failed and would exit
+        early against OpenAI-compatible gateways that return non-standard statuses (e.g. NOT_START), downloading tasks that are
+        not ready.
         """
+        # is_done is a pure predicate: succeeded / failed / expired all count as "terminal" so poll returns.
+        # The caller (generate / resume_video) branches after getting the result:
+        #   - succeeded → download
+        #   - failed    → is_failed has already raised RuntimeError
+        #   - expired   → the caller raises RuntimeError / ResumeExpiredError depending on generate vs resume context
+        # Key invariant: is_failed does not recognize expired, so it does not override the caller's branching.
         return await poll_with_retry(
             poll_fn=lambda: client.videos.retrieve(video_id),
             is_done=lambda v: _video_status(v) in TERMINAL_PROVIDER_STATUSES,
@@ -341,10 +374,10 @@ class OpenAIVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
         )
 
     async def _download_content_with_retry(self, client: AsyncOpenAI, video_id: str):
-        """单独重试内容下载，避免因下载失败重新触发视频生成。
+        """Retry the content download separately, so a download failure does not re-trigger video generation.
 
-        SDK 取件抛的不是 ``HTTPStatusError``，故退到按 ``OPENAI_RETRYABLE_ERRORS`` 判定，
-        终止条件仍是共用的产物下载预算。
+        SDK retrieval does not raise ``HTTPStatusError``, so fall back to judging by ``OPENAI_RETRYABLE_ERRORS``; the stop
+        condition is still the shared artifact download budget.
         """
         return await with_artifact_retry(
             lambda: client.videos.download_content(video_id),
@@ -361,11 +394,11 @@ def _encode_input_references(request: VideoGenerationRequest, model: str) -> lis
 
 
 def _is_openai_not_found(exc: BaseException) -> bool:
-    """识别 OpenAI/Sora 「job 不存在」响应（NotFoundError / HTTP 404）。
+    """Recognize OpenAI/Sora "job does not exist" responses (NotFoundError / HTTP 404).
 
-    不做 ``"not found"`` / ``"expired"`` 子串兜底：``status='expired'`` 由 ``resume_video`` 在轮询
-    返回终态后直接转 ``ResumeExpiredError``，宽泛字串会把诸如 ``"file not found in storage"`` 等
-    业务错误误判为幽灵任务。
+    No ``"not found"`` / ``"expired"`` substring fallback: ``status='expired'`` is turned into ``ResumeExpiredError``
+    directly by ``resume_video`` after polling returns a terminal state, and broad strings would misjudge business errors
+    like ``"file not found in storage"`` as ghost tasks.
     """
     try:
         from openai import NotFoundError

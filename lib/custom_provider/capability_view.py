@@ -68,6 +68,7 @@ from lib.custom_provider.model_facts import (
 
 logger = logging.getLogger(__name__)
 
+#: Dimension order in the UI: model facts first (duration-linked constraints right after selectable durations), then channel facts.
 OVERRIDE_KEY_ORDER: tuple[str, ...] = (
     "image_input",
     "structured_output",
@@ -119,7 +120,7 @@ class CapabilityView:
 
 
 def overridable_keys(media_type: str) -> frozenset[str]:
-    """该媒体类型可以覆盖的全部维度：模型事实，视频另有通道事实。"""
+    """All dimensions that can be overridden for this media type: model facts, plus channel facts for video."""
     return OVERRIDE_KEYS.get(media_type, frozenset())
 
 
@@ -218,7 +219,7 @@ def custom_capability_view(
     applied_overrides: Mapping[str, object] | None,
     entry_binding: str | None,
 ) -> CapabilityView:
-    """自定义供应商模型的参数视图。``applied_overrides`` 是按写入侧同一判定过滤后的覆盖（回显用的那一份）。"""
+    """Parameter view of a custom provider model. ``applied_overrides`` are the overrides filtered with the same check as the write side (the one used for echo)."""
     media_type = spec.media_type
     if media_type == "video":
         raw = raw_overrides if isinstance(raw_overrides, Mapping) else {}
@@ -292,7 +293,7 @@ def builtin_capability_view(
     official: bool,
     overrides: Mapping[str, object],
 ) -> CapabilityView:
-    """内置供应商模型的参数视图。官方收录的模型只读；用户添加的可以修改该媒体类型的全部维度。"""
+    """Parameter view of a built-in provider model. Officially catalogued models are read-only; user-added ones can modify all dimensions of that media type."""
     media_type = base_model.media_type
     if media_type == "video":
         try:
@@ -348,7 +349,7 @@ def builtin_capability_view(
 
 
 def user_added_runtime_overrides(media_type: str, raw: object | None, *, model_id: str = "") -> dict[str, object]:
-    """用户添加的模型装入目录查询时采用的能力覆盖：该媒体类型的维度里值合法的那些，其余丢弃并告警。"""
+    """Capability overrides used when a user-added model is loaded into catalog queries: those with valid values among the media type's dimensions; the rest are dropped with a warning."""
     if not isinstance(raw, Mapping):
         return {}
     if media_type in ("video", "image"):
@@ -372,7 +373,7 @@ def user_added_runtime_overrides(media_type: str, raw: object | None, *, model_i
 
 
 class OverrideRejected(Exception):
-    """能力覆盖写入被拒绝。``code`` 是错误文案的 i18n key，``params`` 是文案参数。"""
+    """Capability override write rejected. ``code`` is the i18n key of the error message, ``params`` are the message parameters."""
 
     def __init__(self, code: str, **params: object) -> None:
         super().__init__(code)

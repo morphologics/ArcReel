@@ -200,6 +200,10 @@ class BatchAdmission:
             quoted = [(_cost_amount(member.request_cost), _cost_currency(member.request_cost)) for member in members]
             priced = [(amount, currency) for amount, currency in quoted if amount is not None and currency is not None]
             currencies = {currency for _, currency in priced}
+            # The total covers the priced members only; those the price list cannot quote
+            # are counted in ``unpriced_count`` so the user sees the sum is a floor.
+            # Amounts of different currencies do not add up to a number at all, so a tier
+            # priced in more than one currency has no total.
             total = sum(amount for amount, _ in priced) if len(currencies) == 1 else None
             tiers.append(
                 BatchConfirmationTier(
@@ -309,7 +313,7 @@ class BatchAdmission:
 
 
 def batch_admission_withheld_problem(holding_unit_ids: Sequence[str]) -> GenerationProblem:
-    """本身通过准入、但因同批其它单元受阻而未创建任务的单元的结论。"""
+    """Verdict for a unit that passed admission itself but got no task created because other units in the same batch were blocked."""
 
     return GenerationProblem(
         code=GenerationProblemCode.BATCH_ADMISSION_WITHHELD,

@@ -16,7 +16,7 @@ class _FakeOptions:
 
 
 async def _fake_provider_env():
-    """Stub for OptionsAssembler 凭证注入 — 跳过 DB 访问。"""
+    """Stub for OptionsAssembler credential injection: skips DB access."""
     return {}
 
 
@@ -85,6 +85,7 @@ class TestSessionManagerProjectScope:
         assert "PreToolUse" in hooks
         matcher = hooks["PreToolUse"][0]
         assert matcher.matcher is None
+        # Without can_use_tool: subagent tool allowlist + file_access_hook
         assert len(matcher.hooks) == 2
         assert matcher.hooks[0] is not manager._options_assembler._keep_stream_open_hook
 
@@ -153,13 +154,17 @@ class TestSessionManagerProjectScope:
 
         prompt = manager._options_assembler._build_project_context("demo")
 
+        # Session-invariant facts are present
         assert "项目标识：demo" in prompt
         assert f"项目目录（即当前工作目录 cwd）：{project_dir.resolve().as_posix()}" in prompt
         assert "项目元数据（标题、风格、概述等）存于 project.json，需要时读取。" in prompt
         assert "Bash 命令必须写在单行" in prompt
 
+        # The cwd line embeds an arbitrary temp path; exclude it so ASCII tokens
+        # that may appear in the test's tmp_path can't cause false substring matches.
         body = "\n".join(line for line in prompt.splitlines() if "项目目录" not in line)
 
+        # Mutable metadata (every label and value) must be absent — read on demand instead
         for token in (
             "项目标题",
             "重生之皇后威武",
@@ -177,6 +182,7 @@ class TestSessionManagerProjectScope:
         ):
             assert token not in body
 
+        # Redundant path rules now live only in CLAUDE.{mode}.md — guard against re-adding them here
         assert "必须使用绝对路径" not in body
         assert "必须使用相对路径" not in body
 
@@ -213,6 +219,8 @@ class TestAllowedToolsAndConstants:
         assert "AskUserQuestion" in tools
         assert "MultiEdit" not in tools
         assert "LS" not in tools
+        # Task 4.2: Bash is now in allowed_tools; the SDK Sandbox autoAllowBashIfSandboxed
+        # together with SandboxSettings.enabled=True allows commands automatically.
         assert "Bash" in tools
         assert "BashOutput" in tools
         assert "KillBash" in tools

@@ -45,7 +45,7 @@ def callable_models(models: list[CustomProviderModel], media_type: str) -> list[
 
 
 async def model_buckets(session: AsyncSession, model: CustomProviderModel) -> frozenset[GenerationTypeBucket]:
-    """模型行具备的任务类型桶；端点已下线 / 解析不出时空集（候选宁缺勿滥）。"""
+    """Task type buckets a model row has; empty set when the endpoint is removed / cannot be resolved (better no candidate than a wrong one)."""
     try:
         endpoint_spec = await resolve_endpoint_spec(model.endpoint, CustomEndpointRepository(session).get)
     except ValueError:
@@ -59,15 +59,17 @@ async def model_buckets(session: AsyncSession, model: CustomProviderModel) -> fr
     )
 
 
+#: Bucket → its media type, obtained by inverting ``BUCKETS_BY_MEDIA_TYPE``, not listed separately.
 _MEDIA_TYPE_BY_BUCKET: dict[str, str] = {
     bucket: media_type for media_type, buckets in BUCKETS_BY_MEDIA_TYPE.items() for bucket in buckets
 }
 
 
 async def lacks_bucket(session: AsyncSession, model: CustomProviderModel, generation_type: str) -> bool:
-    """模型行确实产该媒体、但不具备该桶 —— 解析期能力闸的判据。
+    """The model row does produce this media but lacks this bucket: the criterion of the resolve-time capability gate.
 
-    端点解析不出、或端点已改成别的媒体类型时返回 False：那是引用失效，由默认回退接手，不是能力缺失。
+    Returns False when the endpoint cannot be resolved or has been changed to another media type: that is a broken reference,
+    handled by the default fallback, not a missing capability.
     """
     buckets = await model_buckets(session, model)
     same_media = BUCKETS_BY_MEDIA_TYPE.get(_MEDIA_TYPE_BY_BUCKET.get(generation_type, ""), ())
@@ -79,7 +81,7 @@ async def filter_by_bucket(
     models: list[CustomProviderModel],
     generation_type: str | None,
 ) -> list[CustomProviderModel]:
-    """保留具备该桶的模型行，保持入参顺序；``generation_type`` 为 None 时原样返回。"""
+    """Keep model rows that have this bucket, preserving input order; returned unchanged when ``generation_type`` is None."""
     if generation_type is None:
         return models
     return [model for model in models if generation_type in await model_buckets(session, model)]

@@ -12,9 +12,9 @@ from typing import Literal
 class ReferenceImage:
     """Metadata for a reference image used during grid generation."""
 
-    path: str
-    name: str
-    ref_type: str
+    path: str  # Relative path from project root (e.g. "characters/hero/sheet.png")
+    name: str  # Display name
+    ref_type: str  # "character" | "scene" | "prop"
 
     def to_dict(self) -> dict:
         return {"path": self.path, "name": self.name, "ref_type": self.ref_type}
@@ -126,6 +126,7 @@ class GridGeneration:
     cols: int
     cell_count: int
     frame_chain: list[FrameCell]
+    # Grid composite lifecycle: completed only means the grid composite is ready; whether it has been grid-split is expressed by split_at
     status: Literal["pending", "generating", "completed", "failed"]
     prompt: str | None
     provider: str
@@ -134,7 +135,13 @@ class GridGeneration:
     created_at: str
     error_message: str | None = None
     reference_images: list[ReferenceImage] | None = None
+    # Time of the latest grid split from the current grid composite; cleared when the composite's content changes (regenerate/upload/version restore)
     split_at: str | None = None
+    # Target cell aspect ratio when the current grid composite was produced. The project aspect_ratio can change at any
+    # time, and since splitting is decoupled from production and may run much later, reading the project setting at
+    # that time would center-crop a historical composite to the new ratio (splitting a landscape image as portrait loses
+    # most of its width), so it is frozen on the record with the composite. Legacy records have None; splitting falls
+    # back to the project setting.
     video_aspect_ratio: str | None = None
 
     def to_dict(self) -> dict:
@@ -162,8 +169,15 @@ class GridGeneration:
 
     @classmethod
     def from_dict(cls, data: dict) -> GridGeneration:
+        # Generation and splitting used to be one task, so intermediate records may still have status="splitting";
+        # in that state the grid composite is already on disk, which under the current model equals "composite ready, not split".
         raw_status = data["status"]
         status = "completed" if raw_status == "splitting" else raw_status
+        # Old records have no split_at field. In the old flow, status="completed" was only written after the split cells
+        # were on disk, so such records are equivalent to "split", using created_at as the split time; if they were all
+        # read as not split, the frontend would prompt to split, and a user following it would overwrite storyboard images
+        # regenerated separately afterwards with the old composite.
+        # New records with an explicit null, and status="splitting" (composite ready but not split), stay not split.
         split_at = data["created_at"] if "split_at" not in data and raw_status == "completed" else data.get("split_at")
         return cls(
             id=data["id"],
@@ -190,14 +204,17 @@ class GridGeneration:
         )
 
     def mark_composite_replaced(self) -> None:
-        """联合图被用户动作换成新内容（手动上传 / 版本还原）后复位记录。
+        """Reset the record after a user action replaced the grid composite with new content (manual upload / version restore).
 
-        - ``split_at`` 无条件清空：旧的落格结果不再对应当前联合图，落格须重新显式执行；
-        - ``status`` / ``error_message`` 仅在生成不在途时复位——手动补图等价于一次成功的
-          联合图产出，failed 记录就此回到就绪态；pending/generating 期间保留在途态，
-          否则记录会谎报空闲，切分/上传的在途闸门随之失效。
+        - ``split_at`` is cleared unconditionally: the old split result no longer matches the current composite, and
+          splitting must be explicitly run again;
+        - ``status`` / ``error_message`` are only reset when no generation is in flight -- a manual image fill counts as
+          a successful composite production, so a failed record goes back to ready; during pending/generating the
+          in-flight state is kept, otherwise the record would falsely report idle and the in-flight gate for
+          split/upload would stop working.
 
-        生成任务自身的 generating→completed 收尾不走本方法：那是状态机推进而非替换。
+        The generation task's own generating→completed wrap-up does not go through this method: that is a state machine
+        step, not a replacement.
         """
         self.grid_image_path = f"grids/{self.id}.png"
         self.split_at = None
@@ -254,13 +271,13 @@ def build_grid_task_payload(
     grid_aspect_ratio: str,
     video_aspect_ratio: str,
 ) -> dict:
-    """宫格生成任务入队 payload 的唯一构造点，HTTP 路由与 Agent 工具共用。
+    """The single construction point of the grid generation task enqueue payload, shared by the HTTP route and the Agent tool.
 
-    两条入队路径各自内联字面量时，字段增删只改一侧就会让 worker 在另一条路径上
-    读到缺字段的 payload，故收在此处。
+    If the two enqueue paths each inlined the literal, adding or removing a field on only one side would make the
+    worker read a payload with missing fields on the other path, so it lives here.
 
-    入队不携带 provider 信息——provider 在执行时由 ConfigResolver 按当前项目配置解析
-    （见 docs/adr/0001）。
+    Enqueueing carries no provider information -- the provider is resolved at execution time by ConfigResolver from
+    the current project config (see docs/adr/0001).
     """
     return {
         "prompt": prompt,

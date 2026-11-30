@@ -1,7 +1,7 @@
-"""lib.references.reference_compression 单元测试。
+"""lib.references.reference_compression unit tests.
 
-仿 tests/test_image_utils.py 用 PIL 生成图片字节，验证按角色压缩、降档梯子、tempfile
-生命周期与非回归透传。
+Like tests/test_image_utils.py, uses PIL to generate image bytes, checking per-role compression, the step-down ladder, tempfile
+lifecycle and non-regression pass-through.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from tests.fakes import use_private_tempdir
 
 
 def _noise_jpeg_bytes(w: int, h: int) -> bytes:
-    """高熵噪声图（压缩体积随分辨率变化），存为 JPEG。"""
+    """High-entropy noise image (compressed size varies with resolution), saved as JPEG."""
     img = Image.effect_noise((w, h), 80).convert("RGB")
     buf = BytesIO()
     img.save(buf, format="JPEG", quality=95)
@@ -114,6 +114,8 @@ def test_frame_small_jpeg_passthrough():
 
 
 def test_frame_small_heavy_format_passthrough():
+    # Heavy format (PNG) but within the single budget → FRAME passed through without rewriting (protects first/last frame pixels, ADR "do not make Sora worse"),
+    # not force-converted to JPEG for format reasons (unlike ARRAY).
     raw = _solid_png_bytes(1200, 800)
     out = compress_single_at_step(raw, RefRole.FRAME, 0, single_max_bytes=DEFAULT_SINGLE_MAX_BYTES)
     assert out is raw
@@ -156,12 +158,15 @@ def test_ladder_floor_error_has_code():
 
 def test_ladder_single_over_budget_raises_floor():
     raw = _noise_jpeg_bytes(2048, 2048)
+    # total ample but single=1 → effective_single=1, floor still over → raises floor
     limits = PayloadLimits(total_max_bytes=DEFAULT_TOTAL_MAX_BYTES, single_max_bytes=1)
     with pytest.raises(ReferencePayloadFloorError):
         select_ladder_step([raw], [RefRole.ARRAY], limits, start_step=0)
 
 
 def test_ladder_frame_over_single_does_not_floor():
+    # A single large FRAME over the single budget but still ≤ total: FRAME takes no part in the single hard gate → it is not floored before the provider
+    # is called (the passive 413 is the fallback), and is let through as long as it does not exceed total (re-encoded but not shrunk, no raise).
     raw = _noise_jpeg_bytes(2048, 2048)
     single = len(raw) - 1
     limits = PayloadLimits(total_max_bytes=DEFAULT_TOTAL_MAX_BYTES, single_max_bytes=single)
@@ -255,6 +260,7 @@ def test_payload_passthrough_undecodable_source(tmp_path: Path):
 
 
 def test_payload_passthrough_excluded_from_budget(tmp_path: Path):
+    # Pass-through items do not count against the byte budget: even with a tiny total, no raise as long as the compressible subset is empty
     missing = tmp_path / "missing.png"
     specs = [ReferenceSpec(source=missing, role=RefRole.ARRAY)]
     with compressed_reference_payload(specs, limits=PayloadLimits(total_max_bytes=1, single_max_bytes=1)) as (
@@ -290,6 +296,7 @@ def test_payload_reencoded_tempfile_preserves_source_stem(tmp_path: Path):
 
 
 def test_payload_passthrough_uses_original_path_not_copy(tmp_path: Path):
+    # An ARRAY that is already a small JPEG → passed through: uses the original source path, no temp copy written (saves a copy, avoids suffix mismatch, maximum fidelity).
     src = _write(tmp_path, "small.jpg", _solid_jpeg_bytes(600, 400))
     specs = [ReferenceSpec(source=src, role=RefRole.ARRAY)]
     with compressed_reference_payload(specs, limits=PayloadLimits()) as (_landed, refs):
@@ -297,6 +304,7 @@ def test_payload_passthrough_uses_original_path_not_copy(tmp_path: Path):
 
 
 def test_payload_frame_under_budget_uses_original_path(tmp_path: Path):
+    # FRAME within budget → original path passed through (including PNG, not force-converted to JPEG), protecting first/last frame pixels
     src = _write(tmp_path, "frame.png", _solid_png_bytes(1000, 1600))
     specs = [ReferenceSpec(source=src, role=RefRole.FRAME)]
     with compressed_reference_payload(specs, limits=PayloadLimits()) as (_landed, refs):
@@ -304,6 +312,7 @@ def test_payload_frame_under_budget_uses_original_path(tmp_path: Path):
 
 
 def test_payload_truncated_image_passthrough_no_raise(tmp_path: Path):
+    # Truncated JPEG: passes verify() but load() fails → pass the original path through, never let compress's ValueError escape
     full = _solid_jpeg_bytes(1200, 900)
     truncated = full[: len(full) // 2]
     src = _write(tmp_path, "truncated.jpg", truncated)

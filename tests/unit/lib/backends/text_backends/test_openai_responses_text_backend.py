@@ -1,4 +1,4 @@
-"""OpenAIResponsesTextBackend 单元测试：经端点注册表构造，HTTP 层用 respx 替身。"""
+"""OpenAIResponsesTextBackend unit tests: built through the endpoint registry, with a respx stand-in at the HTTP layer."""
 
 from __future__ import annotations
 
@@ -136,6 +136,7 @@ async def test_schema_violating_output_falls_back_to_prompt_injection():
 
     assert route.call_count == 2
     fallback_body = request_json(route.calls[1].request)
+    # The fallback still uses Responses, without text.format; the schema is rewritten into the prompt.
     assert "text" not in fallback_body
     assert '"episode_count"' in fallback_body["input"][0]["content"]
     assert json.loads(result.text) == {"title": "雪夜", "episode_count": 3}

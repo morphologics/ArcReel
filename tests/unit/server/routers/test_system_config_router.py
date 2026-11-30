@@ -97,6 +97,7 @@ def _make_mock_svc(
                     capabilities=catalog.provider_capabilities(name),
                     required_keys=list(meta.required_keys),
                     credential_count=1 if name in ready else 0,
+                    # An instance without built-in provider model status rows: models whose entries were delisted are disabled
                     disabled_models=disabled_without_state(name),
                 )
             )
@@ -270,8 +271,9 @@ class TestGetSystemConfig:
         assert settings["narration_speed"] is None
 
     def test_video_generate_audio_defaults_to_true_on_empty_db(self):
-        """新装系统 DB 为空时，GET /system/config 应返回 video_generate_audio=True，
-        与 ConfigResolver._DEFAULT_VIDEO_GENERATE_AUDIO=True 保持一致。"""
+        """On a fresh install with an empty DB, GET /system/config should return video_generate_audio=True,
+        consistent with ConfigResolver._DEFAULT_VIDEO_GENERATE_AUDIO=True.
+        """
         mock_svc = _make_mock_svc(settings={})
         with TestClient(_make_app_with_mock(mock_svc)) as client:
             res = client.get("/api/v1/system/config")
@@ -296,6 +298,8 @@ class TestPatchSystemConfig:
         mock_session.get_bind = MagicMock()
         mock_session.commit = AsyncMock()
 
+        # The PATCH route may internally call session.execute() (compatibility write path for old setting keys).
+        # Default stub: scalar_one_or_none() returns None; scalars() returns an empty iterator.
         _exec_result = MagicMock()
         _exec_result.scalar_one_or_none.return_value = None
         _exec_result.scalars.return_value = iter([])
@@ -345,7 +349,7 @@ class TestPatchSystemConfig:
         assert settings["default_video_backend_r2v"] == "ark/doubao-seedance-2-0-260128"
 
     def test_patch_clears_video_bucket_backend(self):
-        """空串 = 清空桶键；解析层按空桶回退默认层处理（docs/adr/0054）。"""
+        """Empty string = clear the bucket key; the resolution layer treats an empty bucket as falling back to the default layer (docs/adr/0054)."""
         mock_svc = _make_mock_svc(settings={"default_video_backend_r2v": "ark/doubao-seedance-2-0-260128"})
         with TestClient(self._make_patch_app(mock_svc)) as client:
             res = client.patch(
@@ -507,6 +511,7 @@ class TestPatchSystemConfig:
         assert res.status_code == 422
 
     def test_patch_rejects_non_finite_narration_speed(self):
+        # Pydantic lax mode converts "nan"/"inf" strings to float, so they must be rejected in the sanity validation layer
         mock_svc = _make_mock_svc()
         with TestClient(self._make_patch_app(mock_svc)) as client:
             for raw in ("nan", "inf", "-inf"):
@@ -584,7 +589,7 @@ class TestPatchSystemConfig:
         assert res.status_code == 400
 
     def test_patch_rejects_text_tier_backend_with_video_model(self):
-        """text_backend_simple 引用一个真实存在但是 video 类型的模型，应被 media_type 校验拒绝。"""
+        """text_backend_simple referencing a model that exists but is of video type should be rejected by the media_type check."""
         mock_svc = _make_mock_svc()
         with TestClient(self._make_patch_app(mock_svc)) as client:
             res = client.patch(
@@ -594,7 +599,7 @@ class TestPatchSystemConfig:
         assert res.status_code == 400
 
     def test_patch_ignores_legacy_text_task_keys(self):
-        """旧任务级键已从请求模型移除，提交后既不落库也不出现在响应里。"""
+        """Old task-level keys have been removed from the request model; after submission they are neither persisted nor present in the response."""
         mock_svc = _make_mock_svc()
         with TestClient(self._make_patch_app(mock_svc)) as client:
             res = client.patch(
@@ -611,7 +616,7 @@ class TestPatchSystemConfig:
 
 
 class TestNarrationDefaults:
-    """新建 TTS 项目的预填值取自全局设置。"""
+    """Prefilled values for new TTS projects come from the global settings."""
 
     def test_returns_global_tts_defaults(self, monkeypatch, db_factory):
         import asyncio
@@ -647,7 +652,7 @@ class TestTtsModelCapabilities:
         assert resp.status_code == 422
 
     def test_model_not_in_catalog_asks_to_reselect(self):
-        """所选语音模型已不在供应商清单中：返回要求重新选择模型的 400，不说成「语音模型无效」。"""
+        """The selected speech model is no longer in the provider's list: return a 400 asking to reselect the model, not "invalid speech model"."""
         app = _make_app_with_mock(_make_mock_svc())
         register_error_handlers(app)
         with TestClient(app) as client:

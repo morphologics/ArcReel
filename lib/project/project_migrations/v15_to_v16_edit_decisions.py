@@ -1,80 +1,110 @@
-"""v15→v16 迁移：剪辑决策移出脚本条目。
+"""v15->v16 migration: edit decisions move out of script entries.
 
-本步由互不依赖的子步组成，``migrate_v15_to_v16`` 依次调用；同一发行版里并入本步的改动追加一个子步。
+This step consists of independent sub-steps called in order by ``migrate_v15_to_v16``; changes merged into this
+step within the same release add a sub-step.
 
-**转场移入剪辑时间线（ADR 0090）**
+**Transitions move into the edit timeline (ADR 0090)**
 
-- 已绑定剧本的全部条目删除 ``transition_to_next``，非硬切值直接丢弃，不迁移到任何地方。
-- 当前呈现模型的依据不再记转场。持久化的呈现模型文件（``presentations/``）删去转场、换上当前依据；
-  清单登记恰是文件记录的旧依据的，改写为当前依据。旧依据本身包含脚本上的转场，只因转场与文件不同而
-  过期的登记随之转为时新；因其他输入过期的登记与文件记录不同，原样保留。字幕依据从未记转场，不动。
-  文件与自身记录的旧依据对不上的呈现模型此前就不被认领，本步不改它。
+- All entries of bound scripts have ``transition_to_next`` deleted; non-hard-cut values are simply dropped, not
+  migrated anywhere.
+- The current presentation model's basis no longer records transitions. Persisted presentation model files
+  (``presentations/``) drop transitions and take the current basis; manifest registrations that are exactly the old
+  basis recorded in the file are rewritten to the current basis. The old basis itself includes the transitions in
+  the script, so registrations stale only because transitions differed from the file become current; registrations
+  stale because of other inputs differ from the file's record and are kept as-is. Subtitle bases never recorded
+  transitions and are untouched. Presentation models whose file doesn't match its own recorded old basis were already
+  unclaimed before, and this step doesn't change them.
 
-提交顺序是剧本 → 清单 → 呈现模型文件 → ``project.json``：中途崩溃时整步重跑，已改的剧本与文件
-按「已无转场」跳过；清单改写先于文件，重跑时仍能从未改的文件算出旧依据，已改写的登记不再匹配而被
-跳过。呈现模型文件是选中媒体的派生物，读时可重新物化，不另做备份。
+Commit order is scripts -> manifest -> presentation model files -> ``project.json``: after a mid-way crash the whole
+step reruns, and already changed scripts and files are skipped as "no transitions left"; the manifest rewrite
+precedes the files, so on rerun the old basis can still be computed from the unchanged files, and already rewritten
+registrations no longer match and are skipped. Presentation model files are derived from the selected media and can
+be re-materialized at read time, so no separate backup is made.
 
-**旁白交付方式成为项目配置（ADR 0089）**
+**Narration delivery method becomes project config (ADR 0089)**
 
-- 产物清单登记了旁白配音、且至少一条登记的选中音频版本记录带完整 TTS 设置的项目判为 TTS 配音，
-  ``project.json`` 写入这些记录里 ``created_at`` 最新的一条所用的模型、音色与语速作为 TTS 快照。
-- 其余项目判为后期配音，既有的音频后端、音色与语速字段原样保留。
-- 只写 ``project.json``，随本步最后一次写入落盘；备份由 runner 负责。选中版本记录没有 TTS 设置的
-  旧音频本来就不被登记，判定不改变它们的处置。
+- Projects whose artifact manifest registers narration voiceover and where at least one registration's selected
+  audio version record carries complete TTS settings are judged TTS voiceover; ``project.json`` gets, as the TTS
+  snapshot, the model, voice and speech rate used by the record with the latest ``created_at`` among them.
+- All other projects are judged post-production voiceover; existing audio backend, voice and speech rate fields are
+  kept as-is.
+- Only writes ``project.json``, written with this step's last write; backups are the runner's job. Old audio whose
+  selected version record has no TTS settings was never registered anyway, and the judgment doesn't change how it's
+  handled.
 
-**视频时效不再以旁白时长为输入**
+**Video currency no longer takes narration duration as input**
 
-- 按旧口径与新口径各规划一次目标态，只改写改前时新且目标已变的视频登记；本就过期的登记保留。
-  改前目标态在本步任何写入之前规划，兼作只读预检；视频的依据不含转场，先于转场子步规划不改变结果。
-- 选中版本额外记录新的时效时长基准，实际付费档位与执行请求摘要不变。版本记录先于清单落盘，
-  清单先于项目版本；中断后重跑仍能认出旧登记与已改写的版本记录。
+- Plan the target state once under the old basis and once under the new, and rewrite only video registrations that
+  were current before and whose target changed; already stale registrations are kept. The pre-change target state
+  is planned before any write in this step and doubles as the read-only pre-check; video bases don't include
+  transitions, so planning before the transition sub-step doesn't change the result.
+- The selected version additionally records the new currency duration baseline; the actual paid option and the
+  execution request digest are unchanged. Version records are written before the manifest, the manifest before the
+  project version; a rerun after interruption still recognizes old registrations and already rewritten version
+  records.
 
-**上传的分镜图与视频按上传字节登记（ADR 0062 修订）**
+**Uploaded storyboard images and videos are registered by uploaded bytes (ADR 0062 revision)**
 
-- 选中版本是与产物字节一致的手动上传的分镜图与视频，按改后目标态登记为只由上传字节决定的依据：
-  此前不登记的上传视频、被删去登记的上传分镜图补登，按生成输入登记的上传分镜图改写。
-- 只写清单，先于项目版本落盘；重跑时已登记的条目与目标一致而被跳过。
+- Where the selected version is a manually uploaded storyboard image or video matching the artifact bytes, register
+  per the post-change target state with a basis determined only by the uploaded bytes: previously unregistered
+  uploaded videos and uploaded storyboard images whose registration was deleted are registered again; uploaded
+  storyboard images registered by generation inputs are rewritten.
+- Only writes the manifest, before the project version; on rerun already registered entries match the target and are
+  skipped.
 
-**集 ID 与播出顺序分离（ADR 0096）**
+**Episode IDs separated from episode order (ADR 0096)**
 
-- ``project.json`` 写入项目历史最高号（``lib.episode.episode_ids``），取账本最大集 ID、项目目录里
-  仍带集 ID 的名字（剧本、草稿目录、源文留底、媒体名里的 ``E{N}`` 前缀、呈现与字幕目录）、产物
-  清单里的集 ID，以及 runner 注入的任务与调用记录查询结果中的最大值。账本现有顺序已按集 ID 升序，
-  即为播出顺序，不重排。
-- 下集大纲改取播出顺序中紧接的那一集，且没有规划数据时给标题（``episode_outline_context``）。
-  它是脚本规划依据的输入：与视频时效同法，改前改后各规划一次，只改写改前时新且目标已变的脚本规划
-  登记。脚本规划没有版本记录，只改清单。
+- ``project.json`` gets the project's historical highest number (``lib.episode.episode_ids``), the maximum of: the
+  ledger's largest episode ID, names in the project directory still carrying an episode ID (scripts, draft
+  directories, source archives, the ``E{N}`` prefix in media names, presentation and subtitle directories), episode
+  IDs in the artifact manifest, and the query result of task and call records injected by the runner. The ledger's
+  existing order is already ascending by episode ID, which is the episode order, so it isn't reordered.
+- The next-episode outline now takes the episode immediately following in episode order, and gives the title when
+  there's no planning data (``episode_outline_context``). It's an input to the script plan basis: same method as
+  video currency, plan once before and once after, rewriting only script plan registrations current before whose
+  target changed. Script plans have no version records, so only the manifest changes.
 
-**集原文与整本源文文件由项目显式登记（ADR 0031、0097）**
+**Episode source text and whole-source files are registered explicitly by the project (ADR 0031, 0097)**
 
-- 账本条目补记集原文来源：有原文范围的是切出集；没有原文范围、有 ``source/episode_N.txt`` 的，
-  ``source/`` 里另有原文时按旧拆分流程的切出集记，只有集文件时记为自带原文；两者都没有的记为无原文。
-- 只有 ``source/episode_N.txt``、没有账本条目的集登记为自带原文的集，集 ID 取文件名里的 N，按 N 升序
-  接在播出顺序末尾。
-- 整本源文的文件按原来的候选规则（直接位于 ``source/`` 下、非点 / 下划线前缀的 .txt / .md，集文件不算）与
-  文件名顺序补记清单；规划起点改由账本推导，删除 ``planning_cursor``。
-- 登记过切出集的文件补记规范化文本快照；文件内容与已记录的源文指纹不一致时不补记，指纹不一致仍由
-  规划入口拦下。快照先于 ``project.json`` 写入，重跑时按原样覆盖。
+- Ledger entries get their episode source recorded: those with a source range are split-out episodes; those without
+  a source range but with ``source/episode_N.txt`` are recorded as split-out episodes per the old split flow when
+  ``source/`` has other source text, or as carrying their own source text when there's only the episode file; those
+  with neither are recorded as having no source text.
+- Episodes with only ``source/episode_N.txt`` and no ledger entry are registered as episodes with their own source
+  text, with the episode ID taken from N in the file name, appended to the end of the episode order in ascending N.
+- Whole-source files are recorded in the list by the old candidate rule (.txt / .md directly under ``source/``,
+  without dot / underscore prefix, episode files excluded) in file-name order; the planning start is now derived
+  from the ledger, and ``planning_cursor`` is deleted.
+- Files that registered split-out episodes get a normalized text snapshot recorded; when the file content doesn't
+  match the recorded source fingerprint it isn't recorded, and the fingerprint mismatch is still stopped by the
+  planning entry point. Snapshots are written before ``project.json`` and overwritten as-is on rerun.
 
-**源文件类型随源文件记录（ADR 0036）**
+**Source file type is recorded with the source file (ADR 0036)**
 
-- 剧情演绎项目按原来的项目级 ``source_kind``（缺失或非法时按小说）给整本源文清单的每一项、自带原文的集
-  补记类型；已有合法记录的不动。其他创作类型直接删去项目级字段。
-- 项目级类型此前只进剧情演绎分镜图生视频的脚本规划依据；改前目标态按补记后的类型规划，因此这些依据
-  不变。参考生视频的脚本规划此前不分类型、按小说出稿，剧本项目的这类登记改后读为过期。已冻结的产出
-  来源不改写。
+- Drama projects record a type for each item in the whole-source list and for episodes with their own source text,
+  from the old project-level ``source_kind`` (novel when missing or invalid); existing valid records are untouched.
+  Other content modes simply delete the project-level field.
+- The project-level type previously only fed the script plan basis of drama storyboard-to-video; the pre-change
+  target state is planned with the recorded types, so those bases don't change. Reference-to-video script plans
+  previously ignored type and drafted as novel, so such registrations of screenplay projects read as stale after
+  the change. Frozen output sources aren't rewritten.
 
-**资产清单退役（ADR 0092）**
+**Asset inventory retired (ADR 0092)**
 
-- 删去 ``project.json`` 的 ``workflow.asset_inventory`` 标记，``workflow`` 随之变空时整个删去。
+- Delete the ``workflow.asset_inventory`` marker from ``project.json``; when ``workflow`` becomes empty as a result,
+  delete it entirely.
 
-**项目列表的「已完成」与制作状态同一口径**
+**"Completed" in the project list uses the same basis as workflow status**
 
-- ``project.json`` 写入 ``source_remaining``：按补记后的整本源文清单与账本，整本源文是否还有未规划的原文。
-  此后由写账本与源文登记的命令维护（``ProjectManager``），项目列表据此判定项目是否已完成，不读源文。
+- ``project.json`` gets ``source_remaining``: from the recorded whole-source list and the ledger, whether the whole
+  source still has unplanned source text. From then on it's maintained by the commands that write the ledger and
+  source registration (``ProjectManager``), and the project list uses it to decide whether a project is complete,
+  without reading the source.
 
-除上传产物的补登外，本步只改写既有登记、不增删；迁移结果按改写后完整目标态的跳过项与实际清单计数生成。
-它不解决此前的跳过原因，runner 合并链上更早一步或已有迁移报告的跳过项。
+Apart from registering uploaded artifacts, this step only rewrites existing registrations without adding or removing
+any; the migration result is generated from the skipped items of the full rewritten target state and the actual
+manifest counts. It doesn't resolve earlier skip reasons; the runner merges skipped items from earlier steps on the
+chain or from an existing migration report.
 """
 
 from __future__ import annotations
@@ -158,13 +188,15 @@ from lib.speech.speech_presentation import presentation_artifact_paths
 
 TARGET_SCHEMA_VERSION = 16
 
+#: Look up, by project name, the largest episode ID that appeared in task and call records (0 when none). The database
+#: is outside the project directory and is injected at application assembly.
 RecordedEpisodeIds = Callable[[str], int]
 
 _TRANSITION_FIELD = "transition_to_next"
 
 
 def _load_object(path: Path) -> dict[str, Any] | None:
-    """读一个 JSON 对象；缺失、损坏或非对象都返回 None（不在本步修复）。"""
+    """Read a JSON object; missing, corrupt or non-object all return None (not repaired in this step)."""
 
     try:
         parsed = json.loads(path.read_bytes())
@@ -174,9 +206,11 @@ def _load_object(path: Path) -> dict[str, Any] | None:
 
 
 def _plan_before_rewrite(project_dir: Path, view: Mapping[str, Any]) -> ArtifactTargetStatePlan:
-    """改前目标态。在本步任何写入之前规划，兼作只读预检：输入损坏时项目目录不被改动。
+    """The pre-change target state. Planned before any write in this step, doubling as the read-only pre-check: on corrupt
+    input the project directory isn't changed.
 
-    ``view`` 是旧项目在新字段位置上的投影：集原文来源、整本源文清单与源文件类型由当前代码按新位置读取。
+    ``view`` is the old project projected onto the new field positions: episode source, whole-source list and source
+    file types are read by the current code from the new positions.
     """
 
     project_bytes = (project_dir / "project.json").read_bytes()
@@ -258,6 +292,8 @@ def _rebase_video_duration_entries(
         raise RuntimeError("artifact manifest changed while rebasing video duration entries")
 
 
+#: Artifact kinds that can be uploaded and whose basis is determined by the selected upload version, with their version
+#: resource types.
 _UPLOAD_RESOURCE_TYPES: Mapping[ArtifactKind, tuple[str, ...]] = {
     ArtifactKind.EPISODE_STORYBOARD: ("storyboards",),
     ArtifactKind.EPISODE_VIDEO: ("videos", "reference_videos"),
@@ -350,7 +386,9 @@ def _rebase_script_plan_entries(
 
 
 def _legacy_whole_source_paths(project_dir: Path) -> list[Path]:
-    """旧口径下的整本源文：直接位于 ``source/`` 下、非点 / 下划线前缀的普通 .txt / .md 文件，集文件不算，按文件名排序。"""
+    """Whole source under the old basis: regular .txt / .md files directly under ``source/`` without dot / underscore
+    prefix, episode files excluded, sorted by file name.
+    """
     source_dir = project_dir / "source"
     if source_dir.is_symlink() or source_dir.is_junction() or not source_dir.is_dir():
         return []
@@ -377,7 +415,9 @@ def _legacy_origin(entry: Mapping[str, Any], episode_files: Mapping[int, Path], 
 def _with_explicit_episode_sources(
     project_dir: Path, project: Mapping[str, Any]
 ) -> tuple[dict[str, Any], dict[str, str]]:
-    """补记集原文来源、整本源文清单，删除规划游标；返回迁移后的项目与待写快照的规范化全文。"""
+    """Record episode sources and the whole-source list, delete the planning cursor; return the migrated project and the
+    normalized full texts of the snapshots to write.
+    """
     migrated = dict(project)
     whole_source = _legacy_whole_source_paths(project_dir)
     episode_files = discover_episode_files(project_dir)
@@ -431,7 +471,9 @@ def _with_explicit_episode_sources(
 
 
 def _with_source_kinds(project: Mapping[str, Any]) -> dict[str, Any]:
-    """剧情演绎项目按项目级类型给整本源文文件与自带原文的集补记类型；删去项目级字段。"""
+    """Drama projects record the project-level type for whole-source files and episodes with their own source text; delete
+    the project-level field.
+    """
     migrated = dict(project)
     legacy = migrated.pop(SOURCE_KIND_FIELD, None)
     if not source_kind_applies(migrated):
@@ -522,7 +564,9 @@ def _rendition_variant(raw: object) -> RenditionVariant | None:
 
 
 def _legacy_presentation(project_dir: Path, path: Path) -> _PresentationRewrite | None:
-    """算出一份带转场的呈现模型文件的改写；已无转场或与自身记录的旧依据对不上时返回 None。"""
+    """Compute the rewrite of a presentation model file with transitions; return None when it has no transitions left or
+    doesn't match its own recorded old basis.
+    """
 
     presentation = _load_object(path)
     if presentation is None or _TRANSITION_FIELD not in presentation:
@@ -606,7 +650,9 @@ def _selected_version_record(
 
 
 def _latest_registered_tts_settings(project_dir: Path) -> TtsSynthesisSettings | None:
-    """清单登记的旁白配音里，选中版本记录 ``created_at`` 最新的那条所用的 TTS 设置。"""
+    """Among narration voiceovers registered in the manifest, the TTS settings used by the selected version record with the
+    latest ``created_at``.
+    """
 
     audio_keys = [
         key
@@ -636,7 +682,7 @@ def _latest_registered_tts_settings(project_dir: Path) -> TtsSynthesisSettings |
 
 
 def _narration_delivery_fields(project_dir: Path, project: Mapping[str, Any]) -> dict[str, Any]:
-    """迁移后的 ``project.json``：写入旁白交付方式，TTS 配音项目换上 TTS 快照。"""
+    """The migrated ``project.json``: write the narration delivery method; TTS voiceover projects get the TTS snapshot."""
 
     settings = _latest_registered_tts_settings(project_dir)
     if settings is None:
@@ -648,7 +694,9 @@ def _narration_delivery_fields(project_dir: Path, project: Mapping[str, Any]) ->
 
 
 def _without_asset_inventory_marker(project: Mapping[str, Any]) -> dict[str, Any]:
-    """删去已退役的资产清单标记；``workflow`` 随之变空时整个删去，其他形态原样保留。"""
+    """Delete the retired asset inventory marker; when ``workflow`` becomes empty, delete it entirely; other shapes are kept
+    as-is.
+    """
 
     migrated = dict(project)
     workflow = migrated.get("workflow")
@@ -662,7 +710,9 @@ def _without_asset_inventory_marker(project: Mapping[str, Any]) -> dict[str, Any
 
 
 def _with_source_remaining(project_dir: Path, project: Mapping[str, Any]) -> dict[str, Any]:
-    """按盘上的整本源文记下源文是否还有未规划的原文；须在整本源文清单与集原文来源补记之后调用。"""
+    """Record from the on-disk whole source whether source text remains unplanned; must be called after the whole-source
+    list and episode sources are recorded.
+    """
 
     migrated = dict(project)
     record_source_remaining(project_dir, migrated)
@@ -672,7 +722,7 @@ def _with_source_remaining(project_dir: Path, project: Mapping[str, Any]) -> dic
 def migrate_v15_to_v16(
     project_dir: Path, *, recorded_episode_ids: RecordedEpisodeIds | None = None
 ) -> ArtifactBackfillOutcome | None:
-    """v15→v16 文件级迁移。"""
+    """v15->v16 file-level migration."""
 
     project_dir = Path(project_dir)
     project_file = project_dir / "project.json"

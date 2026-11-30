@@ -1,4 +1,7 @@
-"""数据根布局迁移入口：迁移后旧布局的项目、会话与存量数据（调用记录、用户记忆、运行时标记）按当前布局可用，各步骤重跑不改变结果。"""
+"""Data root layout migration entry: after migration, the old layout's projects, sessions and existing data (call
+records, user memory, runtime markers) are usable under the current layout; re-running steps does not change the
+result.
+"""
 
 from __future__ import annotations
 
@@ -77,6 +80,8 @@ async def test_historical_call_records_resolve_artifacts_within_project_after_mi
     _write_artifact(projects, "storyboards/scene_E1S01.png")
     project_dir = projects.get_project_path("demo")
     at_current_location = await _record_call(session_factory, str(project_dir / "characters" / "婉儿.png"))
+    # After the record was written the whole data root was moved: the prefix in the record is no longer the current
+    # data root.
     from_moved_data_root = await _record_call(
         session_factory, str(tmp_path / "old-root" / "demo" / "storyboards" / "scene_E1S01.png")
     )
@@ -99,6 +104,7 @@ async def test_rerunning_migration_leaves_call_records_unchanged(
     await _migrate(projects, session_factory, tmp_path)
     after_first = await _recorded_output_path(session_factory, call_id)
     updated_after_first = await _recorded_updated_at(session_factory, call_id)
+    # If a later step fails and the completion marker is not written, each step reruns from scratch on next startup.
     DataRootLayout(projects.data_root).layout_migration_marker_path.unlink()
     await _migrate(projects, session_factory, tmp_path)
 
@@ -168,6 +174,7 @@ async def test_user_memory_stays_readable_after_migration_and_rerun(
     _write_legacy_user_memory(data_root, "u2", {"MEMORY.md": "- 另一位用户\n"})
 
     await _migrate_data_root(data_root, session_factory, sdk_config_dir)
+    # If a later step fails and the completion marker is not written, each step reruns from scratch on next startup.
     DataRootLayout(data_root).layout_migration_marker_path.unlink()
     await _migrate_data_root(data_root, session_factory, sdk_config_dir)
 
@@ -181,6 +188,7 @@ async def test_user_memory_move_resumes_after_interruption(
     data_root: Path, session_factory: async_sessionmaker[AsyncSession], sdk_config_dir: Path
 ) -> None:
     _write_legacy_user_memory(data_root, "default", {"MEMORY.md": "- 索引\n", "b.md": "后搬"})
+    # When the previous migration was interrupted halfway through moving the same user's memory.
     moved = DataRootLayout(data_root).user_memory_dir("default")
     moved.mkdir(parents=True)
     (data_root / ".arcreel" / "users" / "default" / "memory" / "MEMORY.md").replace(moved / "MEMORY.md")
@@ -217,7 +225,7 @@ _SESSION_ID = "00000000-0000-0000-0000-0000000000bb"
 
 
 def _write_legacy_project(data_root: Path, name: str, novel: str = "从前有座山") -> None:
-    """旧布局的项目：直接放在数据根下。"""
+    """A project in the old layout: placed directly under the data root."""
     scratch = ProjectManager(data_root.parent / "scratch")
     scratch.create_project(name, content_mode="narration")
     project_dir = scratch.get_project_path(name)
@@ -227,7 +235,9 @@ def _write_legacy_project(data_root: Path, name: str, novel: str = "从前有座
 
 
 async def _record_session(store: DbSessionStore, project_dir: Path, session_id: str = _SESSION_ID) -> None:
-    """按项目目录派生的会话存储键写入一段对话，与 SDK 在该目录下运行时写入的键一致。"""
+    """Write a conversation under the session storage key derived from the project directory, matching the key the
+    SDK writes when running in that directory.
+    """
     user_uuid = f"{session_id[:-4]}0001"
     await store.append(
         {"project_key": make_project_key(project_dir), "session_id": session_id},
@@ -253,7 +263,9 @@ async def _record_session(store: DbSessionStore, project_dir: Path, session_id: 
 
 
 async def _assert_session_usable(store: DbSessionStore, project_dir: Path) -> None:
-    """会话可恢复、标题可见、可分支、可删除——都按项目当前目录定位。"""
+    """Session can be resumed, title is visible, can be branched, can be deleted -- all located by the project's
+    current directory.
+    """
     directory = str(project_dir)
     listed = {info.session_id: info for info in await list_sessions_from_store(store, directory=directory)}
     assert listed[_SESSION_ID].summary == "画一只猫"
@@ -293,6 +305,7 @@ async def test_second_migration_run_does_nothing(
 ) -> None:
     _write_legacy_project(data_root, "demo")
     await _migrate_data_root(data_root, session_factory, sdk_config_dir)
+    # Old-layout-shaped directories appearing under the data root after migration completes are no longer moved.
     _write_legacy_project(data_root, "late")
 
     await _migrate_data_root(data_root, session_factory, sdk_config_dir)
@@ -307,6 +320,8 @@ async def test_migration_resumes_when_projects_moved_but_session_keys_not_rewrit
     _write_legacy_project(data_root, "demo")
     store = DbSessionStore(session_factory, user_id="default")
     await _record_session(store, data_root / "demo")
+    # When the previous migration was interrupted after the project directory was moved but before the session
+    # storage key was rewritten.
     projects_dir = DataRootLayout(data_root).projects_dir
     projects_dir.mkdir()
     (data_root / "demo").rename(projects_dir / "demo")
@@ -337,6 +352,8 @@ async def test_project_named_projects_keeps_its_name_and_sessions(
 async def test_system_named_entries_are_split_between_projects_and_system_data(
     data_root: Path, session_factory: async_sessionmaker[AsyncSession], sdk_config_dir: Path
 ) -> None:
+    # An old project named users and user memory in the old location both exist: after the project is moved, the
+    # memory lands in place in the same migration.
     _write_legacy_project(data_root, "users", novel="与用户目录同名")
     _write_legacy_user_memory(data_root, "default", {"MEMORY.md": "- 偏好\n"})
     (data_root / "logs").mkdir()
@@ -375,6 +392,8 @@ async def test_project_left_mid_schema_swap_moves_with_its_rollback_dir(
     _write_legacy_project(data_root, "demo", novel="交换窗口里的项目")
     store = DbSessionStore(session_factory, user_id="default")
     await _record_session(store, data_root / "demo")
+    # An old version's project schema migration stopped between the two renames of the directory swap: only the
+    # rollback directory of the project remains.
     rollback_name = f".demo.v6-rollback-{'a' * 32}"
     (data_root / "demo").rename(data_root / rollback_name)
 
@@ -382,6 +401,7 @@ async def test_project_left_mid_schema_swap_moves_with_its_rollback_dir(
     projects_dir = DataRootLayout(data_root).projects_dir
     run_project_migrations(projects_dir)
     assert not (projects_dir / "demo").exists()
+    # Manual recovery given by the deployment docs: rename the rollback directory back to the project name.
     (projects_dir / rollback_name).rename(projects_dir / "demo")
     run_project_migrations(projects_dir)
 

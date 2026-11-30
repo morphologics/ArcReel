@@ -1,14 +1,17 @@
 """
-认证核心模块
+Core authentication module
 
-提供密码生成、JWT token 创建/验证、凭据校验等功能。
-同时支持 API Key 认证（`arc-` 前缀的 Bearer token）。
+Provides password generation, JWT token creation/verification, credential checking, etc. Also supports API Key
+authentication (Bearer tokens with the `arc-` prefix).
 
-凭证只经 ``Authorization`` header 传递，不接受 query param 形态的会话凭证。
-浏览器原生请求（``<img>`` / ``<video>`` src 与原生下载导航）带不了该 header：
-- 导出下载端点使用短时效下载 token（``purpose=download``）作为 query param 唯一认证方式
-- 静态媒体文件不要求认证
-SSE 由前端以 fetch 带 header 消费，与普通受保护端点走同一依赖（见 ``docs/adr/0071``）。
+Credentials are passed only via the ``Authorization`` header; session credentials in query param form are not
+accepted. Native browser requests (``<img>`` / ``<video>`` src and native download navigation) cannot carry that
+header:
+- The export download endpoint uses a short-lived download token (``purpose=download``) as the only query param
+  authentication method
+- Static media files require no authentication
+SSE is consumed by the frontend with fetch carrying the header, and uses the same dependency as ordinary protected
+endpoints (see ``docs/adr/0071``).
 """
 
 import hashlib
@@ -51,19 +54,22 @@ TOKEN_EXPIRY_SECONDS = 7 * 24 * 3600
 
 _ANONYMOUS_USER_SUB = "local"
 
+# Env values treated as "authentication off". The empty string is not included: a mistaken `AUTH_ENABLED=` in .env
+# should fall back to the default (on), avoiding a silent fail-open.
 _AUTH_DISABLED_VALUES = frozenset({"false", "0", "no", "off"})
 
 
 def is_auth_enabled() -> bool:
-    """``AUTH_ENABLED`` env 解析。默认 ``true``，保持现有部署行为；空值也按默认。
+    """Parse the ``AUTH_ENABLED`` env. Defaults to ``true`` to keep existing deployment behavior; an empty value also
+    uses the default.
 
-    ``false`` / ``0`` / ``no`` / ``off`` 一律视为关闭（不区分大小写）。
+    ``false`` / ``0`` / ``no`` / ``off`` are all treated as off (case-insensitive).
     """
     return os.environ.get("AUTH_ENABLED", "true").strip().lower() not in _AUTH_DISABLED_VALUES
 
 
 def warn_if_auth_disabled() -> None:
-    """认证关闭时输出一条 WARNING，提示全部管理接口无需认证。"""
+    """When authentication is off, log a WARNING that no management API requires authentication."""
     if is_auth_enabled():
         return
     logger.warning(
@@ -74,12 +80,13 @@ def warn_if_auth_disabled() -> None:
 
 
 def _anonymous_user() -> "CurrentUserInfo":
-    """关闭认证时返回的固定匿名用户。"""
+    """The fixed anonymous user returned when authentication is off."""
     from lib.db.base import DEFAULT_USER_ID
 
     return CurrentUserInfo(id=DEFAULT_USER_ID, sub=_ANONYMOUS_USER_SUB, role="admin")
 
 
+# OAuth2 scheme
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/token")
 oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/token", auto_error=False)
 
@@ -88,16 +95,16 @@ _cached_password_hash: str | None = None
 
 
 def generate_password(length: int = 16) -> str:
-    """生成随机字母数字密码"""
+    """Generate a random alphanumeric password"""
     alphabet = string.ascii_letters + string.digits
     return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
 def get_token_secret() -> str:
-    """获取 JWT 签名密钥
+    """Get the JWT signing key
 
-    显式设置的非空 ``AUTH_TOKEN_SECRET`` 优先；未设置时使用数据目录里持久化的密钥，
-    首次使用时生成，重启后沿用，已登录会话不因重启失效。
+    An explicitly set, non-empty ``AUTH_TOKEN_SECRET`` takes precedence; if unset, use the key persisted in the data
+    directory, generated on first use and reused after restarts, so logged-in sessions survive a restart.
     """
     global _cached_token_secret
 
@@ -111,20 +118,21 @@ def get_token_secret() -> str:
 
 
 def reset_token_secret_for_tests() -> None:
-    """清掉进程内缓存的签名密钥，模拟进程重启。"""
+    """Clear the in-process cached signing key, simulating a process restart."""
     global _cached_token_secret
     _cached_token_secret = None
 
 
 def ensure_token_secret() -> None:
-    """启动时预先解析签名密钥，请求路径上不再读写密钥文件。"""
+    """Resolve the signing key ahead of time at startup so the request path no longer reads or writes the key file."""
     get_token_secret()
 
 
 def _load_or_create_persisted_token_secret() -> str:
-    """读取数据目录里的签名密钥，不存在则生成并以 0600 写入。
+    """Read the signing key from the data directory; if missing, generate it and write it with 0600.
 
-    读写失败时退回进程内随机密钥，不阻断启动；此时重启后已登录会话失效。
+    On read/write failure fall back to an in-process random key without blocking startup; in that case logged-in
+    sessions become invalid after a restart.
     """
     path = DataRootLayout.current().auth_token_secret_path
     try:
@@ -152,7 +160,9 @@ def _load_or_create_persisted_token_secret() -> str:
 
 
 def _write_owner_only(path: Path, content: str) -> None:
-    """先写同目录临时文件（创建即 0600）再换入，中途失败不留下半个密钥文件。"""
+    """Write a temp file in the same directory first (created as 0600), then swap it in, so a failure midway leaves no
+    half-written key file.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{secrets.token_hex(4)}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -168,14 +178,19 @@ def _write_owner_only(path: Path, content: str) -> None:
 
 
 def create_token(username: str, *, expiry_seconds: int = TOKEN_EXPIRY_SECONDS) -> str:
-    """创建 JWT token
+    """Create a JWT token
 
     Args:
-        username: 用户名
-        expiry_seconds: token 有效秒数；网页登录沿用 7 天，内嵌 Agent 使用短时效。
+        username: user name
+        expiry_seconds: token validity in seconds; web login keeps 7 days, the embedded Agent uses a short lifetime.
 
     Returns:
-        JWT token 字符串
+        JWT token string
+
+
+    Args:
+
+    Returns:
     """
     now = time.time()
     payload = {
@@ -187,15 +202,22 @@ def create_token(username: str, *, expiry_seconds: int = TOKEN_EXPIRY_SECONDS) -
 
 
 def verify_token(token: str) -> dict | None:
-    """验证会话 JWT token
+    """Verify a session JWT token
 
-    带 ``purpose`` 声明的 token（如下载 token）只供对应端点自行校验，不作为会话凭据。
+    Tokens with a ``purpose`` claim (such as download tokens) are only for the matching endpoint to verify itself
+    and are not session credentials.
 
     Args:
-        token: JWT token 字符串
+        token: JWT token string
 
     Returns:
-        成功返回 payload dict，失败返回 None
+        payload dict on success, None on failure
+
+
+
+    Args:
+
+    Returns:
     """
     try:
         payload = jwt.decode(token, get_token_secret(), algorithms=["HS256"])
@@ -210,7 +232,7 @@ DOWNLOAD_TOKEN_EXPIRY_SECONDS = 300
 
 
 def create_download_token(username: str, project_name: str) -> str:
-    """签发短时效下载 token，用于浏览器原生下载认证"""
+    """Issue a short-lived download token, used to authenticate native browser downloads"""
     now = time.time()
     payload = {
         "sub": username,
@@ -223,15 +245,20 @@ def create_download_token(username: str, project_name: str) -> str:
 
 
 def verify_download_token(token: str, project_name: str) -> dict:
-    """验证下载 token
+    """Verify a download token
 
     Returns:
-        成功返回 payload dict
+        payload dict on success
 
     Raises:
-        jwt.ExpiredSignatureError: token 已过期
-        jwt.InvalidTokenError: token 无效
-        ValueError: purpose 或 project 不匹配
+        jwt.ExpiredSignatureError: token has expired
+        jwt.InvalidTokenError: token is invalid
+        ValueError: purpose or project does not match
+
+
+    Returns:
+
+    Raises:
     """
     if not is_auth_enabled():
         return {
@@ -248,7 +275,7 @@ def verify_download_token(token: str, project_name: str) -> dict:
 
 
 def _get_password_hash() -> str:
-    """获取当前密码的哈希值（缓存）"""
+    """Get the hash of the current password (cached)"""
     global _cached_password_hash
     if _cached_password_hash is None:
         raw = os.environ.get("AUTH_PASSWORD", "")
@@ -257,12 +284,12 @@ def _get_password_hash() -> str:
 
 
 def check_credentials(username: str, password: str) -> bool:
-    """校验用户名密码（使用哈希比对）
+    """Check user name and password (using hash comparison)
 
-    从 AUTH_USERNAME（默认 admin）和 AUTH_PASSWORD 环境变量读取。
-    即使用户名不匹配也执行哈希验证，防止时序攻击。
+    Read from the AUTH_USERNAME (default admin) and AUTH_PASSWORD environment variables. Hash verification runs even
+    when the user name does not match, to prevent timing attacks.
 
-    ``AUTH_ENABLED=false`` 时无条件返回 True。
+    Returns True unconditionally when ``AUTH_ENABLED=false``.
     """
     if not is_auth_enabled():
         return True
@@ -274,18 +301,25 @@ def check_credentials(username: str, password: str) -> bool:
 
 
 def ensure_auth_password(env_path: str | None = None) -> str:
-    """确保 AUTH_PASSWORD 已设置
+    """Make sure AUTH_PASSWORD is set
 
-    如果 AUTH_PASSWORD 环境变量为空，自动生成密码，写入环境变量，
-    回写到 .env 文件，并用 logger.warning 输出到控制台。
+    If the AUTH_PASSWORD environment variable is empty, generate a password automatically, put it in the
+    environment, write it back to the .env file, and print it to the console with logger.warning.
 
-    ``AUTH_ENABLED=false`` 时整个步骤跳过（不生成、不回写）。
+    The whole step is skipped when ``AUTH_ENABLED=false`` (no generation, no write-back).
 
     Args:
-        env_path: .env 文件路径，默认为项目根目录的 .env
+        env_path: .env file path, defaults to the .env in the project root directory
 
     Returns:
-        当前的 AUTH_PASSWORD 值；关闭认证时返回空串。
+        The current AUTH_PASSWORD value; empty string when authentication is off.
+
+
+
+
+    Args:
+
+    Returns:
     """
     if not is_auth_enabled():
         return ""
@@ -305,9 +339,10 @@ def ensure_auth_password(env_path: str | None = None) -> str:
             try:
                 lines = env_file.read_text(encoding="utf-8").splitlines()
             except UnicodeDecodeError:
-                # 历史 .env 可能用 cp936 / ANSI 等本地编码（早期 Windows 用户写过中文注释/值）；
-                # 不强制覆写以免丢失用户内容，仅 log 并跳过自动回写。
-                # 进程内 password 已 set 到 os.environ，本次启动仍可用，只是不持久化。
+                # An old .env may use a local encoding such as cp936 / ANSI (early Windows users wrote Chinese
+                # comments/values); do not force an overwrite, to avoid losing user content, just log and skip the
+                # automatic write-back. The password in the process has already been set in os.environ, so it still
+                # works for this startup, it is just not persisted.
                 logger.warning(
                     "Cannot decode %s as UTF-8; skipping the automatic AUTH_PASSWORD write-back. "
                     "Re-save the file as UTF-8 and restart to persist the generated password",
@@ -325,7 +360,7 @@ def ensure_auth_password(env_path: str | None = None) -> str:
             if not found:
                 new_lines.append(f"AUTH_PASSWORD={password}")
             new_content = "\n".join(new_lines) + "\n"
-            # 使用原地写入（truncate + write）保留 inode，兼容 Docker bind mount
+            # Write in place (truncate + write) to keep the inode, compatible with Docker bind mounts
             with open(env_file, "r+", encoding="utf-8") as f:
                 f.seek(0)
                 f.write(new_content)
@@ -342,22 +377,25 @@ def ensure_auth_password(env_path: str | None = None) -> str:
 API_KEY_PREFIX = "arc-"
 API_KEY_CACHE_TTL = 300
 
+# LRU cache: key_hash -> (payload_dict | None, expires_at_timestamp)
+# payload None means the key does not exist or has expired (negative cache)
+# LRU via OrderedDict: move_to_end on hit, popitem(last=False) on eviction
 _api_key_cache: OrderedDict[str, tuple[dict | None, float]] = OrderedDict()
 _API_KEY_CACHE_MAX = 512
 
 
 def hash_api_key(key: str) -> str:
-    """计算 API Key 的 SHA-256 哈希。"""
+    """Compute the SHA-256 hash of an API Key."""
     return hashlib.sha256(key.encode()).hexdigest()
 
 
 def invalidate_api_key_cache(key_hash: str) -> None:
-    """立即清除指定 key_hash 的缓存条目（key 删除时调用）。"""
+    """Immediately remove the cache entry for the given key_hash (called when a key is deleted)."""
     _api_key_cache.pop(key_hash, None)
 
 
 def _get_cached_api_key_payload(key_hash: str) -> tuple[bool, dict | None]:
-    """从缓存中查找。返回 (命中, payload 或 None)。命中时将条目移至末尾（LRU）。"""
+    """Look up in the cache. Returns (hit, payload or None). On a hit the entry is moved to the end (LRU)."""
     entry = _api_key_cache.get(key_hash)
     if entry is None:
         return False, None
@@ -370,10 +408,10 @@ def _get_cached_api_key_payload(key_hash: str) -> tuple[bool, dict | None]:
 
 
 def _set_api_key_cache(key_hash: str, payload: dict | None, expires_at_ts: float | None = None) -> None:
-    """写入缓存（含 LRU 淘汰）。
+    """Write to the cache (with LRU eviction).
 
-    正向缓存（payload 非 None）TTL 以 key 实际过期时间为上界，
-    避免 key 过期后仍在缓存中通过验证的安全问题。
+    The TTL of positive cache entries (payload not None) is capped by the key's actual expiry time, avoiding the
+    security problem of an expired key still passing verification from the cache.
     """
     if len(_api_key_cache) >= _API_KEY_CACHE_MAX:
         _api_key_cache.popitem(last=False)
@@ -388,10 +426,10 @@ def _set_api_key_cache(key_hash: str, payload: dict | None, expires_at_ts: float
 
 
 async def verify_api_key(token: str) -> dict | None:
-    """验证 API Key token，返回 payload dict 或 None（失败/过期/不存在）。
+    """Verify an API Key token; returns a payload dict or None (failed/expired/not found).
 
-    内部先查缓存，缓存未命中再查数据库。
-    查库成功后更新 last_used_at（后台异步，不阻塞响应）。
+    Checks the cache first internally, then the database on a cache miss. After a successful DB lookup, last_used_at
+    is updated (asynchronously in the background, not blocking the response).
     """
     key_hash = hash_api_key(token)
 
@@ -440,13 +478,13 @@ async def verify_api_key(token: str) -> dict | None:
             logger.exception("Failed to update API key last_used_at (non-fatal)")
 
     _touch_task = asyncio.create_task(_touch())
-    _touch_task.add_done_callback(lambda _: None)
+    _touch_task.add_done_callback(lambda _: None)  # suppress "never retrieved" warning
 
     return payload
 
 
 def _verify_and_get_payload(token: str) -> dict:
-    """同步验证 JWT token 并在失败时抛出 401 异常。（仅用于 JWT 路径）"""
+    """Verify a JWT token synchronously and raise a 401 on failure. (Only used for the JWT path)"""
     payload = verify_token(token)
     if payload is None:
         raise HTTPException(
@@ -458,7 +496,7 @@ def _verify_and_get_payload(token: str) -> dict:
 
 
 async def _verify_and_get_payload_async(token: str) -> dict:
-    """异步验证 token，支持 API Key（arc- 前缀）和 JWT 两种模式。"""
+    """Verify a token asynchronously, supporting both API Key (arc- prefix) and JWT modes."""
     if token.startswith(API_KEY_PREFIX):
         payload = await verify_api_key(token)
         if payload is None:
@@ -482,10 +520,10 @@ def _payload_to_user(payload: dict) -> CurrentUserInfo:
 async def get_current_user(
     token: Annotated[str | None, Depends(oauth2_scheme_optional)] = None,
 ) -> CurrentUserInfo:
-    """标准认证依赖 — 支持 JWT 和 API Key Bearer token。
+    """Standard authentication dependency, supporting JWT and API Key Bearer tokens.
 
-    ``AUTH_ENABLED=false`` 时无视 token，直接返回匿名 admin。
-    启用时缺 token 抛 401（与旧 oauth2_scheme auto_error 行为等价）。
+    When ``AUTH_ENABLED=false`` the token is ignored and the anonymous admin is returned directly. When enabled, a
+    missing token raises 401 (equivalent to the old oauth2_scheme auto_error behavior).
     """
     if not is_auth_enabled():
         return _anonymous_user()
@@ -499,15 +537,20 @@ async def get_current_user(
     return _payload_to_user(payload)
 
 
+# Type aliases for FastAPI dependency injection
 CurrentUser = Annotated[CurrentUserInfo, Depends(get_current_user)]
 
+#: The sub of the token the embedded Agent uses to call the local service (see
+#: ``server/agent_runtime/options_assembler.py``).
 EMBEDDED_AGENT_SUB = "embedded-agent"
 
 
 async def reject_embedded_agent(user: CurrentUser) -> None:
-    """不可恢复的操作只属于创作者：拒绝内嵌 Agent 的令牌，Agent 在沙箱里直接调 HTTP 也绕不过。
+    """Irreversible operations belong only to the creator: reject the embedded Agent's token, so the Agent cannot get
+    around this even by calling HTTP directly from the sandbox.
 
-    鉴权关闭时所有请求都是同一个匿名用户、调用方不可区分，这道检查随之失效，与其余身份限制相同。
+    When auth is off, every request is the same anonymous user and callers are indistinguishable, so this check
+    stops working, the same as the other identity restrictions.
     """
     if user.sub == EMBEDDED_AGENT_SUB:
         raise ApiError("creator_only_operation", status_code=403)

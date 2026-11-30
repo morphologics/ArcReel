@@ -1,16 +1,18 @@
-"""DashScopeVideoBackend — 阿里百炼 HappyHorse / 万相视频生成后端（异步两步式）。
+"""DashScopeVideoBackend — Alibaba Bailian HappyHorse / Wan video generation backend (async, two-step).
 
-走原生 video-generation/video-synthesis 异步端点：submit 取 task_id → 轮询
-GET /tasks/{id} 至 SUCCEEDED → 下载 video_url。覆盖 happyhorse-1.0 / happyhorse-1.1
-与 wan2.7 系列的 t2v / i2v / r2v，以及单模型通吃三条路径的 wan3.0。
+Uses the native video-generation/video-synthesis async endpoint: submit to get task_id → poll
+GET /tasks/{id} until SUCCEEDED → download video_url. Covers t2v / i2v / r2v of happyhorse-1.0 / happyhorse-1.1
+and the wan2.7 series, plus wan3.0, where a single model handles all three paths.
 
-schema 的确权程度按型号分两档：happyhorse 与 wan2.7 依据 docs/api-docs/providers/dashscope.md 所列一手
-官方文档核实；wan3.0 无可用官方页面，其请求形态按 2.7 形状类推，出处与类推范围见 _WAN3_*
-常量处的说明。
+How well the schema is confirmed comes in two tiers by model: happyhorse and wan2.7 are verified against the
+first-hand official docs listed in docs/api-docs/providers/dashscope.md; wan3.0 has no usable official page, its
+request shape is inferred from the 2.7 shape; see the notes at the _WAN3_* constants for sources and the extent of
+the inference.
 
-注：t2v/i2v 起始帧用 media[{type:"first_frame"}]（first_frame type 在 r2v media
-枚举中确权）；尾帧 / 续写字段在一手 docs 未确权，故 happyhorse 与 wan2.7 的 i2v 仅
-声明首帧能力，不臆造。wan3.0 的尾帧是上述类推档的一部分，不受这条约束。
+Note: t2v/i2v start frames use media[{type:"first_frame"}] (the first_frame type is confirmed in the r2v media
+enum); end-frame / continuation fields are not confirmed in the first-hand docs, so the i2v of happyhorse and
+wan2.7 only declares first-frame capability, nothing invented. wan3.0's end frame is part of the inferred tier
+above and is not bound by this rule.
 """
 
 from __future__ import annotations
@@ -88,11 +90,13 @@ from lib.infra.retry import (
 logger = logging.getLogger(__name__)
 
 
+# wan2.7's reference_voice accepts wav / mp3 (official "Wan 2.7 reference-to-video" doc, reference_voice section);
+# URL forms are the same as media.url: http / oss / base64 data URI.
 _REFERENCE_AUDIO_MIME_TYPES = {".wav": "audio/wav", ".mp3": "audio/mpeg"}
 
 
 def _read_reference_audio_or_none(path: Path) -> str | None:
-    """参考音频 → base64 data URI；文件缺失或 IO 失败返回 None（格式另由调用方先行拒绝）。"""
+    """Reference audio → base64 data URI; returns None when the file is missing or on IO failure (format is rejected beforehand by the caller)."""
     mime = _REFERENCE_AUDIO_MIME_TYPES[path.suffix.lower()]
     if not path.is_file():
         return None
@@ -108,6 +112,9 @@ DEFAULT_MODEL = "happyhorse-1.1-i2v"
 _VIDEO_ENDPOINT = "/services/aigc/video-generation/video-synthesis"
 
 
+# The whole wan2.7 family has a 5000-character prompt limit (official parameter table: "the excess is truncated
+# automatically", no matching entry in the error code table — exceeding it raises no error, it is silently truncated
+# and billed as usual, so gate_video_request rejects it before paying).
 _WAN27_MAX_PROMPT_CHARS = 5000
 
 _WAN3_MAX_PROMPT_CHARS = 20000
@@ -156,6 +163,11 @@ def _match_profile_key(model: str) -> str | None:
     if normalized in _MODEL_PROFILES:
         return normalized
     classification = classify_wan_model(normalized)
+    # has_known_modality=False means infer_endpoint already excluded this id from native routing (unimplemented
+    # modalities like videoedit/s2v/v2v, or wan2x_dot's unverified image-to-video continuation); this must stay unrecognized
+    # in sync — otherwise substring-tolerant matching could still find a coexisting known token in a decoration suffix
+    # (e.g. "i2v" in "wan2.7-i2v-s2v"), giving an id that does not take native routing that route's capability profile,
+    # contradicting the routing decision.
     if not classification.has_known_modality:
         return None
     if classification.profile_key is not None:
@@ -185,6 +197,9 @@ class DashScopeVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, P
     ) -> None:
         self._api_key = resolve_dashscope_api_key(api_key)
         self._base_url = dashscope_native_base_url(base_url)
+        # The wan3.0-specific maas domain contains region and workspace, which can be neither inferred nor normalized, so the
+        # full URL the user entered is used as is (only a trailing slash removed); if empty, fall back to the generic domain
+        # and let the remote report the error truthfully.
         self._wan3_base_url = (wan3_base_url or "").strip().rstrip("/") or None
         self._model = model or DEFAULT_MODEL
         self._http_timeout = http_timeout
@@ -220,16 +235,17 @@ class DashScopeVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, P
 
     @property
     def _request_base_url(self) -> str:
-        """本型号请求实际走的域名。
+        """The domain this model's requests actually use.
 
-        提交与轮询共用同一个：任务 id 只在创建它的 endpoint 上可查，两者分家会让 wan3.0
-        任务提交成功后轮询到 404。
+        Submit and polling share the same one: a task id can only be queried on the endpoint that created it; splitting
+        them would make a successfully submitted wan3.0 task get 404 when polled.
         """
         if self._wan3_base_url and self.endpoint.wan3_host:
             return self._wan3_base_url
         return self._base_url
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
+        # Building the payload reads and encodes first frame / reference images / audio; run it in a thread to avoid blocking the event loop
         payload = await asyncio.to_thread(self._build_payload, request)
         logger.info(
             "Calling %s video API model=%s body=%s",
@@ -240,13 +256,15 @@ class DashScopeVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, P
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
             task_id = await self._create_task(client, payload, request)
             logger.info("DashScope video task created: task_id=%s model=%s", task_id, self._model)
+            # Also write back the actually used submit domain (wan3.0 uses a separate maas domain, and both vary with user config):
+            # resume replays the original domain from it, otherwise after a config change polling would hit a host that cannot find the task.
             await self._persist_provider_job_id(
                 request, task_id, provider=PROVIDER_DASHSCOPE, endpoint=self._request_base_url
             )
             return await self._poll_and_build(client, task_id, request, is_resume=False)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """接续已 submit 的 DashScope task：仅 poll + 下载（ADR 0007）。"""
+        """Resume an already submitted DashScope task: only poll + download (ADR 0007)."""
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
             return await self._poll_and_build(client, job_id, request, is_resume=True)
 
@@ -287,6 +305,10 @@ class DashScopeVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, P
             "duration": request.duration_seconds,
             "watermark": False,
         }
+        # ratio is only sent without a first frame: image-to-video / reference-to-video with a first frame take the aspect
+        # ratio from the first frame and upstream ignores ratio (wan2.7: "ignored automatically when first_frame is passed"),
+        # HappyHorse image-to-video even rejects ratio as an illegal parameter. The default aspect_ratio is non-empty; without
+        # gating, requests with a first frame would be rejected upstream. Only without a first frame (text-to-video / reference without first frame) is ratio needed.
         has_first_frame = any(m.get("type") == "first_frame" for m in media)
         if request.aspect_ratio and not has_first_frame:
             parameters["ratio"] = request.aspect_ratio
@@ -300,6 +322,9 @@ class DashScopeVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, P
             .audio_track_for_route("r2v" if request.reference_images else "i2v")
             .has_audio_track
         ):
+            # Always-audio models cannot send a silent request; this is reached only when the user overrides execution capabilities
+            # to loosen them, so reject before paying instead of producing an audio final cut as usual.
+            # Unrecognized models declare controllable under "no signal, no tightening"; no tightening here either, keep not sending the switch.
             raise VideoCapabilityError("video_audio_switch_not_supported", provider=self.name, model=self._model)
 
         return {
@@ -336,6 +361,11 @@ class DashScopeVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, P
             if path is not None:
                 media.append({"type": role, "url": images[Path(path)].data_uri()})
         reference_items = [{"type": "reference_image", "url": images[Path(p)].data_uri()} for p in provided]
+        # The audio check is outside the reference item loop: it must run even when there is no reference item to attach to,
+        # otherwise a model without reference image capability like wan2.7-i2v would silently drop the audio and charge as
+        # usual. When the user loosens reference_audio_mode to direct, audio is sent as usual and upstream decides; capability
+        # profiles not loosened that carry audio fail loud below. Two attach forms: per_image attaches to reference items (wan2.7-r2v), the rest use
+        # separate reference_audio entries in the media array (wan3.0).
         standalone_audio_items: list[dict] = []
         if self.endpoint.reference_audio_per_image:
             self._attach_reference_voices(reference_items, request)
@@ -346,20 +376,22 @@ class DashScopeVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, P
         return media
 
     def _build_reference_audio_items(self, request: VideoGenerationRequest) -> list[dict]:
-        """把参考音频转成 media 数组里的独立 ``reference_audio`` 条目（wan3.0 形态）。
+        """Turn reference audio into separate ``reference_audio`` entries in the media array (wan3.0 form).
 
-        与逐段挂载形态的差别只在落点：这里每段音频自成一个 media 条目，不占参考素材槽位，
-        因而没有 slots 对齐一说。解码与 fail-loud 口径见 :meth:`_decode_reference_audio_uris`。
+        The only difference from the per-segment attach form is where it lands: here each audio segment is its own media
+        entry and takes no reference item slot, so slot alignment does not apply. Decoding and fail-loud rules: see
+        :meth:`_decode_reference_audio_uris`.
         """
         return [{"type": "reference_audio", "url": uri} for uri in self._decode_reference_audio_uris(request)]
 
     def _decode_reference_audio_uris(self, request: VideoGenerationRequest) -> list[str]:
-        """把请求里的参考音频逐段读成 data URI，顺序与入参一一对应。
+        """Read the request's reference audio segment by segment into data URIs, in the same order as the input.
 
-        两种挂载形态（独立 media 条目与逐段 ``reference_voice``）共用本方法，解码口径因而只有
-        一处：能力档不支持音频、扩展名不在受支持格式内、任一段读不出来，都在此 fail-loud。
-        不跳过任何一段——顺序即 prompt 中「音频N」的指认契约，静默少发一段会让该角色的音色
-        声明无声失效且照常计费。段数与总时长上限由 ``gate_video_request`` 在付费前校验。
+        Both attach forms (separate media entries and per-segment ``reference_voice``) share this method, so decoding rules
+        live in one place: capability profile not supporting audio, extension not among supported formats, any segment
+        unreadable — all fail loud here. No segment is skipped — the order is the identification contract of "audio N" in
+        the prompt; silently sending one fewer segment would void that character's voice declaration without notice while
+        still billing. Segment count and total duration limits are checked by ``gate_video_request`` before paying.
         """
         audio_files = list(request.reference_audio_files or [])
         if not audio_files:
@@ -388,19 +420,21 @@ class DashScopeVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, P
         return uris
 
     def _attach_reference_voices(self, reference_items: list[dict], request: VideoGenerationRequest) -> None:
-        """把参考音频逐段挂到参考素材项的 ``reference_voice`` 字段上（就地修改）。
+        """Attach reference audio segment by segment to the ``reference_voice`` field of reference items (in place).
 
-        对齐优先用 ``request.reference_audio_targets``（第 i 段音频对应 ``reference_items``
-        的哪个下标）——参考音频的顺序是台词 speaker 首现顺序，参考图的顺序是 mention 首现
-        顺序，两者独立派生，编排层（``reference_video`` 渲染管线）已算出「谁的声音配哪张图」
-        的映射，此处不得自行按位置重新猜测。``reference_audio_targets`` 为 ``None`` 时回退
-        按位置对齐（第 N 段音频挂第 N 个参考素材）——两侧同序本身不是契约，回退仅服务未经
-        编排层填充的调用方（如手写测试）。
+        Alignment prefers ``request.reference_audio_targets`` (which index of ``reference_items`` the i-th audio segment maps
+        to) — reference audio order is the order of first speaker appearance in dialogue lines, reference image order is the
+        order of first mention; the two are derived independently, and the orchestration layer (``reference_video`` render
+        pipeline) has already computed the "whose voice goes with which image" mapping, which must not be re-guessed by
+        position here. When ``reference_audio_targets`` is ``None``, fall back to positional alignment (the N-th audio
+        segment attaches to the N-th reference item) — the same order on both sides is not a contract; the fallback only
+        serves callers not filled by the orchestration layer (e.g. hand-written tests).
 
-        音频段数多于可挂载的参考素材时硬失败而非丢弃多余段：丢弃会让某个角色的音色声明无声
-        失效，用户直到成片才发现该角色声音仍是随机的，且已照常扣费。``reference_audio_targets``
-        携带越界下标同样按此硬失败——那意味着编排层算出的映射与实际随请求发出的参考图对不上，
-        必须暴露而非静默吞掉。
+        When there are more audio segments than attachable reference items, fail hard instead of dropping the extras:
+        dropping would void some character's voice declaration silently, the user would only find out in the final cut that
+        the character's voice is still random, and would already be charged. Out-of-range indexes in
+        ``reference_audio_targets`` also fail hard — that means the mapping computed by the orchestration layer does not
+        match the reference images actually sent with the request, which must be exposed, not silently swallowed.
         """
         audio_files = list(request.reference_audio_files or [])
         if not audio_files:
@@ -410,6 +444,9 @@ class DashScopeVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, P
 
         targets = request.reference_audio_targets
         if targets is not None:
+            # Duplicate indexes are the same kind of mismatch as out-of-range ones: when two audio segments point at the same
+            # reference item, assigning one by one silently overwrites the earlier binding and some character's voice declaration
+            # is lost without notice — must fail hard, never let it happen quietly.
             valid = (
                 len(targets) == len(audio_files)
                 and len(set(targets)) == len(targets)
@@ -418,6 +455,9 @@ class DashScopeVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, P
         else:
             valid = len(audio_files) <= len(reference_items)
         if not valid:
+            # Split from the gate's video_reference_audio_exceeded into two codes: that one's limit is the model's capability limit
+            # (reducing characters gets past it), this one's limit is how many attachable reference items the request actually has
+            # (adding reference images also gets past it). Sharing one code would make the message suggest a fix that does not match the actual blocker.
             raise VideoCapabilityError(
                 "video_reference_audio_slots_insufficient",
                 provider=self.name,
@@ -425,6 +465,8 @@ class DashScopeVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, P
                 slots=len(reference_items),
                 count=len(audio_files),
             )
+        # Decode after the slot check: insufficient slots ("this request does not have enough reference images to attach to")
+        # explains the blocker earlier than some file being unreadable; reporting it first lets the user see what really needs changing in one go.
         uris = self._decode_reference_audio_uris(request)
         if targets is not None:
             for idx, uri in zip(targets, uris, strict=True):
@@ -441,6 +483,11 @@ class DashScopeVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, P
     async def _create_task(
         self, client: httpx.AsyncClient, payload: dict, request: VideoGenerationRequest | None = None
     ) -> str:
+        # Creating a task is a non-idempotent "create task + bill" POST: submit_post turns ambiguous transport errors (the
+        # request may have reached the server but the response was lost in transit) into a terminal AmbiguousSubmitError
+        # failure, to avoid automatic retries creating duplicate tasks + duplicate billing; for >=400 it logs the body +
+        # raise_for_status raises HTTPStatusError (keeping status_code so the choke point can recognize 413 downgrade), and
+        # should_retry_submit branches on status code — 4xx fail fast, 5xx/429 retry.
         resp = await submit_post(
             lambda: client.post(
                 f"{self._request_base_url}{_VIDEO_ENDPOINT}",
@@ -468,8 +515,12 @@ class DashScopeVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, P
         *,
         is_resume: bool,
     ) -> VideoGenerationResult:
+        # Resume polling replays the submit-time domain: a task id can only be queried on the endpoint that created it; if the
+        # user changes base_url mid-flight, polling the old task on the newly resolved domain would 404 and be misjudged as expired by the 404 branch below.
         base_url = request.submitted_base_url or self._request_base_url
 
+        # On resume, a completely nonexistent task shows as GET 404, which the gate turns into ResumeExpiredError; a task_id
+        # expired after 24h shows as 200 + task_status=UNKNOWN, caught by is_dashscope_expired below (judged after the terminal state returns).
         gated_poll = resume_expiry_gate(
             recording_poll(lambda: self._poll_once(client, task_id, base_url), request),
             resume_job_id=task_id if is_resume else None,
@@ -502,6 +553,7 @@ class DashScopeVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, P
         await self._download_with_retry(video_url, request.output_path)
         logger.info("DashScope video download complete: %s", request.output_path)
 
+        # usage.duration is the real billed duration (wan2.7-r2v includes input video duration); falls back to the request duration when missing
         billing_duration = extract_billing_duration(final)
         return VideoGenerationResult(
             video_path=request.output_path,

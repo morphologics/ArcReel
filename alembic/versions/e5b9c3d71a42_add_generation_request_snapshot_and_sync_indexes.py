@@ -46,7 +46,6 @@ def _columns(table: str) -> set[str]:
 
 def _indexes(table: str) -> set[str]:
     # Only names are needed; SQLAlchemy warns that it cannot reflect the expression index idx_tasks_dedupe_active.
-    # 只要名字；SQLAlchemy 会警告反射不出表达式索引 idx_tasks_dedupe_active。
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", sa.exc.SAWarning)
         indexes = sa.inspect(op.get_bind()).get_indexes(table)
@@ -57,7 +56,6 @@ def upgrade() -> None:
     """Upgrade schema."""
     # Idempotent: a database that already has the column or an index (added by hand or by a branch of this fork)
     # upgrades cleanly.
-    # 幂等：已有该列或某个索引的库（手工加过，或本 fork 的某个分支加过）照常升级。
     if "request_snapshot_json" not in _columns("tasks"):
         with preserve_sqlite_indexes("tasks"), op.batch_alter_table("tasks", schema=None) as batch_op:
             batch_op.add_column(sa.Column("request_snapshot_json", sa.Text(), nullable=True))
@@ -70,7 +68,6 @@ def downgrade() -> None:
     """Downgrade schema."""
     # Indexes first and outside preserve_sqlite_indexes: that context replays indexes missing on exit, which would
     # bring back the ones this downgrade drops on purpose.
-    # 先删索引，且放在 preserve_sqlite_indexes 之外：该上下文会回放退出时缺失的索引，会把本降级有意删除的索引又加回来。
     for name, table, _columns_of_index in _INDEXES:
         if name in _indexes(table):
             op.drop_index(name, table_name=table)

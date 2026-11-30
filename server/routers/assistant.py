@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field, field_validator, model_validator
+# pydantic does not re-export PydanticCustomError at the top level, so we have to depend on pydantic-core directly.
 from pydantic_core import PydanticCustomError
 
 from lib import PROJECT_ROOT
@@ -41,7 +42,12 @@ router = APIRouter()
 assistant_service = AssistantService(project_root=PROJECT_ROOT)
 
 MAX_IMAGE_SOURCE_BYTES = 5 * 1024 * 1024
+# The frontend scales and re-encodes attached images to within this budget; the server-side total limit is derived
+# from it, and the per-image limit stays at 5 MB as a backstop when the frontend is bypassed. The total is counted as
+# 5 × 1.5 MB, about 10 MB in base64, safely within the Messages API's 32 MB per-request limit (Bedrock 20 MB / Vertex
+# 30 MB).
 MAX_RESIZED_IMAGE_SOURCE_BYTES = 3 * 1024 * 1024 // 2
+# Base64 needs four characters for every three source bytes, rounded up to a full quartet.
 MAX_IMAGE_BASE64_CHARS = 4 * ((MAX_IMAGE_SOURCE_BYTES + 2) // 3)
 MAX_RESIZED_IMAGE_BASE64_CHARS = 4 * ((MAX_RESIZED_IMAGE_SOURCE_BYTES + 2) // 3)
 MAX_IMAGES_PER_REQUEST = 5
@@ -59,7 +65,7 @@ def agent_startup_failure_detail(
     session_id: str | None,
     title: str,
 ) -> dict:
-    """把 runtime 启动异常映射为两个 Agent API 共用的结构化错误。"""
+    """Map runtime startup exceptions into the structured error shared by the two Agent APIs."""
     original = exc.__cause__ or exc
     failure = exc.failure_observation or build_startup_failure_observation(
         original,
@@ -129,6 +135,8 @@ class ImageRequest(BaseModel):
 class SendRequest(ImageRequest):
     content: str = ""
     session_id: str | None = None
+    # Request-side idempotency key: a retry with the same key returns the existing authoritative entry without
+    # creating a duplicate.
     client_key: str | None = Field(default=None, max_length=128)
 
 
@@ -398,9 +406,10 @@ async def interrupt_session(project_name: str, session_id: str, _t: Translator):
 async def _act_on_queued_message(
     project_name: str, session_id: str, action: Callable[[AssistantService], Awaitable[dict]], _t: Translator
 ) -> dict:
-    """排队消息操作（编辑、删除、重新发送、立即发送）共用的错误映射。
+    """Error mapping shared by queued message operations (edit, delete, resend, send now).
 
-    重新发送与对「未发送」消息的立即发送会在 CLI 已退出时重建会话连接，可能遇到容量已满或启动失败。
+    Resending, and sending an "unsent" message now, rebuild the session connection when the CLI has exited, and may
+    hit full capacity or a startup failure.
     """
     try:
         return await action(get_assistant_service())

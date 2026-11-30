@@ -1,4 +1,4 @@
-"""server.services.tasks.reference_video_tasks 测试共享的替身与 helper。"""
+"""Shared doubles and helpers for server.services.tasks.reference_video_tasks tests."""
 
 from __future__ import annotations
 
@@ -77,10 +77,11 @@ def write_project(tmp_path: Path, *, register_script: bool = True) -> Path:
 
 
 def register_asset_sheet(proj_dir: Path, asset_type: str, name: str, relative_path: str) -> None:
-    """把新增资产补成生产形态：sheet 文件在盘上，且在产物清单里登记。
+    """Bring a new asset into production form: the sheet file is on disk and registered in the artifact manifest.
 
-    调用前 project.json 必须已经写盘并带上该资产的 sheet 指针——清单登记的依据来自
-    project.json 的当前指针，只改内存里的 project 副本不构成一个可登记的资产。
+    project.json must already be written with this asset's sheet pointer before calling - the manifest
+    registration basis comes from project.json's current pointer; changing only the in-memory project copy does
+    not make a registrable asset.
     """
 
     from lib.artifacts.artifact_activation import register_current_artifact
@@ -109,6 +110,8 @@ def _activate_project_manifest(proj_dir: Path, *, register_script: bool = True) 
     project["schema_version"] = 7
     project_path.write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
     assert activate_artifact_target_state(proj_dir, bump_schema=True) is True
+    # Manifest activation only reaches v8; artifact read/write requires the current schema, so finish the rest of
+    # the migration chain.
     migrate_project_dir(proj_dir)
     if register_script:
         ArtifactManifest(ProjectArtifactManifestAdapter(proj_dir)).register(
@@ -117,4 +120,6 @@ def _activate_project_manifest(proj_dir: Path, *, register_script: bool = True) 
             basis=ArtifactBasis.build("test/episode-script", kind_version=1, inputs={}),
         )
     else:
+        # A script without a script_plan is registered with a no-plan basis at activation; what we want here is "the
+        # bound script has no manifest claim", so delete the entry registered by activation.
         ProjectArtifactManifestAdapter(proj_dir).delete_entry(ArtifactKey.episode_script(1))

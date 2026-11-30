@@ -27,6 +27,7 @@ from tests.fakes import (
 )
 from tests.speech_contract_cases import SPEECH_CONTRACT_CASES, SpeechContractCase
 
+#: Request body the Web canvas sends when adding a video unit; the frontend component test compares the same file verbatim.
 _ADD_UNIT_CONTRACT = (
     Path(__file__).resolve().parents[4] / "frontend" / "src" / "test" / "contracts" / "reference-unit-add-requests.json"
 )
@@ -34,6 +35,7 @@ _ADD_UNIT_CONTRACT = (
 
 @pytest.fixture
 def reference_videos_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    # # Redirect projects_root to tmp_path
     projects_root = tmp_path / "projects"
     projects_root.mkdir()
     proj_dir = projects_root / "demo"
@@ -80,18 +82,19 @@ def reference_videos_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     migrate_v7_to_v8(proj_dir)
     migrate_project_dir(proj_dir)
 
+    # # Patch project_manager's root directory
     from lib.project.project_manager import ProjectManager
     from server.routers import reference_videos as router_mod
 
     custom_pm = ProjectManager(tmp_path)
     use_project_manager(monkeypatch, custom_pm)
+    # # The public request projection's resolver needs a DB; router tests inject an in-process capability adapter.
     use_reference_projection(monkeypatch, _projection_with_durations([3, 6, 9]))
 
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(router_mod.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     # # The default user: an admitted batch is stored as a generation batch owned by an existing user row.
-    # 默认用户：准入通过的批量要存成生成批次，归属于一个已存在的用户行。
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="test", role="admin")
     return TestClient(app)
 
@@ -146,7 +149,9 @@ def test_added_unit_written_by_the_user_is_not_pending_authoring(reference_video
 
 
 def test_add_unit_refuses_a_blank_body(reference_videos_client: TestClient):
-    """正文是单元的唯一内容真相：空正文的单元不可执行，创建时即以 needs_replan 拒绝。"""
+    """The body is the unit's single source of content truth: a unit with an empty body cannot run, so creation
+    rejects it with needs_replan.
+    """
     response = reference_videos_client.post(
         "/api/v1/projects/demo/reference-videos/episodes/1/units",
         json={"prompt": "", "duration_seconds": 3},
@@ -161,9 +166,11 @@ def test_add_unit_refuses_a_blank_body(reference_videos_client: TestClient):
 
 
 def test_add_unit_accepts_the_request_bodies_the_web_canvas_sends(reference_videos_client: TestClient):
-    """画布新增单元的请求体：前端组件测试逐字比对同一份契约，这里证明它能通过后端校验。
+    """Request bodies the canvas sends when adding a unit: the frontend component test compares the same contract
+    verbatim; this proves it passes backend validation.
 
-    两边各自通过、契约却相反的回归（前端发空正文、后端拒绝空正文）由这对测试一起挡住。
+    This pair of tests together blocks the regression where each side passes but the contracts contradict
+    (frontend sends an empty body, backend rejects an empty body).
     """
     contract = json.loads(_ADD_UNIT_CONTRACT.read_text(encoding="utf-8"))
     url = "/api/v1/projects/demo/reference-videos/episodes/1/units"
@@ -180,7 +187,9 @@ def test_add_unit_accepts_the_request_bodies_the_web_canvas_sends(reference_vide
 
 
 def test_add_unit_rejects_a_stored_reference_list(reference_videos_client: TestClient):
-    """正文是参考图的唯一来源；仍带 ``references`` 的旧客户端须拿到 422 而非被静默忽略。"""
+    """The body is the only source of reference images; old clients still sending ``references`` must get 422
+    rather than be silently ignored.
+    """
     resp = reference_videos_client.post(
         "/api/v1/projects/demo/reference-videos/episodes/1/units",
         json={
@@ -202,7 +211,9 @@ def test_patch_unit_rejects_a_stored_reference_list(reference_videos_client: Tes
 
 
 def test_unit_writes_reject_transition_and_leave_the_script_unchanged(reference_videos_client: TestClient):
-    """转场不再是单元字段：带它的新增与修改按未知字段拒绝，不写回剧本。"""
+    """Transition is no longer a unit field: adds and edits carrying it are rejected as unknown fields and nothing
+    is written back to the script.
+    """
     uid = _seed_unit(reference_videos_client)
     before = reference_videos_client.get("/api/v1/projects/demo/reference-videos/episodes/1/units").json()
 
@@ -222,7 +233,9 @@ def test_unit_writes_reject_transition_and_leave_the_script_unchanged(reference_
 def test_add_unit_without_duration_falls_back_to_model_slot(
     reference_videos_client: TestClient, set_video_request_facts
 ):
-    """请求不给时长 → 取项目能力解析出的档位首项（与执行层解析申请秒数的回退序同源）。"""
+    """Request without duration -> take the first option of the slots resolved from project capabilities (same
+    fallback order the execution layer uses to resolve the requested seconds).
+    """
     set_video_request_facts(
         make_video_request_facts(
             route="reference_video", generation_type="r2v", supported_durations=(6, 9), allowed_durations=(6, 9)
@@ -252,7 +265,9 @@ def test_add_unit_default_duration_follows_the_bucket_of_its_available_images(
     bucket: str,
     expected: int,
 ):
-    """默认时长按可用参考图定桶，与同一响应的逐单元结论同桶：登记了却缺图的引用落 i2v 档。"""
+    """Default duration picks its bucket from available reference images, the same bucket as the per-unit verdict in
+    the same response: a reference that is registered but missing its image falls to the i2v slots.
+    """
     set_video_request_facts(_bucket_facts())
     _register_character_without_sheet(tmp_path, "李四")
 
@@ -269,7 +284,7 @@ def test_add_unit_default_duration_follows_the_bucket_of_its_available_images(
 
 @pytest.mark.parametrize("duration_seconds", [0, -1])
 def test_add_unit_rejects_non_positive_duration(reference_videos_client: TestClient, duration_seconds: int):
-    """显式非正时长须在请求边界被拒，不静默改写成 1 秒。"""
+    """An explicit non-positive duration must be rejected at the request boundary, not silently rewritten to 1 second."""
     resp = reference_videos_client.post(
         "/api/v1/projects/demo/reference-videos/episodes/1/units",
         json={"prompt": "镜头1：@张三 推门", "duration_seconds": duration_seconds},
@@ -301,7 +316,7 @@ def _seed_unit(reference_videos_client: TestClient) -> str:
 
 
 def _derived_references(reference_videos_client: TestClient, unit: dict[str, Any]) -> list[tuple[str, str]]:
-    """执行期会用到的参考图引用：正文的唯一派生出口，不落盘。"""
+    """Reference image references used at execution time: the body's only derived output, not persisted."""
     from lib.script.reference_video.request_projection import unit_reference_declarations
     from server.routers import reference_videos as router_mod
 
@@ -310,7 +325,7 @@ def _derived_references(reference_videos_client: TestClient, unit: dict[str, Any
 
 
 def test_patch_unit_prompt_keeps_duration(reference_videos_client: TestClient):
-    """时长与正文互不牵连；正文换掉后参考图按新正文重新派生。"""
+    """Duration and body are independent; after the body is replaced, reference images are re-derived from the new body."""
     uid = _seed_unit(reference_videos_client)
     resp = reference_videos_client.patch(
         f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}",
@@ -346,6 +361,8 @@ def test_three_reference_route_web_manual_edits_atomically_reject_mixed_speech_o
     uid = _seed_unit(reference_videos_client)
     before = reference_videos_client.get("/api/v1/projects/demo/reference-videos/episodes/1/units").json()["units"][0]
     before["generated_assets"] = {"video_clip": f"reference_videos/{uid}.mp4", "status": "completed"}
+    # # Simulate existing paid generation history; when a manual body edit fails, locked_script must not write back
+    # # any candidate field.
     from server.routers import reference_videos as router_mod
 
     pm = router_mod.get_project_manager()
@@ -392,7 +409,7 @@ def test_patch_allows_unchanged_legacy_mixed_prompt(reference_videos_client: Tes
 
 
 def test_patch_unit_duration_only(reference_videos_client: TestClient):
-    """只改时长：正文原样保留。"""
+    """Change duration only: the body is kept as is."""
     uid = _seed_unit(reference_videos_client)
     resp = reference_videos_client.patch(
         f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}",
@@ -406,7 +423,7 @@ def test_patch_unit_duration_only(reference_videos_client: TestClient):
 
 @pytest.mark.parametrize("duration_seconds", [0, -1])
 def test_patch_unit_rejects_non_positive_duration(reference_videos_client: TestClient, duration_seconds: int):
-    """显式非正时长须在请求边界被拒，不静默改写成 1 秒。"""
+    """An explicit non-positive duration must be rejected at the request boundary, not silently rewritten to 1 second."""
     uid = _seed_unit(reference_videos_client)
     resp = reference_videos_client.patch(
         f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}",
@@ -426,7 +443,9 @@ def test_add_nonblank_unit_derives_registered_references_from_text(reference_vid
 
 
 def test_patch_unit_derives_nfc_reference_for_nfd_registered_name(reference_videos_client: TestClient):
-    """资产以 NFD 形式登记、正文写的是 NFC 名字：派生须按归一形式比对判「已登记」。"""
+    """Asset registered in NFD form, body writes the NFC name: derivation must compare normalized forms to decide
+    'registered'.
+    """
     from server.routers import reference_videos as router_mod
 
     name_nfd = unicodedata.normalize("NFD", "Hiếu")
@@ -547,6 +566,8 @@ def test_generate_unit_enqueues_task(reference_videos_client: TestClient, monkey
     assert enqueued[0]["task_type"] == "reference_video"
     assert enqueued[0]["media_type"] == "video"
     assert enqueued[0]["resource_id"] == uid
+    # # The current text only serves as a structural guard; the task keeps only location and request options; the worker
+    # # re-reads the latest script before execution.
     assert "prompt" not in enqueued[0]["payload"]
     assert enqueued[0]["payload"]["reference_request_options"] == {}
 
@@ -554,7 +575,7 @@ def test_generate_unit_enqueues_task(reference_videos_client: TestClient, monkey
 def test_generate_unit_requires_and_persists_explicit_duration_confirmation(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    uid = _seed_unit(reference_videos_client)
+    uid = _seed_unit(reference_videos_client)  # 3s
     _patch_supported_durations(monkeypatch, [4, 8])
     enqueued: list[dict[str, object]] = []
 
@@ -654,7 +675,7 @@ def test_generate_unit_rejects_the_retired_narration_delivery_field(
 def test_generate_unit_bucket_capability_error_returns_400(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ):
-    """公共投影返回 r2v 能力 blocker 时提交入口不入队。"""
+    """When the public projection returns an r2v capability blocker, the submit entry does not enqueue."""
     from lib.i18n import _ as i18n_message
     from lib.script.reference_video.request_projection import ProjectionProblem
 
@@ -730,7 +751,9 @@ def test_generate_unit_bucket_capability_error_returns_400(
 def test_generate_unit_degenerate_precheck_uses_i2v_bucket(
     reference_videos_client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """无参考图退化 unit 的入队预检按降级后的 i2v 桶过解析闸，与执行侧分流同口径。"""
+    """The enqueue precheck of a degenerate unit without reference images passes the resolution gate with the
+    downgraded i2v bucket, consistent with execution-side routing.
+    """
     script_path = tmp_path / "projects" / "demo" / "scripts" / "episode_1.json"
     script = json.loads(script_path.read_text(encoding="utf-8"))
     script["video_units"] = [{"unit_id": "E1U1", "text": "空镜头", "duration_seconds": 3}]
@@ -786,7 +809,9 @@ def test_generate_unit_rejects_text_only_request_for_image_only_model(
 
 
 def test_generate_unit_rejects_blank_prompt(reference_videos_client: TestClient, tmp_path: Path):
-    """正文全空白的 unit 在入队时被守卫点拒绝（400），不漏到执行层失败。"""
+    """A unit whose body is all whitespace is rejected at the guard on enqueue (400), not leaked to fail in the
+    execution layer.
+    """
     script_path = tmp_path / "projects" / "demo" / "scripts" / "episode_1.json"
     script = json.loads(script_path.read_text(encoding="utf-8"))
     script["video_units"] = [{"unit_id": "E1U1", "text": "  ", "duration_seconds": 3}]
@@ -819,7 +844,7 @@ def _precheck(reference_videos_client: TestClient, unit_id: str):
 def test_precheck_slot_member_needs_no_confirmation(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ):
-    """总时长本身是档位成员 → 直接入队，无确认。"""
+    """Total duration is itself a slot member -> enqueue directly, no confirmation."""
     uid = _seed_unit(reference_videos_client)
     _patch_supported_durations(monkeypatch, [3, 6, 9])
 
@@ -846,8 +871,10 @@ def test_precheck_slot_member_needs_no_confirmation(
 def test_precheck_rounds_up_and_needs_confirmation(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ):
-    """总时长非档位成员且有档位能装下 → 需确认，申请能装下它的最小档位。"""
-    uid = _seed_unit(reference_videos_client)
+    """Total duration is not a slot member and some slot fits it -> confirmation needed; request the smallest slot
+    that fits.
+    """
+    uid = _seed_unit(reference_videos_client)  # 3s
     _patch_supported_durations(monkeypatch, [4, 8, 12])
 
     body = _precheck(reference_videos_client, uid).json()
@@ -871,9 +898,11 @@ def test_precheck_is_identical_for_tts_and_post_production_projects(
     monkeypatch: pytest.MonkeyPatch,
     durations: list[int],
 ) -> None:
-    """项目的旁白交付方式不参与视频请求：同一 unit 的申请档位与确认要求只由计划时长决定。"""
+    """The project's narration delivery mode does not take part in the video request: the requested slot and the
+    confirmation requirement of a unit depend only on the planned duration.
+    """
 
-    uid = _seed_unit(reference_videos_client)
+    uid = _seed_unit(reference_videos_client)  # 3s
     _patch_supported_durations(monkeypatch, durations)
 
     _set_project_narration(tmp_path, narration_delivery="post_production")
@@ -912,8 +941,8 @@ def test_precheck_rejects_the_retired_narration_delivery_query(
 def test_precheck_over_largest_slot_requires_replan(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ):
-    """总时长超过最大档位时不得截断，返回结构化重新规划 blocker。"""
-    uid = _seed_unit(reference_videos_client)
+    """When total duration exceeds the largest slot it must not be truncated; return a structured replan blocker."""
+    uid = _seed_unit(reference_videos_client)  # 3s
     _patch_supported_durations(monkeypatch, [1, 2])
 
     response = _precheck(reference_videos_client, uid)
@@ -927,7 +956,7 @@ def test_precheck_over_largest_slot_requires_replan(
 def test_precheck_empty_duration_metadata_returns_structured_blocker(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ):
-    """档位集为空时 fail loud，不返回伪可执行的 unconstrained 结果。"""
+    """When the slot set is empty, fail loud; do not return a pseudo-executable unconstrained result."""
     from lib.i18n import _ as i18n_message
 
     uid = _seed_unit(reference_videos_client)
@@ -977,7 +1006,7 @@ def test_precheck_missing_unit_returns_404(reference_videos_client: TestClient):
 
 
 def test_add_unit_stale_script_file_returns_404(reference_videos_client: TestClient, tmp_path: Path):
-    """project.json 残留指向已删除文件的 script_file 时，写端点应返回 404 而非 500。"""
+    """When project.json still points script_file at a deleted file, the write endpoint should return 404, not 500."""
     (tmp_path / "projects" / "demo" / "scripts" / "episode_1.json").unlink()
     resp = reference_videos_client.post(
         "/api/v1/projects/demo/reference-videos/episodes/1/units",
@@ -1003,7 +1032,7 @@ def test_add_unit_unknown_episode_returns_404(reference_videos_client: TestClien
 
 
 def test_write_endpoint_rejects_non_reference_video_mode(reference_videos_client: TestClient, tmp_path: Path):
-    """episode 非 参考生视频时，写端点应返回 409。"""
+    """When the episode is not reference-to-video, the write endpoint should return 409."""
     script_path = tmp_path / "projects" / "demo" / "scripts" / "episode_1.json"
     script = json.loads(script_path.read_text(encoding="utf-8"))
     script["generation_mode"] = "image"
@@ -1021,7 +1050,7 @@ def test_write_endpoint_rejects_non_reference_video_mode(reference_videos_client
 
 
 def test_patch_unit_duration_override_without_header(reference_videos_client: TestClient):
-    """无 header 的 prompt → override=True，duration_seconds 直接生效。"""
+    """Prompt without header -> override=True, duration_seconds takes effect directly."""
     resp = reference_videos_client.post(
         "/api/v1/projects/demo/reference-videos/episodes/1/units",
         json={"prompt": "@张三 推门", "duration_seconds": 5},
@@ -1030,6 +1059,7 @@ def test_patch_unit_duration_override_without_header(reference_videos_client: Te
     uid = resp.json()["unit"]["unit_id"]
     assert resp.json()["unit"]["duration_seconds"] == 5
 
+    # # Change only duration_seconds (no prompt): take the elif branch and overwrite the duration per the existing override
     resp = reference_videos_client.patch(
         f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}",
         json={"duration_seconds": 8, "note": "hi"},
@@ -1039,6 +1069,7 @@ def test_patch_unit_duration_override_without_header(reference_videos_client: Te
     assert unit["duration_seconds"] == 8
     assert unit["note"] == "hi"
 
+    # # New prompt without header + duration_seconds: take the prompt branch and override the single shot's duration
     resp = reference_videos_client.patch(
         f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}",
         json={"prompt": "@张三 转身离开", "duration_seconds": 7},
@@ -1048,11 +1079,14 @@ def test_patch_unit_duration_override_without_header(reference_videos_client: Te
 
 
 def test_add_unit_concurrent_rebind_returns_409(reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch):
-    """加锁前后 episode→script_file 被并发改绑 → 写端点返回 409（前端可重试）。"""
+    """episode->script_file is concurrently rebound between before and after locking -> write endpoint returns 409
+    (frontend may retry).
+    """
     from server.routers import reference_videos as router_mod
 
     pm = router_mod.get_project_manager()
 
+    # # Simulate a concurrent PATCH rebind: the recheck under lock sees episode 1 already pointing at another script
     def _rebound(_project_name: str) -> dict:
         return {
             "generation_mode": "reference_video",
@@ -1084,7 +1118,9 @@ def _preview(reference_videos_client: TestClient, prompt: str):
 def test_script_preview_derives_utterances_in_reading_order(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ):
-    """预览只回发声派生：utterances 按正文顺序 1-based 编号，另加降级 warning。"""
+    """Preview returns only utterance derivation: utterances are numbered 1-based in body order, plus degradation
+    warnings.
+    """
     _patch_video_caps(monkeypatch, {})
     body = _preview(reference_videos_client, "镜头1：@[酒馆] 内景。\n@[张三]：{我来了}\n{那年冬天格外冷}").json()
 
@@ -1108,7 +1144,9 @@ def test_script_preview_returns_localized_warnings(
 def test_script_preview_warns_when_unit_references_no_scene(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ):
-    """项目登记了场景而单元没引用：画面地点由模型自由决定，读时就要说。"""
+    """Project has registered scenes but the unit references none: the model decides the location freely, so say
+    so at read time.
+    """
     _patch_video_caps(monkeypatch, {})
     body = _preview(reference_videos_client, "镜头1：中景，推门。").json()
     assert [w["key"] for w in body["warnings"]] == ["ref_warn_unit_without_scene"]
@@ -1127,7 +1165,9 @@ def test_script_preview_uses_project_voice_capabilities(
 def test_script_preview_warns_when_episode_is_silent(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ):
-    """本集设为无声视频时，预览面板告知声音一致性不生效（模型仍是 A 类）。"""
+    """When this episode is set to silent video, the preview panel says voice consistency does not apply (the model
+    is still class A).
+    """
     _patch_video_caps(
         monkeypatch,
         {
@@ -1140,6 +1180,7 @@ def test_script_preview_warns_when_episode_is_silent(
     body = _preview(reference_videos_client, "镜头1：@[酒馆] 开场。\n@[张三]：{我来了}").json()
     assert [w["key"] for w in body["warnings"]] == ["ref_warn_silent_episode"]
     assert body["warnings"][0]["message"] != "ref_warn_silent_episode"
+    # # Dialogue lines are derived as usual: silence only affects reference audio, not the dialogue text sent to the provider
     assert [u["text"] for u in body["utterances"]] == ["我来了"]
 
 
@@ -1156,7 +1197,9 @@ BATCH_ENDPOINT = "/api/v1/projects/demo/reference-videos/episodes/1/units/genera
 
 
 def _record_finished_clip(unit_id: str) -> None:
-    """把一个 unit 的成片落成生产里的完整形态：落盘 + 剧本登记 + 清单登记冻结依据。"""
+    """Land one unit's final cut in its full production form: written to disk + registered in the script +
+    registered in the manifest with frozen inputs.
+    """
 
     from lib.artifacts.artifact_manifest import (
         ArtifactKey,
@@ -1214,11 +1257,13 @@ def _patch_batch_admission(
     quote_amount: float | None = None,
     fail_enqueue_after: int | None = None,
 ) -> list[dict[str, object]]:
-    """把整批准入判定的当前状态查询接到进程内替身，返回入队记录。
+    """Wire the current-state queries of whole-batch admission to in-process stand-ins; return the enqueue records.
 
-    准入要读任务库与报价；路由测试不带这些依赖，逐个注入替身。
+    Admission reads the task store and quotes; router tests lack these dependencies, so stand-ins are injected one
+    by one.
 
-    ``fail_enqueue_after`` 让第 N 次之后的入队抛错，用来复现顺序入队中途中断。
+    ``fail_enqueue_after`` makes enqueues after the Nth one raise, to reproduce an interruption midway through
+    sequential enqueueing.
     """
 
     from server.services.admission import video_batch_admission as admission_mod
@@ -1267,6 +1312,7 @@ def test_generate_batch_creates_the_whole_task_set_in_one_admission(
     body = resp.json()
     assert body["decision"] == "admitted"
     assert len(body["task_ids"]) == 2
+    # # Per-unit task rows let callers wait on each one separately, without waiting for the whole batch to be stored.
     assert sorted(body["task_ids_by_unit"]) == sorted([first, second])
     assert sorted(body["task_ids_by_unit"].values()) == sorted(body["task_ids"])
     assert [item["unit_id"] for item in body["units"]] == [first, second]
@@ -1275,13 +1321,13 @@ def test_generate_batch_creates_the_whole_task_set_in_one_admission(
     assert [call["advisory_provider_id"] for call in enqueued] == [
         unit["projection"]["provider_id"] for unit in body["units"]
     ]
+    # # The request only stores location and this run's options: the worker re-reads the latest script when it starts.
     assert enqueued[0]["payload"] == {
         "script_file": "scripts/episode_1.json",
         "reference_request_options": {},
     }
     assert enqueued[0]["source"] == "webui"
     # # The admitted units form one durable batch, readable over GET /batches/{batch_id}.
-    # 准入通过的单元组成一个持久批次，可经 GET /batches/{batch_id} 读取。
     assert body["batch_id"]
     assert {call["batch_id"] for call in enqueued} == {body["batch_id"]}
 
@@ -1289,9 +1335,10 @@ def test_generate_batch_creates_the_whole_task_set_in_one_admission(
 def test_generate_batch_keeps_created_tasks_when_the_enqueue_is_interrupted(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """入队中断不撤销已创建的任务：它们是准入通过的完整付费单元，照常执行。
+    """An interrupted enqueue does not revoke tasks already created: they are complete paid units that passed
+    admission and run as usual.
 
-    没轮到的 unit 逐 ID 报出来，界面据此只释放它自己的占用标记。
+    Units that were not reached are reported by ID, so the UI releases only their own in-progress markers.
     """
 
     first = _seed_unit(reference_videos_client)
@@ -1316,7 +1363,9 @@ def test_generate_batch_keeps_created_tasks_when_the_enqueue_is_interrupted(
 def test_generate_batch_after_an_interruption_only_queues_what_never_reached_the_queue(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """下次「缺失即生成」只补没入队的那个：已建任务产出的成片是现行产物，不重复付费。"""
+    """The next 'generate missing' fills only the one never enqueued: the final cut produced by the created task is a
+    current artifact and is not paid for again.
+    """
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
@@ -1325,6 +1374,7 @@ def test_generate_batch_after_an_interruption_only_queues_what_never_reached_the
     interrupted = reference_videos_client.post(BATCH_ENDPOINT, json={}).json()
     assert [entry["unit_id"] for entry in interrupted["enqueue_failures"]] == [second]
 
+    # # The first unit's task runs to completion and is written to disk; the second never had a task created nor was charged.
     _record_finished_clip(first)
 
     retried = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
@@ -1341,7 +1391,7 @@ def test_generate_batch_after_an_interruption_only_queues_what_never_reached_the
 def test_generate_batch_creates_zero_tasks_when_one_unit_is_blocked(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """一个单元有问题即整批不成立，另一个单元如实报告是被谁扣下的。"""
+    """If one unit has a problem the whole batch fails, and the other unit reports truthfully who held it back."""
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
@@ -1366,7 +1416,7 @@ def test_generate_batch_creates_zero_tasks_when_one_unit_is_blocked(
 def test_generate_batch_reports_every_gap_not_only_the_first(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """UI 要一次看到全部缺口；只报第一个会让用户逐轮试错。"""
+    """The UI needs to see all gaps at once; reporting only the first makes the user trial-and-error round by round."""
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
@@ -1385,6 +1435,7 @@ def test_generate_batch_reports_every_gap_not_only_the_first(
     assert codes["E9U9"] == ["generation_unit_not_found"]
     assert codes[second] == ["generation_active_task_conflict"]
     assert codes[first] == ["generation_batch_admission_withheld"]
+    # # Every gap carries a localized readable reason, so callers need not compose the text themselves.
     assert all(problem["message"] for item in body["units"] for problem in item["problems"])
 
 
@@ -1418,6 +1469,7 @@ def test_generate_batch_aggregates_the_confirmation_by_tier_then_enqueues_on_con
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["decision"] == "admitted"
     assert [call["resource_id"] for call in enqueued] == [first, second]
+    # # Confirmation is valid only for this request; it does not freeze the execution content.
     options = cast(dict[str, Any], enqueued[0]["payload"])["reference_request_options"]
     assert options == {"confirmed_request_duration_seconds": 4}
 
@@ -1446,7 +1498,9 @@ def test_over_limit_reference_unit_is_excluded_from_quote_and_submission(referen
 def test_preview_batch_lists_the_targets_and_totals_their_quotes_without_creating_tasks(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """确认框读的是提交会给出的同一份结论，外加已定价部分的合计；预览一个任务也不建。"""
+    """The confirm dialog reads the same verdict submit would give, plus the total of the priced part; preview
+    creates no task.
+    """
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
@@ -1480,7 +1534,9 @@ def test_preview_batch_lists_the_targets_and_totals_their_quotes_without_creatin
 def test_preview_batch_awaiting_consent_totals_the_cost_at_the_tiers_to_accept(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """需确认的档位与提交时同一份分组，合计按待确认的档位报价，确认框据此一次拍板。"""
+    """Slots needing confirmation are grouped the same as at submit; the total is quoted at the slots awaiting
+    confirmation, so the dialog decides in one go.
+    """
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
@@ -1513,7 +1569,9 @@ def test_preview_batch_counts_units_without_a_quote_instead_of_guessing(
 def test_preview_batch_reports_a_blocked_batch_and_skipped_clips(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """受阻与已有成片的跳过项在预览里就说清，用户不必先提交一次才知道。"""
+    """Blocked items and skips for existing final cuts are explained in the preview, so the user need not submit once
+    to find out.
+    """
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
@@ -1545,7 +1603,9 @@ def test_preview_batch_rejects_an_empty_selection(reference_videos_client: TestC
 def test_generate_batch_rejects_non_positive_confirmed_duration(
     reference_videos_client: TestClient, invalid: object
 ) -> None:
-    """确认的档位是秒数，0 / 负数在边界拒绝，不落到请求选项构造里变成 500。"""
+    """The confirmed slot is in seconds; 0 / negatives are rejected at the boundary rather than becoming a 500 in
+    request-option construction.
+    """
 
     first = _seed_unit(reference_videos_client)
 
@@ -1557,7 +1617,7 @@ def test_generate_batch_rejects_non_positive_confirmed_duration(
 def test_generate_batch_partial_consent_still_creates_nothing(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """只确认了一半的档位不算通过：剩下那个仍在等用户拍板。"""
+    """Confirming only half of the slots does not pass: the remaining one still awaits the user's decision."""
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
@@ -1574,7 +1634,7 @@ def test_generate_batch_partial_consent_still_creates_nothing(
 def test_generate_batch_repeating_an_admitted_request_reports_dedup(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """重复提交不产生第二批任务：队列去重命中即如实报告。"""
+    """Repeated submits do not create a second batch of tasks: a queue dedup hit is reported truthfully."""
 
     _seed_unit(reference_videos_client)
     _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
@@ -1596,7 +1656,9 @@ def test_generate_batch_repeating_an_admitted_request_reports_dedup(
 
 
 def test_generate_batch_rejects_an_empty_selection(reference_videos_client: TestClient) -> None:
-    """空数组不是「全部」：它是一次没有目标的请求，静默按全集处理会超出用户本意。"""
+    """An empty array is not 'all': it is a request with no targets; silently treating it as the full set would
+    exceed what the user meant.
+    """
 
     resp = reference_videos_client.post(BATCH_ENDPOINT, json={"unit_ids": []})
 
@@ -1607,7 +1669,7 @@ def test_generate_batch_rejects_an_empty_selection(reference_videos_client: Test
 def test_generate_batch_skips_units_that_already_have_a_clip(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """陈旧但可用的旧产物不自动重生：缺失即生成的语义里它本就不是目标。"""
+    """Stale but usable old artifacts are not auto-regenerated: under 'generate missing' they are not targets."""
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
@@ -1626,10 +1688,12 @@ def test_generate_batch_skips_units_that_already_have_a_clip(
 def test_generate_batch_regenerates_a_unit_whose_recorded_clip_is_gone(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """旧 schema 项目里剧本仍登记着成片路径、文件却已被删：该 unit 判为缺失重新入队。
+    """In an old-schema project the script still registers a final-cut path but the file is deleted: the unit is
+    judged missing and re-enqueued.
 
-    这条腿上「另一条可复用的判定」（手动上传/登记路径可用）同样要过存在性核实：
-    登记路径指向的文件已删时该 unit 不算可复用，否则整批永远补不回它。
+    On this path the 'other reusable verdict' (manual upload / registered path usable) must also pass an existence
+    check: when the registered path points to a deleted file the unit is not reusable, otherwise the batch could
+    never fill it back.
     """
 
     first = _seed_unit(reference_videos_client)
@@ -1645,6 +1709,8 @@ def test_generate_batch_regenerates_a_unit_whose_recorded_clip_is_gone(
         if unit["unit_id"] == first:
             unit["generated_assets"] = {"video_clip": f"reference_videos/{first}.mp4"}
     pm.save_script("demo", script, "scripts/episode_1.json")
+    # # Path registered but the file is not in the directory: exactly the state after a user deletes the final cut in the
+    # # filesystem.
     assert not (pm.get_project_path("demo") / "reference_videos" / f"{first}.mp4").exists()
 
     resp = reference_videos_client.post(BATCH_ENDPOINT, json={})
@@ -1658,7 +1724,9 @@ def test_generate_batch_regenerates_a_unit_whose_recorded_clip_is_gone(
 def test_generate_batch_creates_zero_tasks_when_one_artifact_state_is_unreadable(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """产物状态读不出的 unit 属于这次请求：它带着自己的问题进准入，整批停下，健康的 unit 不计费。"""
+    """A unit whose artifact state cannot be read belongs to this request: it enters admission with its problem, the
+    whole batch stops, and healthy units are not charged.
+    """
 
     from lib.artifacts.artifact_manifest import ArtifactBlocker, ArtifactStatus
     from lib.generation.generation_result import GenerationCandidate, GenerationTargetState
@@ -1698,7 +1766,9 @@ def test_generate_batch_creates_zero_tasks_when_one_artifact_state_is_unreadable
 
 
 def test_reference_unit_task_spec_rejects_a_non_string_text() -> None:
-    """脏值正文报可入队性问题，而不是在读正文时把整批打成 500。"""
+    """A dirty-value body reports an enqueueability problem rather than turning the whole batch into a 500 when
+    reading the body.
+    """
 
     from server.services.admission.video_batch_admission import reference_unit_task_spec
 
@@ -1709,7 +1779,9 @@ def test_reference_unit_task_spec_rejects_a_non_string_text() -> None:
 def test_generate_batch_reports_malformed_units_instead_of_shrinking_the_batch(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """缺 id、重复 id、脏 duration 的 unit 都进结论：把它们丢出目标集合，健康的 unit 会独自计费。"""
+    """Units with missing id, duplicate id, or dirty duration all go into the verdict: dropping them from the target
+    set would let healthy units be charged alone.
+    """
 
     from lib.project.project_manager import ProjectManager
     from server.routers import reference_videos as router_mod
@@ -1726,6 +1798,8 @@ def test_generate_batch_reports_malformed_units_instead_of_shrinking_the_batch(
         {**healthy},
         {**healthy, "unit_id": "E1U9", "duration_seconds": "abc"},
     ]
+    # # Write to disk directly: dirty data comes from outside edits or raw Agent writes; write validation would never let
+    # # it through.
     script_path = pm.get_project_path("demo") / "scripts" / "episode_1.json"
     script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
 
@@ -1747,7 +1821,9 @@ def test_generate_batch_reports_malformed_units_instead_of_shrinking_the_batch(
 def test_generate_batch_explicit_ids_ignore_unrelated_malformed_units(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """点名重做的目标集合由调用方给定：剧本别处的坏条目不参与判定，不否决这次点名。"""
+    """For an explicit redo, the target set is given by the caller: bad entries elsewhere in the script take no part
+    and do not veto this explicit request.
+    """
 
     from lib.project.project_manager import ProjectManager
     from server.routers import reference_videos as router_mod
@@ -1773,7 +1849,9 @@ def test_generate_batch_explicit_ids_ignore_unrelated_malformed_units(
 def test_generate_batch_reports_non_object_units_instead_of_dropping_them(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """非对象条目同样成不了目标：它被记名报告，健康的 unit 不会独自入队计费。"""
+    """Non-object entries cannot be targets either: they are reported by name, and healthy units are not enqueued
+    and charged alone.
+    """
 
     from lib.project.project_manager import ProjectManager
     from server.routers import reference_videos as router_mod
@@ -1802,7 +1880,9 @@ def test_generate_batch_reports_non_object_units_instead_of_dropping_them(
 def test_generate_batch_reports_a_non_scalar_unit_id(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """unit_id 是对象/数组时在入队前拒收：它能混过字符串化进队列，执行期比对原值才找不到 unit。"""
+    """A unit_id that is an object/array is rejected before enqueue: it could slip into the queue via stringification,
+    then execution comparing the raw value cannot find the unit.
+    """
 
     from lib.project.project_manager import ProjectManager
     from server.routers import reference_videos as router_mod
@@ -1832,7 +1912,9 @@ def test_generate_batch_reports_a_non_scalar_unit_id(
 def test_generate_batch_reports_a_duplicated_unit_id(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """同一个 unit_id 出现两次时无从判定要做哪一条：整批拒收，不默认拿第一份去计费。"""
+    """When the same unit_id appears twice there is no way to tell which to make: the whole batch is rejected rather
+    than charging the first by default.
+    """
 
     from lib.project.project_manager import ProjectManager
     from server.routers import reference_videos as router_mod
@@ -1861,7 +1943,9 @@ def test_generate_batch_reports_a_duplicated_unit_id(
 def test_generate_batch_rejects_the_retired_narration_delivery_field(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch, delivery: str
 ) -> None:
-    """旁白交付方式不再是视频请求的一部分：旧客户端带着它提交时整批拒收，不入队。"""
+    """Narration delivery mode is no longer part of the video request: when an old client submits with it the whole
+    batch is rejected and nothing is enqueued.
+    """
 
     _seed_unit(reference_videos_client)
     enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
@@ -1878,7 +1962,9 @@ def test_generate_batch_rejects_the_retired_narration_delivery_field(
 def test_generate_batch_reports_a_numeric_unit_id(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """数字 unit_id 同样在入队前拒收：字符串化后执行期按原值比对找不到 unit。"""
+    """A numeric unit_id is likewise rejected before enqueue: after stringification, execution comparing the raw
+    value cannot find the unit.
+    """
 
     from lib.project.project_manager import ProjectManager
     from server.routers import reference_videos as router_mod
@@ -1907,7 +1993,9 @@ def test_generate_batch_reports_a_numeric_unit_id(
 def test_a_duplicate_marker_never_shadows_a_requested_id(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """点名了一个剧本里没有的名字时，重复条目的诊断名不能与它撞上：两条结论各占一行。"""
+    """When a name not in the script is requested, the diagnostic name of a duplicate entry must not collide with
+    it: the two verdicts each take their own row.
+    """
 
     from lib.project.project_manager import ProjectManager
     from server.routers import reference_videos as router_mod
@@ -1939,7 +2027,9 @@ def test_a_duplicate_marker_never_shadows_a_requested_id(
 def test_a_duplicate_marker_never_shadows_a_real_unit_id(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """重复条目按 `id#序号` 记名，剧本里恰好有同名 unit 时另起一个名字。"""
+    """Duplicate entries are named `id#index`; when the script happens to have a unit with that name, pick another
+    name.
+    """
 
     from lib.project.project_manager import ProjectManager
     from server.routers import reference_videos as router_mod
@@ -1970,7 +2060,9 @@ def test_a_duplicate_marker_never_shadows_a_real_unit_id(
 def test_generate_batch_refuses_a_path_like_unit_id_before_enqueue(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """unit_id 带路径片段的条目在建任务之前拒收：交给 worker 拼路径时才拒，健康的兄弟已经在跑并计费。"""
+    """Entries whose unit_id has path fragments are rejected before task creation: rejecting only when the worker
+    joins paths means healthy siblings are already running and charged.
+    """
 
     from lib.project.project_manager import ProjectManager
     from server.routers import reference_videos as router_mod
@@ -1998,7 +2090,9 @@ def test_generate_batch_refuses_a_path_like_unit_id_before_enqueue(
 def test_generate_batch_reports_a_non_list_video_units_container(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """video_units 不是数组时报成结构问题：遍历它会把请求打成 500，假值又会被当作空批次报成通过。"""
+    """When video_units is not an array, report a structural problem: iterating it would 500 the request, and a falsy
+    value would be taken as an empty batch and reported as passing.
+    """
 
     from lib.project.project_manager import ProjectManager
     from server.routers import reference_videos as router_mod
@@ -2023,7 +2117,9 @@ def test_generate_batch_reports_a_non_list_video_units_container(
 
 
 def test_generate_unit_rejects_a_path_like_unit_id(reference_videos_client: TestClient, tmp_path: Path):
-    """unit_id 带路径分隔符时当场拒绝（400），不漏到执行层拼产物路径时才失败。"""
+    """A unit_id with a path separator is rejected right away (400), not leaked to fail when the execution layer
+    joins artifact paths.
+    """
     script_path = tmp_path / "projects" / "demo" / "scripts" / "episode_1.json"
     script = json.loads(script_path.read_text(encoding="utf-8"))
     script["video_units"] = [{"unit_id": "a\\b", "text": "镜头平移", "duration_seconds": 3}]
@@ -2036,7 +2132,9 @@ def test_generate_unit_rejects_a_path_like_unit_id(reference_videos_client: Test
 def test_generate_batch_reports_a_falsy_video_units_container(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """video_units 是假值（如 false）时同样报成结构问题，不被当作空批次报成通过。"""
+    """When video_units is falsy (e.g. false) it is likewise a structural problem, not treated as an empty batch that
+    passes.
+    """
 
     from lib.project.project_manager import ProjectManager
     from server.routers import reference_videos as router_mod
@@ -2179,7 +2277,9 @@ def test_prompt_preview_binds_only_available_audio_from_projected_voice_capabili
 
 
 def _bucket_facts() -> dict[str, Any]:
-    """两桶配置不同的视频请求事实：读侧逐单元档位必须随所落的桶变化。"""
+    """Video request facts with different configs for the two buckets: the read side's per-unit slots must follow
+    the bucket each unit lands in.
+    """
     return {
         "i2v": make_video_request_facts(
             route="reference_video", generation_type="i2v", supported_durations=(5, 10), allowed_durations=(5, 10)
@@ -2200,7 +2300,9 @@ def _register_character_without_sheet(tmp_path: Path, name: str) -> None:
 def test_list_units_reports_the_server_side_bucket_of_each_unit(
     reference_videos_client: TestClient, tmp_path: Path, set_video_request_facts
 ):
-    """画布按服务端逐单元结果取档：有可用图落 r2v，登记了却缺图的落 i2v 并点名不可用引用。"""
+    """The canvas takes slots from the server's per-unit result: with usable images -> r2v; registered but missing
+    images -> i2v, naming the unusable references.
+    """
     set_video_request_facts(_bucket_facts())
     _register_character_without_sheet(tmp_path, "李四")
     unit_ids = [
@@ -2231,7 +2333,9 @@ def test_list_units_reports_the_server_side_bucket_of_each_unit(
 
 
 def test_unit_writes_return_the_refreshed_capability(reference_videos_client: TestClient, set_video_request_facts):
-    """新建与改正文的响应带回该单元的最新定桶结论，画布无需重拉列表即可换档位。"""
+    """Create and body-edit responses carry back the unit's latest bucket verdict, so the canvas can switch slots
+    without re-fetching the list.
+    """
     set_video_request_facts(_bucket_facts())
     created = reference_videos_client.post(
         "/api/v1/projects/demo/reference-videos/episodes/1/units",

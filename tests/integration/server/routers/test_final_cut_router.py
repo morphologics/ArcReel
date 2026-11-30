@@ -1,4 +1,6 @@
-"""成片路由：提交入队到 render 车道、读取现状与下载地址，以及成片错误到 HTTP 状态码的映射。"""
+"""Final cut routes: submitting to the render lane, reading current state and download URL, and mapping final cut
+errors to HTTP status codes.
+"""
 
 from __future__ import annotations
 
@@ -78,6 +80,8 @@ async def test_submit_queues_a_render_task_and_status_reads_missing_until_render
         operations=[SetReason(op="set_reason", clip="c1", reason="保留开场")],
         author=RevisionAuthor(kind="arcreel_agent"),
     )
+    # A request omitting revision is enqueued at the latest revision at submit time: after the timeline moves on it no
+    # longer dedupes to the old revision's task.
     conflicting = await final_cut_client.post(url, json=clean)
     before = await final_cut_client.get(url, params=clean)
 
@@ -109,6 +113,8 @@ async def test_omitted_options_follow_the_project_and_burn_subtitles_while_narra
     status = await final_cut_client.get(url)
     narrated = await final_cut_client.post(url, json={"narration": "with_narration"})
 
+    # A post-production voiceover project omitting the narration version carries no narration; subtitles are burned in
+    # by default.
     assert defaulted.status_code == 202
     assert defaulted.json()["artifact_path"].endswith("/final_cut.without_narration.burned_subtitles.mp4")
     assert (status.json()["narration"], status.json()["subtitles"]) == ("without_narration", "burned_subtitles")

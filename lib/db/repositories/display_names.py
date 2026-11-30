@@ -1,7 +1,7 @@
-"""供应商与模型的显示名：内置的取注册表名称，自定义的取用户填写的名称。
+"""Display names of providers and models: registry names for built-in ones, user-entered names for custom ones.
 
-用量报表与失败文案共用这里的查名逻辑。名称在读取时现查，不在写入失败或记账时快照：供应商
-改名后旧记录跟着显示新名字，语言也跟随读取它的请求。
+Usage reports and failure messages share this name lookup. Names are looked up at read time, not snapshotted when
+writing failures or billing: after a provider is renamed, old records show the new name, and the language follows the request reading it.
 """
 
 from __future__ import annotations
@@ -16,11 +16,16 @@ from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.i18n import DEFAULT_LOCALE, _, translate_or
 from lib.i18n.display_names import DisplayNames, agent_provider_id, is_agent_provider
 
+# Display fallback for bare provider values outside the registry; these rows are not migrated, only given a friendly display name when shown:
+# - "gemini": before the identity inversion, text gemini calls were recorded as bare "gemini" via backend.name (image/video already
+#   "gemini-aistudio"); the registry only has the new-format keys (gemini-aistudio / gemini-vertex), so the bare value finds no meta.
+# - "anthropic": Agent records were always "anthropic" before per-credential billing; still recorded when there is no active credential and env vars come from system settings.
 _LEGACY_PROVIDER_DISPLAY_NAMES = {PROVIDER_GEMINI: "Gemini", PROVIDER_ANTHROPIC: "Anthropic"}
 
 
 def _builtin_provider_name(provider_id: str) -> str | None:
-    """内置供应商（含存量裸值）在注册表里的默认语言名称；不是内置供应商时返回 ``None``。"""
+    """Default-language registry name of a built-in provider (incl. legacy bare values); ``None`` if not a built-in provider."""
+    # the registry imports usage_repo back via dashscope_shared; a top-level import would be circular
     from lib.config.registry import PROVIDER_REGISTRY
 
     meta = PROVIDER_REGISTRY.get(provider_id)
@@ -28,7 +33,7 @@ def _builtin_provider_name(provider_id: str) -> str | None:
 
 
 async def _agent_provider_names(session: AsyncSession) -> dict[str, str]:
-    """``agent-<凭证 id>`` → 凭证当前的显示名。"""
+    """``agent-<credential id>`` -> the credential's current display name."""
     return {
         agent_provider_id(cred.id): cred.display_name
         for cred in await AgentCredentialRepository(session).list_for_user()
@@ -38,10 +43,10 @@ async def _agent_provider_names(session: AsyncSession) -> dict[str, str]:
 async def provider_display_names(
     session: AsyncSession, provider_ids: set[str], *, locale: str = DEFAULT_LOCALE
 ) -> dict[str, str]:
-    """供应商 id → 显示名；查不到的（含畸形 id，如 ``"custom-abc"``）回退 id 本身。
+    """Provider id -> display name; unknown ones (incl. malformed ids like ``"custom-abc"``) fall back to the id itself.
 
-    内置供应商取默认语言的注册表名称。``agent-<凭证 id>`` 取 Agent 凭证当前的显示名，凭证已删除时
-    按 ``locale`` 给出「已删除的 Agent 供应商」。
+    Built-in providers use the default-language registry name. ``agent-<credential id>`` uses the Agent credential's
+    current display name; if the credential was deleted, "deleted Agent provider" per ``locale``.
     """
     agent_ids = {provider_id for provider_id in provider_ids if is_agent_provider(provider_id)}
     agents: dict[str, str] = {}
@@ -96,7 +101,7 @@ def build_display_names(
 
 
 async def load_display_names(session: AsyncSession, locale: str) -> DisplayNames:
-    """按 ``locale`` 成文的全量显示名目录；自定义供应商与模型用用户填写的名称，停用的模型同样收录。"""
+    """Full display name catalogue rendered per ``locale``; custom providers and models use the user-entered names; disabled models are included too."""
     custom_providers: dict[str, str] = {}
     custom_models: dict[tuple[str, str], str] = {}
     for provider, provider_models in await CustomProviderRepository(session).list_providers_with_models():

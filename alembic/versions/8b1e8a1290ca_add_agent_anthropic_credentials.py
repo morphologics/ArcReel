@@ -14,6 +14,7 @@ import sqlalchemy as sa
 
 from alembic import op
 
+# revision identifiers, used by Alembic.
 revision: str = "8b1e8a1290ca"
 down_revision: str | Sequence[str] | None = "4c643f3ff5b9"
 branch_labels: str | Sequence[str] | None = None
@@ -60,7 +61,10 @@ def upgrade() -> None:
             postgresql_where=sa.text("is_active"),
         )
 
+    # -- Data migration: old system_setting anthropic_* -> one __custom__ active record --
     bind = op.get_bind()
+    # On PG, a ProgrammingError inside a transaction marks it as aborted and all later operations fail.
+    # Wrap the data migration block in a SAVEPOINT; on failure roll back to the savepoint so the outer alembic transaction is not polluted.
     savepoint = bind.begin_nested()
     try:
         rows = bind.execute(
@@ -73,6 +77,8 @@ def upgrade() -> None:
 
         if settings.get("anthropic_api_key"):
             now = datetime.now(UTC)
+            # The old setting has no display_name, so fall back to the host of base_url (locale-neutral);
+            # if there is no host, fall back to the brand name "Anthropic". The user can rename it on first entering the UI.
             base_url = settings.get("anthropic_base_url", "") or ""
             display_name = urlparse(base_url).hostname or "Anthropic"
             bind.execute(
@@ -101,6 +107,9 @@ def upgrade() -> None:
             )
         savepoint.commit()
     except Exception as exc:
+        # A failed data migration does not block the schema upgrade; the user can create it manually in the UI.
+        # Log only the exception class name: str() of a SQLAlchemy exception splices the SQL bind parameters (including api_key)
+        # into the message, and landing in logs/stderr would leak the key.
         savepoint.rollback()
         import logging
         import sys

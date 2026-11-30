@@ -1,4 +1,6 @@
-"""剪辑时间线的 BGM 片段：在真实临时项目上经公开服务命令验证增删改、摆放规则、读取形态与乐观并发。"""
+"""BGM clips of the edit timeline: verify add/remove/change, placement rules, read shape and optimistic concurrency
+through the public service commands on a real temp project.
+"""
 
 from __future__ import annotations
 
@@ -17,7 +19,7 @@ AGENT = RevisionAuthor(kind="arcreel_agent")
 
 @pytest.fixture
 async def bgm_id(pm: ProjectManager) -> str:
-    """一首 2 秒的 BGM。"""
+    """A 2-second BGM."""
     track = await BgmLibraryService(pm).upload("demo", filename="雨夜.wav", content=wav_bytes(2.0, tone_hz=330))
     return track.id
 
@@ -73,6 +75,8 @@ async def test_inserted_bgm_takes_defaults_and_is_cut_at_the_timeline_end(
     assert [clip.id for clip in result.bgm] == ["b1", "b2"]
     readout = await service.read("demo", timeline_id)
     assert readout.duration == 3.0
+    # b1 is only 1.5 seconds, so the default 1-second fades in and out shrink proportionally; b2 plays the whole 2 seconds
+    # from 1.5 s, passing the 3-second end, so it is cut at the end with a 1-second fade-out at the cut
     assert _rows(readout.bgm) == [
         ("b1", "雨夜", 0.0, 1.5, 0.0, 1.5, 0.25, 0.75, 0.75),
         ("b2", "雨夜", 1.5, 3.0, 0.0, 2.0, 0.4, 0.5, 1.0),
@@ -168,6 +172,7 @@ async def test_editing_a_bgm_clip_someone_else_just_changed_conflicts_on_that_cl
     assert raised.value.code == "revision_conflict"
     assert raised.value.params["conflicting_clip_ids"] == ["b1"]
 
+    # An old-baseline batch that only changes video clips is not affected by BGM changes
     result = await _edit(service, timeline_id, 2, {"op": "set_volume", "clip": "c2", "volume": 0.5})
     assert result.revision == 4
 

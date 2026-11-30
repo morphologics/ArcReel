@@ -151,7 +151,7 @@ class OpenAITextBackend:
 
 
 def _build_messages(request: TextGenerationRequest) -> list[dict]:
-    """将 TextGenerationRequest 转为 OpenAI messages 格式。"""
+    """Convert a TextGenerationRequest to the OpenAI messages format."""
     messages: list[dict] = []
 
     if request.system_prompt:

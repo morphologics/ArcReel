@@ -1,4 +1,4 @@
-"""AgentCredentialRepository 单元测试。"""
+"""AgentCredentialRepository unit tests."""
 
 from __future__ import annotations
 

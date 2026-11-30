@@ -1,4 +1,4 @@
-"""path_safety：项目目录内路径包含校验，防穿越 + 脏数据容错。"""
+"""path_safety: containment check for paths inside the project directory, guarding against traversal + tolerating dirty data."""
 
 import os
 import sys
@@ -40,6 +40,7 @@ def test_empty_rel_path_returns_false(tmp_path: Path):
 
 
 def test_dirty_type_returns_false(tmp_path: Path):
+    # rel_path comes from a raw project.json field and may be any JSON type; dirty data is treated as "does not exist"
     assert safe_exists(tmp_path, cast(Any, {"oops": 1})) is False
     assert safe_exists(tmp_path, cast(Any, 42)) is False
 
@@ -55,6 +56,7 @@ def test_safe_join_rejects_dotdot(tmp_path: Path):
 
 
 def test_safe_join_rejects_absolute_escape(tmp_path: Path):
+    # Absolute paths drop the base prefix per os.path.join semantics, and must still pass the containment check afterwards
     with pytest.raises(PathTraversalError):
         safe_join(tmp_path, "/etc/passwd")
 
@@ -65,6 +67,9 @@ def test_safe_join_absolute_within_base_allowed(tmp_path: Path):
 
 
 def test_safe_join_rejects_malformed_path(tmp_path: Path):
+    # Embedded NUL byte: expressible in JSON but illegal for the filesystem, and os.path.realpath raises a
+    # native ValueError directly; safe_join must convert it uniformly into PathTraversalError, otherwise call sites that only catch
+    # PathTraversalError would let such dirty data degrade into an unexpected 500.
     with pytest.raises(PathTraversalError):
         safe_join(tmp_path, "bad\x00name.png")
 
@@ -79,6 +84,8 @@ def test_safe_join_base_itself_allowed_with_flag(tmp_path: Path):
 
 
 def test_safe_join_root_base_itself_rejected_by_default():
+    # When base is the filesystem root, base_prefix == base_real, and a candidate path equal to base would also pass the
+    # startswith prefix comparison; regression coverage that allow_base=False must still reject in this case.
     root = Path(os.path.abspath(os.sep))
     with pytest.raises(PathTraversalError):
         safe_join(root, "")

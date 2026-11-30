@@ -1,4 +1,4 @@
-"""目录合成：官方数据取较新的一份，用户副本整条替换官方条目（docs/adr/0099）。"""
+"""Catalog composition: take the newer of the official data, and a user copy replaces the official entry as a whole (docs/adr/0099)."""
 
 from dataclasses import replace
 
@@ -45,6 +45,7 @@ class TestNewestOfficial:
 
 class TestMergeOfficial:
     def test_newer_sync_keeps_entries_only_the_snapshot_has(self):
+        # Sync does not delete model entries: entries deleted upstream keep their last version locally (docs/adr/0103)
         factory = _official("2026-10-01T00:00:00Z", _text("chat", "Chat v1"), _text("legacy"))
         synced = _official("2026-10-20T00:00:00Z", _text("chat", "Chat v2"))
 
@@ -114,6 +115,7 @@ class TestComposeCatalog:
         assert composed.official_entry(mine.key) == _text("chat", "Chat v2")
 
     def test_user_created_entry_stays_user_created_once_official_data_adds_it(self):
+        # A user-created entry later included in official data: still user-created and not following the official one, while the official values are visible (can switch to official data)
         official = _official("2026-10-20T00:00:00Z", _text("homebrew", "Official Homebrew"))
         mine = _text("homebrew", "My Homebrew")
 

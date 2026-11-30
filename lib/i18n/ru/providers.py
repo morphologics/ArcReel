@@ -1,6 +1,7 @@
 """Russian translations for provider registry metadata."""
 
 MESSAGES: dict[str, str] = {
+    # Provider display names
     "provider_name_gemini-aistudio": "AI Studio",
     "provider_name_gemini-vertex": "Vertex AI",
     "provider_name_ark": "Volcengine Ark",

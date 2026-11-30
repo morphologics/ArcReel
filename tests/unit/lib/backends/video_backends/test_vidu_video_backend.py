@@ -1,4 +1,4 @@
-"""ViduVideoBackend 单元测试 — 重点：endpoint 选择、duration 强制、resolution 原样透传、build_request 字段。"""
+"""ViduVideoBackend unit tests -- focus: endpoint selection, duration enforcement, resolution passed through as is, build_request fields."""
 
 from __future__ import annotations
 
@@ -116,7 +116,7 @@ class TestEndpointSelection:
         assert backend._select_endpoint(req) == "/start-end2video"
 
     def test_reference_images_take_priority(self, tmp_path: Path, video_output_path: Path):
-        """有 refs 时即使带 start_image 也应走 reference2video（依实现：refs 先判）。"""
+        """With refs, reference2video should be used even if start_image is given (per the implementation: refs are checked first)."""
         backend = self._backend()
         ref = tmp_path / "ref.png"
         ref.write_bytes(image_bytes())
@@ -157,7 +157,7 @@ class TestCoerceDuration:
 
 
 class TestBuildRequest:
-    """_build_request 是核心串联函数：endpoint 选择 + duration/resolution/aspect_ratio/audio 字段拼装。"""
+    """_build_request is the core wiring function: endpoint selection + assembling the duration/resolution/aspect_ratio/audio fields."""
 
     def test_text2video_body_minimal(self, video_output_path: Path):
         backend = _profile("viduq3-turbo")(api_key="test-key", model="viduq3-turbo")
@@ -184,7 +184,7 @@ class TestBuildRequest:
         [("viduq1", "720p"), ("viduq3-turbo", "4K"), ("unknown-model", "9000p")],
     )
     def test_resolution_is_sent_as_requested(self, video_output_path: Path, model: str, resolution: str):
-        """档位以模型目录条目为准：不在任何本地表里的值也原样下发，由上游拒绝（docs/adr/0104）。"""
+        """Tiers follow the model catalog entry: values in no local table are also sent as is and rejected upstream (docs/adr/0104)."""
         backend = _profile(model)(api_key="test-key", model=model)
         req = VideoGenerationRequest(prompt="x", output_path=video_output_path, resolution=resolution)
 
@@ -244,6 +244,11 @@ class TestBuildRequest:
 
     def test_non_q3_model_does_not_send_audio(self, video_output_path: Path):
         backend = _profile("vidu2.0")(api_key="test-key", model="vidu2.0")
+        # vidu2.0 uses img2video and cannot do text2video.
+        # Using the reference2video path directly here would need a ref; demonstrate via start-image instead.
+        # Use monkeypatch to skip image_to_data_uri.
+        # Simplified: build a text2video request directly to verify audio is not written
+        # -- but vidu2.0 is not in the text2video set, so it should raise.
         req = VideoGenerationRequest(prompt="x", output_path=video_output_path, duration_seconds=4)
         endpoint, body = backend._build_request(req)
         assert endpoint == "/text2video"
@@ -251,7 +256,7 @@ class TestBuildRequest:
 
 
 class TestUnsendableInputsRejected:
-    """端点发不出的输入在组装请求时拒绝，不静默丢弃。"""
+    """Inputs the endpoint cannot send are rejected while assembling the request, not silently dropped."""
 
     @staticmethod
     def _image(tmp_path: Path, name: str) -> Path:
@@ -297,7 +302,7 @@ class TestUnsendableInputsRejected:
 
 
 class TestPromptLength:
-    """prompt 超限一律拒绝，不再客户端静默截断。"""
+    """An over-limit prompt is always rejected; no more silent client-side truncation."""
 
     @pytest.mark.parametrize("model", ["viduq3", "proxy-x"])
     def test_reference_only_endpoint_declares_narrow_limit(self, model: str):
@@ -346,7 +351,7 @@ class TestPromptLength:
         assert body["prompt"] == prompt
 
     def test_text2video_allows_longer_than_reference_limit(self, video_output_path: Path):
-        """端点上限按端点各算：t2v 的 5000 不受 /reference2video 的 2000 牵连。"""
+        """Endpoint limits are computed per endpoint: t2v's 5000 is not dragged down by /reference2video's 2000."""
         backend = _profile("viduq2")(api_key="k", model="viduq2")
         req = VideoGenerationRequest(prompt="字" * 3000, output_path=video_output_path, duration_seconds=8)
         endpoint, body = backend._build_request(req)
@@ -378,7 +383,7 @@ class TestRegistryBackendConsistency:
         assert set(model_info.supported_durations) == expected_durations
 
     def test_duration_resolution_constraints_confines_non_720p_to_4s(self):
-        """8 秒档只出 720p——360p / 1080p 须声明仅 4 秒可选，UI 才不会给出无效的时长×分辨率组合。"""
+        """The 8-second tier only outputs 720p -- 360p / 1080p must declare only 4 seconds as selectable, so the UI does not offer invalid duration x resolution combos."""
         model_info = self._vidu2_model_info()
         assert model_info.duration_resolution_constraints == {"360p": [4], "1080p": [4]}
 
@@ -395,6 +400,7 @@ class TestRegistryBackendConsistency:
             d for (m, ep), ds in _DURATION_RULES.items() if m == name and ep != "/reference2video" for d in ds
         }
         reference = set(_DURATION_RULES.get((name, "/reference2video"), []))
+        # For models that only do reference-to-video, the selectable durations are those of the reference-to-video endpoint.
         allowed = non_reference or reference
         extra = set(model_info.supported_durations) - allowed
         assert not extra, f"目录 vidu/{name} 的 supported_durations 含端点时长表外的 {sorted(extra)}"
@@ -405,7 +411,7 @@ class TestRegistryBackendConsistency:
 
 
 class TestCreateTask413:
-    """413 规整：_create_task 透出保留状态码的 httpx.HTTPStatusError（咽喉层据此降档）。"""
+    """413 normalization: _create_task surfaces an httpx.HTTPStatusError that keeps the status code (the choke-point layer downgrades by it)."""
 
     async def test_create_task_413_surfaces_httpstatuserror_no_retry(self):
         from unittest.mock import AsyncMock, MagicMock
@@ -431,7 +437,7 @@ class TestCreateTask413:
 
 
 class TestCreateTaskAmbiguity:
-    """create 阶段按「请求是否确定送达」收窄重试，避免重复建任务 + 重复计费。"""
+    """The create phase narrows retries by "whether the request definitely arrived", avoiding duplicate tasks + double billing."""
 
     async def test_read_timeout_fails_fast_with_manual_retry_hint(self):
         from unittest.mock import AsyncMock

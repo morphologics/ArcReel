@@ -12,12 +12,13 @@ from lib.references.reference_admission import (
 )
 from lib.references.reference_catalog import build_reference_catalog
 
+#: Asset names with combining diacritics (Vietnamese): the two encodings look the same on screen but differ in bytes; cases for the coordinate system of asset name comparison.
 _NAME_NFC = unicodedata.normalize("NFC", "Hiếu")
 _NAME_NFD = unicodedata.normalize("NFD", "Hiếu")
 
 
 def _project(**buckets: dict[str, object]) -> dict[str, object]:
-    """按资产类型名给出 project.json 载荷（``characters`` 等桶键从 ASSET_SPECS 取）。"""
+    """Give the project.json payload by asset type name (bucket keys such as ``characters`` are taken from ASSET_SPECS)."""
     return {ASSET_SPECS[asset_type].bucket_key: bucket for asset_type, bucket in buckets.items()}
 
 
@@ -30,7 +31,7 @@ def _catalog(**buckets: dict[str, object]):
 
 
 def test_sheet_required_types_exclude_product():
-    """商品没有资产图时原图直接进下游参考（ADR 0034），不进阻断轴。"""
+    """When a product has no asset sheet its original image goes straight into downstream references (ADR 0034), not into the blocking axis."""
     assert set(ASSET_SPECS) - {"product"} == SHEET_REQUIRED_ASSET_TYPES
 
 
@@ -50,7 +51,7 @@ def test_registered_reference_with_sheet_is_admitted(asset_type: str):
 
 @pytest.mark.parametrize("asset_type", sorted(SHEET_REQUIRED_ASSET_TYPES))
 def test_registered_reference_without_sheet_blocks_and_names_it(asset_type: str):
-    """没有资产图即阻断，并列出名称——原图不再顶替（ADR 0073）。"""
+    """No asset sheet means blocked, with the name listed; the original image no longer stands in (ADR 0073)."""
     catalog = _catalog(**{asset_type: {"甲": {"reference_image": "uploads/raw.png"}}})
 
     admission = admit_references(catalog, references=[(asset_type, "甲")])
@@ -61,7 +62,7 @@ def test_registered_reference_without_sheet_blocks_and_names_it(asset_type: str)
 
 
 def test_product_without_sheet_is_admitted():
-    """商品原图是保真验收锚点，缺资产图不阻断。"""
+    """A product's original image is the fidelity acceptance anchor; a missing asset sheet does not block."""
     catalog = _catalog(product={"可乐": {"reference_images": ["uploads/a.png"]}})
 
     assert admit_references(catalog, references=[("product", "可乐")]).admitted is True
@@ -74,7 +75,7 @@ def test_empty_sheet_field_counts_as_no_sheet():
 
 
 def test_non_dict_asset_entry_counts_as_no_sheet():
-    """外部编辑写坏的条目按没有资产图处理，不抛异常。"""
+    """Entries broken by external edits are treated as having no asset sheet, without raising."""
     catalog = _catalog(character={"甲": "坏数据"})
 
     assert admit_references(catalog, references=[("character", "甲")]).without_sheet == (("character", "甲"),)
@@ -91,7 +92,7 @@ def test_unregistered_reference_blocks_and_names_it():
 
 
 def test_pre_derived_unregistered_names_join_the_same_axis():
-    """正文派生已认定未登记的名字（含删资产后的残留引用）直接进阻断轴。"""
+    """Names the body derivation has already judged unregistered (including leftover references after deleting an asset) go straight into the blocking axis."""
     catalog = _catalog(character={"张三": _sheet("character")})
 
     admission = admit_references(catalog, references=[("character", "张三")], unregistered=["已删除的道具"])
@@ -117,14 +118,14 @@ def test_repeated_sheetless_reference_is_reported_once():
 
 
 def test_lookup_does_not_borrow_registration_from_another_type():
-    """跨类型重名不折叠：场景位写的名字只在场景表里登记才算数。"""
+    """Same names across types are not folded: a name written in a scene slot only counts if registered in the scene table."""
     catalog = _catalog(character={"月台": _sheet("character")})
 
     assert admit_references(catalog, references=[("scene", "月台")]).unregistered == ("月台",)
 
 
 def test_name_comparison_is_unicode_normalized():
-    """资产表以 NFC 落盘、剧本以 NFD 写同一个名字时判为已登记。"""
+    """When the asset table is stored in NFC and the script writes the same name in NFD, it is judged registered."""
     catalog = _catalog(character={_NAME_NFC: _sheet("character")})
 
     assert admit_references(catalog, references=[("character", _NAME_NFD)]).admitted is True
@@ -152,7 +153,7 @@ def test_storyboard_item_reads_every_reference_field():
 
 @pytest.mark.parametrize("char_field", ["characters_in_segment", "characters_in_scene", "characters_in_shot"])
 def test_storyboard_item_covers_every_skeleton_character_field(char_field: str):
-    """三种骨架的角色名单字段共用同一判定，谁都不能漏过未登记引用。"""
+    """The character list fields of the three skeletons share one check; none may let an unregistered reference slip through."""
     catalog = _catalog(character={})
 
     assert admit_storyboard_item(catalog, {char_field: ["李四"]}).unregistered == ("李四",)
@@ -160,7 +161,7 @@ def test_storyboard_item_covers_every_skeleton_character_field(char_field: str):
 
 @pytest.mark.parametrize("raw", [None, "张三", 7, {"name": "张三"}], ids=["缺字段", "字符串", "数字", "对象"])
 def test_storyboard_item_skips_non_list_reference_fields(raw: object):
-    """脏剧本的引用字段不打成 500，跳过而不抛。"""
+    """Reference fields of a dirty script do not cause a 500; they are skipped without raising."""
     catalog = _catalog(character={})
 
     assert admit_storyboard_item(catalog, {"characters_in_shot": raw}).admitted is True
@@ -177,7 +178,7 @@ def test_non_mapping_item_is_admitted():
 
 
 def test_storyboard_items_merge_gaps_across_the_batch():
-    """整批一次报全缺口：逐条报出会让用户提交多次才看全要改什么。"""
+    """All gaps of the whole batch are reported at once: reporting one at a time would make the user submit several times to see everything to fix."""
     catalog = _catalog(character={"张三": {}})
     items = [
         {"characters_in_shot": ["张三", "李四"]},

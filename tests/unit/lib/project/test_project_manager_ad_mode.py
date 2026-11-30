@@ -1,7 +1,7 @@
-"""广告/短片项目创建：project.json 专属字段与恒单集结构。
+"""Creating ad/short projects: project.json-specific fields and the always-single-episode structure.
 
-只断言外部行为：调用 create_project_metadata 后读 project.json 形状，
-不触碰 ProjectManager 内部实现。
+Only external behavior is asserted: read the shape of project.json after calling create_project_metadata,
+without touching ProjectManager internals.
 """
 
 from __future__ import annotations

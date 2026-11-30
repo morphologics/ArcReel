@@ -1,12 +1,13 @@
-"""验证响应：拿一份供应商的真实响应，逐条路径报告命中情况与最终判定，零费用。
+"""Check response: take a real provider response and report, path by path, what matched and the final verdict, at zero cost.
 
-逐条求值与运行时读的是同一份归一化规则（:func:`normalize_extract_spec`），最终判定则直接调运行时
-按媒体类型选用的那一份判读函数（视频 :func:`extract_provider_state`、图片
-:func:`extract_image_state`）——验证之所以能替代真花钱的调用，全靠这两处不另写一遍。
-本模块产出的报告同时是测试连接结果体里的「逐阶段提取」段。
+Per-path evaluation reads the same normalised rules as the runtime (:func:`normalize_extract_spec`), and the final
+verdict calls directly the interpretation function the runtime picks per media type (video
+:func:`extract_provider_state`, image :func:`extract_image_state`) -- checking can replace a paid call only because
+these two are not written a second time. The report this module produces is also the "per-stage extraction" section
+of the test connection result.
 
-``image_b64`` 取到的是整张图的 base64，报告里只给解出的字节数（解不出图片时为 ``None``），
-不回显原串。
+``image_b64`` yields the base64 of the whole image; the report only gives the decoded byte count (``None`` when it
+cannot be decoded into an image) and does not echo the original string.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from lib.custom_provider.declarative_image_backend import ImageJobState, decode_
 
 from .errors import EndpointTestDefinitionError
 
+#: The three checkable sections. ``result`` only exists when the definition declares a secondary fetch section.
 STAGES = ("submit", "poll", "result")
 
 _STATE_READERS: dict[str, StateReader[Any]] = {
@@ -45,7 +47,7 @@ _STATE_READERS: dict[str, StateReader[Any]] = {
 
 @dataclass(frozen=True)
 class PathAttempt:
-    """优先级数组里的一条路径的求值结果。"""
+    """Evaluation result of one path in the priority array."""
 
     path: str
     json_decode: bool
@@ -55,7 +57,7 @@ class PathAttempt:
 
 @dataclass(frozen=True)
 class FieldExtraction:
-    """一个 extract 键的完整报告：逐条路径 + 最终取到的值。"""
+    """Full report for one extract key: per-path results + the value finally obtained."""
 
     key: str
     attempts: tuple[PathAttempt, ...]
@@ -64,7 +66,7 @@ class FieldExtraction:
 
 @dataclass(frozen=True)
 class StageReport:
-    """一节的验证结果。``status`` 与 ``verdict`` 取自运行时的判读实现。"""
+    """Check result of one section. ``status`` and ``verdict`` come from the runtime's interpretation implementation."""
 
     stage: str
     fields: tuple[FieldExtraction, ...]
@@ -73,6 +75,7 @@ class StageReport:
     status: str | None
     video_url: str | None
     image_url: str | None
+    #: Decoded byte count of the image obtained via ``image_b64``; ``None`` when not obtained or not decodable into an image.
     image_bytes: int | None
     error: str | None
     result_id: str | None
@@ -80,7 +83,7 @@ class StageReport:
 
 
 def parse_response_body(raw: object) -> object:
-    """把粘进来的响应体归一：字符串先按 JSON 解析，解析不了就按原始字符串验证。"""
+    """Normalise the pasted response body: a string is parsed as JSON first, and if that fails it is checked as a raw string."""
     if not isinstance(raw, str):
         return raw
     try:
@@ -90,10 +93,13 @@ def parse_response_body(raw: object) -> object:
 
 
 def check_response(definition: Mapping[str, Any], stage: str, response_body: object) -> StageReport:
-    """验证一节的取值路径与状态映射。定义须已过共享校验器。
+    """Check one section's value paths and status mapping. The definition must already have passed the shared validator.
 
     Raises:
-        EndpointTestDefinitionError: 该节不存在，或提取规则在这份响应上无法求值。
+        EndpointTestDefinitionError: the section does not exist, or the extraction rules cannot be evaluated on this response.
+
+
+    Raises:
     """
     section = definition.get(stage)
     if stage not in STAGES or not isinstance(section, Mapping):
@@ -101,6 +107,9 @@ def check_response(definition: Mapping[str, Any], stage: str, response_body: obj
     extract = section["extract"]
     fields = tuple(_field_reports(extract, response_body))
     values = {field.key: field.value for field in fields}
+    # The submit section has no status to read: any 2xx counts as a successful submission, and the criterion is whether a
+    # task_id can be obtained. The secondary fetch section is read by the runtime as "succeeded" -- that section can only
+    # be sent after polling has judged success.
     try:
         state = _runtime_state(definition, stage, extract, response_body)
     except DeclarativeRuntimeError as exc:
@@ -123,7 +132,7 @@ def check_response(definition: Mapping[str, Any], stage: str, response_body: obj
 
 
 def stage_report_payload(report: StageReport) -> dict[str, Any]:
-    """把一节提取报告拍平成接口契约的形状。验证响应与测试连接共用同一形状。"""
+    """Flatten a section's extraction report into the shape of the API contract. Check response and test connection share the same shape."""
     return {
         "stage": report.stage,
         "fields": [
@@ -168,7 +177,7 @@ def _runtime_state(
 
 
 def _task_id(value: object | None) -> str | None:
-    """与运行时同一条口径：列表与对象不算命中，标量按字符串化收。"""
+    """Same rule as the runtime: lists and objects don't count as a match; scalars are taken stringified."""
     if isinstance(value, (list, dict)):
         return None
     return text_or_none(value)
@@ -182,7 +191,7 @@ def _image_bytes(text: str) -> int | None:
 
 
 def _image_summary(value: object | None) -> object | None:
-    """``image_b64`` 的命中值换成字节数摘要。"""
+    """Replace the matched value of ``image_b64`` with a byte count summary."""
     if value is None:
         return None
     text = text_or_none(value)
@@ -216,6 +225,7 @@ def _field_report(key: str, spec: object, body: object) -> FieldExtraction:
     value: object | None = None
     for item in paths:
         try:
+            # Each path goes through the same extract_value: priority semantics, the json_decode suffix and accept filtering have only one implementation.
             hit = extract_value({"paths": [item], "accept": accept}, body)
         except JsonPathEvaluationError as exc:
             raise EndpointTestDefinitionError.from_render_failure(key, exc) from exc

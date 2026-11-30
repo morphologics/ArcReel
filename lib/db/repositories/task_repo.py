@@ -39,11 +39,11 @@ def _active_dedupe_clauses(
     script_file: str | None,
     resource_type: str | None,
 ) -> list[ColumnElement[bool]]:
-    """``idx_tasks_dedupe_active`` 去重键中与 ``resource_id`` 无关的那部分匹配条件。
+    """The part of the ``idx_tasks_dedupe_active`` dedupe key match conditions that does not involve ``resource_id``.
 
-    ``enqueue`` 的 ``IntegrityError`` 回查与 :meth:`TaskRepository.get_active_tasks_for_resources`
-    共用这一份，去重口径只有一处定义。``script_file`` / ``resource_type`` 以空串归一，与索引
-    表达式里的 ``COALESCE`` 对齐。
+    The ``IntegrityError`` lookup in ``enqueue`` and :meth:`TaskRepository.get_active_tasks_for_resources` share this,
+    so the dedupe rule is defined in one place. ``script_file`` / ``resource_type`` are normalised to empty string,
+    aligned with ``COALESCE`` in the index expression.
     """
     return [
         Task.project_name == project_name,
@@ -56,6 +56,9 @@ def _active_dedupe_clauses(
 
 
 def _encode_bounded_cascade_failure(*, dependency_task_id: str, reason: str) -> str:
+    # When the upstream reason is itself a cascade string, collapse to the root cause first: layer-by-layer wrapping grows
+    # near-exponentially, and trimming a deep chain can only cut the inner envelope mid-JSON, which readers would embed as
+    # plain text into localised messages. After collapsing, string length is independent of chain depth.
     reason = collapse_cascade_reason(reason)
     encoded = encode_failure("cascade_blocked_dependency", dependency_task_id=dependency_task_id, reason=reason)
     if len(encoded) <= FAILURE_MESSAGE_LIMIT:
@@ -63,6 +66,9 @@ def _encode_bounded_cascade_failure(*, dependency_task_id: str, reason: str) -> 
 
     overhead = len(encode_failure("cascade_blocked_dependency", dependency_task_id=dependency_task_id, reason=""))
     budget = max(FAILURE_MESSAGE_LIMIT - overhead, 0)
+    # JSON escaping (quotes/backslashes in reason) can make a budget-sized reason slightly exceed budget once encoded; always
+    # narrow via bound_reason to keep the structured reason valid, and never re-truncate the trimmed result by raw characters
+    # (that would cut off the JSON tail). In the rare case iterations still exceed it, accept slightly exceeding _MAX_ERROR_MESSAGE_LEN rather than writing broken JSON.
     for _ in range(5):
         reason = bound_reason(reason, budget)
         encoded = encode_failure("cascade_blocked_dependency", dependency_task_id=dependency_task_id, reason=reason)
@@ -149,7 +155,7 @@ def task_event_record(row: Task, *, status: str | None = None) -> dict[str, Any]
 
 
 class TaskNotCancellableError(Exception):
-    """任务已开始执行，不可取消：取消只对 queued 开放，执行中的任务照常跑完。"""
+    """The task has started running and cannot be cancelled: cancellation is only open to queued tasks; running tasks run to completion."""
 
     def __init__(self, task_id: str) -> None:
         super().__init__(f"Task '{task_id}' is running and cannot be cancelled")
@@ -159,9 +165,11 @@ class TaskNotCancellableError(Exception):
 class TaskRepository(BaseRepository):
     def __init__(self, session: AsyncSession):
         super().__init__(session)
+        # Task terminal states landed in this session, for the upper layer (GenerationQueue) to publish project events after the
+        # transaction commits. Collected here rather than recorded by each terminal method: all terminal transitions (incl.
+        # cascade fail/cascade cancel, bulk queue cancel) funnel through _record_terminal_event, so one hook covers everything.
         self.terminal_events: list[dict[str, Any]] = []
         # New tasks created in this session (task_queued), published after the commit like the terminal states.
-        # 该 session 内新建的任务（task_queued），与终态一样在提交后发布。
         self.lifecycle_events: list[dict[str, Any]] = []
 
     def _record_terminal_event(self, task: Task, *, status: str) -> None:
@@ -254,7 +262,6 @@ class TaskRepository(BaseRepository):
             resource_type=resource_type,
             payload_json=_json_dumps(payload or {}),
             # A deduplicated enqueue keeps the existing task's snapshot: that task is the attempt.
-            # 被去重的入队保留已有任务的快照：那个任务才是这次尝试。
             request_snapshot_json=_json_dumps(request_snapshot) if request_snapshot is not None else None,
             status="queued",
             source=source,
@@ -274,6 +281,7 @@ class TaskRepository(BaseRepository):
             await self.session.flush()
         except IntegrityError:
             await self.session.rollback()
+            # Unique partial index violation: an active task already exists
             result = await self.session.execute(
                 select(Task)
                 .where(
@@ -550,6 +558,7 @@ class TaskRepository(BaseRepository):
             GenerationBatch.user_id == user_id,
         )
         if self.session.get_bind().dialect.name == "postgresql":
+            # Serialize with membership FK checks before the fresh-snapshot delete.
             await self.session.execute(select(GenerationBatch.batch_id).where(*scope).with_for_update())
         result = await self.session.execute(
             sa_delete(GenerationBatch).where(
@@ -571,12 +580,12 @@ class TaskRepository(BaseRepository):
         resource_type: str | None = None,
         user_id: str = DEFAULT_USER_ID,
     ) -> list[dict[str, Any]]:
-        """查询命中 ``idx_tasks_dedupe_active`` 去重键、当前处于活动态的任务。
+        """Query currently active tasks that hit the ``idx_tasks_dedupe_active`` dedupe key.
 
-        match 条件与 :meth:`enqueue` 的 ``IntegrityError`` 分支共用
-        :func:`_active_dedupe_clauses`，供调用方在真正入队前探测冲突并拒绝，而不是让
-        ``enqueue`` 的原子去重悄悄回退到既有任务。结果按入队时间定序，调用方据此
-        组织的文案不随实现漂移。
+        The match conditions are shared with the ``IntegrityError`` branch of :meth:`enqueue` via
+        :func:`_active_dedupe_clauses`, so callers can detect conflicts and refuse before actually enqueuing, instead of
+        letting ``enqueue``'s atomic dedupe silently fall back to the existing task. Results are ordered by enqueue time, so
+        messages callers build from them do not drift with the implementation.
         """
         if not resource_ids:
             return []
@@ -596,6 +605,7 @@ class TaskRepository(BaseRepository):
         )
         return [_task_to_dict(t) for t in result.scalars().all()]
 
+    # NOTE: In multi-user mode, override this method to add user_id filtering
     async def claim_next(
         self,
         media_type: str,
@@ -628,6 +638,7 @@ class TaskRepository(BaseRepository):
         params: dict[str, Any] = {"media_type": media_type}
         provider_filter = ""
         if pool_full_providers:
+            # Both SQLite and PG support expanding bindparam: list form + NOT IN (:providers)
             provider_filter = "AND (tasks.provider_id IS NULL OR tasks.provider_id NOT IN :providers)"
             params["providers"] = tuple(pool_full_providers)
         ownership_filter = ""
@@ -635,6 +646,7 @@ class TaskRepository(BaseRepository):
             ownership_filter = "AND tasks.task_id NOT IN :owned_ids"
             params["owned_ids"] = tuple(owned_task_ids)
 
+        # Use raw SQL for the dependency join (clearer than ORM for self-join)
         raw_stmt = text(f"""
             SELECT tasks.task_id
             FROM tasks
@@ -663,6 +675,7 @@ class TaskRepository(BaseRepository):
 
         target_task_id = row[0]
 
+        # Update to running atomically; check rowcount to guard against concurrent claims
         update_result = await self.session.execute(
             update(Task)
             .where(Task.task_id == target_task_id, Task.status == "queued")
@@ -673,10 +686,12 @@ class TaskRepository(BaseRepository):
             )
         )
         if rowcount(update_result) == 0:
+            # Another worker claimed this task between our SELECT and UPDATE
             await self.session.rollback()
             return None
         await self.session.flush()
 
+        # Reload task
         result = await self.session.execute(select(Task).where(Task.task_id == target_task_id))
         running_task = result.scalar_one()
         task_data = _task_to_dict(running_task)
@@ -713,10 +728,10 @@ class TaskRepository(BaseRepository):
         return affected
 
     async def mark_failed(self, task_id: str, error_message: str) -> int:
-        """SQL `WHERE status='running'` 守卫；返回受影响行数。
+        """SQL `WHERE status='running'` guard; returns the affected row count.
 
-        rows=0 表示任务已不在 running（已由别的路径落终态），该写入不生效，调用方只记录。
-        级联失败（依赖 task）走独立路径。
+        rows=0 means the task is no longer running (another path landed a terminal state); the write has no effect and the caller only logs.
+        Cascade failure (dependent tasks) uses a separate path.
         """
         affected = await self._mark_failed_running(task_id=task_id, error_message=error_message)
         if affected == 0:
@@ -727,10 +742,10 @@ class TaskRepository(BaseRepository):
         return affected
 
     async def retry_artifact_download(self, task_id: str) -> dict[str, Any]:
-        """把可恢复的下载失败任务原地翻回 running，并重开原 ApiCall 供 resume 结算。
+        """Flip a recoverable download-failed task back to running in place and reopen the original ApiCall for resume settlement.
 
-        派发所需的 ``provider_id`` 一并作为资格条件：状态一旦翻成 running，本方法就已提交，
-        派发侧再拒绝就没有回滚点，任务会永久停在 running 上无人接手。
+        The ``provider_id`` needed for dispatch is also a qualifying condition: once the status flips to running this method
+        has committed, and if dispatch then refused there would be no rollback point; the task would stay running forever with nobody picking it up.
         """
         stored_version = cast(Task.updated_at, String)
         result = await self.session.execute(
@@ -749,6 +764,12 @@ class TaskRepository(BaseRepository):
             or not task.provider_id
         ):
             raise ValueError(f"task is not eligible for artifact download retry: {task_id}")
+        # For tasks that landed artifact_download_failed, the call may be stuck at failed (settled after the first download was
+        # exhausted) or at pending (download exhausted on the resume path, with a window between settlement and the task status
+        # flip). Both are accepted and flipped back to pending in place: still the same call, no new billing row; the previous
+        # download's failure text and machine code are cleared too, otherwise after a successful retry resume settlement only
+        # flips the status and this success row would keep showing download_failed.
+        # The call row is looked up via ``api_calls.task_id``: that is the single source of truth for the task-call link.
         call_row = await self.session.execute(
             select(ApiCall.id)
             .where(
@@ -790,7 +811,7 @@ class TaskRepository(BaseRepository):
         return _task_to_dict(refreshed.scalar_one())
 
     async def _mark_failed_running(self, *, task_id: str, error_message: str) -> int:
-        """单点：将 running task 标 failed；返回受影响行数。不 commit。"""
+        """Single point: mark a running task failed; returns the affected row count. No commit."""
         now = utc_now()
         update_result = await self.session.execute(
             update(Task)
@@ -813,7 +834,7 @@ class TaskRepository(BaseRepository):
         return affected
 
     async def _mark_failed_queued_dep(self, *, task_id: str, error_message: str) -> int:
-        """级联专用：将 queued 依赖 task 标 failed；返回受影响行数。不 commit。"""
+        """Cascade only: mark a queued dependent task failed; returns the affected row count. No commit."""
         now = utc_now()
         update_result = await self.session.execute(
             update(Task)
@@ -836,9 +857,9 @@ class TaskRepository(BaseRepository):
         return affected
 
     async def _cascade_failed_queued(self, *, task_id: str, error_message: str) -> int:
-        """按依赖链级联标失败。`error_message` 沿链条原样传递（根因，不随层数重新嵌套），
-        每层只把自己的直接阻塞方 `task_id` 写入编码——避免深层依赖链把上一层的完整编码串
-        再嵌套进新一层 JSON 造成的近指数增长与落库截断损坏。
+        """Cascade failure along the dependency chain. `error_message` is passed down the chain as is (the root cause, not
+        re-nested per level); each level only writes its direct blocker's `task_id` into the encoding, avoiding the
+        near-exponential growth and truncation corruption from nesting the previous level's full encoding into new JSON.
         """
         result = await self.session.execute(
             select(Task.task_id)
@@ -861,10 +882,10 @@ class TaskRepository(BaseRepository):
         return cascaded
 
     async def get_cancel_preview(self, task_id: str) -> dict[str, Any]:
-        """预览取消某个排队中任务的影响范围：列出会被一并取消的排队中下游。
+        """Preview the impact of cancelling a queued task: list the queued downstream tasks that would be cancelled with it.
 
-        取消只对 ``queued`` 开放；执行中的任务抛 ``TaskNotCancellableError``。终态任务照常
-        返回摘要，由调用方决定是否继续。
+        Cancellation is only open to ``queued``; running tasks raise ``TaskNotCancellableError``. Terminal tasks still return
+        a summary and the caller decides whether to proceed.
         """
         result = await self.session.execute(self._scope_query(select(Task).where(Task.task_id == task_id), Task))
         task = result.scalar_one_or_none()
@@ -885,7 +906,7 @@ class TaskRepository(BaseRepository):
         return {"task": task_summary, "cascaded": cascaded}
 
     async def _collect_queued_dependents(self, task_id: str) -> list[dict[str, Any]]:
-        """递归收集依赖于 task_id 的所有 queued 任务摘要。"""
+        """Recursively collect summaries of all queued tasks depending on task_id."""
         result = await self.session.execute(
             select(Task.task_id, Task.task_type, Task.resource_id, Task.project_name)
             .where(
@@ -902,13 +923,13 @@ class TaskRepository(BaseRepository):
         return dependents
 
     async def cancel_task(self, task_id: str) -> dict[str, Any]:
-        """取消一个排队中的任务，并级联取消依赖它的排队中下游。
+        """Cancel a queued task and cascade-cancel the queued downstream tasks depending on it.
 
-        - ``queued`` → ``cancelled('user')``，下游 ``cancelled('cascade')``（含 grandchildren）；
-        - ``running`` → 抛 ``TaskNotCancellableError``，任务照常跑完；
-        - 终态（succeeded/failed/cancelled）→ ``skipped_terminal``。
+        - ``queued`` -> ``cancelled('user')``, downstream ``cancelled('cascade')`` (incl. grandchildren);
+        - ``running`` -> raises ``TaskNotCancellableError``, the task runs to completion;
+        - terminal (succeeded/failed/cancelled) -> ``skipped_terminal``.
 
-        读到 queued 后 UPDATE 前被 worker 认领的竞态同样按 running 拒绝。
+        The race where a worker claims the task after it was read as queued but before the UPDATE is also refused as running.
         """
         result = await self.session.execute(self._scope_query(select(Task).where(Task.task_id == task_id), Task))
         task = result.scalar_one_or_none()
@@ -939,11 +960,11 @@ class TaskRepository(BaseRepository):
         cancelled: list[dict[str, Any]],
         from_statuses: tuple[str, ...] = ("queued",),
     ) -> dict[str, Any] | None:
-        """把 ``from_statuses`` 内的任务落 cancelled 终态，再级联取消排队中的下游。
+        """Land tasks in ``from_statuses`` in the cancelled terminal state, then cascade-cancel queued downstream tasks.
 
-        用户取消只从 ``queued`` 转移；进程级打断经 ``finalize_interrupted`` 额外放行
-        ``running``。下游依赖上游完成才会被认领，上游未完成时下游必然仍在排队，级联只需
-        处理 ``queued``。UPDATE 影响 0 行时返回 None。
+        User cancellation only transitions from ``queued``; process-level interruption via ``finalize_interrupted``
+        additionally allows ``running``. Downstream tasks are only claimed after upstream completes, so while upstream is
+        unfinished downstream is necessarily still queued and the cascade only needs to handle ``queued``. Returns None when the UPDATE affects 0 rows.
         """
         now = utc_now()
         stmt = (
@@ -984,16 +1005,17 @@ class TaskRepository(BaseRepository):
         endpoint: str | None = None,
         base_url: str | None = None,
     ) -> None:
-        """单独事务持久化 provider_job_id；不带 WHERE 状态守卫（worker 内调用，确定是 running）。
+        """Persist provider_job_id in a separate transaction; no WHERE status guard (called inside the worker, known to be running).
 
-        端点信息按维度分列：``endpoint`` 是协议标识（只有自定义供应商有），落 ``provider_endpoint``；
-        ``base_url`` 是本次实际请求的域名（两类供应商通用），落 ``submitted_base_url``。两者都与
-        job_id 同一次 UPDATE 落地：域名必须与 job_id 同时可见，否则续跑拿到 job_id 却无从回放原
-        域名；协议标识同批落地，这笔供应商任务的协议归属才可查。None 时不写对应列——保留既有值比
-        清空更安全（清空等于丢掉协议归属 / 放弃回放）。
+        Endpoint info is split by dimension: ``endpoint`` is the protocol identifier (custom providers only), stored in
+        ``provider_endpoint``; ``base_url`` is the domain actually requested this time (both kinds of providers), stored in
+        ``submitted_base_url``. Both land in the same UPDATE as job_id: the domain must be visible together with job_id,
+        otherwise resume would have the job_id but no way to replay the original domain; the protocol identifier lands in the
+        same batch so this provider job's protocol attribution can be queried. When None the column is not written: keeping
+        the existing value is safer than clearing it (clearing means losing protocol attribution / giving up replay).
 
-        失败抛异常，由 worker finally 兜底 mark_failed（ADR 0007 fail-fast：未持久化的
-        submit 视为整笔失败，避免「幽灵任务」继续在 provider 端跑而 DB 已忘）。
+        Failure raises, and the worker's finally falls back to mark_failed (ADR 0007 fail-fast: an unpersisted submit counts
+        as a total failure, avoiding "ghost tasks" that keep running at the provider while the DB has forgotten them).
         """
         now = utc_now()
         values: dict[str, Any] = {"provider_job_id": job_id, "updated_at": now}
@@ -1032,12 +1054,13 @@ class TaskRepository(BaseRepository):
         await self.session.commit()
 
     async def persist_execution_provider_id(self, task_id: str, provider_id: str) -> None:
-        """改写 ``task.provider_id`` 这份排队记录，worker 的池满过滤与槽位归属都按它走。
+        """Rewrite ``task.provider_id``, the queued record that the worker's full-pool filtering and slot attribution go by.
 
-        写入时机：认领时推算了 provider 的任务（没有记录的存量任务，或记录的 provider 已不支持该
-        媒体类型）写回推算值；执行入口按项目现状解析出的 provider 与记录不一致时，回队前写入实际值，
-        下一次认领即落到新 provider 的槽位。
-        它不锁定 model，也不是执行身份。不带 WHERE 状态守卫，与 ``persist_provider_job_id`` 同理。
+        When written: tasks whose provider was inferred at claim time (legacy tasks without a record, or whose recorded
+        provider no longer supports the media type) write back the inferred value; when the execution entry point resolves a
+        provider from the project's current state that differs from the record, the actual value is written before requeuing,
+        so the next claim lands in the new provider's slot. It does not pin the model and is not the execution identity. No
+        WHERE status guard, for the same reason as ``persist_provider_job_id``.
         """
         now = utc_now()
         await self.session.execute(
@@ -1046,18 +1069,19 @@ class TaskRepository(BaseRepository):
         await self.session.commit()
 
     async def list_orphan_tasks_on_start(self) -> list[dict[str, Any]]:
-        """返回 running 状态任务用于重启自愈（ADR 0007）。"""
+        """Return running tasks for restart self-healing (ADR 0007)."""
         result = await self.session.execute(
             select(Task).where(Task.status == "running").order_by(Task.updated_at.asc())
         )
         return [_task_to_dict(t) for t in result.scalars().all()]
 
     async def finalize_interrupted(self, task_id: str) -> int:
-        """进程级打断的兜底：把被打断的 queued / running 任务落 cancelled，返回受影响行数。
+        """Fallback for process-level interruption: land interrupted queued / running tasks as cancelled; returns the affected row count.
 
-        执行协程被进程级原因（事件循环拆除、关停超时等）打断时由 worker 调用，让任务不停在
-        ``running``、不在每次重启时被重启自愈重新拉起。这不是用户取消：用户取消只对 queued
-        开放，见 ``cancel_task``。本 task 落终态后级联取消排队中的下游。
+        Called by the worker when the execution coroutine is interrupted for process-level reasons (event loop teardown,
+        shutdown timeout, etc.), so the task is not left ``running`` and restarted by self-healing on every restart. This is
+        not user cancellation: user cancellation is only open to queued, see ``cancel_task``. After this task lands its
+        terminal state, queued downstream tasks are cascade-cancelled.
         """
         data = await self._mark_cancelled(
             task_id,
@@ -1069,7 +1093,7 @@ class TaskRepository(BaseRepository):
         return 1 if data is not None else 0
 
     async def get_cancel_all_preview(self, project_name: str, *, exclude_media_types: Collection[str] = ()) -> int:
-        """返回项目中当前 queued 状态的任务数量；``exclude_media_types`` 里的媒体类型不计。"""
+        """Return the number of currently queued tasks in the project; media types in ``exclude_media_types`` are not counted."""
         stmt = (
             select(func.count())
             .select_from(Task)
@@ -1083,7 +1107,7 @@ class TaskRepository(BaseRepository):
     async def cancel_all_queued(
         self, project_name: str, *, exclude_media_types: Collection[str] = ()
     ) -> dict[str, Any]:
-        """取消项目中所有 queued 任务；``exclude_media_types`` 里的媒体类型不取消。"""
+        """Cancel all queued tasks in the project; media types in ``exclude_media_types`` are not cancelled."""
         queued_result = await self.session.execute(
             self._scope_query(
                 select(Task).where(
@@ -1098,6 +1122,7 @@ class TaskRepository(BaseRepository):
         if not task_ids:
             return {"cancelled_count": 0, "skipped_running_count": 0}
 
+        # UPDATE does not go through _scope_query (which only accepts Select); target rows are restricted by the set of ids queried within scope
         now = utc_now()
         stmt = (
             update(Task)
@@ -1120,6 +1145,7 @@ class TaskRepository(BaseRepository):
             self._record_terminal_event(updated_task, status="cancelled")
 
         await self.session.commit()
+        # In a race some tasks may be claimed by a worker before the UPDATE; skipped = expected cancellations - actual cancellations
         skipped = len(task_ids) - cancelled_count
         return {
             "cancelled_count": cancelled_count,
@@ -1127,13 +1153,14 @@ class TaskRepository(BaseRepository):
         }
 
     async def requeue_running(self, *, limit: int = 1000) -> int:
-        """救援扳手：批量把 running 任务回队（保留供 ops 手动执行）。
+        """Rescue wrench: bulk requeue running tasks (kept for manual ops use).
 
-        Worker 启动期不再自动调，改走 ``list_orphan_tasks_on_start`` + ``resume_video``（ADR 0007）。
+        The worker no longer calls this at startup; it uses ``list_orphan_tasks_on_start`` + ``resume_video`` instead (ADR 0007).
         """
         now = utc_now()
         limit = max(1, min(5000, limit))
 
+        # Step 1: collect task_ids to requeue
         id_result = await self.session.execute(
             select(Task.task_id).where(Task.status == "running").order_by(Task.updated_at.asc()).limit(limit)
         )
@@ -1141,6 +1168,7 @@ class TaskRepository(BaseRepository):
         if not task_ids:
             return 0
 
+        # Step 2: batch UPDATE — single round-trip for all tasks
         await self.session.execute(
             update(Task)
             .where(Task.task_id.in_(task_ids), Task.status == "running")
@@ -1155,6 +1183,7 @@ class TaskRepository(BaseRepository):
         )
         await self.session.flush()
 
+        # Step 3: reload updated tasks in one SELECT IN
         rows = await self.session.execute(select(Task).where(Task.task_id.in_(task_ids), Task.status == "queued"))
         requeued_tasks = rows.scalars().all()
 
@@ -1227,12 +1256,10 @@ class TaskRepository(BaseRepository):
             filters.append(Task.source == source)
         if batch_id:
             # Membership is batch_tasks: a deduplicated task adopted by this batch belongs to it too.
-            # 成员关系以 batch_tasks 为准：被本批次去重采用的任务也属于本批次。
             filters.append(Task.task_id.in_(select(BatchTask.task_id).where(BatchTask.batch_id == batch_id)))
         if updated_since is not None:
             # Incremental sync (API G24): inclusive, so a row written in the same instant as the previous read's
             # ``server_time`` is not lost; the client dedupes by task id.
-            # 增量同步（API G24）：含端点，与上次读取的 ``server_time`` 同一时刻写入的行不会丢；客户端按任务 id 去重。
             filters.append(Task.updated_at >= _as_utc(updated_since))
 
         count_stmt = select(func.count()).select_from(Task).where(*filters)
@@ -1259,9 +1286,9 @@ class TaskRepository(BaseRepository):
         }
 
     async def _attach_running_models(self, items: list[dict[str, Any]]) -> None:
-        """给运行中任务补上实际调用的模型（取该任务最近一次调用记录）；其余任务的 model 为 None。
+        """Attach the model actually called to running tasks (from the task's latest call record); other tasks get model None.
 
-        排队中的任务还没发出调用，模型尚未解析，使用记录按模型筛选时据此把它们算作不匹配。
+        Queued tasks have not made a call yet and their model is unresolved; usage record filtering by model therefore counts them as non-matching.
         """
         for item in items:
             item["model"] = None
@@ -1281,6 +1308,7 @@ class TaskRepository(BaseRepository):
         if project_name:
             filters.append(Task.project_name == project_name)
 
+        # Group by status
         stmt = select(Task.status, func.count().label("cnt")).where(*filters).group_by(Task.status)
         stmt = self._scope_query(stmt, Task)
         result = await self.session.execute(stmt)
@@ -1313,6 +1341,7 @@ class TaskRepository(BaseRepository):
         lease_until = now_epoch + max(1.0, float(ttl))
         updated_at = utc_now()
 
+        # Fast path: renew existing lease only when we own it or it's expired.
         update_result = await self.session.execute(
             update(WorkerLease)
             .where(
@@ -1329,6 +1358,7 @@ class TaskRepository(BaseRepository):
             await self.session.commit()
             return True
 
+        # Slow path: lease row may not exist yet; try to create it.
         lease = WorkerLease(
             name=name,
             owner_id=owner_id,
@@ -1340,6 +1370,7 @@ class TaskRepository(BaseRepository):
             await self.session.commit()
             return True
         except IntegrityError:
+            # Another worker won the race to insert; treat as normal contention.
             await self.session.rollback()
             return False
 

@@ -1,8 +1,8 @@
-"""Alembic 迁移共用的 schema 辅助。
+"""Schema helpers shared by Alembic migrations.
 
-放在 lib 下而非 alembic/ 下：``alembic`` 这个导入名已被安装的 alembic 包占用，迁移脚本无法
-从版本目录旁边导入同级模块。迁移执行时项目根目录已在 sys.path 上（alembic.ini 的
-``prepend_sys_path = .``）。
+Placed under lib rather than alembic/: the import name ``alembic`` is taken by the installed alembic package, so
+migration scripts cannot import a sibling module next to the versions directory. During migrations the project root
+is already on sys.path (``prepend_sys_path = .`` in alembic.ini).
 """
 
 from __future__ import annotations
@@ -17,10 +17,10 @@ from alembic import op
 
 
 def _index_ddl(bind: Connection, table_name: str) -> dict[str, str]:
-    """读 sqlite_master 里该表的索引原始 DDL。
+    """Read the raw DDL of the table's indexes from sqlite_master.
 
-    ``sql IS NOT NULL`` 过滤掉 UNIQUE 约束隐式生成的 ``sqlite_autoindex_*``——它们随表定义走，
-    没有独立 DDL 可回放。
+    ``sql IS NOT NULL`` filters out ``sqlite_autoindex_*`` implicitly created by UNIQUE constraints; they come with the
+    table definition and have no separate DDL to replay.
     """
     rows = bind.execute(
         sa.text("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = :table AND sql IS NOT NULL"),
@@ -31,17 +31,18 @@ def _index_ddl(bind: Connection, table_name: str) -> dict[str, str]:
 
 @contextmanager
 def preserve_sqlite_indexes(table_name: str) -> Generator[None]:
-    """在 SQLite 重建表期间保住反射不出的索引。
+    """Keep indexes that cannot be reflected while SQLite rebuilds a table.
 
-    SQLite 上 ``batch_alter_table`` 的增删列走重建表路径，而 SQLAlchemy 反射不出表达式型索引
-    （反射时仅给出 ``SAWarning: Skipped unsupported reflection of expression-based index``），
-    重建后这类索引会静默消失——``tasks`` 上的 ``idx_tasks_dedupe_active`` 就是这样丢的，丢了
-    等于去重闸失效，同一资源可并发起两个活动任务。进入时抓 ``sqlite_master`` 里的原始 DDL、
-    退出时把缺失的原样回放，避免在迁移里复制一份会随后续迁移漂移的索引定义。
-    PostgreSQL 走原生 ALTER 不重建表，此处为空操作。
+    On SQLite, adding/dropping columns with ``batch_alter_table`` goes through table rebuild, and SQLAlchemy cannot
+    reflect expression-based indexes (reflection only gives ``SAWarning: Skipped unsupported reflection of
+    expression-based index``), so such indexes silently disappear after the rebuild. That is how
+    ``idx_tasks_dedupe_active`` on ``tasks`` was lost, which disables the dedupe gate and lets the same resource start
+    two active tasks concurrently. On entry grab the raw DDL from ``sqlite_master``, on exit replay the missing ones as
+    is, avoiding a copy of the index definition in the migration that would drift with later migrations. PostgreSQL uses
+    native ALTER without rebuilding, so this is a no-op there.
 
-    回放以「进入前存在、退出时缺失」判定，分不清静默丢失与有意删除，所以迁移自身要删的索引须
-    放在本上下文之外（``DROP INDEX`` 在两种方言上都是原生操作，不触发重建）。
+    Replay is decided by "existed on entry, missing on exit" and cannot tell silent loss from intentional drop, so indexes
+    the migration itself drops must be dropped outside this context (``DROP INDEX`` is native on both dialects and triggers no rebuild).
     """
     bind = op.get_bind()
     if bind.dialect.name != "sqlite":

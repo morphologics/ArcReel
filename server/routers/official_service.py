@@ -1,7 +1,8 @@
-"""官方服务设置 API：总开关、市场页首次告知标记与实例标识重置。
+"""Official service settings API: master switch, market page first-notice flag, and instance ID reset.
 
-与 ``/system/config`` 分开：开关由设置页与市场页的告知条即时生效，不走配置面板的草稿保存。
-官方服务地址为空时 ``available`` 为 false，开关存值但不生效。
+Separate from ``/system/config``: the switch takes effect immediately from the settings page and the market page
+notice bar, without going through the config panel's draft save. When the official service URL is empty,
+``available`` is false and the switch stores its value but has no effect.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ Gateway = Annotated[OfficialServiceGateway, Depends(get_official_service_gateway
 
 class OfficialServiceStateResponse(BaseModel):
     available: bool
+    #: URL is non-empty and the master switch is on; when false, the frontend shows no official service elements.
     enabled: bool
     notice_seen: bool
     instance_id: str | None

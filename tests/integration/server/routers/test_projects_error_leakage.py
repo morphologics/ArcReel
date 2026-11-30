@@ -1,4 +1,4 @@
-"""projects 路由的未预期异常不泄漏内部细节。"""
+"""Unexpected exceptions in the projects routes do not leak internal details."""
 
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from lib.i18n.zh import errors as zh_errors
@@ -11,10 +11,12 @@ from tests.integration.server.routers.projects_router_support import (
 
 
 def _raise(sentinel):
-    """返回一个「一调用即抛 RuntimeError(sentinel)」的可调用，用于替换 try 块内最早被命中的内部函数。
+    """Return a callable that "raises RuntimeError(sentinel) as soon as it is called", to replace the earliest internal
+    function hit in the try block.
 
-    RuntimeError 不会被路由前面的 except FileNotFoundError / ValueError / HTTPException 捕获，
-    必然落到 except Exception 兜底分支，从而走到「通用 500 + 不回显内部异常」路径。
+    RuntimeError is not caught by the route's earlier except FileNotFoundError / ValueError / HTTPException, so it
+    necessarily lands in the except Exception fallback branch, taking the "generic 500 + no echo of the internal
+    exception" path.
     """
 
     def _factory(*_a, **_k):
@@ -24,9 +26,10 @@ def _raise(sentinel):
 
 
 def _raising_service(sentinel):
-    """服务替身：任意方法一被调用即抛 RuntimeError(sentinel)。
+    """Service stand-in: any method raises RuntimeError(sentinel) as soon as it is called.
 
-    经依赖覆盖注入，异常因而落在处理器体内，与被替换的内部函数同一位置。
+    Injected via dependency override, so the exception lands inside the handler body, at the same spot as the replaced
+    internal function.
     """
 
     class _Raising:
@@ -40,18 +43,22 @@ def _raising_service(sentinel):
 
 
 class TestUnexpectedErrorsDoNotLeak:
-    """未预期异常统一映射为通用 500，且响应体不得回显内部异常文本（不泄露）。
+    """Unexpected exceptions are uniformly mapped to a generic 500, and the response body must not echo internal
+    exception text (no leakage).
 
-    每个端点用独一无二的哨兵串替换 try 块内最早被调用的内部函数，再断言：
-    响应 500 且哨兵串不出现在响应体里。
+    Each endpoint replaces the earliest internal function called in the try block with a unique sentinel string, then
+    asserts: the response is 500 and the sentinel string does not appear in the response body.
     """
 
     def _body(self, resp):
+        # detail is json["detail"] on ordinary endpoints, and the import endpoint's JSONResponse has detail too;
+        # here assert on the whole raw text, covering that none of detail / errors / warnings leaks.
         return resp.text
 
     def test_create_project_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
         sentinel = "LEAKED_SECRET_create_project"
         client = build_projects_client(monkeypatch, _FakePM(tmp_path))
+        # get_project_manager() is hit first in _sync; RuntimeError bypasses the ValueError/HTTPException branches
         monkeypatch.setattr(projects, "get_project_manager", _raise(sentinel))
         with client:
             resp = client.post(
@@ -148,6 +155,7 @@ class TestUnexpectedErrorsDoNotLeak:
     def test_update_episode_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
         sentinel = "LEAKED_SECRET_update_episode"
         client = build_projects_client(monkeypatch, _FakePM(tmp_path))
+        # The non-empty title check is before the try; get_project_manager() is hit first in _sync
         monkeypatch.setattr(projects, "get_project_manager", _raise(sentinel))
         with client:
             resp = client.patch("/api/v1/projects/ready/episodes/1", json={"title": "新标题"})
@@ -159,6 +167,7 @@ class TestUnexpectedErrorsDoNotLeak:
         client = build_projects_client(monkeypatch, _FakePM(tmp_path))
         monkeypatch.setattr(projects, "get_project_manager", _raise(sentinel))
         with client:
+            # content goes as a multipart form; get_project_manager() is called first inside the try
             resp = client.post(
                 "/api/v1/projects/ready/source",
                 data={"content": "正文", "generate_overview": "false"},
@@ -167,6 +176,9 @@ class TestUnexpectedErrorsDoNotLeak:
             assert sentinel not in self._body(resp)
 
     def test_set_project_source_overview_error_does_not_leak_path(self, tmp_path, monkeypatch):
+        # Overview generation is an optional follow-up of upload: on failure the upload still succeeds (200), and the error
+        # is only returned degraded as overview_error. The underlying exception text may carry an absolute server path; this
+        # branch must not pass the raw str(e) through to the client.
         client = build_projects_client(monkeypatch, _FakePM(tmp_path))
         with client:
             resp = client.post(
@@ -177,9 +189,12 @@ class TestUnexpectedErrorsDoNotLeak:
             payload = resp.json()
             assert payload["success"] is True
             assert payload["overview"] is None
+            # After a successful upload the legitimately returned filename is novel.txt, which is not a leak; the leak concern
+            # is absolute server path fragments carried by exception text.
             assert "/Users" not in resp.text
             assert "/var" not in resp.text
             assert "/secret/" not in resp.text
+            # What is returned is the translated generic message, not the raw exception string
             assert payload["overview_error"] == zh_errors.MESSAGES["overview_generation_failed"]
 
     def test_set_project_source_overview_model_not_in_catalog_guides_reselect(self, tmp_path, monkeypatch):
@@ -204,6 +219,8 @@ class TestUnexpectedErrorsDoNotLeak:
             assert sentinel not in self._body(resp)
 
     def test_generate_overview_corrupted_project_maps_to_500_not_provider_error(self, tmp_path, monkeypatch):
+        # JSONDecodeError is a ValueError subclass: a corrupted project.json must not be misjudged by except ValueError
+        # as "text provider not configured"; it must be intercepted before that and mapped to a generic 500
         client = build_projects_client(monkeypatch, _FakePM(tmp_path))
         with client:
             resp = client.post("/api/v1/projects/corrupted/generate-overview")
@@ -211,6 +228,8 @@ class TestUnexpectedErrorsDoNotLeak:
             assert "配置文本供应商" not in self._body(resp)
 
     def test_generate_overview_model_not_in_catalog_asks_to_reselect(self, tmp_path, monkeypatch):
+        # The project's text model is no longer in the provider list: the app-level handler returns a 400 asking to
+        # reselect the model, not misjudged by generic ValueError handling as "text provider not configured"
         client = build_projects_client(monkeypatch, _FakePM(tmp_path))
         with client:
             resp = client.post("/api/v1/projects/retired-model/generate-overview", headers={"Accept-Language": "en"})
@@ -220,6 +239,9 @@ class TestUnexpectedErrorsDoNotLeak:
             assert "re-select a model" in detail
 
     def test_generate_overview_schema_failure_maps_to_ai_response_invalid(self, tmp_path, monkeypatch):
+        # pydantic ValidationError is also a ValueError subclass: model output not matching the schema must hit the
+        # dedicated "invalid AI response" branch, not be misjudged by generic ValueError handling as "text provider not
+        # configured"
         client = build_projects_client(monkeypatch, _FakePM(tmp_path))
         with client:
             resp = client.post("/api/v1/projects/bad-schema/generate-overview")
@@ -229,6 +251,9 @@ class TestUnexpectedErrorsDoNotLeak:
     async def test_generate_overview_truncated_maps_to_truncation_problem(
         self, tmp_path, monkeypatch, db_factory, set_error_handler_sessions
     ):
+        # Truncated output is an actionable terminal error (narrow the scope or switch models) and must not fall into the
+        # generic 500 fallback; diagnostic reuses the shape of the text_output_truncated problem ticket, from which the
+        # frontend offers the way out of registering an output length or switching models
         async with db_factory() as session:
             for provider_id, name in ((3, "My Text Model"), (4, "Other Text Model")):
                 session.add(
@@ -258,6 +283,8 @@ class TestUnexpectedErrorsDoNotLeak:
             assert body["diagnostic"]["params"] == {"provider_id": "custom-3", "model": "my-llm", "custom_model": True}
 
     def test_generate_overview_invalid_project_name_maps_to_400_not_provider_error(self, tmp_path, monkeypatch):
+        # An illegal-project-name ValueError raised by get_project_path (path traversal etc.) must not be misjudged as "text
+        # provider not configured" by the except ValueError of the provider resolution chain inside generate_overview()
         client = build_projects_client(monkeypatch, _FakePM(tmp_path))
         with client:
             resp = client.post("/api/v1/projects/illegal-name/generate-overview")
@@ -277,6 +304,9 @@ class TestUnexpectedErrorsDoNotLeak:
     def test_create_export_token_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
         sentinel = "LEAKED_SECRET_export_token"
         client = build_projects_client(monkeypatch, _FakePM(tmp_path))
+        # scope is valid (default full); get_project_manager() is hit first in _sync.
+        # The archive service now comes from a dependency override, so the same sentinel does not raise during dependency
+        # resolution and bypass the handler fallback.
         override(client, projects.get_archive_service, lambda: _raising_service(sentinel))
         monkeypatch.setattr(projects, "get_project_manager", _raise(sentinel))
         with client:
@@ -287,6 +317,7 @@ class TestUnexpectedErrorsDoNotLeak:
     def test_export_project_archive_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
         sentinel = "LEAKED_SECRET_export_archive"
         client = build_projects_client(monkeypatch, _FakePM(tmp_path))
+        # download_token validation lets it through first, then the archive service raises RuntimeError into the fallback
         monkeypatch.setattr(projects, "verify_download_token", lambda token, name: {"sub": "u"})
         override(client, projects.get_archive_service, lambda: _raising_service(sentinel))
         with client:
@@ -297,6 +328,8 @@ class TestUnexpectedErrorsDoNotLeak:
     def test_import_project_archive_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
         sentinel = "LEAKED_SECRET_import_archive"
         client = build_projects_client(monkeypatch, _FakePM(tmp_path))
+        # After the uploaded copy is written to disk, _sync calls the archive service which raises RuntimeError, landing in
+        # the JSONResponse(500) fallback
         override(client, projects.get_archive_service, lambda: _raising_service(sentinel))
         with client:
             resp = client.post(
@@ -306,6 +339,5 @@ class TestUnexpectedErrorsDoNotLeak:
             assert resp.status_code == 500
             assert sentinel not in self._body(resp)
             # YouReel (G4): the import's own error body carries the machine code too
-            # YouReel（G4）：导入自身的错误体同样带机器码
             assert resp.json()["code"] == "internal_server_error"
             assert resp.json()["params"] == {}

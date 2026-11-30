@@ -96,12 +96,14 @@ class TestScriptModels:
         assert not hasattr(scene, "clues_in_scene")
 
     def test_drama_video_prompt_has_no_dialogue_field(self):
-        """drama 用无-dialogue 变体：video_prompt 不携带 dialogue 字段（台词迁入 utterances）。"""
+        """drama uses the no-dialogue variant: video_prompt carries no dialogue field (dialogue moved into
+        utterances).
+        """
         assert "dialogue" not in DramaVideoPrompt.model_fields
         assert "dialogue" in VideoPrompt.model_fields
 
     def test_drama_scene_utterances_defaults_empty(self):
-        """未提供 utterances 时默认空数组（无口播场景）。"""
+        """When utterances is not provided it defaults to an empty array (a scene with no speech)."""
         scene = DramaScene(
             scene_id="E1S01",
             characters_in_scene=["王"],
@@ -111,7 +113,9 @@ class TestScriptModels:
         assert scene.utterances == []
 
     def test_drama_scene_utterances_round_trips_ordered(self):
-        """utterances 按时序接受 dialogue / voiceover 混合条目并 round-trip 不丢、不重排。"""
+        """utterances accepts mixed dialogue / voiceover entries in time order and round-trips without loss
+        or reordering.
+        """
         utterances = [
             Utterance(kind="voiceover", text="多年以后，她仍记得那个夜晚。"),
             Utterance(kind="dialogue", speaker="王", text="你来了。"),
@@ -133,24 +137,26 @@ class TestScriptModels:
         assert DramaScene.model_validate(dumped).utterances == utterances
 
     def test_utterance_dialogue_requires_speaker(self):
-        """kind ⇄ speaker：dialogue 必带非空 speaker，缺失 / 空白则校验失败。"""
+        """kind ⇄ speaker: dialogue must carry a non-empty speaker; missing / blank fails validation."""
         with pytest.raises(ValidationError):
             Utterance(kind="dialogue", text="台词无说话人")
         with pytest.raises(ValidationError):
             Utterance(kind="dialogue", speaker="   ", text="空白说话人")
 
     def test_utterance_voiceover_rejects_speaker(self):
-        """kind ⇄ speaker：voiceover 不得带 speaker。"""
+        """kind ⇄ speaker: voiceover must not carry a speaker."""
         with pytest.raises(ValidationError):
             Utterance(kind="voiceover", speaker="王", text="画外音不该有说话人")
 
     def test_utterance_voiceover_blank_speaker_normalized_to_none(self):
-        """voiceover 的空白 speaker 归一为 None（既可写 null 也可写 ""）。"""
+        """A blank voiceover speaker normalizes to None (either null or "" may be written)."""
         assert Utterance(kind="voiceover", speaker="", text="旁白").speaker is None
         assert Utterance(kind="voiceover", text="旁白").speaker is None
 
     def test_drama_scene_migrates_legacy_dialogue_and_voiceover(self):
-        """存量 drama 读时迁移：旧 video_prompt.dialogue + voiceover 合成 utterances 并剥离旧字段。"""
+        """Read-time migration of existing drama: the old video_prompt.dialogue + voiceover are combined
+        into utterances and the old fields stripped.
+        """
         legacy = {
             "scene_id": "E1S01",
             "characters_in_scene": ["王"],
@@ -171,11 +177,14 @@ class TestScriptModels:
             Utterance(kind="dialogue", speaker="王", text="你来了。"),
             Utterance(kind="voiceover", text="多年以后，她仍记得那个夜晚。"),
         ]
+        # Old fields are stripped: video_prompt has no dialogue, the scene has no voiceover attribute
         assert not hasattr(scene, "voiceover")
         assert "dialogue" not in scene.video_prompt.model_dump()
 
     def test_drama_scene_migrates_speakerless_legacy_dialogue_to_voiceover(self):
-        """缺说话人的旧台词归为无说话人 voiceover（保内容、不编造 speaker、不致校验失败）。"""
+        """Old dialogue without a speaker becomes a speakerless voiceover (keeps the content, invents no
+        speaker, does not fail validation).
+        """
         legacy = {
             "scene_id": "E1S01",
             "characters_in_scene": ["王"],
@@ -194,7 +203,9 @@ class TestScriptModels:
         assert scene.utterances == [Utterance(kind="voiceover", text="无主台词")]
 
     def test_drama_scene_rejects_dialogue_in_video_prompt_for_new_data(self):
-        """新数据（utterances 已在）不再迁移：video_prompt 残留 dialogue 触发 extra='forbid'。"""
+        """New data (utterances already present) is not migrated: leftover dialogue in video_prompt triggers
+        extra='forbid'.
+        """
         with pytest.raises(ValidationError):
             DramaScene.model_validate(
                 {
@@ -215,7 +226,7 @@ class TestScriptModels:
             )
 
     def test_drama_scene_rejects_unknown_field(self):
-        """extra='forbid' 守卫仍生效：utterances 不放松未知字段拒绝。"""
+        """The extra='forbid' guard still applies: utterances does not loosen the refusal of unknown fields."""
         with pytest.raises(ValidationError):
             DramaScene.model_validate(
                 {
@@ -232,7 +243,7 @@ class TestScriptModels:
             )
 
     def test_duration_accepts_any_positive_int_within_range(self):
-        """duration_seconds 接受 1-60 范围内任意整数。"""
+        """duration_seconds accepts any integer in the range 1-60."""
         segment = NarrationSegment(
             segment_id="E1S01",
             duration_seconds=10,
@@ -247,7 +258,7 @@ class TestScriptModels:
         assert segment.duration_seconds == 10
 
     def test_duration_rejects_out_of_range(self):
-        """duration_seconds 拒绝范围外的值。"""
+        """duration_seconds refuses values outside the range."""
         with pytest.raises(ValidationError):
             NarrationSegment(
                 segment_id="E1S01",
@@ -274,7 +285,7 @@ class TestScriptModels:
             )
 
     def test_drama_scene_default_duration_is_8(self):
-        """DramaScene 的默认 duration_seconds 仍为 8。"""
+        """DramaScene's default duration_seconds is still 8."""
         scene = DramaScene(
             scene_id="E1S01",
             characters_in_scene=["姜月茴"],
@@ -308,7 +319,9 @@ class TestScriptModels:
 
 
 class TestNarrationVisualLayerHasNoDialogue:
-    """旁白/解说片段不写台词（ADR 0089）：提示词编写的视觉层不能产出非空 dialogue。"""
+    """Narration/commentary segments carry no dialogue (ADR 0089): the visual layer from prompt authoring
+    must not produce non-empty dialogue.
+    """
 
     @staticmethod
     def _visual_segment(**video_prompt_overrides) -> dict:
@@ -344,7 +357,9 @@ class TestNarrationVisualLayerHasNoDialogue:
         assert segment.model_dump()["video_prompt"]["dialogue"] == []
 
     def test_stored_narration_segment_still_loads_existing_dialogue(self):
-        """存量带台词的片段照常读入，由发声准入判 mixed_speech，不在模型层丢弃。"""
+        """Existing segments with dialogue still load as usual; utterance admission flags them as
+        mixed_speech instead of dropping them at the model layer.
+        """
         segment = NarrationSegment.model_validate(
             {
                 "segment_id": "E1S01",
@@ -359,7 +374,7 @@ class TestNarrationVisualLayerHasNoDialogue:
 
 
 class TestAdScriptModels:
-    """广告/短片剧本骨架：平铺 shots[]，口播文案一等。"""
+    """Ad/short script skeleton: flat shots[], with voiceover copy as first-class."""
 
     def test_ad_shot_carries_section_and_voiceover(self):
         shot = AdShot(
@@ -391,7 +406,9 @@ class TestAdScriptModels:
             )
 
     def test_pending_ad_shot_may_omit_prompts(self):
-        """待编写分镜（手动新增）不带提示词字段也能校验通过；非待编写分镜仍须两侧齐备。"""
+        """A shot pending authoring (added by hand) validates without prompt fields; shots not pending
+        authoring still need both.
+        """
         base = {"shot_id": "E1S02", "section": "demo", "duration_seconds": 4, "voiceover_text": "口播"}
 
         pending = AdShot.model_validate({**base, "pending_authoring": True})
@@ -439,11 +456,14 @@ class TestAdScriptModels:
 
 
 class TestItemDurationCoercion:
-    """剧本条目时长的脏数据归一——单一真相源，读时计算/写盘重算/落盘估算三处共用。
+    """Normalization of dirty duration data on script entries: a single source of truth shared by read-time
+    computation, write-time recomputation and on-disk estimation.
 
-    校验失败降级保存的原始 dict 会把 None/bool/负数/字符串/缺失等脏值带到读路径，
-    历史上三份兜底表 + 三套守卫互异（读时计算侧缺 None 守卫致 sum() TypeError、
-    项目列表 API 5xx）。此处穷举脏值矩阵 × 四骨架，锁定单点化后的统一口径。
+    Raw dicts saved in degraded form after failed validation bring dirty values such as
+    None/bool/negative/string/missing onto the read path; historically three fallback tables + three sets
+    of guards disagreed (the read-time computation lacked a None guard, causing a sum() TypeError and a
+    5xx from the project list API). This exhausts the dirty-value matrix × four skeletons to pin the
+    unified rule after consolidation.
     """
 
     def test_fallback_table_covers_four_skeletons(self):
@@ -458,7 +478,7 @@ class TestItemDurationCoercion:
         "dirty",
         [
             {},
-            {"duration_seconds": None},
+            {"duration_seconds": None},  # None
             {"duration_seconds": True},
             {"duration_seconds": False},
             {"duration_seconds": 0},
@@ -469,14 +489,20 @@ class TestItemDurationCoercion:
         ],
     )
     def test_dirty_values_fall_back_by_kind(self, kind: str, dirty: dict):
+        # Missing and all dirty values fall back to the skeleton's fallback duration (shots/video_units fall
+        # back to 0).
         assert item_duration(kind, dirty) == _ITEM_FALLBACK_DURATIONS[kind]
 
     @pytest.mark.parametrize("kind", ["segments", "scenes", "shots", "video_units"])
     def test_non_dict_item_counts_zero(self, kind: str):
+        # Non-dict entries have no duration semantics and always count as 0, without borrowing the skeleton
+        # fallback.
         for junk in ("junk", 5, None, ["x"]):
             assert item_duration(kind, junk) == 0
 
     def test_script_total_sums_mixed_dirty_items(self):
+        # Summing mixed dirty entries does not raise: 5 (valid) + 0 (non-dict) + 4 (missing) + 4 (None) + 4
+        # (negative) = 17.
         items = [
             {"duration_seconds": 5},
             "junk_not_a_dict",
@@ -487,22 +513,27 @@ class TestItemDurationCoercion:
         assert script_duration_total("segments", items) == 17
 
     def test_script_total_video_units_missing_is_zero(self):
+        # Decided rule: video_units with a missing duration always count as 0 (no longer the historical
+        # 8-second else fallback).
         assert script_duration_total("video_units", [{}, {"duration_seconds": None}]) == 0
         assert script_duration_total("video_units", [{"duration_seconds": 6}, {}]) == 6
 
     @pytest.mark.parametrize("kind", ["segments", "scenes", "shots", "video_units"])
     def test_script_total_non_list_is_zero(self, kind: str):
+        # items that is null / a truthy scalar (a dirty value saved in degraded form) is treated as empty and
+        # returns 0 without raising.
         for junk in (None, "segments", 5, {"a": 1}):
             assert script_duration_total(kind, junk) == 0
 
 
 class TestEnumDriftNormalization:
-    """非约束解码通道（代理网关等）下的枚举风格漂移归一。
+    """Normalization of enum style drift on non-constrained-decoding channels (proxy gateways etc.).
 
-    schema 的 enum 只有在供应商执行约束解码时才是硬约束；代理网关/兼容通道放任模型
-    自由发挥时，枚举值会漂移成大写/小写蛇形（MEDIUM_SHOT / medium_shot）甚至
-    词表外近义词（wide_shot / dolly_in / orbit）。校验层做机械归一 + 别名映射 +
-    未知值降级默认，避免可挽救的风格漂移让整集剧本生成失败。
+    A schema enum is only a hard constraint when the provider performs constrained decoding; when proxy
+    gateways/compatible channels let the model improvise, enum values drift into upper/lower snake case
+    (MEDIUM_SHOT / medium_shot) or even out-of-vocabulary synonyms (wide_shot / dolly_in / orbit). The
+    validation layer does mechanical normalization + alias mapping + degrading unknown values to the
+    default, so recoverable style drift does not fail the whole episode's script generation.
     """
 
     @staticmethod
@@ -548,7 +579,9 @@ class TestEnumDriftNormalization:
 
     @pytest.mark.parametrize("drifted", ["WIDE_SHOT", "第一视角特写"])
     def test_out_of_vocab_shot_type_falls_back_to_default_with_warning(self, caplog, drifted: str):
-        """词表外值不做语义近义映射（穷举不全），一律降级默认并 warn 保留原值。"""
+        """Out-of-vocabulary values get no semantic synonym mapping (it could never be exhaustive); they
+        always degrade to the default with a warning that keeps the original value.
+        """
         with caplog.at_level("WARNING", logger="lib.script.script_models"):
             comp = Composition.model_validate(self._composition(drifted))
         assert comp.shot_type == "Medium Shot"
@@ -578,7 +611,9 @@ class TestEnumDriftNormalization:
         assert vp.dialogue == []
 
     def test_llm_schema_still_declares_enum(self):
-        """BeforeValidator 不得改变 LLM 侧 schema：enum 仍是约束解码通道的硬约束。"""
+        """The BeforeValidator must not change the LLM-side schema: the enum is still a hard constraint on
+        constrained-decoding channels.
+        """
         comp_schema = Composition.model_json_schema()
         assert comp_schema["properties"]["shot_type"]["enum"] == [
             "Extreme Close-up",
@@ -613,10 +648,12 @@ class TestEnumDriftNormalization:
 
 
 class TestLLMSchemaExclusion:
-    """LLM 看到的 JSON schema 必须排除 note / generated_assets / duration_override / 顶层 duration_seconds。"""
+    """The JSON schema the LLM sees must exclude note / generated_assets / duration_override / the top-level
+    duration_seconds.
+    """
 
     def _walk(self, obj, *, path=""):
-        """遍历 schema 树，yield (path, key) 对所有 properties 键。"""
+        """Walk the schema tree and yield (path, key) for every properties key."""
         if isinstance(obj, dict):
             if "properties" in obj and isinstance(obj["properties"], dict):
                 for key in obj["properties"]:
@@ -645,6 +682,8 @@ class TestLLMSchemaExclusion:
         for forbidden in ("note", "generated_assets", "end_frame_image", "pending_authoring"):
             assert forbidden not in keys
         assert "duration_seconds" not in DramaEpisodeScript.model_json_schema()["properties"]
+        # utterances is a first-class field visible to the LLM (where drama speech sequences land), replacing
+        # the old voiceover
         assert "utterances" in keys
         assert "voiceover" not in keys
 
@@ -664,7 +703,9 @@ class TestLLMSchemaExclusion:
         assert "duration_seconds" not in ReferenceVideoScript.model_json_schema()["properties"]
 
     def test_runtime_fields_still_validate_in_python(self):
-        """虽然 LLM 看不到，但 Python 端仍能 model_validate 含这些字段的旧数据（向后兼容）。"""
+        """Although the LLM cannot see them, the Python side can still model_validate old data containing
+        these fields (backward compatibility).
+        """
         from lib.script.script_models import NarrationSegment
 
         seg = NarrationSegment.model_validate(
@@ -686,7 +727,9 @@ class TestLLMSchemaExclusion:
         assert seg.generated_assets.status == "completed"
 
     def test_schema_excludes_scene_type_summary_content_mode_novel(self):
-        """LLM 不该看到 scene_type / summary / content_mode / novel：由 _add_metadata 注入或彻底无消费。"""
+        """The LLM should not see scene_type / summary / content_mode / novel: they are injected by
+        _add_metadata or not consumed at all.
+        """
         from lib.script.script_models import (
             DramaEpisodeScript,
             NarrationEpisodeScript,
@@ -703,8 +746,10 @@ class TestLLMSchemaExclusion:
             assert "scene_type" not in keys, f"{model.__name__} 不应有 scene_type"
 
     def test_schema_excludes_hook_and_teaser_including_derived_models(self):
-        """hook / next_episode_teaser 由分集账本注入，LLM 不该看到——
-        含 build_*_script_model 动态约束子类（response_schema 实际取自它们）。"""
+        """hook / next_episode_teaser are injected from the episode ledger and the LLM should not see them,
+        including in the dynamically constrained subclasses of build_*_script_model (response_schema is
+        actually taken from them).
+        """
         from lib.script.script_models import (
             DramaEpisodeScript,
             NarrationEpisodeScript,
@@ -726,10 +771,12 @@ class TestLLMSchemaExclusion:
 
 
 class TestRuntimeBackwardCompat:
-    """LLM schema 隐藏的字段在 Python 端 model_validate 时仍能接受旧数据,并由 default 兜底。"""
+    """Fields hidden from the LLM schema still accept old data in Python-side model_validate, with defaults
+    as fallback.
+    """
 
     def test_drama_scene_accepts_legacy_scene_type_field(self):
-        """存量项目里残留 scene_type 字段不该让 model_validate 炸。"""
+        """A leftover scene_type field in existing projects should not make model_validate blow up."""
         scene = DramaScene.model_validate(
             {
                 "scene_id": "E1S01",
@@ -747,7 +794,9 @@ class TestRuntimeBackwardCompat:
         assert not hasattr(scene, "scene_type")
 
     def test_narration_segment_accepts_legacy_clues_in_segment_field(self):
-        """v0→v1 migration 删的 clues_in_segment 残留时 model_validate 不该炸。"""
+        """A leftover clues_in_segment removed by the v0->v1 migration should not make model_validate blow
+        up.
+        """
         segment = NarrationSegment.model_validate(
             {
                 "segment_id": "E1S01",
@@ -766,7 +815,7 @@ class TestRuntimeBackwardCompat:
         assert not hasattr(segment, "clues_in_segment")
 
     def test_drama_scene_accepts_legacy_clues_in_scene_field(self):
-        """v0→v1 migration 删的 clues_in_scene 残留时 model_validate 不该炸。"""
+        """A leftover clues_in_scene removed by the v0->v1 migration should not make model_validate blow up."""
         scene = DramaScene.model_validate(
             {
                 "scene_id": "E1S01",
@@ -784,7 +833,9 @@ class TestRuntimeBackwardCompat:
         assert not hasattr(scene, "clues_in_scene")
 
     def test_episode_models_validate_without_optional_fields(self):
-        """LLM 不写 content_mode / novel / summary 时,model_validate 仍应成功并用 default 兜底。"""
+        """When the LLM does not write content_mode / novel / summary, model_validate should still succeed
+        with defaults as fallback.
+        """
         drama = DramaEpisodeScript.model_validate(
             {
                 "title": "第一集",
@@ -815,7 +866,9 @@ class TestRuntimeBackwardCompat:
         assert narration.novel.title == ""
 
     def test_segment_rejects_transition(self):
-        """转场不属于脚本条目：带 transition_to_next 的分镜按未知字段拒绝。"""
+        """Transitions are not part of script entries: a shot with transition_to_next is refused as an
+        unknown field.
+        """
         with pytest.raises(ValidationError):
             NarrationSegment.model_validate(
                 {
@@ -834,24 +887,29 @@ class TestRuntimeBackwardCompat:
 
 
 class TestGeneratedAssetsTemplateContract:
-    """GeneratedAssets 模型与 create_generated_assets() dict 模板必须保持字段一致。
+    """The GeneratedAssets model and the create_generated_assets() dict template must keep the same fields.
 
-    模型开 extra="forbid" 后,运行时回写若出现模型未声明的字段,会被 _guard_no_worse
-    在 before/after 差集中检测为 extra_forbidden 拒整集写盘——例如视频生成完成后
-    reference_video_tasks 在 ga 上写 "video_thumbnail" 时整集拒。本测试守住「模板
-    写入字段⊆模型声明字段」契约。
+    With extra="forbid" on the model, if a runtime write-back produces a field the model does not
+    declare, _guard_no_worse detects it as extra_forbidden in the before/after difference and refuses to
+    write the whole episode; for example, when reference_video_tasks writes "video_thumbnail" on ga after
+    video generation, the whole episode is refused. This test guards the contract "fields written by the
+    template ⊆ fields declared by the model".
     """
 
     def test_template_dict_validates_against_generated_assets_model(self):
         from lib.project.project_manager import ProjectManager
         from lib.script.script_models import GeneratedAssets
 
+        # If any template key is not in the model's field set, extra="forbid" raises; the validated object
+        # carries all the template's keys
         for template in (ProjectManager.create_generated_assets(), ProjectManager.create_generated_assets("drama")):
             validated = GeneratedAssets.model_validate(template)
             assert set(template) <= set(validated.model_dump())
 
     def test_video_thumbnail_runtime_write_passes_strict_validation(self):
-        """reference_video_tasks 在视频生成后会写 ga['video_thumbnail'],模型必须接受。"""
+        """reference_video_tasks writes ga['video_thumbnail'] after video generation, and the model must
+        accept it.
+        """
         from lib.script.script_models import GeneratedAssets
 
         validated = GeneratedAssets.model_validate(
@@ -868,8 +926,10 @@ class TestGeneratedAssetsTemplateContract:
 
 
 class TestResolveContentMode:
-    """episode/剧本级 content_mode 缺失时回退到项目级配置，与
-    lib.project.data_validator._validate_episode_payload 已校验通过的既定口径一致。"""
+    """When the episode/script-level content_mode is missing, fall back to the project-level config,
+    consistent with the established rule that lib.project.data_validator._validate_episode_payload
+    already validated.
+    """
 
     def test_episode_level_wins_when_present(self):
         assert resolve_content_mode({"content_mode": "drama"}, {"content_mode": "narration"}) == "drama"

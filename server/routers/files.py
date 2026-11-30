@@ -1,7 +1,7 @@
 """
-文件管理路由
+File management routes
 
-处理文件上传和静态资源服务
+Handle file uploads and static asset serving
 """
 
 import asyncio
@@ -93,12 +93,24 @@ from server.services.currency.upload_finalize import install_manual_asset_sheet_
 
 router = APIRouter()
 
+#: How a source upload is registered: as a file of the whole source, or as an episode that carries its own episode
+#: source.
 SourceUploadRole = Literal["whole_source", "episode"]
 
 _IMAGE_EXTS: tuple[str, ...] = IMAGE_FILE_EXTENSIONS
 
+# Public endpoint: the frontend loads via <img src> / <video src> / <audio src>, and native browser requests cannot
+# carry an Authorization header. Per ADR 0071 "static media stays anonymously readable", the public endpoint only
+# serves media: the path is first confined to the root directory via safe_join, and must then satisfy both the
+# directory whitelist and the extension whitelist below.
 public_router = APIRouter()
 
+# The media scope readable through the public endpoint; this is the single place in the implementation that defines
+# "static media" from ADR 0071. Directories: subdirectories inside the project written by the generation/upload flows
+# and referenced directly by frontend media elements, including their nested subdirectories (characters/refs,
+# characters/refs_audio, characters/derivatives, products/refs, reference_videos/thumbnails, renders/episode_N/<edit
+# timeline>, etc.; bgm is the project-level BGM); under versions/ only the snapshot buckets of these directories are
+# allowed.
 PUBLIC_MEDIA_DIRS: frozenset[str] = frozenset(
     {
         "storyboards",
@@ -119,12 +131,16 @@ PUBLIC_MEDIA_DIRS: frozenset[str] = frozenset(
 )
 PUBLIC_VERSIONS_DIR = "versions"
 PUBLIC_ROOT_MEDIA_STEM = "style_reference"
+# Extensions: images / video / audio only, case-insensitive; metadata files such as .json in the same directories are
+#             not included. Directory names and root file names are case-sensitive.
 PUBLIC_MEDIA_EXTENSIONS: frozenset[str] = frozenset({*_IMAGE_EXTS, ".mp4", ".wav", ".mp3", ".m4a"})
 _PUBLIC_FILE_HEADERS: dict[str, str] = {"X-Content-Type-Options": "nosniff"}
 
 
 def _regular_file_stat(path: Path) -> os.stat_result | None:
-    """返回普通文件的 stat；不存在或不是普通文件时返回 None（与 ``Path.is_file`` 同口径）。"""
+    """Return the stat of a regular file; None when it does not exist or is not a regular file (same convention as
+    ``Path.is_file``).
+    """
     try:
         stat_result = path.stat()
     except (OSError, ValueError):
@@ -133,7 +149,7 @@ def _regular_file_stat(path: Path) -> os.stat_result | None:
 
 
 def is_public_media_path(relative_parts: tuple[str, ...]) -> bool:
-    """项目内相对路径（按段拆分）是否属于公开端点可读的媒体。"""
+    """Whether a path relative to the project (split into segments) is media readable through the public endpoint."""
     if not relative_parts or any(part.startswith(".") for part in relative_parts):
         return False
     name = Path(relative_parts[-1])
@@ -153,8 +169,18 @@ def _require_filename(file: UploadFile, _t: Callable[..., str]) -> str:
     return file.filename
 
 
+# File naming strategy on disk
+#   stable_png — stable single-image name `{name}.png` (actual suffix decided by the image normalization result)
+#   keep_ext   — stable single-image name, keeping the uploaded original extension (audio is not transcoded)
+#   sequenced  — multiple images accumulate, a unique name is taken by sequence number
+#   delegated  — the main flow takes no part in naming; that type's dedicated branch decides
 Naming = Literal["stable_png", "keep_ext", "sequenced", "delegated"]
 
+# Content processing before writing to disk
+#   normalize_image — validate and compress by threshold, may rewrite the extension
+#   validate_image  — only check it decodes, keep the original bytes
+#   audio           — validate duration, no transcoding (size is checked separately by max_bytes)
+#   delegated       — the main flow does not process content; that type's dedicated branch decides
 ContentCheck = Literal["normalize_image", "validate_image", "audio", "delegated"]
 
 MetadataSetter = Callable[[ProjectManager, str, str, str], object]
@@ -162,13 +188,16 @@ MetadataSetter = Callable[[ProjectManager, str, str, str], object]
 
 @dataclass(frozen=True)
 class UploadSpec:
-    """单个 upload_type 的落盘规则：目标目录、扩展名白名单、体积上限、后处理与元数据回写。
+    """Disk rules for one upload_type: target directory, extension whitelist, size limit, post-processing and metadata
+    write-back.
 
-    新增上传类型只在 ``UPLOAD_SPECS`` 登记表项，不复制分支逻辑。``source`` 是唯一例外：
-    它由 ``_handle_source_upload`` 全权接管，表项只提供类型校验与扩展名白名单。
+    A new upload type only registers an entry in ``UPLOAD_SPECS`` and does not copy branch logic. ``source`` is the
+    only exception: it is fully taken over by ``_handle_source_upload``, and its entry only provides type validation
+    and the extension whitelist.
 
-    按剧本条目定位（script_file + shot_id）、需回写剧本元数据的上传不入本表，走各自的
-    分镜级路由，校验与落盘共用 ``server.services.currency.upload_finalize`` 的 helper。
+    Uploads located by script entry (script_file + shot_id) that need to write back script metadata are not in this
+    table; they go through their own shot-level routes, and validation and saving share the helpers in
+    ``server.services.currency.upload_finalize``.
     """
 
     allowed_exts: tuple[str, ...]
@@ -176,13 +205,22 @@ class UploadSpec:
     naming: Naming
     content_check: ContentCheck
     unsupported_ext_key: str = "unsupported_image_type"
+    # Request body limit, None means unlimited; applies to all types, independent of content_check
     max_bytes: int | None = None
     metadata_setter: MetadataSetter | None = None
+    # Non-empty means the file hangs under a field of the host asset and that field is the file's only pointer: reject
+    # if the host does not exist (including the window of a concurrent delete), to avoid leaving orphan files that are
+    # invisible in the UI. Single-image types have a fixed path and tolerate the asset being created later, so they do
+    # not set this constraint.
     host_bucket: str | None = None
     host_not_found_key: str = ""
+    # Byte replacement and field write-back of reference audio must go through ProjectManager's project lock
+    # transaction; old-extension files are cleaned up after commit
     tracks_stale_audio: bool = False
 
     def __post_init__(self) -> None:
+        # The host constraint and its 404 message must be registered as a pair; otherwise the reject path would look
+        # up the translation with an empty key
         if (self.host_bucket is None) != (not self.host_not_found_key):
             raise ValueError("host_bucket and host_not_found_key must be registered together")
         if self.tracks_stale_audio and self.host_bucket is None:
@@ -250,6 +288,8 @@ UPLOAD_SPECS: dict[str, UploadSpec] = {
         content_check="normalize_image",
         metadata_setter=ProjectManager.update_product_sheet,
     ),
+    # Project-level BGM: fully taken over by BgmLibraryService (measures loudness, writes atomically and registers by
+    # bytes); the entry only provides type validation and the extension whitelist.
     "bgm": UploadSpec(
         allowed_exts=BGM_EXTENSIONS,
         subdir=(BGM_DIR,),
@@ -262,6 +302,9 @@ UPLOAD_SPECS: dict[str, UploadSpec] = {
         allowed_exts=_IMAGE_EXTS,
         subdir=(ASSET_SPECS["product"].subdir, "refs"),
         naming="sequenced",
+        # The product original image is the fidelity acceptance anchor (ADR 0034): only check it decodes, keep the
+        # original bytes and extension, no threshold compression/re-encoding. The request body limit is ensured
+        # separately by the reference compression step before generation sends it.
         content_check="validate_image",
         metadata_setter=ProjectManager.add_product_reference_image,
         host_bucket=ASSET_SPECS["product"].bucket_key,
@@ -271,6 +314,7 @@ UPLOAD_SPECS: dict[str, UploadSpec] = {
 
 _FORMAL_SHEET_UPLOAD_TYPES = frozenset(ASSET_SPECS)
 
+# Allowed file types (the frontend frontend/src/utils/source-files.ts mirrors the source entry)
 ALLOWED_EXTENSIONS = {upload_type: list(spec.allowed_exts) for upload_type, spec in UPLOAD_SPECS.items()}
 
 
@@ -299,10 +343,14 @@ async def serve_project_file(
             project_manager = get_project_manager()
             project_dir = project_manager.get_project_path(project_name)
 
+            # The security check comes before the existence check: out-of-bounds paths always get 403, so the 404/403
+            # difference cannot become an existence probe for files outside the project directory
             try:
                 file_path = safe_join(project_dir, path)
             except PathTraversalError as exc:
                 raise HTTPException(status_code=403, detail=_t("forbidden_access")) from exc
+            # The media scope is decided on the resolved real path (a symlink pointing to a non-media file is also
+            # rejected); non-media and missing files return the same 404
             relative_parts = file_path.relative_to(os.path.realpath(project_dir)).parts
             return project_manager, project_dir, file_path, relative_parts
 
@@ -311,6 +359,9 @@ async def serve_project_file(
             if stat_result is None:
                 raise HTTPException(status_code=404, detail=_t("file_not_found", path=path))
 
+            # ?w= only applies to raster images: thumbnails are cached outside the project directory, keyed by the
+            # resolved real path; the original image is still returned when it is not wider than the target width or
+            # cannot be decoded
             if thumbnail_width is not None and is_thumbnail_source(file_path):
                 thumbnail = ensure_image_thumbnail(
                     file_path,
@@ -322,6 +373,8 @@ async def serve_project_file(
                 if thumbnail is not None:
                     thumbnail_path, thumbnail_stat = thumbnail
                     return thumbnail_path, thumbnail_stat, guess_media_type(thumbnail_path)
+                # The source file may have been replaced during generation: when falling back to the original image,
+                # compute length and ETag from the file as it is now
                 stat_result = _regular_file_stat(file_path)
                 if stat_result is None:
                     raise HTTPException(status_code=404, detail=_t("file_not_found", path=path))
@@ -338,6 +391,7 @@ async def serve_project_file(
             _sync, project_manager, project_dir, resolved_path, relative_parts
         )
 
+        # Content-addressed cache: immutable with a ?v= parameter or a versions/ path, otherwise revalidate every time
         immutable = bool(request.query_params.get("v")) or path.startswith("versions/")
         return cached_file_response(
             file_path,
@@ -368,6 +422,8 @@ async def serve_global_asset(
     def _resolve() -> tuple[Path, Path]:
         project_manager = get_project_manager()
         root = project_manager.get_global_assets_root()
+        # Defensive check: even if filename passed the string validation, make sure the resolved path is still inside
+        # root (defends against edge cases such as symlinks / URL encoding)
         try:
             return project_manager.data_root, safe_join(root, asset_type, filename)
         except PathTraversalError as exc:
@@ -385,6 +441,8 @@ async def serve_global_asset(
     await ensure_global_image(data_root, f"{GLOBAL_ASSETS_DIRNAME}/{asset_type}/{filename}")
     path, stat_result, media_type = await asyncio.to_thread(_sync, resolved_path)
 
+    # The file name is a uuid; the frontend uses ?fp=<updated_at> as the version key (same as ?v=); a version key
+    # means immutable
     query = request.query_params
     immutable = bool(query.get("fp") or query.get("v"))
     return cached_file_response(
@@ -436,6 +494,8 @@ async def upload_file(
             detail=_t(spec.unsupported_ext_key, ext=ext, allowed=", ".join(spec.allowed_exts)),
         )
 
+    # name is joined into the disk path, so names with unsafe paths (separators / .. / control characters) are
+    # rejected at the boundary; when not provided, fall back to the original file name stem without validation.
     if name:
         try:
             name = validate_asset_name(name)
@@ -443,6 +503,8 @@ async def upload_file(
             raise HTTPException(status_code=400, detail=_t("asset_invalid_name", name=name)) from exc
 
     if upload_type == "source":
+        # Source registration writes fields of the current schema; if a project whose migration has not finished gets
+        # written first, the retried migration would miss registering the old whole source
         await asyncio.to_thread(assert_project_migration_ok, project_name)
         if role == "episode":
             return await _handle_episode_source_upload(
@@ -493,6 +555,8 @@ async def upload_file(
 
             if spec.host_bucket is not None:
                 hosts = manager.load_project(project_name).get(spec.host_bucket) or {}
+                # name has already been normalized to NFC by validate_asset_name, while existing host keys may be NFD;
+                # resolve existence by coordinate system
                 if not name or resolve_asset_key(hosts, name) is None:
                     raise HTTPException(status_code=404, detail=_t(spec.host_not_found_key, name=name or ""))
 
@@ -501,6 +565,7 @@ async def upload_file(
 
             target_dir.mkdir(parents=True, exist_ok=True)
 
+            # Save the file (compressed to JPEG when larger than 2MB, otherwise saved as is after validation)
             nonlocal content
             if spec.content_check == "normalize_image":
                 try:
@@ -515,6 +580,9 @@ async def upload_file(
                     raise HTTPException(status_code=400, detail=_t("invalid_image_file")) from exc
 
             if spec.naming == "sequenced":
+                # Take a unique file name by sequence number, reserving it with an atomic exclusive create: when
+                # uploads to the same host asset run concurrently, the two requests get different numbers, avoiding
+                # silently overwriting each other.
                 seq = 1
                 while True:
                     candidate = target_dir / f"{stem}_{seq}{ext or '.png'}"
@@ -556,6 +624,9 @@ async def upload_file(
                                 spec.metadata_setter(manager, project_name, name, relative_path)
                         except KeyError as exc:
                             if spec.host_bucket is not None:
+                                # The entry point already checked that the host exists; a race in the window caused by
+                                # a concurrent delete is handled as 404, and the file already written is cleaned up
+                                # too to avoid orphans
                                 # hard-delete: rollback -- 宿主资产已消失时移除刚上传的文件
                                 target_path.unlink(missing_ok=True)
                                 raise HTTPException(
@@ -608,7 +679,7 @@ def _bgm_http_error(exc: BgmError, _t: Translator) -> HTTPException:
 
 
 async def _handle_bgm_upload(project_name: str, filename: str, content: bytes, _t: Translator) -> dict[str, object]:
-    """登记一首项目级 BGM，返回它在 BGM 列表里的形态。"""
+    """Register one project-level BGM and return its shape in the BGM list."""
     await asyncio.to_thread(assert_project_migration_ok, project_name)
     try:
         track = await BgmLibraryService(get_project_manager()).upload(project_name, filename=filename, content=content)
@@ -711,9 +782,11 @@ async def _handle_source_upload(
     revision: str | None,
     _t: Translator,
 ):
-    """Source 分支：通过 SourceLoader 规范化为 UTF-8 .txt，并按需备份原始字节，登记为整本源文的文件。
+    """Source branch: normalize to UTF-8 .txt via SourceLoader, back up the original bytes when needed, and register it
+    as a file of the whole source.
 
-    插入整本源文与覆盖已登记的整本源文文件都经 :mod:`lib.episode.source_file_changes`，重映射触及它的切出集。
+    Inserting the whole source and overwriting an already registered whole-source file both go through
+    :mod:`lib.episode.source_file_changes`, which remaps the episodes cut from it.
     """
     original_filename = _require_filename(file, _t)
     normalized_name = f"{Path(original_filename).stem}.txt"
@@ -772,6 +845,10 @@ async def _handle_source_upload(
     loaded: dict[str, NormalizeResult] = {}
 
     def _sync() -> SourceFileChangeOutcome:
+        # Stream into tmp to avoid pulling the whole upload body into the Python heap; UploadFile.file is a
+        # SpooledTemporaryFile, and by now the request body is complete. Wrap try/finally outside the with: even if
+        # copyfileobj raises (e.g. disk full), the created tmp file must be cleaned up to avoid leaking /tmp
+        # (delete=False does not clean automatically).
         with tempfile.NamedTemporaryFile(suffix=Path(original_filename).suffix, delete=False) as tmp:
             tmp_path = Path(tmp.name)
         try:
@@ -780,6 +857,8 @@ async def _handle_source_upload(
 
             def _write(source_dir: Path, undo: ExitStack) -> str:
                 if on_conflict == "replace":
+                    # The replaced old file goes into the project trash together with the original upload, and is put
+                    # back where it was if the transaction fails.
                     trash_source_file(project_dir, f"source/{normalized_name}", undo)
                 result = SourceLoader.load(
                     tmp_path,
@@ -806,6 +885,10 @@ async def _handle_source_upload(
     try:
         outcome = await run_sync_transaction(_sync)
     except FileNotFoundError as exc:
+        # Race window: the project directory is deleted concurrently after get_project_path passes, and it only blows
+        # up when SourceLoader writes. Without mapping it would fall into the app-level generic resource_not_found and
+        # lose the project semantics. Only convert when the project directory really is gone: a missing tmp file /
+        # file inside the loader is not a project problem and keeps propagating
         if await asyncio.to_thread(project_dir.exists):
             raise
         raise NotFoundError("project_not_found", name=project_name) from exc
@@ -849,7 +932,9 @@ async def _handle_source_upload(
 async def _handle_episode_source_upload(
     *, project_name: str, file: UploadFile, source_kind: SourceKind | None, _t: Translator
 ):
-    """逐集原文：规范化为文本，登记为播出顺序末尾的一集自带原文的集。"""
+    """Per-episode source: normalize to text and register it as an episode carrying its own source at the end of the
+    episode order.
+    """
     original_filename = _require_filename(file, _t)
 
     try:
@@ -933,6 +1018,8 @@ async def list_project_files(project_name: str, _t: Translator):
                 if subdir == "source":
                     raw_dir = subdir_path / "raw"
                     if raw_dir.exists():
+                        # sorted guarantees determinism when several raw files share a stem (the later overrides the
+                        # earlier; the last in lexical order wins)
                         for raw_f in sorted(raw_dir.iterdir()):
                             if raw_f.is_file():
                                 raw_by_stem[raw_f.stem] = raw_f.name
@@ -999,7 +1086,9 @@ async def _ensure_no_displaced_tasks_for_whole_source(
     preview: Callable[[ProjectManager], SourceFileChangeOutcome],
     _t: Translator,
 ) -> None:
-    """``source/<filename>`` 是已登记的整本源文文件时，执行前拦要移除或转为无原文的集的在途任务。"""
+    """When ``source/<filename>`` is a registered whole-source file, block in-flight tasks of episodes that would be
+    removed or turned into episodes without source before executing.
+    """
     if revision is None:
         return
     manager = get_project_manager()
@@ -1045,6 +1134,8 @@ async def update_source_file(
                 return {"success": outcome.applied, **payload, "path": f"source/{filename}"}
 
             with manager.locked_source_registration(project_name) as (_source_dir, project, _undo):
+                # Security check: make sure the path is inside the project directory (must also pass when the file
+                # does not exist yet; creating it is allowed here)
                 try:
                     source_path = safe_join(project_dir, "source", filename)
                 except PathTraversalError as exc:
@@ -1057,6 +1148,8 @@ async def update_source_file(
                     register_whole_source_file(project, rel)
             return {"success": True, "path": f"source/{filename}"}
 
+        # Both branches are marked webui: creating an unregistered file rewrites the registration via
+        # locked_source_registration and is broadcast as well.
         with project_change_source("webui"):
             return await run_sync_transaction(_sync)
 
@@ -1104,9 +1197,13 @@ async def delete_source_file(project_name: str, filename: str, _t: Translator, r
                 if not source_path.exists():
                     raise HTTPException(status_code=404, detail=_t("file_not_found", path=filename))
                 unregister_source_file(project, f"source/{filename}")
+                # The source file together with the original upload (same stem) becomes one deletion record; withdrawn
+                # if writing back the registration fails.
                 trash_source_file(project_dir, f"source/{filename}", undo)
             return {"success": True}
 
+        # Both branches are marked webui: deleting the file of an episode that carries its own source rewrites the
+        # episode metadata, and the deletion record's initiator is recorded as the user by origin.
         with project_change_source("webui"):
             return await run_sync_transaction(_sync)
 
@@ -1175,9 +1272,15 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
             style_description, style_analysis = "", "pending"
 
         def _sync_save():
+            # Update project.json: the whole RMW is done inside a single _project_lock to avoid overwriting other
+            # fields written concurrently
             def _mutate(project_data: dict) -> None:
                 project_data["style_image"] = style_filename
                 project_data["style_description"] = style_description
+                # Strict mutual exclusion: custom reference image or template, one or the other. Besides clearing
+                # template_id, the `style` prompt previously written by template expansion must also be cleared;
+                # otherwise the generation chain would feed both the template prompt and style_description to the LLM,
+                # breaking the one-or-the-other semantics.
                 project_data.pop("style_template_id", None)
                 project_data["style"] = ""
 

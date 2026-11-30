@@ -1,5 +1,7 @@
-"""「分集」视图：整本源文按集分段的只读投影、``source/`` 里没有登记的文件的处置，整本源文文件的类型、
-替换、编辑、删除与调序，以及按文件在服务之外的改动更新分集账本。"""
+"""The "episodes" view: a read-only projection of the whole source segmented by episode, handling of files in
+``source/`` that are not registered, the type, replacement, editing, deletion and reordering of whole-source files,
+and updating the episode ledger from changes made to files outside the service.
+"""
 
 from __future__ import annotations
 
@@ -117,7 +119,10 @@ async def get_episodes_view(name: str, _t: Translator) -> dict[str, Any]:
 
 
 class AdoptSourceFileRequest(BaseModel):
+    #: whole_source appends to the end of the whole source; episode uses it as one episode's source.
     target: Literal["whole_source", "episode"]
+    #: When target=episode, fill it into this episode (must be an episode without source); by default a new episode is
+    #: created at the end of the episode order.
     episode: int | None = None
 
 
@@ -151,6 +156,8 @@ async def adopt_source_file(name: str, filename: str, req: AdoptSourceFileReques
 
 
 class _ManualSplitBase(BaseModel):
+    #: Episodes with artifacts that the creator saw in the confirmation list; if the in-lock recheck finds episodes
+    #: with artifacts outside the list, send it back for confirmation.
     confirm_episodes: list[int] = Field(default_factory=list)
     dry_run: bool = False
 
@@ -166,6 +173,7 @@ class SplitRequest(_ManualSplitBase):
     action: Literal["split"]
     episode: int
     at: int
+    #: The whole-source file containing ``at``; by default computed from the file containing this episode's start.
     source_file: str | None = None
 
 
@@ -173,12 +181,15 @@ class MoveBoundaryRequest(_ManualSplitBase):
     action: Literal["move_boundary"]
     episode: int
     at: int
+    #: The whole-source file containing ``at``; by default computed from the file containing this episode's end.
     source_file: str | None = None
 
 
 class MergeNextRequest(_ManualSplitBase):
     action: Literal["merge_next"]
     episode: int
+    #: The merged volume the creator saw in the confirmation list; if it differs from the volume rechecked inside the
+    #: lock, send it back for confirmation.
     confirm_merged_units: int = 0
 
 
@@ -305,6 +316,8 @@ async def set_source_file_kind(
 
 
 class _SourceFileChangeBase(BaseModel):
+    #: Version of the affected-episode list the creator confirmed; when missing or not matching the one recomputed
+    #: inside the lock, only the list is returned and nothing is written.
     revision: str | None = None
 
 
@@ -326,7 +339,7 @@ async def _run_source_file_change(
     revision: str | None,
     command: Callable[[ProjectManager, bool], SourceFileChangeOutcome],
 ) -> dict[str, Any]:
-    """``command(manager, dry_run)`` 跑一个整本源文文件改动命令，``revision`` 已经传给了它。"""
+    """``command(manager, dry_run)`` runs one whole-source file change command, with ``revision`` already passed to it."""
 
     def _manager() -> ProjectManager:
         manager = get_project_manager()

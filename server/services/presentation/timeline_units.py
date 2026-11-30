@@ -1,6 +1,8 @@
-"""剪辑时间线引用的视频单元：按脚本取条目，决定每个单元按哪个呈现版本取用素材层，并取出素材层。
+"""Video units referenced by the edit timeline: take entries by script, decide which presentation version each unit
+uses for its material layer, and fetch the material layer.
 
-剪映草稿、成片与剪辑视图预览共用这里的口径，三者的字幕与旁白取自同一份呈现模型。
+JianYing drafts, the final cut and the edit view preview share the rules here, so subtitles and narration of all
+three come from the same presentation model.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from server.services.presentation.presentation_read_model import (
 def load_episode_items(
     projects: ProjectManager, project_name: str, project: Mapping[str, Any], episode: int
 ) -> tuple[str, dict[str, dict[str, Any]]]:
-    """一集脚本的条目形态与「视频单元 ID → 脚本条目」。"""
+    """Entry shape of an episode's script and "video unit ID -> script entry"."""
     script_file = next(
         (
             entry.get("script_file")
@@ -51,7 +53,9 @@ def load_episode_items(
 def unit_rendition(
     versions: VersionManager, *, kind: str, item: Mapping[str, Any], unit_id: str, narration: DraftNarration
 ) -> RenditionVariant:
-    """视频单元在所选旁白版本下实际取用的呈现版本；带旁白只作用于已有旁白配音的画外音单元。"""
+    """The presentation version a video unit actually uses under the selected narration version; "with narration" only
+    applies to voiceover units that already have a narration voiceover.
+    """
     return effective_unit_variant(
         narration,
         admit_script_unit(kind, item).mode,
@@ -85,7 +89,9 @@ def unit_material_and_basis(presented: MaterializedPresentation) -> tuple[UnitMa
 
 
 class TimelineUnitMaterials:
-    """:class:`~lib.jianying_draft.placement.UnitMaterialSource` 的实现：物化各单元当前的呈现模型并投影成素材层。"""
+    """Implementation of :class:`~lib.jianying_draft.placement.UnitMaterialSource`: materialize each unit's current
+    presentation model and project it into a material layer.
+    """
 
     def __init__(
         self, projects: ProjectManager, *, presentation_reader: PresentationReadModelService | None = None

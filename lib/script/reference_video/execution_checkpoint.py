@@ -34,6 +34,7 @@ ReferenceGenerationType = Literal["i2v", "r2v"]
 
 _SCHEMA_VERSION = 6
 _PROVIDER_ASSET_SCHEMA_VERSION = 5
+#: Current value of the version record's ``execution_checkpoint_schema_version``, one literal shared by the backfill-source migration and the write side.
 CHECKPOINT_SCHEMA_VERSION = _SCHEMA_VERSION
 _NO_NARRATION_SCHEMA_VERSION = 4
 _NARRATION_CURRENCY_SCHEMA_VERSION = 3
@@ -416,6 +417,7 @@ def stage_provider_media(
     finally:
         if not published:
             shutil.rmtree(temporary_dir, ignore_errors=True)  # hard-delete: temp -- 供应商媒体暂存目录
+        # Concurrent staging or another task-owned entry can keep the shared task directory non-empty.
         with contextlib.suppress(OSError):
             task_dir.rmdir()  # hard-delete: temp -- 空的任务暂存目录
 
@@ -460,6 +462,7 @@ async def _stage_provider_media(
             await _await_uninterruptibly(staging_task)
             published = True
         except BaseException:
+            # The original exception owns this path; a failed staging task has not published bytes to clean up.
             pass
         if published:
             cleanup_task = asyncio.create_task(asyncio.to_thread(cleanup_staged_provider_media, project_path, task_id))
@@ -474,6 +477,8 @@ def cleanup_staged_provider_media(project_path: Path, task_id: str) -> None:
     """Delete only one task's provider-media staging directory."""
 
     final_dir = _lexical_staging_root(project_path, task_id)
+    # Never follow a reparse point during cleanup. An exact staging link is safe to unlink; a linked ancestor is
+    # outside the ownership proof, so leave it untouched rather than deleting through it.
     cursor = project_path.resolve()
     for part in (".arcreel", "tasks", task_id):
         cursor = cursor / part
@@ -492,6 +497,7 @@ def cleanup_staged_provider_media(project_path: Path, task_id: str) -> None:
             shutil.rmtree(final_dir)  # hard-delete: temp -- 任务的供应商媒体暂存
         else:
             final_dir.unlink(missing_ok=True)  # hard-delete: temp -- 任务的供应商媒体暂存
+    # Parent pruning is best effort because sibling task data or a concurrent creator may keep it in use.
     with contextlib.suppress(OSError):
         final_dir.parent.rmdir()  # hard-delete: temp -- 空的任务暂存目录
 
@@ -517,6 +523,7 @@ class _VideoSubmissionCheckpoint:
     project_name: str
     script_file: str
     unit_id: str
+    #: The serialization key is fixed as ``capability``: the checkpoint is an on-disk contract and participates in ``request_digest``.
     generation_type: ReferenceGenerationType
     provider_id: str
     provider_model_id: str
@@ -533,6 +540,7 @@ class _VideoSubmissionCheckpoint:
     visual_basis_digest: str
     legacy_artifact_visual_basis: ArtifactBasisDescriptor | None
     artifact_currency: VideoArtifactCurrencyFacts | None
+    #: Narration delivery facts of schema v1–v3, kept as-is only to re-verify ``request_digest``; no longer recorded from v4 on.
     legacy_narration: dict[str, Any] | None
     media: tuple[StagedProviderMedia, ...]
     reference_audio_targets: tuple[int, ...] | None
@@ -755,6 +763,9 @@ class _VideoSubmissionCheckpoint:
         """Return the frozen provider-request facts this checkpoint hashes."""
 
         payload = self._request_payload()
+        # Schema v2 preserved its historical provider-request digest semantics.
+        # Schema v3+ binds complete artifact currency evidence into the immutable
+        # checkpoint so a version cannot replace typed components independently.
         if self.schema_version == _VISUAL_BASIS_SCHEMA_VERSION:
             payload.pop("artifact_visual_basis", None)
         return payload
@@ -866,6 +877,9 @@ class _VideoSubmissionCheckpoint:
         schema_version = raw.get("schema_version")
         if type(schema_version) is not int or schema_version not in _SUPPORTED_SCHEMA_VERSIONS:
             raise ValueError("unsupported video submission checkpoint version or kind")
+        # ``api_calls.task_id`` is the single source of truth linking tasks and calls; checkpoints no longer carry call
+        # coordinates. In-flight checkpoints stored before the upgrade still have this key; dropping it is enough to
+        # resume -- it is not part of request_digest, so digest verification is unaffected.
         raw.pop("api_call_id", None)
         _require_exact_keys(
             raw,

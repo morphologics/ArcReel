@@ -1,4 +1,4 @@
-"""/custom-providers/discover-anthropic 回退到 active credential 的回归测试。"""
+"""Regression test for /custom-providers/discover-anthropic falling back to the active credential."""
 
 from __future__ import annotations
 
@@ -50,12 +50,15 @@ async def test_discover_falls_back_to_active_credential(discover_client, monkeyp
 
     monkeypatch.setattr("lib.custom_provider.discovery.discover_models", fake_discover)
 
+    # Create an active credential first
     create_resp = await discover_client.post(
         "/api/v1/agent/credentials",
         json={"preset_id": "deepseek", "api_key": "stored-sk"},
     )
     assert create_resp.status_code == 201, create_resp.text
 
+    # /discover-anthropic with empty body should pick up the active credential;
+    # the preset credential does not override base_url, so the model list is fetched from the preset catalog's discovery_url, not the messages root
     resp = await discover_client.post(
         "/api/v1/custom-providers/discover-anthropic",
         json={},

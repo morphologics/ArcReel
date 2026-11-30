@@ -1,7 +1,8 @@
-"""视频任务续跑：按已持久化的 provider job 接续，不重新提交供应商任务。
+"""Video task resume: continue from the persisted provider job without resubmitting the provider task.
 
-续跑由重启自愈（``lib.generation.restart_recovery``）派发：进程重启后接续被打断的视频任务，
-或用户对产物下载失败的任务发起「重试下载」。续跑执行器由应用装配处注入。
+Resume is dispatched by restart self-healing (``lib.generation.restart_recovery``): after a process restart it
+continues interrupted video tasks, or the user starts "retry download" on a task whose artifact download failed. The
+resume executor is injected at application assembly.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 
 class ResumeExecutor(Protocol):
-    """续跑执行器：按 ``job_id`` 接续供应商任务并完成产物落盘，返回任务结果。"""
+    """Resume executor: continue the provider task by ``job_id``, persist the artifact and return the task result."""
 
     def __call__(self, task: dict[str, Any], *, job_id: str) -> Awaitable[dict[str, Any]]: ...
 
@@ -74,19 +75,20 @@ async def cleanup_video_staging(task: dict[str, Any]) -> None:
 
 
 async def fail_task_of_deleted_project(writes: TaskWrites, task: dict[str, Any]) -> None:
-    """执行期间项目被删除的任务以 ``project_deleted_during_task`` 失败，并清掉按旧名补建出的空目录。"""
+    """A task whose project was deleted during execution fails with ``project_deleted_during_task``, and the empty directory recreated under the old name is removed."""
 
     task_id = task["task_id"]
     logger.warning("Task %s: project %s was deleted while the task ran, discarding the output", task_id, task.get("project_name"))
     await run_noninterruptible_async(writes.failed(task_id, encode_failure("project_deleted_during_task")))
     try:
+        # Getting the project manager itself also touches the file system (first construction creates dirs), so run it all in a worker thread; deleting the dir writes real files.
         await run_sync_transaction(lambda: get_project_manager().remove_project_directory_residue(task["project_name"]))
     except Exception:
         logger.warning("Failed to clean up leftover directory of deleted project task_id=%s", task_id, exc_info=True)
 
 
 class VideoResumeRunner:
-    """把一个续跑任务跑到终态，并结算它那条 pending 的调用行。"""
+    """Run one resume task to a terminal state and settle its pending call row."""
 
     def __init__(
         self,
@@ -102,19 +104,19 @@ class VideoResumeRunner:
         self._provider_projection = provider_projection
 
     async def run(self, task: dict[str, Any]) -> None:
-        """重启自愈入口：直接调续跑执行器，绕过常规执行流水线。
+        """Restart self-healing entry: call the resume executor directly, bypassing the regular execution pipeline.
 
-        两种视频生成模式都在 worker 开始时按最新状态物化，并在 provider 提交前写入不可变
-        execution checkpoint。重启后只从 checkpoint 构造固定的解析请求，不从当前项目
-        配置或 enqueue payload 重算执行身份。
+        Both video generation modes are materialized from the latest state when the worker starts, and an immutable execution
+        checkpoint is written before provider submission. After a restart the fixed resolved request is built only from the
+        checkpoint, execution identity is not recomputed from the current project config or the enqueue payload.
 
-        非视频媒体退到把持久化的 ``task["provider_id"]`` 注入 payload 的 ``image_provider``
-        字段（只锁 provider、锁不住 model）。孤儿扫描只把 video 交到这里，image / audio 孤儿
-        在扫描期即落 ``[restart_lost]``，该分支因而只在 media_type 为脏数据时可达。
+        Non-video media fall back to injecting the persisted ``task["provider_id"]`` into the payload's ``image_provider``
+        field (locks only the provider, not the model). The orphan scan only hands video here; image / audio orphans are
+        marked ``[restart_lost]`` during the scan, so this branch is only reachable when media_type is dirty data.
 
-        续跑与常规执行一样在任务对项目的认领下进行，项目在续跑期间被删除时任务以
-        ``project_deleted_during_task`` 失败。项目在重启前已删除时，任务挂在墓碑名下、解析不出
-        项目目录，同样以这个失败码收口。
+        Like regular execution, resume runs under the task's claim on the project; if the project is deleted during resume
+        the task fails with ``project_deleted_during_task``. If the project was already deleted before the restart, the task
+        hangs under the tombstone name and the project dir cannot be resolved, so it closes with the same failure code.
         """
         project_name = task.get("project_name")
         if isinstance(project_name, str) and is_deleted_project_name(project_name):
@@ -161,6 +163,8 @@ class VideoResumeRunner:
             await cleanup_video_staging(task)
             return
 
+        # Non-video media: lock the persisted provider into the payload (resolver priority: payload > project > default).
+        # Identity of submitted video tasks goes through the checkpoint and is not injected here -- injection only overrides the provider, not the model.
         persisted_provider_id = checkpoint.provider_id if checkpoint is not None else task.get("provider_id")
         is_video = task.get("media_type") == "video" or task_type in ("video", "reference_video")
         if persisted_provider_id and not is_video:
@@ -186,6 +190,10 @@ class VideoResumeRunner:
                 if checkpoint is not None:
                     await run_noninterruptible_async(cleanup_video_staging(task))
 
+        # Resume opens no new accounting bracket (accounting happened at submit); every terminal exit must also settle that
+        # pending ApiCall, otherwise the usage report keeps a row that never terminates. After "retry download" reopens the
+        # call as pending, every exit below becomes reachable. The resume settlement has WHERE status='pending', so repeated
+        # calls have no side effect.
         try:
             result = await _execute_with_video_cleanup()
         except asyncio.CancelledError:
@@ -229,24 +237,27 @@ class VideoResumeRunner:
         logger.info("Restart self-heal done %s", task_id)
 
     def _ledger(self) -> Ledger:
-        """续跑侧的记账入口：与队列共用同一处 session factory，不另接全局引擎。
+        """Accounting entry on the resume side: shares the queue's session factory, does not attach the global engine separately.
 
-        任务行与它的调用行必须落在同一个库里——队列注入了别的 session factory（测试库、
-        独立 schema）时，记账若仍走全局引擎，会翻错库里的行，还会跨事件循环持有连接。
+        The task row and its call row must live in the same database -- when the queue injected another session factory
+        (test DB, separate schema), accounting via the global engine would flip rows in the wrong DB and hold connections
+        across event loops.
         """
         return Ledger(session_factory=self._queue.session_factory)
 
     async def settle_unresumable_call(
         self, task: dict[str, Any], *, cancelled: bool = False, failure: BaseException | str | None = None
     ) -> None:
-        """把无法继续的 pending ApiCall 按任务终态结算为 failed / cancelled（零费用）。
+        """Settle a pending ApiCall that cannot continue as failed / cancelled (zero cost) according to the task terminal state.
 
-        续跑路径不开新的记账括号——账是提交时记的。派发侧终态失败若只翻任务不结算调用，
-        那条 pending 会永久留在用量报表里；重试下载尤其明显：它刚把调用重开成 pending。
+        The resume path opens no new accounting bracket -- accounting happened at submit. If a dispatch-side terminal failure
+        only flips the task without settling the call, that pending row stays in the usage report forever; most visibly for
+        retry download, which just reopened the call as pending.
 
-        ``failure`` 是把这次续跑判死的那个异常，由调用方从自己的 except 分支传下来：任务侧
-        的失败编码是任务的，调用行的失败原文与机器码只能从这里落。派发前判死时没有异常对象，
-        改传一段失败原文。取消出口不传——已取消的行没有失败原因可写。
+        ``failure`` is the exception that killed this resume, passed down by the caller from its own except branch: the
+        task-side failure code belongs to the task, the call row's failure text and machine code can only be recorded here.
+        When killed before dispatch there is no exception object, so a failure text is passed instead. The cancel exit does
+        not pass it -- a cancelled row has no failure reason to write.
         """
         task_id = task.get("task_id")
         if not isinstance(task_id, str) or not task_id:

@@ -44,6 +44,7 @@ async def test_summary_pk_dedup(session_factory):
         session.add(s1)
         await session.commit()
 
+    # Second insert with the same PK (a separate transaction simulates the real write path): must raise IntegrityError
     s2 = AgentSessionSummary(
         project_key="proj-A",
         session_id="sess-1",

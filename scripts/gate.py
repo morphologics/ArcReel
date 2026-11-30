@@ -57,6 +57,8 @@ FULL_SUITES: dict[str, Step] = {
     "frontend": FRONTEND_SUITE,
 }
 
+# Domain name -> steps. For why `-n 4 --dist loadfile` takes these values see the pytest config comments in pyproject.toml;
+# for `--max-worker-restart=0` see the backend test step in .github/workflows/test.yml.
 DOMAINS: dict[str, tuple[Step, ...]] = {
     "backend": (
         Step((*UV, "ruff", "check", ".")),
@@ -159,7 +161,7 @@ def _unknown(path: str) -> bool:
 
 
 def select_domains(paths: Iterable[str]) -> list[str]:
-    """按改动路径选域，顺序与 DOMAINS 一致；秒级审计域总是入选。"""
+    """Select domains by changed paths, in the same order as DOMAINS; the seconds-long audit domains are always selected."""
     changed = list(paths)
     hit = {
         name
@@ -175,6 +177,7 @@ def select_domains(paths: Iterable[str]) -> list[str]:
 
 
 def _vcs(root: Path, *args: str) -> str:
+    # Paths are decoded as UTF-8, independent of the platform locale encoding; non-UTF-8 bytes are preserved as-is with surrogateescape.
     completed = subprocess.run(
         ("git", *args),  # noqa: S607 -- 开发者环境的 git 本就经 PATH 查找
         cwd=root,
@@ -188,10 +191,10 @@ def _vcs(root: Path, *args: str) -> str:
 
 
 def changed_paths(base: str, root: Path = ROOT) -> list[str]:
-    """相对 base 与 HEAD 公共祖先的全部改动：已提交、未提交与未跟踪的都算。
+    """All changes relative to the merge base of base and HEAD: committed, uncommitted and untracked all count.
 
-    关掉重命名识别，移动的文件新旧路径都列出来：旧路径所在域可能因此少了文件而失败。
-    按 NUL 分隔读取，含非 ASCII 字符的路径才是原文而不是加引号的转义串。
+    Rename detection is turned off, and for a moved file both the old and new paths are listed: the domain of the old path may fail because it lost a file.
+    Read NUL-separated, so paths containing non-ASCII characters come out as the original text rather than quoted escape strings.
     """
     merge_base = _vcs(root, "merge-base", base, "HEAD").strip()
     tracked = _vcs(root, "diff", "--name-only", "--no-renames", "-z", merge_base).split("\0")
@@ -208,7 +211,7 @@ def _holder_note() -> str:
 
 
 def _write_holder(handle: IO[str] | None, note: str) -> None:
-    """锁文件的内容就是持有者说明，排队方据此打印是谁在跑。"""
+    """The lock file's content is the holder's description, from which a queued party prints who is running."""
     if handle is None:
         return
     handle.seek(0)
@@ -218,8 +221,9 @@ def _write_holder(handle: IO[str] | None, note: str) -> None:
 
 
 def _acquire_gate_lock() -> portalocker.Lock:
-    """拿到机器级锁后返回；别人持有时每秒重试，只在开始排队时打印一次。"""
+    """Return once the machine-level lock is acquired; when held by someone else, retry every second, printing only once when queueing starts."""
     LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    # The holder description contains non-ASCII characters, so both reading and writing use UTF-8 explicitly, avoiding Windows' locale default encoding.
     lock = portalocker.Lock(LOCK_PATH, mode="a", encoding="utf-8")
     waited_from = time.monotonic()
     announced = False

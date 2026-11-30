@@ -20,10 +20,10 @@ from lib.prompts.reference_image_numbering import (
 
 
 def pending_grid_prompt_ids(scenes: Sequence[Mapping[str, object]], id_field: str) -> list[str]:
-    """一张联合图里提示词待生成（``None``）或为空的格子 id，按剧本顺序。
+    """IDs of cells in a grid composite whose prompt is pending generation (``None``) or empty, in script order.
 
-    联合图的提示词由每格的 ``image_prompt`` 拼成，任一格缺失整张图都出不了；REST 路由与
-    Agent 工具在入队计费前共用这一判定。
+    The grid composite's prompt is assembled from each cell's ``image_prompt``; if any cell is missing, the whole
+    image cannot be produced. The REST route and the Agent tool share this check before enqueueing and billing.
     """
 
     return [str(scene.get(id_field)) for scene in scenes if not scene.get("image_prompt")]
@@ -98,9 +98,9 @@ def _extract_action(scene: dict) -> str:
 
 
 def _compute_panel_aspect(grid_aspect_ratio: str, rows: int, cols: int) -> str:
-    """从整体宫格比例推算单格比例。
+    """Derive the cell aspect ratio from the overall grid ratio.
 
-    例：grid 4:3, 3行2列 → panel (4/2):(3/3) = 2:1
+    Example: grid 4:3, 3 rows 2 cols → panel (4/2):(3/3) = 2:1
     """
     gw, gh = (int(x) for x in grid_aspect_ratio.split(":"))
     pw = gw * rows
@@ -142,6 +142,7 @@ def build_grid_prompt(
     if n_scenes > total:
         raise ValueError(f"Shot count {n_scenes} exceeds the {total} panels of a {rows}×{cols} grid; chunk the group before building the prompt")
 
+    # Cell 0 is the opening of the first shot, cells 1..n-1 are transitions between adjacent shots, the rest are placeholders.
     effective_grid_ar = grid_aspect_ratio or aspect_ratio
     first = scenes[0]
     transitions = [

@@ -1,4 +1,4 @@
-"""ENDPOINT_REGISTRY 完整性与工具函数单测。"""
+"""Unit tests for ENDPOINT_REGISTRY integrity and helper functions."""
 
 from __future__ import annotations
 
@@ -18,7 +18,9 @@ from lib.custom_provider.endpoints import (
 
 
 class TestMeteringBackend:
-    """计价读 ``metering_backend`` 类上的计量声明：它必须就是 ``build_backend`` 包装的那个调用通道类。"""
+    """Pricing reads the metering declaration on the ``metering_backend`` class: it must be exactly the call
+    channel class that ``build_backend`` wraps.
+    """
 
     @pytest.mark.parametrize(
         "key",
@@ -138,7 +140,11 @@ class TestRegistry:
                 "xai",
                 "elevenlabs",
             }
+            # Everything in the registry is a built-in endpoint, so the source is always builtin; user
+            # endpoints are not in the registry and are built on the fly from ce- keys.
             assert spec.source == "builtin"
+            # The display name has exactly one of two sources: Python built-ins use an i18n key, declarative
+            # endpoints use meta.name from the definition.
             if spec.kind == "declarative":
                 assert spec.display_name_key == ""
                 assert spec.display_name
@@ -159,14 +165,19 @@ class TestRegistry:
             "family": "openai",
             "kind": "python",
             "display_name_key": "endpoint_openai_chat_display",
+            # Only declarative endpoints carry a display name from the definition; Python built-ins take the
+            # i18n text by display_name_key
             "display_name": None,
             "source": "builtin",
             "request_method": "POST",
             "request_path_template": "/v1/chat/completions",
             "image_capabilities": None,
+            # An undeclared endpoint cap serializes to None (the resolver falls through to backend caps)
             "video_max_reference_images": None,
             "end_image_capable": False,
             "reference_audio_capable": False,
+            # Only ComfyUI endpoints take non-default values for the five parameter constraints; for other
+            # endpoints size and duration are decided by request parameters.
             "size_fixed": False,
             "duration_fixed": False,
             "duration_frame_rate_missing": False,
@@ -184,7 +195,9 @@ class TestRegistry:
         }
 
     def test_new_video_endpoints_have_unset_cap(self):
-        """v2/ark/vidu/dashscope/minimax/kling 不在 endpoint 维度声明上限，由 resolver 调 backend 纯 caps 函数读取。"""
+        """v2/ark/vidu/dashscope/minimax/kling declare no limit in the endpoint dimension; the resolver
+        reads it by calling the backend's pure caps function.
+        """
         for key in (
             "v2-video-generations",
             "ark-seedance-1",
@@ -209,11 +222,14 @@ class TestRegistry:
         assert ENDPOINT_REGISTRY["newapi-video"].video_max_reference_images is None
 
     def test_video_caps_declaration_bindings(self):
-        """每个 video endpoint 选对了上限来源：None-cap 的绑 caps_fn、显式 int 的不绑。
+        """Each video endpoint picks the right limit source: None-cap ones bind caps_fn, explicit-int ones
+        do not.
 
-        全注册表 XOR/非负不变式由 endpoints.py 的 module-load `_validate_registry()`
-        在 import 期保证（违反则本文件根本 import 不进来），故此处只断言「具体哪个 endpoint 选了哪条
-        路径」——这是 XOR 校验抓不到的（换机制仍满足 XOR），是真正的回归护栏。"""
+        The registry-wide XOR/non-negative invariant is guaranteed at import time by the module-load
+        `_validate_registry()` in endpoints.py (if violated this file cannot even be imported), so this
+        only asserts "which endpoint picked which path"; that is something the XOR check cannot catch
+        (switching mechanism still satisfies XOR), and it is the real regression guard.
+        """
         for key in (
             "v2-video-generations",
             "ark-seedance-1",
@@ -273,6 +289,8 @@ class TestRegistry:
         assert effective("kling-v3-omni").max_reference_images == 4
         assert effective("kling-video-o1").max_reference_images == 4
         assert effective("kling-v2-5-turbo").max_reference_images == 0
+        # Relay model_id with a vendor prefix (repo convention / and :) + non-canonical case: after
+        # normalization it still exactly matches a registered tier
         for prefixed_id in ("vendor/Kling-V3-Omni", "provider:kling-v3-omni"):
             assert effective(prefixed_id).max_reference_images == 4
         unknown = effective("kling-v4")
@@ -280,7 +298,9 @@ class TestRegistry:
         assert unknown.last_frame is False
 
     def test_negative_int_cap_rejected_at_validation(self):
-        """import 期不变式拒绝负数 int cap：下游 references[:-1] 会误丢最后一张而非裁成 0 张。"""
+        """The import-time invariant rejects a negative int cap: downstream references[:-1] would wrongly
+        drop the last image instead of trimming to 0.
+        """
         import dataclasses
 
         bad = dataclasses.replace(ENDPOINT_REGISTRY["openai-video"], video_max_reference_images=-1, describe_video=None)
@@ -288,10 +308,14 @@ class TestRegistry:
             validate_video_caps_declaration(bad)
 
     def test_non_callable_caps_fn_rejected_at_validation(self):
-        """import 期不变式拒绝非 callable 的 video_caps_for_model：否则误填字符串/整数会放行到
-        request 期才在 resolver `caps_fn(model_id)` 处炸，违背 fail-fast 初衷。"""
+        """The import-time invariant rejects a non-callable video_caps_for_model: otherwise a mistakenly
+        filled string/integer would pass until request time and only blow up at the resolver's
+        `caps_fn(model_id)`, defeating fail-fast.
+        """
         import dataclasses
 
+        # A non-callable truthy value (a string) poses as caps_fn; also clear the int cap to avoid hitting the
+        # XOR check first
         bad = dataclasses.replace(
             ENDPOINT_REGISTRY["ark-seedance-2"],
             video_max_reference_images=None,
@@ -301,7 +325,9 @@ class TestRegistry:
             validate_video_caps_declaration(bad)
 
     def test_audio_capable_endpoints_match_backends_that_send_audio(self):
-        """运输声明与 backend 实现同步：声明 True 的 endpoint 必须真的组装参考音频。"""
+        """The transport declaration stays in sync with the backend implementation: an endpoint declaring
+        True must really assemble reference audio.
+        """
         audio_capable = {k for k, s in ENDPOINT_REGISTRY.items() if s.reference_audio_capable}
         assert audio_capable == {
             "ark-seedance-1",
@@ -425,6 +451,8 @@ class TestHelpers:
         ("definition", "required"),
         [
             ({"submit": {"url": "{{ base_url }}/v1/video"}}, True),
+            # Submit hard-codes an absolute URL and only polling references base_url: checking only submit
+            # would let it through and fail after the paid submit.
             (
                 {"submit": {"url": "https://fixed.test/v1/video"}, "poll": {"url": "{{ base_url }}/v1/task"}},
                 True,
@@ -438,10 +466,15 @@ class TestHelpers:
         assert declarative_requires_base_url(definition) is required
 
 
+# infer_endpoint's rule table grouped by model family, rows are (model_id, discovery_format, expected
+# endpoint).
 INFER_RULE_CASES = [
+    # ── imagen has no dedicated rule; inferred with the generic image family by discovery_format ──
     ("imagen-4", "openai", "openai-images"),
     ("imagen-4", "google", "gemini-image"),
+    # Relies on gemini + image semantics, unrelated to the imagen rule
     ("gemini-imagen-3", "openai", "gemini-image"),
+    # ── qwen-tts / qwen3-tts series -> dashscope-tts, regardless of discovery_format ──
     ("qwen-tts", "openai", "dashscope-tts"),
     ("qwen3-tts-flash", "openai", "dashscope-tts"),
     ("Qwen3-TTS-Flash", "google", "dashscope-tts"),
@@ -451,10 +484,13 @@ INFER_RULE_CASES = [
     ("proxy/Qwen-Audio-3.1-TTS-Plus", "openai", "dashscope-speech-synthesizer"),
     ("tts-1", "openai", "openai-tts"),
     ("cosyvoice-v2", "openai", "openai-tts"),
+    # ── Veo is inferred as gemini-video only with the google discovery protocol, otherwise stays openai-video
+    # ──
     ("veo-3", "google", "gemini-video"),
     ("veo-3.1-generate-preview", "google", "gemini-video"),
     ("veo-3", "openai", "openai-video"),
     ("sora-2", "google", "openai-video"),
+    # ── MiniMax speech-<version>-hd|turbo -> minimax-tts, regardless of discovery_format ──
     ("speech-2.8-hd", "openai", "minimax-tts"),
     ("speech-02-turbo", "google", "minimax-tts"),
     ("minimax/Speech-2.6-HD", "openai", "minimax-tts"),
@@ -487,8 +523,12 @@ class TestInferEndpoint:
     @pytest.mark.parametrize(
         ("model_id", "discovery_format", "expected"),
         [
+            # ── Content-first correction (relays commonly use discovery_format="openai" but carry native ids)
+            # ──
             ("gemini-2.5-flash", "openai", "gemini-generate"),
             ("gemini-2.5-flash", "google", "gemini-generate"),
+            # Gemini native image models are also corrected by content to gemini-image (not wrongly inferred
+            # as openai-images)
             ("gemini-2.5-flash-image", "openai", "gemini-image"),
             ("gemini-2.5-flash-image", "google", "gemini-image"),
             ("gemini-2.0-flash-exp-image-generation", "openai", "gemini-image"),
@@ -515,32 +555,56 @@ class TestInferEndpoint:
             ("wan-3-turbo", "openai", "dashscope-wan3-video"),
             ("wan3-turbo", "openai", "dashscope-wan3-video"),
             ("wan2.7-image", "openai", "openai-images"),
+            # The hyphenated image variant also lands on the image endpoint
             ("wan-2.7-image", "openai", "openai-images"),
             ("wan3.0-video-image", "openai", "openai-images"),
             ("wan-3-turbo-image", "openai", "openai-images"),
             ("wan-3-turbo-image-to-video", "openai", "dashscope-wan3-video"),
             ("wan3-image2video", "openai", "dashscope-wan3-video"),
             ("wan-2.7-image-to-video", "openai", "dashscope-always-on-video"),
+            # Reverse trap: real image aliases are not guaranteed to end with "image" (version/date/variant
+            # suffixes), so whether it is an image cannot be inferred from "does it end with image"; only the
+            # explicit image-to-video continuation syntax counts as a video exception, and everything else
+            # with image semantics is still an image.
             ("wan3.0-image-edit", "openai", "openai-images"),
             ("wan-3-turbo-image-preview", "openai", "openai-images"),
             ("wan3.0-video-image-20260801", "openai", "openai-images"),
             ("wan_3_turbo", "openai", "dashscope-wan3-video"),
             ("wan_3.0-image", "openai", "openai-images"),
             ("WAN_3_TURBO_IMAGE_TO_VIDEO", "openai", "dashscope-wan3-video"),
+            # Identifier boundary: model names containing the substring "wan3"/"wan2" but not from that
+            # family must not be misjudged; WAN2_PATTERN / WAN3_PATTERN require non-alphanumeric boundaries
+            # on both sides, and bare "wan" still hits _VIDEO_PATTERN and falls back to the generic video
+            # branch.
             ("swan3", "openai", "openai-video"),
             ("vendorwan3", "openai", "openai-video"),
             ("wan30", "openai", "openai-video"),
             ("swan2", "openai", "openai-video"),
             ("vendorwan2", "openai", "openai-video"),
             ("wan20", "openai", "openai-video"),
+            # Same boundary trap, but with a letter-glued prefix followed by the full dot form + version +
+            # modality suffix: if _WAN_DOT_FORM_PATTERN did no left-boundary check, "swan2.7-r2v" minus its
+            # first character is literally "wan2.7-r2v" and would be wrongly matched.
             ("swan2.7-r2v", "openai", "openai-video"),
             ("vendorwan2.7-t2v", "openai", "openai-video"),
+            # Wanxiang 2.x minor-version boundary: WAN2_PATTERN only accepts 2.7, and the hyphen/underscore
+            # forms of other 2.x (2.1/2.2 etc.) do not land on the native endpoint; the
+            # video-generation/video-synthesis endpoint this backend always requests does not match the
+            # actual protocol of those minor versions (see the note at WAN2_PATTERN in dashscope.py). The dot
+            # form is governed by a separate literal check and is not bound by WAN2_PATTERN's version
+            # anchoring.
             ("wan-2.1-kf2v", "openai", "openai-video"),
             ("wan_2.2-t2v", "openai", "openai-video"),
             ("wan2.1-kf2v", "openai", "dashscope-video"),
+            # videoedit modality within the 2.7 family: it matches the family regex, but
+            # DashScopeVideoBackend does not implement its request building, so it is excluded from native
+            # routing (see the note at _WAN_VIDEOEDIT_PATTERN).
             ("wan-2.7-videoedit", "openai", "openai-video"),
             ("wan_2.7-videoedit", "openai", "openai-video"),
             ("wan2.7-videoedit", "openai", "openai-video"),
+            # happyhorse has the same boundary requirement: keep the same boundary for the same key as the
+            # fallback substring match in DashScopeVideoBackend._profile_for_model, otherwise there is a
+            # contradiction of "routed to this backend but no matching capability tier".
             ("myhappyhorse-1.0-r2v", "openai", "openai-chat"),
             ("happyhorse-1.0-r2v", "openai", "dashscope-reference-video"),
             ("gpt-4o", "openai", "openai-chat"),
@@ -560,9 +624,15 @@ class TestInferEndpoint:
                 "openai",
                 "minimax-hailuo-v1",
             ),
+            # Fast × non-Fast prefix collision: Fast only accepts the exact model name (compared after
+            # stripping namespace prefixes). Whether a non-exact Fast-form alias is really Fast upstream
+            # cannot be known, so it lands on the generic Hailuo key (no input requirements), not on the Fast
+            # definition that requires a first frame; same rule as migration 8c2b1e7d4a90.
             ("proxy/MiniMax-Hailuo-2.3-Fast", "openai", "minimax-hailuo-v1-fast"),
             ("proxy/MiniMax-Hailuo-2.3", "openai", "minimax-hailuo-v1"),
             ("vendor:MiniMax-Hailuo-2.3-Fast", "openai", "minimax-hailuo-v1-fast"),
+            # Multi-level namespaces are also stripped to the last segment: what decides is the last segment
+            # equaling the official model id verbatim
             ("openrouter/minimax/MiniMax-Hailuo-2.3-Fast", "openai", "minimax-hailuo-v1-fast"),
             ("proxy/vendor:S2V-01", "openai", "minimax-s2v-01"),
             ("MiniMax-Hailuo-2.3-Fast-preview", "openai", "minimax-hailuo-v1"),
@@ -570,6 +640,8 @@ class TestInferEndpoint:
             ("S2V-01", "openai", "minimax-s2v-01"),
             ("minimax-s2v-01", "openai", "minimax-s2v-01"),
             ("proxy/S2V-01", "openai", "minimax-s2v-01"),
+            # Non-exact s2v forms are no longer swallowed into the MiniMax S2V protocol that requires
+            # reference images
             ("wan2.7-s2v", "openai", "openai-video"),
             ("wan-2.2-s2v", "openai", "openai-video"),
             ("vendor-s2v-custom", "openai", "openai-chat"),
@@ -579,8 +651,11 @@ class TestInferEndpoint:
             ("MiniMax-H3-Image-Highspeed", "openai", "minimax-h3-image"),
             ("minimax-h3-image", "openai", "minimax-h3-image"),
             ("proxy/MiniMax-H3-Image-Highspeed", "openai", "minimax-h3-image"),
+            # Bare "h3" should not match; guards against degrading into an overly loose substring
             ("h3", "openai", "openai-chat"),
+            # Other vendors that happen to contain the substring h3 should not be misrouted either
             ("other-vendor-h3", "openai", "openai-chat"),
+            # image-01 contains "image" and would otherwise be pushed into the generic image family
             ("image-01", "openai", "minimax-image"),
             ("minimax/image-01", "openai", "minimax-image"),
             ("S2V-01", "google", "minimax-s2v-01"),
@@ -593,6 +668,8 @@ class TestInferEndpoint:
             ("kling-v3-omni", "openai", "kling-video-audio"),
             ("kling-4.0", "openai", "kling-video-model-path"),
             ("proxy/kling-3.0-turbo", "openai", "kling-video-model-path"),
+            # Kling images with image semantics -> kling-image (ahead of the generic image family, not pushed
+            # into openai-images)
             ("kling-image-o1", "openai", "kling-image"),
             ("kling-v3-omni-image", "openai", "kling-image"),
             ("proxy/kling-image-o1", "openai", "kling-image"),
@@ -607,9 +684,12 @@ class TestInferEndpoint:
             ("jimeng-3.0", "openai", "openai-images"),
             ("jimeng-video-3.0", "openai", "openai-video"),
             ("jimengvideo-3.0", "openai", "openai-video"),
+            # ── Text-only MiniMax models land on the text endpoint (not wrongly inferred as video by bare
+            # minimax) ──
             ("MiniMax-M2.7", "openai", "openai-chat"),
             ("minimax-abab-6.5-chat", "openai", "openai-chat"),
-            ("MiniMax-M2.7", "google", "gemini-generate"),
+            ("MiniMax-M2.7", "google", "gemini-generate"),  # discovery_format=google → gemini-generate
+            # viduq1/viduq2 are early vidu image versions -> keep the image inference unchanged
             ("viduq1", "openai", "openai-images"),
             ("viduq1-classic", "openai", "openai-images"),
             ("my-proxy/viduq1", "openai", "openai-images"),
@@ -626,7 +706,11 @@ class TestInferEndpoint:
             ("vidu-tts", "openai", "openai-tts"),
             ("speech-1.5", "openai", "openai-tts"),
             ("cosyvoice-v2", "openai", "openai-tts"),
+            # There is only one audio endpoint, OpenAI-compatible; the google discovery format also goes to
+            # openai-tts
             ("tts-1", "google", "openai-tts"),
+            # Must not hit by mistake: chat models with "audio" in the name, ASR (speech-to-text), and
+            # video/image families still follow their own branches
             ("gpt-4o-audio-preview", "openai", "openai-chat"),
             ("whisper-1", "openai", "openai-chat"),
             ("speech-to-text-1", "openai", "openai-chat"),
@@ -651,7 +735,9 @@ class TestInferEndpoint:
         ],
     )
     def test_v2_never_auto_inferred(self, model_id, discovery_format):
-        """v2-video-generations 命名碎片化无法可靠识别，永不自动推断，留用户手选。"""
+        """v2-video-generations naming is too fragmented to identify reliably, so it is never auto-inferred
+        and left for the user to pick.
+        """
         assert infer_endpoint(model_id, discovery_format) != "v2-video-generations"
 
     @pytest.mark.parametrize(
@@ -660,7 +746,9 @@ class TestInferEndpoint:
     )
     @pytest.mark.parametrize("discovery_format", ["openai", "google"])
     def test_chat_image_never_auto_inferred(self, model_id, discovery_format):
-        """出图模型名与 openai-chat / openai-images 的模型名无从区分，不自动推断，由用户在获取或编辑模型时选择。"""
+        """Image-output model names cannot be told apart from openai-chat / openai-images model names, so
+        they are not auto-inferred; the user chooses when fetching or editing models.
+        """
         assert infer_endpoint(model_id, discovery_format) != "openai-chat-image"
 
     @pytest.mark.parametrize(
@@ -671,6 +759,8 @@ class TestInferEndpoint:
             ("doubao-seedream-5-0-260128", "openai", "image", "ark-seedream-4"),
             ("kling-v3-omni", "openai", "image", "kling-image"),
             ("gemini-3-pro-image", "openai", "text", "gemini-generate"),
+            # Not in the name family: take this media type's default endpoint under the model discovery
+            # protocol
             ("house-painter", "openai", "image", "openai-images"),
             ("house-painter", "google", "image", "gemini-image"),
             ("house-motion", "openai", "video", "openai-video"),
@@ -714,7 +804,7 @@ def test_split_endpoints_have_single_capability():
 
 
 def test_existing_image_endpoints_have_full_capabilities():
-    """EndpointSpec 新增 image_capabilities 字段；已存在的 image entry 默认填两个能力。"""
+    """EndpointSpec gains an image_capabilities field; existing image entries default to both capabilities."""
     from lib.backends.image_backends import ImageCapability
     from lib.custom_provider.endpoints import (
         ENDPOINT_REGISTRY,
@@ -731,6 +821,7 @@ def test_existing_image_endpoints_have_full_capabilities():
     with pytest.raises(ValueError, match=r"is not an image endpoint"):
         endpoint_to_image_capabilities("openai-chat")
 
+    # Verify endpoint_spec_to_dict serializes capabilities to sorted list[str]
     serialized = endpoint_spec_to_dict(ENDPOINT_REGISTRY["openai-images"])
     assert serialized["image_capabilities"] == ["image_to_image", "text_to_image"]
 

@@ -1,4 +1,4 @@
-"""视频帧提取（首帧缩略图 / 尾帧）"""
+"""Video frame extraction (first-frame thumbnail"""
 
 import asyncio
 import logging
@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class FrameExtractionDeadlines:
-    """ffmpeg 子进程按操作分档的 deadline（秒）。"""
+    """Per-operation deadlines (seconds) for ffmpeg subprocesses."""
 
     probe: float = 30.0
     """只解复用读包数（媒体探测）。"""
@@ -50,19 +50,27 @@ async def extract_video_thumbnail(
     spawn: Spawner | None = None,
 ) -> Path | None:
     """
-    使用 ffmpeg 提取视频第一帧作为 JPEG 缩略图，长边缩到不超过 ``VIDEO_THUMBNAIL_MAX_EDGE``（不放大）。
+    Extract the first frame of a video with ffmpeg as a JPEG thumbnail, shrinking the long edge to at most
+    ``VIDEO_THUMBNAIL_MAX_EDGE`` (never upscaling).
 
     Args:
-        video_path: 视频文件路径
-        thumbnail_path: 输出缩略图路径
+        video_path: video file path
+        thumbnail_path: output thumbnail path
 
     Returns:
-        缩略图路径（成功）或 None（失败 / 随包 ffmpeg 不可用）
+        thumbnail path (success) or None (failure / bundled ffmpeg unavailable)
 
     Note:
-        随包 ffmpeg 不可用时返回 None，让调用方走「不写 video_thumbnail
-        字段」的现有分支；前端 ``<video poster>`` 在 poster 为空时浏览器会
-        原生从视频流取首帧渲染，无需 server-side placeholder。
+        Returns None when the bundled ffmpeg is unavailable, so callers take the existing "don't write the
+        video_thumbnail field" branch; for a frontend ``<video poster>`` with an empty poster the browser natively
+        renders the first frame from the video stream, no server-side placeholder needed.
+
+
+    Args:
+
+    Returns:
+
+    Note:
     """
     if not await asyncio.to_thread(video_path.exists):
         return None
@@ -108,10 +116,11 @@ async def _probe_frame_count(
     spawn: Spawner | None,
 ) -> int | None:
     """
-    读取首个视频流的帧数。
+    Read the frame count of the first video stream.
 
-    count_frames=False：只解复用数视频包，快，但少数编码的包数与帧数不一致。
-    count_frames=True：全量解码计帧，精确但慢。
+    count_frames=False: only demux and count video packets, fast, but for a few codecs the packet count differs from the
+    frame count.
+    count_frames=True: full decode to count frames, exact but slow.
     """
     if not count_frames:
         try:
@@ -167,9 +176,9 @@ async def _run_ffmpeg_to_output(
     deadlines: FrameExtractionDeadlines,
     spawn: Spawner | None,
 ) -> bool:
-    """ffmpeg 先写同目录的独立临时文件（每次调用唯一），成功且非空才原子替换 ``output_path``；失败或超时不动已有产物。
+    """ffmpeg first writes a separate temp file in the same dir (unique per call), and only atomically replaces ``output_path`` on success with non-empty output; failure or timeout leaves existing artifacts untouched.
 
-    ``args`` 为不含输出路径的 ffmpeg 参数。
+    ``args`` are the ffmpeg args without the output path.
     """
     temp_path = output_path.with_name(f".{output_path.stem}.{uuid4().hex}.tmp{output_path.suffix}")
 
@@ -185,7 +194,7 @@ async def _run_ffmpeg_to_output(
 
 
 def _promote_temp_output(succeeded: bool, temp_path: Path, output_path: Path) -> bool:
-    """ffmpeg 成功且临时文件非空时原子替换 ``output_path``；无论结果都清掉临时文件。"""
+    """Atomically replace ``output_path`` when ffmpeg succeeded and the temp file is non-empty; clean up the temp file regardless."""
     try:
         if not succeeded or not temp_path.exists() or temp_path.stat().st_size < 1:
             return False
@@ -231,18 +240,27 @@ async def extract_video_last_frame(
     spawn: Spawner | None = None,
 ) -> Path | None:
     """
-    提取视频最后一帧作为 PNG 图片。
+    Extract the last frame of a video as a PNG image.
 
-    先取得总帧数，再用 select 滤镜定位最后一帧，避免 ``-sseof`` 的时间戳近似问题。
+    Get the total frame count first, then locate the last frame with the select filter, avoiding the timestamp
+    approximation of ``-sseof``.
 
-    优化：优先只解复用数视频包（快），按该帧号抽不出时回退到全量解码计帧（精确但慢）。
+    Optimization: first only demux and count video packets (fast); if that frame number yields nothing, fall back to a
+    full decode frame count (exact but slow).
 
     Args:
-        video_path: 视频文件路径
-        output_path: 输出图片路径（建议 .png）
+        video_path: video file path
+        output_path: output image path (.png recommended)
 
     Returns:
-        输出路径（成功）或 None（失败 / 随包 ffmpeg 不可用）
+        output path (success) or None (failure / bundled ffmpeg unavailable)
+
+
+
+
+    Args:
+
+    Returns:
     """
     if not await asyncio.to_thread(video_path.exists):
         return None
@@ -289,12 +307,18 @@ async def extract_video_frame_before(
     spawn: Spawner | None = None,
 ) -> Path | None:
     """
-    提取源时间 ``end_seconds`` 之前的最后一帧作为 PNG，即播放到这个出点时停留的画面。
+    Extract the last frame before source time ``end_seconds`` as a PNG, i.e. the picture shown when playback stops at that out point.
 
-    从出点前 1 秒处定位后顺序解码，丢掉起点不早于出点的帧，其余逐帧覆盖同一个输出文件，写到最后的就是出点前的最后一帧。
+    Seek to 1 second before the out point and decode sequentially, dropping frames starting no earlier than the out
+    point; the rest overwrite the same output file frame by frame, so the last one written is the last frame before the
+    out point.
 
     Returns:
-        输出路径（成功）或 None（失败 / 随包 ffmpeg 不可用）
+        output path (success) or None (failure / bundled ffmpeg unavailable)
+
+
+
+    Returns:
     """
     if end_seconds <= 0 or not await asyncio.to_thread(video_path.exists):
         return None

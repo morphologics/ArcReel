@@ -1,4 +1,4 @@
-"""失败文案按显示名目录把供应商与模型 ID 换成名称。"""
+"""Failure messages replace provider and model IDs with names using the display name catalog."""
 
 import string
 
@@ -13,6 +13,7 @@ MODEL_ID = "relay-video-x"
 PROVIDER_NAME = "我的中转站"
 MODEL_NAME = "中转视频模型"
 
+#: Placeholders whose names look like provider or model parameters but are shown with their raw values, and why.
 RAW_ID_PLACEHOLDERS = {
     "model_id": "自定义供应商设置页的模型行校验，主语是用户正在填写的模型 ID",
 }

@@ -39,25 +39,28 @@ class EndFrameImageUnavailable(ValueError):
 
 
 def get_storyboard_items(script: dict) -> tuple[list[Any], str, str | None, str, str]:
-    """返回 旁白/解说、剧情演绎与广告/短片剧本的分镜列表 + 各引用字段名。
+    """Return the shot list + reference field names for narration, drama and ad/short scripts.
 
-    ``video_units`` 骨架没有 storyboard 一说（视频按 unit 直出，见
-    ``server/media_tools/videos.py`` 的参考生视频分支），这里硬返回空列表是
-    「该骨架下不存在 storyboard 任务」的明示，调用方据此跳过。判别只看剧本实际骨架、不看项目
-    生成模式：本函数是查看 / 编辑 / 生成共用的结构访问器，对存量失配剧本也要如实回答；生成分派按
-    项目生成模式在各生成入口做，失配由 ``lib.script.script_skeleton.ensure_route_skeleton`` 显式拒绝。
-    该分支的 ``char_field`` 取 ``SKELETONS`` 声明的缺位（``None``）——``video_units`` 无逐条
-    角色名单（角色以 ``references`` 条目形态存在），不返回假字段名让调用方 ``get()`` 静默取空。
+    The ``video_units`` skeleton has no notion of storyboard (videos come straight out per unit, see the reference-to-video branch
+    of ``server/media_tools/videos.py``); hard-returning an empty list here explicitly states "no storyboard tasks exist for this
+    skeleton", and callers skip accordingly. The decision looks only at the script's actual skeleton, not the project generation
+    mode: this function is the structural accessor shared by view / edit / generate and must answer truthfully even for legacy
+    mismatched scripts; generation dispatch is done at each generation entry by project generation mode, and mismatches are
+    explicitly rejected by ``lib.script.script_skeleton.ensure_route_skeleton``.
+    That branch's ``char_field`` takes the gap declared in ``SKELETONS`` (``None``) -- ``video_units`` has no per-entry character
+    list (characters exist as ``references`` entries), so no fake field name is returned that would let callers' ``get()`` silently get nothing.
 
-    分镜族骨架委托给 ``lib.script.script_editor.resolve_items``——与写盘咽喉
-    / 编辑核心 / 元数据重算共用同一判别（``narration→segments``、``drama→scenes``、
-    以及 narration 数据落 scenes 键的历史兼容）。``char_field`` 改查 ``SKELETONS`` 单一
-    真相源（``.get(kind, ...)`` 静默兜底删除），第五种骨架出现时未登记即随查表报错。
-    ``segments`` / ``scenes`` 键存在但值非 list（如 ``null``）时 ``resolve_items`` 抛
-    ``ScriptEditError``——读取侧的调用方（``cost_estimation`` / 路由 / enqueue 工具）应让
-    异常上冒，避免脏数据被静默吞成 ``TypeError: 'NoneType' is not iterable``。
+    Shot-family skeletons are delegated to ``lib.script.script_editor.resolve_items`` -- sharing the same decision with the write
+    choke point / editing core / metadata recomputation (``narration->segments``, ``drama->scenes``, plus historical compatibility
+    for narration data under the scenes key). ``char_field`` now looks up the single source of truth ``SKELETONS`` (the silent
+    fallback ``.get(kind, ...)`` was removed), so a fifth skeleton that isn't registered errors out on lookup.
+    When the ``segments`` / ``scenes`` key exists but its value is not a list (e.g. ``null``), ``resolve_items`` raises
+    ``ScriptEditError`` -- read-side callers (``cost_estimation`` / routes / enqueue tools) should let the exception propagate,
+    so dirty data isn't silently swallowed as ``TypeError: 'NoneType' is not iterable``.
     """
     items, id_field, kind = resolve_items(script)
+    # The character reference field name is looked up in the single source of truth SKELETONS (video_units->None forces an explicit
+    # decision); id_field is given by resolve_items for the same kind, shared by all branches.
     char_field = SKELETONS[kind].chars_field
     if kind == "video_units":
         return ([], id_field, char_field, "scenes", "props")
@@ -70,33 +73,38 @@ def find_storyboard_item(
     resource_id: str,
 ) -> tuple[Any, int] | None:
     for index, item in enumerate(items):
+        # Entries come from on-disk script JSON and only the outer list has been validated: non-mapping entries are skipped instead of raising AttributeError.
         if isinstance(item, dict) and str(item.get(id_field)) == str(resource_id):
             return item, index
     return None
 
 
 def resolve_storyboard_image_ref(project_path: Path, storyboard_rel: object) -> Path | None:
-    """校验 ``generated_assets.storyboard_image`` 字段值，返回解析后落在 ``storyboards/``
-    内的绝对路径；字段未设置（``None``/``""``）返回 ``None``，由调用方按各自默认路径回退。
+    """Validate the ``generated_assets.storyboard_image`` field value and return the resolved absolute path inside ``storyboards/``;
+    return ``None`` when the field is unset (``None``/``""``), letting the caller fall back to its own default path.
 
-    该字段来自磁盘上的 project.json / 剧本 JSON，不可信任（归档导入、外部编辑、脏数据都能
-    落值）：绝对路径 / ``..`` 会把项目外任意文件当作分镜图使用，须先做类型检查、显式拒绝
-    绝对路径（含 Windows 无盘符根路径），再用 ``try_safe_join`` 解析并确认结果落在
-    ``storyboards/`` 目录内。旧宫格项目 ``storyboard_image`` 指向非 canonical 文件名
-    （``scene_{id}_first.png``）仍需正常解析，故只做目录归属校验，不与 canonical 路径逐一
-    比对（这点与 ``end_frame_image`` 不同）。
+    The field comes from project.json / script JSON on disk and is untrusted (archive import, external edits and dirty data can all
+    set it): an absolute path / ``..`` would use any file outside the project as a storyboard image, so first check the type,
+    explicitly reject absolute paths (including Windows drive-less root paths), then resolve with ``try_safe_join`` and confirm the
+    result is inside the ``storyboards/`` directory. Old grid projects whose ``storyboard_image`` points at a non-canonical file
+    name (``scene_{id}_first.png``) must still resolve, so only directory membership is checked, not an exact match against the
+    canonical path (unlike ``end_frame_image``).
 
     Raises:
-        ValueError: 字段值非字符串、是绝对路径、越界、或解析结果不在 ``storyboards/`` 内。
+        ValueError: the field value is not a string, is an absolute path, escapes, or resolves outside ``storyboards/``.
+
+
+
+    Raises:
     """
     if storyboard_rel in (None, ""):
         return None
     if not isinstance(storyboard_rel, str):
         raise ValueError(f"invalid storyboard image path: {storyboard_rel!r}")
-    # `os.path.join` 遇到绝对路径会丢弃 base，若该绝对路径恰好落在项目 storyboards/ 内仍会
-    # 通过越界检查，须在解析前显式挡掉。Windows 原生运行时无盘符的「根路径」（如 `\Users\...`）
-    # 对 `Path.is_absolute()` 不算绝对，但 os.path.join 遇到它同样会丢弃 base（仅保留 base 的
-    # 盘符），需按正斜杠归一化后再查是否以根分隔符开头。
+    # `os.path.join` discards the base when it meets an absolute path; if that absolute path happens to be inside the project's
+    # storyboards/ it would still pass the escape check, so it must be blocked explicitly before resolving. When running natively on
+    # Windows, a drive-less "root path" (e.g. `\Users\...`) is not absolute for `Path.is_absolute()`, but os.path.join still discards
+    # the base for it (keeping only the base's drive), so normalize to forward slashes and then check whether it starts with a root separator.
     if Path(storyboard_rel).is_absolute() or storyboard_rel.replace("\\", "/").startswith("/"):
         raise ValueError(f"invalid storyboard image path: {storyboard_rel!r}")
     storyboards_root = safe_join(project_path, "storyboards", allow_base=True)
@@ -106,6 +114,9 @@ def resolve_storyboard_image_ref(project_path: Path, storyboard_rel: object) -> 
     try:
         storyboard_file.relative_to(storyboards_root)
     except ValueError:
+        # Worded separately from escape/dirty data: this branch is "inside the project but not in storyboards/"; the only thing that can
+        # naturally land here is an externally edited script, and ops need to see straight from the failure reason that it is about
+        # directory membership, not path escape.
         raise ValueError(f"storyboard image path must stay under storyboards/: {storyboard_rel!r}") from None
     return storyboard_file
 

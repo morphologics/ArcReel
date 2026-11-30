@@ -1,20 +1,23 @@
-"""ComfyUI 端点的视频调用通道。
+"""Video call channel of ComfyUI endpoints.
 
-不在 ``lib.backends.video_backends``：本 backend 的输入是一份 ComfyUI 端点定义（workflow + 节点绑定），
-读它要用本包的构造层，而分层契约（``pyproject.toml`` ``[tool.importlinter]``）不允许 backend 层反向依赖
-``lib.custom_provider``；方向与声明式运行时一致——上层消费下层，下层不知道端点定义的存在。
+Not in ``lib.backends.video_backends``: this backend's input is a ComfyUI endpoint definition (workflow + node bindings),
+and reading it needs this package's construction layer, while the layering contract (``pyproject.toml``
+``[tool.importlinter]``) does not allow the backend layer to depend back on ``lib.custom_provider``; the direction matches
+the declarative runtime: upper layers consume lower layers, and lower layers don't know endpoint definitions exist.
 
-一次生成的四段：上传素材换回服务端认的引用名 → 在底稿深拷贝上构造实发 workflow → ``POST /prompt``
-拿 ``prompt_id`` → 轮询 ``/history`` 到终态后按 ``output`` 绑定取产物下载入库。素材上传排在构造
-之前，因为引用名要填进 workflow；``provider_job_id`` 的持久化排在轮询之前，因为进程在轮询中途重启
-时，没落库的那笔任务就再也找不回来了。
+Four stages of one generation: upload assets and get back reference names the server knows → build the workflow to send on a
+deep copy of the base → ``POST /prompt`` to get ``prompt_id`` → poll ``/history`` to a terminal state, then fetch the
+artifact per the ``output`` binding, download and store it. Asset upload comes before construction because the reference
+names must be filled into the workflow; persisting ``provider_job_id`` comes before polling, because if the process
+restarts mid-poll, a task that wasn't stored can never be found again.
 
-第四段本身与媒体类型无关，落在 :mod:`.comfyui_execution`，与图像通道共用；本模块只管视频这一侧
-独有的部分——由绑定表推出的能力声明、首尾帧与参考图的上传、续跑，以及把取回的产物装成
-``VideoGenerationResult``。
+The fourth stage itself is media-agnostic and lives in :mod:`.comfyui_execution`, shared with the image channel; this
+module only handles what is unique to video: capability declaration derived from the binding table, upload of first/end
+frames and reference images, resume, and packing the fetched artifact into ``VideoGenerationResult``.
 
-续跑接的是第四段：``provider_job_id`` 就是 ``prompt_id``，前三段已经在上一个进程里发生过。取消与
-超时则反过来——本地这一侧不要这次执行了，就顺手把远端也停掉，否则它会一直占着用户的显卡。
+Resume picks up at the fourth stage: ``provider_job_id`` is the ``prompt_id``, and the first three stages already happened in
+the previous process. Cancellation and timeout go the other way: once the local side no longer wants this execution, the
+remote is stopped too, otherwise it would keep occupying the user's GPU.
 """
 
 from __future__ import annotations
@@ -50,11 +53,13 @@ from lib.custom_provider.comfyui.request_builder import BuiltWorkflow, MediaInpu
 
 logger = logging.getLogger(__name__)
 
+#: This endpoint produces video: the artifact extension whitelist and the failure message read this one value
+#: (see ``comfyui.artifacts.ARTIFACT_SUFFIXES_BY_MEDIA_TYPE``).
 MEDIA_TYPE = "video"
 
 
 class ComfyuiVideoBackend(ProviderJobIdPersistenceMixin):
-    """把一份 ComfyUI 端点定义跑成一个分镜视频。"""
+    """Run a ComfyUI endpoint definition into a shot video."""
 
     def __init__(
         self,
@@ -66,11 +71,10 @@ class ComfyuiVideoBackend(ProviderJobIdPersistenceMixin):
         definition: Mapping[str, Any],
         job_label: str | None = None,
     ) -> None:
-        """``job_label`` 是非 worker 路径的任务标识，进上传文件名与 ``client_id``。
+        """``job_label`` is the task identifier on non-worker paths, used in upload file names and ``client_id``.
 
-        worker 路径不传：那里有 ``request.task_id``，它才是这一笔在 ArcReel 这一侧的身份。两者
-        都没有时回落到一串随机 hex——在 ComfyUI 的队列界面上认不出是谁发的，但至少不会与别的
-        调用方撞名。
+        Not passed on the worker path: there ``request.task_id`` exists, and that is this job's identity on the ArcReel side. When
+        neither exists it falls back to a random hex string: unrecognizable in ComfyUI's queue UI, but at least it won't collide with other callers.
         """
         self._provider = provider_id
         self._model = model
@@ -91,12 +95,12 @@ class ComfyuiVideoBackend(ProviderJobIdPersistenceMixin):
 
     @property
     def video_capabilities(self) -> VideoCapabilities:
-        """这份 workflow 的绑定表说它能做什么。
+        """What this workflow's binding table says it can do.
 
-        这不是一份只在绕过工厂时才读的兜底声明：包装层的档位查询
-        （``CustomVideoBackend.video_capabilities_for_tier``）刻意不短路回工厂注入的合成结果，而是
-        以被包装 backend 的这份声明为基底再叠加用户覆盖。生成前的能力闸门走的正是那条路——这里
-        少宣称一位，闸门就会在请求到达 :meth:`generate` 之前把它挡掉。
+        This is not a fallback declaration read only when bypassing the factory: the wrapper's tier query
+        (``CustomVideoBackend.video_capabilities_for_tier``) deliberately does not short-circuit to the merged result injected by
+        the factory, but uses the wrapped backend's declaration here as the base and layers user overrides on top. The
+        pre-generation capability gate goes exactly that way: claim one bit less here and the gate blocks it before the request reaches :meth:`generate`.
         """
         return binding_video_capabilities(self._definition)
 
@@ -144,6 +148,8 @@ class ComfyuiVideoBackend(ProviderJobIdPersistenceMixin):
                 self._definition,
                 prompt=request.prompt,
                 aspect_ratio=request.aspect_ratio,
+                # Duration is passed on as is: when ``frames`` is unbound or the frame rate can't be read, the construction layer skips the
+                # frame count conversion itself; adding a default here would only turn "this workflow's duration is not driven by ArcReel" into a specific number of seconds.
                 duration_seconds=request.duration_seconds,
                 resolution=request.resolution,
                 media=media,
@@ -168,18 +174,18 @@ class ComfyuiVideoBackend(ProviderJobIdPersistenceMixin):
             return self._result(request, prompt_id, picked, built=built)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """接续一次已经提交过的执行：直接进轮询，既不重传素材也不重新提交 workflow。
+        """Continue an already submitted execution: go straight to polling, neither re-uploading assets nor resubmitting the workflow.
 
-        ``prompt_id`` 就是 ``provider_job_id``，而 ComfyUI 的执行完全在服务端，重新提交会在用户
-        的显卡上把同一张图再跑一遍。``output`` 绑定读的是**当前**这份端点定义——用户在续跑之前改
-        过绑定时，按新绑定去取产物是唯一说得通的口径，取不到即 ``comfyui_output_missing``。
+        ``prompt_id`` is the ``provider_job_id``, and ComfyUI execution happens entirely on the server; resubmitting would run the
+        same graph again on the user's GPU. The ``output`` binding is read from the **current** endpoint definition: if the user
+        changed the bindings before resuming, fetching artifacts by the new binding is the only sensible rule, and not finding one is ``comfyui_output_missing``.
 
-        实发种子与 workflow 指纹不随续跑回来：两者只在提交那一次的构造里存在，而这条路不构造。
+        The actual seed and workflow fingerprint don't come back with resume: both exist only in the construction at submit time, and this path doesn't construct.
 
-        域名取提交那一次的（``submitted_base_url``，由 resume_executor 从任务行回放），与声明式
-        运行时同一口径：供应商的 base_url 可以在提交之后被改，而这一笔活在原来那台 ComfyUI 上。
-        照当前域名去问，问的是另一台机器，它答「没有这个 prompt_id」——一次仍在出片的执行会被
-        判成丢失，用户的显卡还在为它转。域名是连接维度，不是协议维度。
+        The domain is the one from submit time (``submitted_base_url``, replayed from the task row by resume_executor), the same rule
+        as the declarative runtime: the provider's base_url may change after submit, while this job lives on the original ComfyUI
+        machine. Asking the current domain would ask a different machine, which answers "no such prompt_id": an execution still
+        producing output would be judged lost while the user's GPU is still spinning for it. The domain is a connection dimension, not a protocol dimension.
         """
         submitted = request.submitted_base_url
         if submitted and submitted != self._base_url:
@@ -191,12 +197,14 @@ class ComfyuiVideoBackend(ProviderJobIdPersistenceMixin):
                 output_path=request.output_path,
                 poll_timeout_seconds=request.poll_timeout_seconds,
                 record=lambda stage, body: notify_provider_response(request, stage, body),
+                # "Execution not found" during resume counts as resume_expired: the worker then marks it failed and settles that pending
+                # call row, rather than treating it as a generation failure that can be retried on the spot.
                 lost_error=lambda prompt_id: ResumeExpiredError(job_id=prompt_id, provider=self._provider),
             )
             return self._result(request, job_id, picked, built=None)
 
     def _bound_to(self, base_url: str) -> ComfyuiVideoBackend:
-        """同一份定义、换一个域名的另一个实例：轮询、取件与叫停这一路都得落在同一台机器上。"""
+        """Another instance with the same definition and a different domain: polling, fetching and stopping must all land on the same machine."""
         return ComfyuiVideoBackend(
             provider_id=self._provider,
             model=self._model,
@@ -214,7 +222,7 @@ class ComfyuiVideoBackend(ProviderJobIdPersistenceMixin):
         *,
         built: BuiltWorkflow | None,
     ) -> VideoGenerationResult:
-        """把取回的产物装成结果；``built`` 为 ``None`` 即这一笔是续跑（没有构造过）。"""
+        """Pack the fetched artifact into a result; ``built`` being ``None`` means this job is a resume (never constructed)."""
         warnings: tuple[Mapping[str, Any], ...] = ()
         if picked.count > 1:
             warnings = (
@@ -227,6 +235,8 @@ class ComfyuiVideoBackend(ProviderJobIdPersistenceMixin):
             duration_seconds=request.duration_seconds,
             video_uri=self._execution.view_url(picked.artifact),
             task_id=prompt_id,
+            # The actual seed and workflow fingerprint exist only in the construction at submit time: together they tell "which graph and
+            # which seed produced this version", and the resume path constructed neither, so both are absent together rather than each given a fake value.
             seed=built.seed if built is not None else None,
             generate_audio=(request.video_capabilities or self.video_capabilities)
             .audio_track_for_route("r2v" if request.reference_images else "i2v")

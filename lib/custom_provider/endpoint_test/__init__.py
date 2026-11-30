@@ -1,11 +1,13 @@
-"""端点测试三模式：预览请求、验证响应、测试连接。
+"""Three endpoint test modes: preview request, check response, test connection.
 
-三者对同一份定义回答三个层层递进的问题——「我要发出去的是什么」「供应商这样回我时我读成了什么」
-「真发一次到底能不能成」。前两者不外发一个字节，第三者真实提交并计费。
+All three answer three progressively deeper questions about the same definition -- "what am I about to send", "what
+do I read when the provider replies like this", "does a real send actually work". The first two send not a single
+byte out; the third really submits and is billed.
 
-服务层与 HTTP 形状 1:1、无 session 态、返回体不含凭证：router 是薄封装，外部 Agent 走同一批
-HTTP 接口，两侧不会各自长出一套语义。定义的判定始终委托 ``endpoint_definition`` 的共享校验器，
-执行始终委托 ``declarative_backend`` 的运行时——本包不新增第二份判定。
+The service layer matches the HTTP shape 1:1, has no session state, and responses contain no credentials: the router
+is a thin wrapper, and external Agents use the same HTTP interface, so the two sides cannot grow separate semantics.
+Judging the definition is always delegated to the shared validator of ``endpoint_definition``, execution always to
+the runtime of ``declarative_backend`` -- this package adds no second set of rules.
 """
 
 from .check import STAGES, FieldExtraction, PathAttempt, StageReport, check_response, parse_response_body

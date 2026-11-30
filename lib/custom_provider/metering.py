@@ -49,7 +49,7 @@ class VideoMetering(Protocol):
 
 
 def generic_video_usage(request: VideoGenerationRequest, result: VideoGenerationResult | None = None) -> Usage:
-    """没有声明计量的视频通道按通用口径上报：发出的时长、分辨率档位与是否有声。"""
+    """Video channels without declared metering report the generic way: sent duration, resolution tier and whether there is audio."""
     return video_usage(
         request,
         result,
@@ -60,16 +60,16 @@ def generic_video_usage(request: VideoGenerationRequest, result: VideoGeneration
 
 
 def generic_image_usage(reference_count: int | None) -> Usage:
-    """没有声明计量的图片通道按通用口径上报：一张输出与参考图张数（不知道几张时不报）。"""
+    """Image channels without declared metering report the generic way: one output and the reference image count (not reported when unknown)."""
     return per_image_usage(output_images=1, input_images=reference_count)
 
 
 def with_image_counts(usage: Usage | None, reference_count: int | None) -> Usage:
-    """在调用通道上报的图片用量上补齐通用口径的张数：通道已报的计量项原样保留。
+    """Add generic image counts to the image usage reported by the call channel: metered items the channel already reported are kept as is.
 
-    同一个调用通道上挂的模型可能按 token 计价（如 gpt-image-2），也可能按张计价（如中转站经 OpenAI Images
-    协议转发的 Seedream）。补上张数后按张计价的条目查得到用量；按 token 计价的条目里没有张数这类计数计量项，
-    不计费。
+    Models on the same call channel may be priced per token (e.g. gpt-image-2) or per image (e.g. Seedream forwarded by a relay
+    via the OpenAI Images protocol). With counts added, per-image entries find their usage; per-token entries have no count items
+    like image count and are not billed for them.
     """
     counts = generic_image_usage(reference_count)
     if usage is None:
@@ -82,7 +82,7 @@ def with_image_counts(usage: Usage | None, reference_count: int | None) -> Usage
 
 
 def video_metering_for(metering_backend: object | None, definition: object | None) -> VideoMetering | None:
-    """端点的视频计量函数：内置调用通道类上的 ``metered_usage``，或声明式定义；都没有时为 ``None``。"""
+    """The endpoint's video metering function: ``metered_usage`` on the built-in call channel class, or the declarative definition; ``None`` when neither."""
     if metering_backend is not None:
         metered = getattr(metering_backend, "metered_usage", None)
         if callable(metered):
@@ -147,8 +147,9 @@ def _with_video_audio(usage: Usage, request: VideoGenerationRequest, result: Vid
 
 
 def custom_image_estimate(metering_backend: object | None, facts: ImageRequestFacts) -> Usage:
-    """一次自定义图片请求的预估用量：调用通道有 ``estimate_usage`` 时取它并补齐张数（见 :func:`with_image_counts`），
-    否则取通用口径。"""
+    """Estimated usage of one custom image request: the call channel's ``estimate_usage`` with counts added when it has one (see :func:`with_image_counts`),
+    otherwise generic.
+    """
     estimate = getattr(metering_backend, "estimate_usage", None) if metering_backend is not None else None
     usage: Usage | None = None
     if callable(estimate):
@@ -163,9 +164,9 @@ def custom_image_estimate(metering_backend: object | None, facts: ImageRequestFa
 
 @dataclass(frozen=True, slots=True)
 class CustomPriceSource:
-    """自定义供应商模型报价要读库的两项：模型行的计价依据（倍率、条目绑定），调用端点的计量声明。
+    """The two items custom provider model pricing must read from the DB: the model row's pricing basis (multiplier, entry binding) and the call endpoint's metering declaration.
 
-    ``endpoint_spec`` 为 ``None`` 表示模型行或端点解析不出，计量按通用口径。
+    ``endpoint_spec`` being ``None`` means the model row or endpoint cannot be resolved; metering is generic.
     """
 
     pricing: CustomModelPricing
@@ -213,7 +214,7 @@ class CustomPriceSource:
     def price(
         self, *, model: str, media_type: str, requests: Sequence[Usage], provider_multiplier: float, estimate: bool
     ) -> Cost:
-        """按所对应条目的价目表与两级倍率计价，见 :func:`lib.billing.catalog_pricing.price_custom_call`。"""
+        """Price by the matching entry's price list and the two-level multipliers, see :func:`lib.billing.catalog_pricing.price_custom_call`."""
         return price_custom_call(
             model=model,
             media_type=media_type,
@@ -226,7 +227,7 @@ class CustomPriceSource:
 
 
 async def load_custom_price_source(session: AsyncSession, provider_id: str, model_id: str) -> CustomPriceSource | None:
-    """读一个自定义供应商模型的报价来源，与结算同一组读取；不是自定义供应商时为 ``None``。"""
+    """Read a custom provider model's pricing source, the same reads as settlement; ``None`` when not a custom provider."""
     if not is_custom_provider(provider_id):
         return None
     from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec

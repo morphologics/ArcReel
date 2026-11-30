@@ -1,9 +1,10 @@
-"""SQLite 上 tasks 表重建型 downgrade 的索引存活回归。
+"""Regression for index survival of table-rebuilding downgrades of the tasks table on SQLite.
 
-SQLAlchemy 反射不出 ``idx_tasks_dedupe_active`` 这种表达式型 partial unique 索引，凡是走
-batch 重建表的 downgrade 都可能把它静默丢掉——丢了等于去重闸失效，同一资源可并发起两个活动
-任务。这里从两个角度上闸：逐个重建型迁移的成对断言（定位到具体迁移），以及一条不依赖枚举的
-head→base 全链走查（新迁移引入同类缺陷时也会红）。
+SQLAlchemy cannot reflect an expression-based partial unique index like ``idx_tasks_dedupe_active``, so any downgrade
+that rebuilds the table via batch may silently drop it; losing it disables the dedupe gate, and two active tasks can
+run concurrently for the same resource. Gate it from two angles: paired assertions per rebuilding migration
+(pinpointing the exact migration), and a head->base walk of the whole chain that does not depend on the enumeration
+(goes red when a new migration introduces the same defect).
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from alembic import command
 PROJECT_ROOT = Path(__file__).resolve().parents[5]
 DEDUPE_INDEX = "idx_tasks_dedupe_active"
 
+# tasks indexes each migration's downgrade drops explicitly: their disappearance is an expected rollback, distinct from
+# silent loss by table rebuild.
 INTENTIONAL_TASKS_INDEX_DROPS = {
     "26c2f9d11c8e": frozenset({"ix_tasks_batch_id"}),
     "285dbe1e9824": frozenset({"idx_tasks_status_provider_queued"}),
@@ -26,6 +29,7 @@ INTENTIONAL_TASKS_INDEX_DROPS = {
     "e5b9c3d71a42": frozenset({"idx_tasks_updated_at", "idx_tasks_project_queued_at"}),
 }
 
+# Migrations whose downgrade rebuilds the tasks table via batch.
 REBUILD_MIGRATIONS = [
     "26c2f9d11c8e",
     "d4f8b1c73a20",
@@ -36,11 +40,12 @@ REBUILD_MIGRATIONS = [
     "e5b9c3d71a42",
 ]
 
+# initial schema: its downgrade drops the tasks table itself, so the full-chain walk stops here.
 INITIAL_SCHEMA_REVISION = "156fe0aa0414"
 
 
 def _tasks_indexes(db_path: Path) -> set[str] | None:
-    """tasks 表上的索引名；表不存在时返回 None。"""
+    """Index names on the tasks table; None when the table does not exist."""
     engine = sa.create_engine(f"sqlite:///{db_path}")
     with engine.begin() as conn:
         exists = conn.execute(sa.text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tasks'")).first()
@@ -51,11 +56,13 @@ def _tasks_indexes(db_path: Path) -> set[str] | None:
 
 @pytest.mark.parametrize("revision", REBUILD_MIGRATIONS)
 def test_downgrade_keeps_indexes(alembic_cfg, revision):
-    """降级一步后，除该迁移自身显式删除的索引外，降级前的索引一个不少。
+    """After one downgrade step, none of the indexes from before the downgrade is missing, except those the migration
+    itself drops explicitly.
 
-    从 head 逐级降到被测迁移，而不是从 base 升上来：升级路径在 ``ea2e1a477bbf`` 处同样会丢掉
-    去重索引、直到 ``a3f1c9b27e54`` 才重建，从 base 升起来时它在早期迁移上根本不存在，断言会
-    是空的。改回从 base 升会让这些用例静默失去意义。
+    Step down from head to the migration under test instead of upgrading from base: the upgrade path also drops the
+    dedupe index at ``ea2e1a477bbf`` and only rebuilds it at ``a3f1c9b27e54``, so when upgrading from base it does not
+    exist on early migrations at all and the assertion would be empty. Switching back to upgrading from base would
+    silently make these tests meaningless.
     """
     cfg, db_path = alembic_cfg
     down_revision = ScriptDirectory.from_config(cfg).get_revision(revision).down_revision
@@ -74,10 +81,11 @@ def test_downgrade_keeps_indexes(alembic_cfg, revision):
 
 
 def test_full_chain_downgrade_only_drops_intentional_indexes(alembic_cfg):
-    """head 逐级降到 base，每步只丢该迁移显式删除的 tasks 索引。
+    """Step down from head to base; each step drops only the tasks indexes that migration drops explicitly.
 
-    不依赖 ``REBUILD_MIGRATIONS`` 的枚举完备性：新迁移若引入同一模式，即便没被登记进上面的
-    列表也会在这里红。去重索引一路存活到删表的 initial schema 为止。
+    Does not depend on ``REBUILD_MIGRATIONS`` being complete: a new migration introducing the same pattern goes red here
+    even if not registered in the list above. The dedupe index survives all the way to the initial schema that drops the
+    table.
     """
     cfg, db_path = alembic_cfg
     script = ScriptDirectory.from_config(cfg)

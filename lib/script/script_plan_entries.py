@@ -1,7 +1,8 @@
-"""脚本规划条目到正式脚本条目的投影。
+"""Projection of script plan entries into final script entries.
 
-内容确认时脚本规划整份转为正式脚本（``ScriptGenerator.materialize_script_plan``），存量项目迁移
-补建正式脚本与补录字段时读同一份投影；两处按本模块取变体、归一条目、投影内容层，不各写一份。
+At content review the whole script plan is converted into the final script (``ScriptGenerator.materialize_script_plan``); legacy
+project migration reads the same projection when backfilling final scripts and fields. Both use this module to pick the
+variant, normalize entries and project the content layer, instead of each writing its own.
 """
 
 from __future__ import annotations
@@ -15,16 +16,24 @@ from pydantic import BaseModel, ValidationError
 from lib.script.script_models import NarrationScriptPlanDraft, ReferenceScriptPlanDraft
 from lib.script.script_skeleton import SKELETONS
 
+#: script_plan variants: drama / narration (by content_mode) + reference_video (by the project's generation mode,
+#: across content_modes). Determines the script_plan file name and the structure validation model; all three share the same content review.
+#: ``lib.script.script_review`` re-exports it from this module rather than keeping its own copy.
 ScriptPlanKind = Literal["drama", "narration", "reference_video"]
 
 
 @dataclass(frozen=True, slots=True)
 class ScriptPlanVariant:
-    """一个脚本规划变体的全部按变体分叉的取值。"""
+    """All variant-specific values of one script plan variant."""
 
     skeleton_kind: str
+    #: Entry array key in this variant's intermediate file. Named differently from ``skeleton_kind`` (the script-side key): the
+    #: reference-to-video plan file uses ``units``, while the script uses ``video_units``.
     plan_items_key: str
+    #: Draft model of this variant's intermediate file, used to normalize entries when reading the plan. ``None`` for drama: it has
+    #: no draft model and consumes the raw dict.
     draft_model: type[BaseModel] | None
+    #: Fields **kept** when projecting a plan entry into the script entry's content layer; ``None`` means the whole entry passes through.
     script_fields: tuple[str, ...] | None = None
 
 
@@ -45,7 +54,7 @@ PLAN_VARIANTS: dict[str, ScriptPlanVariant] = {
 
 
 def plan_variant(kind: ScriptPlanKind) -> ScriptPlanVariant:
-    """变体记录；未知变体 fail-loud。"""
+    """Variant record; unknown variants fail loud."""
 
     variant = PLAN_VARIANTS.get(kind)
     if variant is None:
@@ -54,17 +63,17 @@ def plan_variant(kind: ScriptPlanKind) -> ScriptPlanVariant:
 
 
 def entry_id_field(kind: ScriptPlanKind) -> str:
-    """该变体在剧本条目上的 id 字段名。"""
+    """Name of this variant's id field on script entries."""
 
     return SKELETONS[plan_variant(kind).skeleton_kind].id_field
 
 
 def plan_entry_content(kind: ScriptPlanKind, entry: Mapping[str, object]) -> dict[str, object]:
-    """脚本规划条目 → 剧本条目的内容层（不含视觉层）。
+    """Script plan entry -> content layer of the script entry (without the visual layer).
 
-    drama / narration 整条透传（drama 的 ``scene_description`` 随之进入正式脚本，作为提示词编写的
-    视觉基底），参考生视频只取 ``unit_id`` / ``text`` / ``duration_seconds`` / ``source_text``。返回新
-    dict，不就地修改入参。
+    drama / narration pass through whole (drama's ``scene_description`` thus goes into the final script as the visual base for
+    prompt authoring); reference-to-video takes only ``unit_id`` / ``text`` / ``duration_seconds`` / ``source_text``. Returns a
+    new dict without modifying the input in place.
     """
 
     variant = plan_variant(kind)
@@ -74,11 +83,11 @@ def plan_entry_content(kind: ScriptPlanKind, entry: Mapping[str, object]) -> dic
 
 
 def plan_entries_from_document(kind: ScriptPlanKind, document: object) -> list[dict[str, object]]:
-    """脚本规划中间文件的内容 → 条目列表；形状不符或归一失败时返回空列表。
+    """Script plan intermediate file content -> entry list; return an empty list when the shape doesn't match or normalization fails.
 
-    narration / reference_video 的条目先经各自的草稿模型归一（``model_validate`` + ``model_dump``），
-    省略了默认字段的存量中间文件（不带 ``source_text`` 的参考单元、不带 ``segment_break`` 的分镜）
-    由此补齐。drama 无草稿模型，原样返回对象条目。
+    narration / reference_video entries are first normalized by their draft models (``model_validate`` + ``model_dump``), which
+    fills in legacy intermediate files that omitted default fields (reference units without ``source_text``, shots without
+    ``segment_break``). drama has no draft model; object entries are returned as is.
     """
 
     variant = plan_variant(kind)

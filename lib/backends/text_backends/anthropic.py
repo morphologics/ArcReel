@@ -1,7 +1,8 @@
-"""AnthropicTextBackend — Anthropic Messages 协议的文本生成后端。
+"""AnthropicTextBackend — text generation backend for the Anthropic Messages protocol.
 
-经国内厂商与中转站的 Anthropic 协议入口调用。结构化输出走 Messages 原生的
-``output_config.format``，不经 OpenAI 兼容层（后者忽略 ``response_format``）；图片走图片内容块。
+Called via the Anthropic-protocol entry points of Chinese vendors and relays. Structured output uses Messages'
+native ``output_config.format``, not the OpenAI-compatible layer (which ignores ``response_format``); images use
+image content blocks.
 """
 
 from __future__ import annotations
@@ -47,6 +48,8 @@ class AnthropicTextBackend:
     def __init__(
         self, *, api_key: str, model: str, base_url: str | None = None, transport_layer: TransportLayer | None = None
     ):
+        # When base_url is empty, fill in the official address explicitly to cut off the SDK's fallback to the
+        # ANTHROPIC_BASE_URL environment variable; disable the SDK's built-in retries, managed by _generate_native.
         self._client = AsyncAnthropic(
             api_key=api_key,
             base_url=(base_url or "").strip() or OFFICIAL_ANTHROPIC_BASE_URL,
@@ -80,6 +83,7 @@ class AnthropicTextBackend:
         )
 
     async def _stream(self, request: TextGenerationRequest) -> AsyncGenerator[TextDelta | TextGenerationResult]:
+        # Requests with images need to read local images for base64; build them in a thread to avoid blocking the event loop
         content = await asyncio.to_thread(_build_user_content, request)
         kwargs: dict = {
             "model": self._model,
@@ -163,7 +167,7 @@ def _request_tokens(usage: Usage) -> RequestTokens:
 
 
 def _build_user_content(request: TextGenerationRequest) -> list[dict]:
-    """图片内容块在前、文本在后，组成 user 消息的 content。"""
+    """Image content blocks first, text after, forming the user message content."""
     content: list[dict] = []
     for img in request.images or []:
         if img.path:

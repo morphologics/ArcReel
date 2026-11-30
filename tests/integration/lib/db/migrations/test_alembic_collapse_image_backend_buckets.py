@@ -1,7 +1,8 @@
-"""Alembic collapse_image_backend_buckets_to_default 迁移测试：存量键组合穷举。
+"""Tests for the Alembic collapse_image_backend_buckets_to_default migration: exhaustive existing key combinations.
 
-图片 t2i / i2i 由强制槽位降级为可选覆盖桶后，默认层 default_image_backend 升为用户可见
-配置。本文件按「默认层 × t2i × i2i」的取值形态穷举存量组合，锁定迁移后的键状态与解析结果。
+After image t2i / i2i went from mandatory slots to optional override buckets, the default layer
+default_image_backend became user-visible config. This file enumerates existing combinations by the value shapes of
+"default layer x t2i x i2i", pinning the key state and resolution result after migration.
 """
 
 from __future__ import annotations
@@ -46,6 +47,13 @@ def _read_image_settings(engine: sa.Engine) -> dict[str, str]:
     return {row.key: row.value for row in rows}
 
 
+# (case name, key state before migration, key state after migration)
+#
+# Semantic changes only happen in the two rows with "bucket has no valid value + default layer configured"
+# (empty_buckets_with_default, and the i2i side of mixed_empty_bucket): before migration an empty bucket meant
+# "follow auto-inference", after migration it falls back to the default layer. All other rows resolve the same before
+# and after; the migration only normalizes key shape.
+#
 _CASES = [
     ("all_absent", {}, {}),
     (
@@ -150,6 +158,7 @@ def test_upgrade_exhausts_legacy_key_combinations(alembic_cfg, name, before, aft
     assert _read_image_settings(engine) == after
 
 
+# Effective model per combination after migration (t2i, i2i); None = no config to land on, left to auto-inference.
 _RESOLVED_AFTER: dict[str, tuple[str | None, str | None]] = {
     "all_absent": (None, None),
     "default_only": ("grok/grok-2-image", "grok/grok-2-image"),
@@ -158,8 +167,11 @@ _RESOLVED_AFTER: dict[str, tuple[str | None, str | None]] = {
     "equal_buckets_diverging_from_default": ("openai/gpt-image-2", "openai/gpt-image-2"),
     "distinct_buckets_without_default": ("openai/gpt-image-2", "ark/kolors-img2img"),
     "distinct_buckets_with_default": ("openai/gpt-image-2", "ark/kolors-img2img"),
+    # Semantic-change row: before migration the empty bucket followed auto-inference, after migration it lands on the
+    # default layer
     "empty_buckets_with_default": ("grok/grok-2-image", "grok/grok-2-image"),
     "empty_buckets_without_default": (None, None),
+    # Semantic-change row: same on the i2i side
     "mixed_empty_bucket": ("openai/gpt-image-2", "grok/grok-2-image"),
     "empty_default_with_equal_buckets": ("openai/gpt-image-2", "openai/gpt-image-2"),
     "bucket_without_slash_dropped": ("grok/grok-2-image", "grok/grok-2-image"),
@@ -168,7 +180,9 @@ _RESOLVED_AFTER: dict[str, tuple[str | None, str | None]] = {
 
 @pytest.mark.parametrize(("name", "before", "after"), _CASES, ids=[case[0] for case in _CASES])
 async def test_resolution_after_upgrade(name, before, after):
-    """迁移产物经真实解析骨架求值，锁定各组合升级后的生效模型。"""
+    """Evaluate the migration output with the real resolution skeleton, pinning each combination's effective model after
+    upgrade.
+    """
     resolver = ConfigResolver.__new__(ConfigResolver)
 
     class _Settings:
@@ -177,6 +191,8 @@ async def test_resolution_after_upgrade(name, before, after):
 
     for generation_type, expected in zip(("t2i", "i2i"), _RESOLVED_AFTER[name], strict=True):
         if expected is None:
+            # No config to land on: resolution must go to auto-inference (needs a real provider table, not evaluated here); assert
+            # its precondition, that after migration neither the bucket nor the default layer has a valid value
             assert not any("/" in after.get(key, "") for key in (f"default_image_backend_{generation_type}", _KEYS[0]))
             continue
         resolved = await resolver._configured_backend_pair(
@@ -188,7 +204,7 @@ async def test_resolution_after_upgrade(name, before, after):
 
 
 def test_downgrade_restores_buckets_from_default(alembic_cfg):
-    """降级把默认层复制回两桶，还原「桶即权威」形态。"""
+    """Downgrade copies the default layer back into both buckets, restoring the "bucket is authoritative" shape."""
     cfg, db_path = alembic_cfg
     command.upgrade(cfg, "head")
     engine = _sync_engine(db_path)
@@ -204,9 +220,11 @@ def test_downgrade_restores_buckets_from_default(alembic_cfg):
 
 
 def test_downgrade_restores_default_over_emptied_bucket(alembic_cfg):
-    """升级后经配置面清空的桶（留下空串行）在降级时不算有效覆盖，仍还原默认层。
+    """A bucket cleared through the config UI after upgrade (leaving an empty-string row) does not count as a valid
+    override on downgrade, so the default layer is still restored.
 
-    否则旧语义会把这个空桶当权威、跳过默认层，该能力静默落到自动推断。
+    Otherwise the old semantics would treat this empty bucket as authoritative and skip the default layer, and that
+    capability would silently land on auto-inference.
     """
     cfg, db_path = alembic_cfg
     command.upgrade(cfg, "head")
@@ -229,7 +247,7 @@ def test_downgrade_restores_default_over_emptied_bucket(alembic_cfg):
 
 
 def test_downgrade_keeps_existing_buckets(alembic_cfg):
-    """已有桶配置时降级不覆盖。"""
+    """Downgrade does not overwrite existing bucket config."""
     cfg, db_path = alembic_cfg
     command.upgrade(cfg, "head")
     engine = _sync_engine(db_path)

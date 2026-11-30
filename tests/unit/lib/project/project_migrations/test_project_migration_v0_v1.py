@@ -1,4 +1,4 @@
-"""v0→v1 迁移：clues → scenes/props + 剧本级联 + 文件重命名。"""
+"""v0->v1 migration: clues -> scenes/props + script cascade + file renames."""
 
 import json
 from pathlib import Path
@@ -99,11 +99,13 @@ def test_migrate_idempotent(tmp_path: Path):
 
 
 def test_migrate_order_files_before_schema_bump(tmp_path: Path):
-    """若剧本迁移中途崩溃，schema_version 必须仍为 0（防止下次启动因幂等跳过 → 永久丢图）。
+    """If the script migration crashes midway, schema_version must still be 0 (otherwise the next startup
+    would skip it as idempotent -> images lost for good).
 
-    崩溃点由畸形剧本真实触发：手改坏的 v0 剧本里 ``scenes`` 存的是字符串而非对象，级联改写
-    走到 ``pop`` 就 AttributeError。文件搬迁排在剧本级联之前，正好卡出「图已搬、剧本没改完、
-    版本没升」这一态。
+    The crash point is triggered for real by a malformed script: in a hand-broken v0 script ``scenes``
+    holds a string instead of an object, so the cascade rewrite hits AttributeError at ``pop``. File
+    moves are ordered before the script cascade, which pins exactly the state "images moved, script not
+    fully rewritten, version not bumped".
     """
     p = _make_v0_project(tmp_path)
     (p / "scripts" / "ep1.json").write_text(
@@ -123,7 +125,7 @@ def test_migrate_order_files_before_schema_bump(tmp_path: Path):
 
 
 def test_migrate_self_heals_half_migrated(tmp_path: Path):
-    """schema_version=1 但 clues/ 仍存在 → 自愈补跑。"""
+    """schema_version=1 but clues/ still exists -> self-heal by re-running."""
     p = tmp_path / "demo"
     p.mkdir()
     (p / "characters").mkdir()
@@ -132,6 +134,8 @@ def test_migrate_self_heals_half_migrated(tmp_path: Path):
     (p / "clues" / "庙宇.png").write_bytes(b"scene-image")
     (p / "scripts").mkdir()
 
+    # Simulate a "half-migrated" state: project.json is already v1, but clues/ files were not moved and the
+    # script's clues[] was not split
     (p / "project.json").write_text(
         json.dumps(
             {

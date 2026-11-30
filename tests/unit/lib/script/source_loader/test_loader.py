@@ -157,7 +157,7 @@ def test_load_chapter_count_propagates_from_epub(tmp_path: Path, epub_factory):
 
 
 def test_detect_conflict_skips_occupied_indices(tmp_path: Path):
-    """stem_1 已占用时 suggested_stem 递增到 stem_2。"""
+    """When stem_1 is taken, suggested_stem increments to stem_2."""
     src = tmp_path / "source"
     src.mkdir()
     (src / "novel.txt").write_text("", encoding="utf-8")
@@ -168,7 +168,9 @@ def test_detect_conflict_skips_occupied_indices(tmp_path: Path):
 
 
 def test_load_rolls_back_normalized_when_raw_backup_fails(tmp_path: Path, monkeypatch):
-    """raw 备份失败时 normalized .txt 被回滚，不留孤儿文件（原子性契约）。"""
+    """When the raw backup fails the normalized .txt is rolled back, leaving no orphan file (atomicity
+    contract).
+    """
     project_source = tmp_path / "source"
     project_source.mkdir()
     src = tmp_path / "old.txt"

@@ -1,4 +1,4 @@
-"""MiniMaxAudioBackend：同步 ``t2a_v2`` 一次合成，respx 在 transport 层捕获真实请求。"""
+"""MiniMaxAudioBackend: one synchronous ``t2a_v2`` synthesis; respx captures the real request at the transport layer."""
 
 from __future__ import annotations
 

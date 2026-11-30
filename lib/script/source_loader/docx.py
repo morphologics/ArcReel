@@ -1,4 +1,4 @@
-"""DOCX 抽取：docx2txt 主路径 + mammoth 兜底。"""
+"""DOCX extraction: docx2txt main path + mammoth fallback."""
 
 import logging
 import re
@@ -12,6 +12,7 @@ from .errors import CorruptFileError
 
 logger = logging.getLogger(__name__)
 
+# Markdown syntax markers in mammoth output: only strip markers that pollute character counts, keep paragraph structure
 _MD_MARK_PATTERN = re.compile(r"(\*\*|__|\#{1,6}\s+|`+)")
 
 

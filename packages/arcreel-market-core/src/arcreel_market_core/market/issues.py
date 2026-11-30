@@ -1,6 +1,6 @@
-"""市场源诊断载体：稳定码 + 文件与 JSON 内定位 + locale-neutral 消息。
+"""Market source diagnostic carrier: stable code + location in file and JSON + locale-neutral message.
 
-每个码都有 ``val_market_<code>`` 消息键，新增码必须同步三种语言的消息。
+Every code has a ``val_market_<code>`` message key; a newly added code must add messages in all three languages in sync.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ INDEX_FILENAME = "arcreel-market.json"
 
 
 class MarketIssueCode(StrEnum):
-    """市场源校验能产出的全部诊断码。"""
+    """All diagnostic codes that market source validation can produce."""
 
     INDEX_UNREADABLE = "index_unreadable"
     UNSUPPORTED_SCHEMA_VERSION = "unsupported_schema_version"
@@ -28,6 +28,7 @@ class MarketIssueCode(StrEnum):
     INVALID_TYPE = "invalid_type"
     INVALID_VALUE = "invalid_value"
 
+    # ---- ② slug ----
     SLUG_INVALID = "slug_invalid"
     SLUG_DUPLICATE = "slug_duplicate"
     SLUG_DIRECTORY_MISMATCH = "slug_directory_mismatch"
@@ -54,7 +55,7 @@ def message_key(code: MarketIssueCode) -> str:
 
 @dataclass(frozen=True)
 class MarketIssue:
-    """一条诊断。``file`` 是相对市场源根目录的文件，``path`` 是该 JSON 文件内的定位串。"""
+    """One diagnostic. ``file`` is the file relative to the market source root, and ``path`` is the location string within that JSON file."""
 
     file: str
     path: str
@@ -66,7 +67,7 @@ class MarketIssue:
         return ValidationMessage(message_key(self.code), self.params)
 
     def render(self, translate: Translator) -> str:
-        """渲染成 ``file:path: [code] message`` 一行，供 CLI 与失败原因记录直接使用。"""
+        """Render as a ``file:path: [code] message`` line, for direct use by the CLI and failure-reason records."""
         return f"{self.file}:{self.path}: [{self.code.value}] {self.message.render(translate)}"
 
 

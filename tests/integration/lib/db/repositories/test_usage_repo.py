@@ -26,13 +26,13 @@ from lib.db.repositories.usage_repo import (
 
 
 async def backdate_call(session, call_id: int, *, delta: timedelta) -> None:
-    """把调用行的 started_at 改到 ``delta`` 之前，模拟长期停在 pending 的行。"""
+    """Move a call row's started_at back by ``delta``, simulating a row stuck at pending for a long time."""
     await session.execute(update(ApiCall).where(ApiCall.id == call_id).values(started_at=utc_now() - delta))
     await session.commit()
 
 
 async def stored_calls(session, project_name: str = "demo") -> list[ApiCall]:
-    """按 id 升序读回该项目落库的 api_calls 行。"""
+    """Read back the project's stored api_calls rows in ascending id order."""
     stmt = select(ApiCall).where(ApiCall.project_name == project_name).order_by(ApiCall.id)
     return list((await session.execute(stmt)).scalars().all())
 
@@ -73,14 +73,15 @@ class TestUsageRepository:
         assert len(json.dumps(stored, ensure_ascii=False).encode()) < MAX_PROVIDER_RESPONSE_BYTES
 
     async def test_non_ascii_response_is_bounded_by_what_gets_persisted(self, async_session):
-        """量的必须是 JSON 列真正写出去的那份文本。
+        """What is measured must be the text the JSON column actually writes.
 
-        JSON 列按 ensure_ascii=True 序列化，非 ASCII escape 成 \\uXXXX；按 ensure_ascii=False
-        量体积，一段表情符号能量出 60 KiB 却写出 180 KiB，上限就形同虚设。
+        The JSON column serializes with ensure_ascii=True, escaping non-ASCII as \\uXXXX; measuring with ensure_ascii=False,
+        a run of emoji measures 60 KiB but writes 180 KiB, and the cap becomes meaningless.
         """
         repo = UsageRepository(async_session)
         call_id = await repo.start_call(project_name="demo", call_type="video", model="m", provider="gemini")
 
+        # Each emoji is 4 bytes of UTF-8, and 12 bytes once escaped into two \uXXXX escape sequences.
         await repo.update_last_provider_response(call_id, {"payload": "🎬" * 15000})
 
         stored = (await stored_calls(async_session))[0].last_provider_response
@@ -89,7 +90,9 @@ class TestUsageRepository:
         assert len(json.dumps(stored).encode()) <= MAX_PROVIDER_RESPONSE_BYTES
 
     async def test_response_just_under_the_cap_is_stored_verbatim(self, async_session):
-        """判据按 JSON 列的缺省序列化算——它带空白分隔符，比紧凑写法更占地方。"""
+        """The criterion uses the JSON column's default serialization, which has whitespace separators and takes more room than
+        the compact form.
+        """
         from lib.db.repositories.usage_repo import bound_provider_response
 
         body = {"payload": "x" * (MAX_PROVIDER_RESPONSE_BYTES - 1024)}
@@ -116,12 +119,13 @@ class TestClassifyAssetOutputPath:
 
 
 class TestFinalizePendingByCallId:
-    """Resume 路径专用：按 call_id 精准翻 pending → success/failed。"""
+    """Resume path only: flip pending -> success/failed precisely by call_id."""
 
     async def test_flips_pending_to_success(self, async_session):
         repo = UsageRepository(async_session)
         call_id = await repo.start_call(project_name="demo", call_type="video", model="m", provider="gemini")
 
+        # An explicit cost_amount=0.0 keeps unit tests deterministic, bypassing the auto-calc path
         affected = await repo.finalize_pending_by_call_id(call_id=call_id, settlement=SettlementInput(cost_amount=0.0))
         assert affected == 1
 
@@ -130,7 +134,9 @@ class TestFinalizePendingByCallId:
         assert calls[0].cost_amount == 0.0
 
     async def test_auto_calculates_cost_when_amount_omitted(self, async_session):
-        """cost_amount=None + status='success' → 按续跑请求上报的计量查价目表算实际 cost。"""
+        """cost_amount=None + status='success' -> compute the actual cost from the price list using the metering reported by
+        the resume request.
+        """
         repo = UsageRepository(async_session)
         call_id = await repo.start_call(
             project_name="demo",
@@ -148,12 +154,15 @@ class TestFinalizePendingByCallId:
         assert affected == 1
 
         calls = await stored_calls(async_session)
+        # (1080p, with audio) 0.40 USD/s x 8s
         assert calls[0].status == "success"
         assert calls[0].cost_amount == pytest.approx(3.2)
         assert calls[0].unpriced_reason is None
 
     async def test_builtin_video_prices_the_reported_usage(self, async_session):
-        """内置视频按调用通道上报的计量与选择维度查价目表，回报的视频 token 同时写回 ApiCall.usage_tokens。"""
+        """Built-in video looks up the price list by the metering and selection dimensions the call channel reports; reported
+        video tokens are also written back to ApiCall.usage_tokens.
+        """
         repo = UsageRepository(async_session)
         call_id = await repo.start_call(
             project_name="demo",
@@ -175,13 +184,15 @@ class TestFinalizePendingByCallId:
 
         calls = await stored_calls(async_session)
         assert calls[0].currency == "CNY"
+        # 1080p, no input video: 51 CNY / million tokens
         assert calls[0].cost_amount == pytest.approx(246840 * 51.0 / 1_000_000)
         assert calls[0].unpriced_reason is None
         assert calls[0].usage_tokens == 246840, "usage_tokens 必须 UPDATE 写回 ApiCall 行"
 
     async def test_builtin_video_without_usage_is_unpriced(self, async_session):
-        """内置视频没有上报计量时，价目表的计量项全部落空，记为未定价：不按秒数或 token 近似值猜一个金额，
-        也不静默记 0。"""
+        """When built-in video reports no metering, all metered items of the price list come up empty and it is recorded as
+        unpriced: no amount is guessed from seconds or approximate tokens, and 0 is not silently recorded either.
+        """
         repo = UsageRepository(async_session)
         call_id = await repo.start_call(
             project_name="demo",
@@ -204,8 +215,10 @@ class TestFinalizePendingByCallId:
         ids=["reported", "non-positive", "over-limit"],
     )
     async def test_billed_duration_written_back_with_fallback(self, async_session, billed, expected):
-        """provider 回报的实际计费时长回写 ApiCall.duration_seconds；非正或超出合理上限（24h）的视同未提供，
-        保留请求时长（repo 写入层是全部 backend 的最后防线，防超大数值写入 DB Integer 列溢出）。"""
+        """The actual billed duration the provider reports is written back to ApiCall.duration_seconds; non-positive values or
+        values above a sane cap (24h) count as not provided and the requested duration is kept (the repo write layer is the
+        last line of defense for all backends, preventing huge values from overflowing the DB Integer column).
+        """
         repo = UsageRepository(async_session)
         call_id = await repo.start_call(
             project_name="demo",
@@ -237,6 +250,7 @@ class TestFinalizePendingByCallId:
         affected = await repo.finalize_pending_by_call_id(call_id=cid_a, settlement=SettlementInput(cost_amount=0.0))
         assert affected == 1
 
+        # Full query
         calls = await stored_calls(async_session)
         by_id = {c.id: c for c in calls}
         assert by_id[cid_a].status == "success"
@@ -293,7 +307,7 @@ class TestFinalizePendingByCallId:
         assert row.error_params == {"retry_after_seconds": 30}
 
     async def test_truncates_the_raw_failure_message_at_500(self, async_session):
-        """与 finish_call 同口径：原文列不因一段超长上游错误体撑爆。"""
+        """Same basis as finish_call: the raw-text column is not blown up by an overlong upstream error body."""
         repo = UsageRepository(async_session)
         call_id = await repo.start_call(project_name="demo", call_type="video", model="m", provider="gemini")
 
@@ -308,7 +322,9 @@ class TestFinalizePendingByCallId:
         assert row.error_message == "x" * 500
 
     async def test_leaves_the_failure_triple_untouched_without_one(self, async_session):
-        """success / cancelled 出口不带失败信息，那三列不该被这次 finalize 写成任何值。"""
+        """success / cancelled exits carry no failure info, so those three columns should not be written to any value by this
+        finalize.
+        """
         repo = UsageRepository(async_session)
         call_id = await repo.start_call(project_name="demo", call_type="video", model="m", provider="gemini")
 
@@ -318,7 +334,9 @@ class TestFinalizePendingByCallId:
         assert (row.error_message, row.error_code, row.error_params) == (None, None, None)
 
     async def test_writes_duration_ms(self, async_session):
-        """resume 完成的调用必须回写 duration_ms，否则记录表的耗时列与详情都读不到这次调用的时长。"""
+        """A call completed by resume must write back duration_ms, otherwise neither the duration column of the records table
+        nor the details can read this call's duration.
+        """
         repo = UsageRepository(async_session)
         call_id = await repo.start_call(project_name="demo", call_type="video", model="m", provider="gemini")
 
@@ -327,11 +345,14 @@ class TestFinalizePendingByCallId:
 
         calls = await stored_calls(async_session)
         item = calls[0]
+        # started_at and finished_at complete within the same instant; duration_ms must be a written, non-None integer
         assert item.duration_ms is not None
         assert item.duration_ms >= 0
 
     async def test_settles_call_pending_for_over_int32_milliseconds(self, async_session):
-        """停机超过 24.8 天后续接：墙钟耗时超出 int4 毫秒上限，PostgreSQL 下也要写入真实耗时。"""
+        """Resuming after more than 24.8 days of downtime: the wall-clock duration exceeds the int4 millisecond limit, and the
+        real duration must be written under PostgreSQL too.
+        """
         repo = UsageRepository(async_session)
         call_id = await repo.start_call(project_name="demo", call_type="video", model="m", provider="gemini")
         await backdate_call(async_session, call_id, delta=timedelta(days=30))
@@ -345,9 +366,12 @@ class TestFinalizePendingByCallId:
         assert row.duration_ms >= 30 * 24 * 3600 * 1000
 
     async def test_generate_audio_override_written_back(self, async_session):
-        """provider 在 submit 后可能降级/关闭音频；finalize 接受 caller 透传的 generate_audio
-        覆盖 ApiCall 行上 start_call 时的请求值（与 finish_call 同语义）。计价按调用通道上报的有声维度，与之同源。"""
+        """The provider may downgrade/turn off audio after submit; finalize accepts a generate_audio passed through by the
+        caller, overriding the requested value on the ApiCall row from start_call (same semantics as finish_call). Pricing
+        uses the audio dimension reported by the call channel, from the same source.
+        """
         repo = UsageRepository(async_session)
+        # generate_audio=True requested at start_call
         call_id = await repo.start_call(
             project_name="demo",
             call_type="video",
@@ -358,6 +382,7 @@ class TestFinalizePendingByCallId:
             provider="gemini-aistudio",
         )
 
+        # The provider actually downgraded to audio off
         usage = Usage(quantities={"output_seconds": 8}, dimensions={"resolution": "720p", "audio": False})
         affected = await repo.finalize_pending_by_call_id(
             call_id=call_id, settlement=SettlementInput(generate_audio=False, usage=(usage,))
@@ -366,6 +391,7 @@ class TestFinalizePendingByCallId:
 
         calls = await stored_calls(async_session)
         assert calls[0].generate_audio is False
+        # (720p, silent) 0.20 USD/s x 8s
         assert calls[0].cost_amount == pytest.approx(1.6)
 
 
@@ -397,9 +423,12 @@ class TestMultiProviderUsage:
         assert item.provider == "ark"
         assert item.currency == "CNY"
         assert item.usage_tokens == 246840
+        # 46.00 CNY/million tokens
         assert item.cost_amount == pytest.approx(246840 * 46.0 / 1_000_000, rel=1e-3)
 
     async def test_provider_neither_builtin_nor_custom_settles_unpriced(self, async_session):
+        # Existing rows whose provider identifier is neither in the registry nor a custom provider (e.g. bare gemini) match no
+        # entry and are recorded as unpriced; settlement itself does not error
         repo = UsageRepository(async_session)
         call_id = await repo.start_call(
             project_name="demo",
@@ -420,6 +449,8 @@ class TestMultiProviderUsage:
         assert item.unpriced_reason == "no_entry"
 
     async def test_builtin_call_without_reported_usage_settles_unpriced(self, async_session):
+        # Built-in provider calls without reported usage also look up the price list: all metered items come up empty and it
+        # is recorded as unpriced, without guessing by default model or seconds
         repo = UsageRepository(async_session)
         call_id = await repo.start_call(
             project_name="demo", call_type="image", model="gemini-3-pro-image", provider="gemini-aistudio"
@@ -457,6 +488,7 @@ class TestMultiProviderUsage:
         assert item.input_tokens == 1000
         assert item.output_tokens == 500
         assert item.currency == "USD"
+        # cost = (1000 * 0.50 + 500 * 3.00) / 1_000_000 = 0.002
         assert item.cost_amount == pytest.approx((1000 * 0.50 + 500 * 3.00) / 1_000_000)
 
     async def test_text_call_ark_cost(self, async_session):
@@ -482,6 +514,7 @@ class TestMultiProviderUsage:
         calls = await stored_calls(async_session)
         item = calls[0]
         assert item.currency == "CNY"
+        # cost = (2000 * 0.80 + 1000 * 2.70) / 1_000_000 = 0.0043
         assert item.cost_amount == pytest.approx((2000 * 0.80 + 1000 * 2.70) / 1_000_000)
 
     async def test_text_call_failed_zero_cost(self, async_session):
@@ -509,7 +542,7 @@ BASE_TIME = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 
 
 def make_call(**overrides) -> ApiCall:
-    """一行 api_calls；未覆写的列取一组不影响筛选的中性值。"""
+    """One api_calls row; columns not overridden take neutral values that do not affect filtering."""
     fields: dict = {
         "project_name": "demo",
         "call_type": "image",
@@ -572,6 +605,7 @@ class TestListRecords:
 
         page = await UsageRepository(async_session).list_records()
 
+        # At the same started_at, descending by id: tie-b, written later, comes before tie-a.
         assert [item["segment_id"] for item in page["items"]] == ["tie-b", "tie-a", "older"]
         assert page["total"] == 3
         assert page["next_cursor"] is None
@@ -817,7 +851,9 @@ class TestGetRecord:
 
 
 class SummaryProjectScopedUsageRepository(UsageRepository):
-    """只看得到一个项目的仓储，用来验证汇总读接口的查询确实经过 ``_scope_query``。"""
+    """A repository that sees only one project, to verify that the summary read interfaces' queries really go through
+    ``_scope_query``.
+    """
 
     def _scope_query(self, stmt, model):
         return stmt.where(ApiCall.project_name == "visible")
@@ -851,7 +887,9 @@ class TestSummaryQueriesRespectScope:
 
 
 class TestNullCostReadPaths:
-    """cost_amount 为 NULL 表示未定价：读路径不报错，NULL 不进合计，也不与 0 混为一谈。"""
+    """A NULL cost_amount means unpriced: read paths do not error, NULL does not go into totals, and it is not confused
+    with 0.
+    """
 
     async def _seed_mixed(self, async_session) -> None:
         async_session.add_all(
@@ -907,6 +945,7 @@ class TestNullCostReadPaths:
 
         rows = await UsageRepository(async_session).get_unpriced_calls_by_model("demo")
 
+        # 4 of the 7 rows are NULL; zero-cost and priced rows are not counted.
         assert rows == [("image", "gemini", "gemini-3.1-flash-image-preview", 3)]
 
     async def test_summary_rows_keep_null_distinct_from_zero(self, async_session):
@@ -946,7 +985,7 @@ class TestNullCostReadPaths:
             )
 
     async def test_write_path_still_records_priced_cost(self, async_session):
-        """现有写入路径不变：结算后的费用是数值（含 0），新列留空。"""
+        """The existing write path is unchanged: the settled cost is a number (including 0), and the new columns stay empty."""
         repo = UsageRepository(async_session)
         call_id = await repo.start_call(project_name="demo", call_type="image", model="m", provider="gemini")
         await repo.finish_call(call_id, status="success", settlement=SettlementInput(cost_amount=0.0))
@@ -958,7 +997,7 @@ class TestNullCostReadPaths:
 
 
 class TestSettleInterruptedPendingCalls:
-    """启动收口：没有存活任务的 pending 调用行按任务结局翻终态。"""
+    """Startup wrap-up: pending call rows without a live task flip to a terminal state according to the task's outcome."""
 
     async def _seed_task(self, async_session, task_id: str, status: str) -> None:
         now = datetime(2026, 1, 1, tzinfo=UTC)
@@ -1005,7 +1044,9 @@ class TestSettleInterruptedPendingCalls:
         assert row.finished_at is not None
 
     async def test_stale_taskless_call_settles_without_overflow_and_leaves_duration_null(self, async_session):
-        """30 天前发起的无任务行：墙钟时长超出 int4 毫秒上限，收口不得整批回滚；中断行不记耗时。"""
+        """A taskless row started 30 days ago: the wall-clock duration exceeds the int4 millisecond limit, the wrap-up must not
+        roll back the whole batch; interrupted rows record no duration.
+        """
         stale_id = await self._seed_pending_call(async_session)
         await backdate_call(async_session, stale_id, delta=timedelta(days=30))
         fresh_id = await self._seed_pending_call(async_session)
@@ -1025,7 +1066,9 @@ class TestSettleInterruptedPendingCalls:
         assert (await self._row(async_session, stale_id)).error_code == "interrupted"
 
     async def test_finish_call_records_positive_duration(self, async_session):
-        """正常结算记真实耗时：finish_call 按 finished_at - started_at 写入，与收口中断行留空的口径不同。"""
+        """Normal settlement records the real duration: finish_call writes finished_at - started_at, unlike the wrap-up which
+        leaves interrupted rows empty.
+        """
         repo = UsageRepository(async_session)
         call_id = await self._seed_pending_call(async_session)
         await backdate_call(async_session, call_id, delta=timedelta(seconds=5))
@@ -1037,7 +1080,9 @@ class TestSettleInterruptedPendingCalls:
         assert row.duration_ms >= 5000
 
     async def test_taskless_call_is_kept_when_excluded_but_task_bound_still_settles(self, async_session):
-        """进程存活期间的重扫只收口绑定任务的行：无任务身份的调用可能正在跑，原样留 pending。"""
+        """Rescans while the process is alive only wrap up task-bound rows: calls without a task identity may still be running
+        and stay pending as-is.
+        """
         taskless_id = await self._seed_pending_call(async_session)
         await self._seed_task(async_session, "t-done", "failed")
         bound_id = await self._seed_pending_call(async_session, task_id="t-done")
@@ -1049,7 +1094,9 @@ class TestSettleInterruptedPendingCalls:
         assert (await self._row(async_session, bound_id)).status == "failed"
 
     async def test_taskless_call_started_after_the_cutoff_is_left_pending(self, async_session):
-        """进程启动后才发起的无任务调用还在本进程里跑：启动收口只收在启动时刻之前发起的。"""
+        """A taskless call started after the process started is still running in this process: the startup wrap-up only takes
+        those started before the startup moment.
+        """
         old_id = await self._seed_pending_call(async_session)
         cutoff = utc_now()
         await asyncio.sleep(0.001)
@@ -1122,7 +1169,9 @@ class TestSettleInterruptedPendingCalls:
 
 
 class TestCustomProviderSettlement:
-    """自定义供应商的调用按所对应条目的价目表结算，乘供应商倍率 × 模型倍率（docs/adr/0100、0106）。"""
+    """Custom provider calls are settled by the price list of the matched entry, times provider multiplier x model
+    multiplier (docs/adr/0100, 0106).
+    """
 
     @staticmethod
     async def _custom_provider(session, discovery_format: str, *, model_id: str, multiplier: float = 1.0) -> str:
@@ -1160,6 +1209,7 @@ class TestCustomProviderSettlement:
 
         call = await self._settle(async_session, provider, "relay/kling-v2-6")
 
+        # Kling 2.6: 1080p silent 0.5 CNY/s x 5 s x provider 0.5 x model 2
         assert (call.cost_amount, call.currency, call.unpriced_reason) == (pytest.approx(2.5), "CNY", None)
 
     async def test_unmatched_model_is_unpriced_with_reason_no_entry(self, async_session):

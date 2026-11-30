@@ -15,6 +15,7 @@ from typing import Any
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD
 from lib.references.reference_catalog import derivative_reference
 
+#: Lead-in for the derivative look description, on its own line after the base-look description. LLM-facing prompt text, exempt from i18n per repo convention.
 CURRENT_FORM_PREFIX = "当前形态："
 
 

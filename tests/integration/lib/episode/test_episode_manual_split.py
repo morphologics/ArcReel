@@ -1,4 +1,6 @@
-"""手工切分的服务命令：在真实的临时项目目录上只经公开命令验证账本、集文件与确认出口。"""
+"""Manual split service commands: verify the ledger, episode files and confirmation exit only through the public
+commands on a real temp project directory.
+"""
 
 from __future__ import annotations
 
@@ -385,6 +387,7 @@ class TestAcrossFiles:
         }
 
     def test_unsplit_text_across_files_is_counted_in_the_merged_volume(self, tmp_path: Path):
+        # Between the two episodes lie a.txt's "Chapter 3. Night rain." and b.txt's "Chapter 4. Reunion.", 7 characters each
         project_dir = _project_dir(tmp_path, [_cut(1, "a.txt", 0, CH3), _cut(2, "b.txt", CH5, len(B))])
 
         pending = merge_with_next_episode(project_dir, 1)

@@ -1,6 +1,8 @@
-"""市场路由与官方服务的 HTTP 契约：安装上报、评分代理与聚合代理。
+"""HTTP contract between the market routes and the official service: install reporting, rating proxy and aggregate
+proxy.
 
-官方服务出站由 respx 在 transport 层拦截；安装上报是后台任务，ASGI 传输下随响应一并完成。
+Outbound calls to the official service are intercepted by respx at the transport layer; install reporting is a
+background task that completes along with the response under the ASGI transport.
 """
 
 import json
@@ -73,7 +75,9 @@ def _source(source_id: int, *, kind: str, canonical_key: str, index_url: str, sl
 
 @pytest.fixture
 async def market_client_factory(session_factory: async_sessionmaker[AsyncSession]) -> ClientFactory:
-    """官方市场源 1 与第三方源 2 各列出 ``example``；``base_url`` 为官方服务地址（空串即关闭）。"""
+    """Official market source 1 and third-party source 2 both list ``example``; ``base_url`` is the official service
+    address (empty string means off).
+    """
     async with session_factory() as session:
         session.add(
             _source(
@@ -260,7 +264,6 @@ async def test_rating_error_code_lands_in_local_response(
     assert response.status_code == status
     body = response.json()
     # YouReel (G4): the local i18n key is the machine code; the remote code is in params
-    # YouReel（G4）：本地 i18n key 即机器码；远端码在 params 里
     assert body.pop("code").startswith("official_service_error")
     assert body.pop("params")["code"] == code
     assert body == {"detail": detail, "diagnostic": {"official_service": {"code": code, "params": params}}}
@@ -353,6 +356,8 @@ async def test_aggregates_only_query_official_entries(market_client_factory: Cli
                 ("other", {"installs": 0, "rating_count": -1, "rating_average": None}),
                 ("other", {"installs": 0, "rating_count": 3, "rating_average": 0.5}),
                 ("other", {"installs": 0, "rating_count": 3, "rating_average": 5.01}),
+                # The count matches but the entry identity does not: another entry's numbers must not be attached to the requested
+                # entry.
                 ("example", {"installs": 0, "rating_count": 0, "rating_average": None}),
             )
         ),

@@ -1,4 +1,4 @@
-"""价格编辑器的词表：前端用的 TS 文件由代码里的封闭集合生成，不手写第二份。"""
+"""Price editor vocabulary: the TS file used by the frontend is generated from the closed sets in the code, not hand-written as a second copy."""
 
 from scripts.generate_price_vocabulary import OUTPUT_PATH, render
 

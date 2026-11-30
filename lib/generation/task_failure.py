@@ -29,6 +29,11 @@ from lib.infra.error_params import (
     shrinkable_copy,
 )
 
+# Backend capability rejections (``ImageCapabilityError`` / ``VideoCapabilityError`` /
+# ``ReferencePayloadFloorError``). Their ``.code`` is already an ``errors`` catalog key,
+# so the mapping below is identity — no prefix indirection. Enumerated rather than
+# derived so an unregistered code fails fast; ``tests/integration/lib/generation/test_task_failure_capability.py``
+# AST-scans the raise sites and fails CI when a new code is added without registering it.
 CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
     {
         "image_aspect_ratio_not_supported",
@@ -71,6 +76,9 @@ CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
     }
 )
 
+# Blocking codes emitted by ``ReferenceUnitRequestProjector``. The executor raises the
+# canonical ``ProjectionProblem`` through ``ReferenceProjectionBlockedError``; this
+# registry only authorizes those same codes for the persisted task-failure envelope.
 REFERENCE_PROJECTION_FAILURE_CODES: frozenset[str] = frozenset(
     {
         "reference_asset_missing",
@@ -89,6 +97,9 @@ REFERENCE_PROJECTION_FAILURE_CODES: frozenset[str] = frozenset(
     }
 )
 
+# When a generation input is refused (``lib.artifacts.generation_input.InputRefused``), the first gap code the executor
+# raises via the server-side translation function; the same gap may also appear in the reference-to-video projection,
+# and where the two registries overlap they are merged as a set.
 GENERATION_INPUT_FAILURE_CODES: frozenset[str] = frozenset(
     {
         "asset_description_required",
@@ -101,6 +112,9 @@ GENERATION_INPUT_FAILURE_CODES: frozenset[str] = frozenset(
     }
 )
 
+# Problem codes of the storyboard-route family when evaluating video request facts (``lib.generation.video_request_facts``)
+# fails: the executor blocks via ``VideoRequestFactsError`` and persists the original code, same code as the precheck.
+# Codes of the reference-route family and the bucket capability gate are already registered above.
 VIDEO_REQUEST_FACTS_FAILURE_CODES: frozenset[str] = frozenset(
     {
         "video_duration_end_frame_not_supported",
@@ -123,6 +137,8 @@ PROVIDER_ASSET_FAILURE_CODES: frozenset[str] = frozenset(
     }
 )
 
+# Stable failure code -> i18n errors key. The code is agent-facing and persisted
+# in the DB; the key resolves to zh/en/vi templates rendered at read time.
 FAILURE_CODE_KEYS: dict[str, str] = {
     "text_wait_timeout": "text_wait_timeout",
     "text_default_model_not_set": "text_default_model_not_set",
@@ -148,11 +164,15 @@ FAILURE_CODE_KEYS: dict[str, str] = {
     # (lib/project/style_analysis.py).
     "style_image_needs_text_provider": "style_image_needs_text_provider",
     "vision_model_required": "vision_model_required",
+    # A built-in provider's model reference is not in the model list (delisted or renamed): the reference is kept as is, for the user to choose again.
     "model_not_in_provider_catalog": "model_not_in_provider_catalog",
     "model_not_selected": "model_not_selected",
     "model_discontinued": "model_discontinued",
+    # Deterministic upstream 4xx rejection. provider_reason in params is upstream's original text, redacted and truncated,
+    # deliberately kept out of the translation template: it should not be translated, the read side shows it as is from a separate field.
     "provider_rejected": "task_fail_provider_rejected",
     "dispatch_provider_requeue_failed": "task_fail_dispatch_provider_requeue_failed",
+    # The project was deleted while the task was running: the task gives up saving, see lib.project.task_project_claim.
     "project_deleted_during_task": "task_fail_project_deleted_during_task",
     "restart_lost_image": "task_fail_restart_lost_image",
     "restart_lost_audio": "task_fail_restart_lost_audio",
@@ -170,6 +190,7 @@ FAILURE_CODE_KEYS: dict[str, str] = {
     "declarative_image_save_failed": "task_fail_declarative_image_save_failed",
     "comfyui_reference_audio_invalid": "task_fail_comfyui_reference_audio_invalid",
     "comfyui_aspect_ratio_unmapped": "task_fail_comfyui_aspect_ratio_unmapped",
+    # Graph adjustment failure when reference images or first/end frames are insufficient: the cascade reached the artifact node, and this workflow's output itself depends on that image.
     "comfyui_image_drop_unsupported": "task_fail_comfyui_image_drop_unsupported",
     "comfyui_upload_failed": "task_fail_comfyui_upload_failed",
     "comfyui_node_errors": "task_fail_comfyui_node_errors",
@@ -177,20 +198,28 @@ FAILURE_CODE_KEYS: dict[str, str] = {
     "comfyui_execution_error": "task_fail_comfyui_execution_error",
     "comfyui_interrupted": "task_fail_comfyui_interrupted",
     "comfyui_output_missing": "task_fail_comfyui_output_missing",
+    # The image provider responded successfully but returned no image (mostly content safety filtering): see ImageOutputMissingError.
     "image_output_missing": "task_fail_image_output_missing",
+    # The returned image format cannot be converted to a bitmap (e.g. vector SVG): see ImageOutputFormatError.
     "image_output_format_unsupported": "task_fail_image_output_format_unsupported",
     "comfyui_output_type_mismatch": "task_fail_comfyui_output_type_mismatch",
     "comfyui_output_container_mismatch": "task_fail_comfyui_output_container_mismatch",
     "artifact_download_failed": "task_fail_artifact_download_failed",
     "restart_lost_checkpoint_no_job_id": "task_fail_restart_lost_checkpoint_no_job_id",
     "execution_identity_unrecoverable": "task_fail_execution_identity_unrecoverable",
+    # ScriptEditError.key is itself an errors.py key (see lib/script/script_editor.py); no prefix indirection needed.
     "script_edit_error": "script_edit_error",
     "script_edit_items_not_list": "script_edit_items_not_list",
     "script_edit_unit_lists_invalid": "script_edit_unit_lists_invalid",
     "script_edit_generated_assets_invalid": "script_edit_generated_assets_invalid",
+    # Cascade failure (TaskRepository._cascade_failed_queued): reason stores, nested, the failure reason of the dependency
+    # task that caused the cascade (possibly another structured encoded string), expanded recursively when rendering, see render_failure.
     "cascade_blocked_dependency": "task_fail_cascade_blocked_dependency",
 }
 
+# A structured reason is ``[code]`` optionally followed by a single space and a
+# (non-JSON tail) and arbitrary exception text never match. DOTALL keeps the JSON
+# group matching even if a param value contains an escaped newline.
 _STRUCTURED_RE = re.compile(r"^\[(\w+)\](?:[ ](\{.*\}))?$", re.DOTALL)
 
 CASCADE_FAILURE_CODE = "cascade_blocked_dependency"
@@ -219,14 +248,16 @@ def encode_failure(code: str, /, **params: Any) -> str:
 
 
 def collapse_cascade_reason(reason: str) -> str:
-    """把嵌套的级联原因折叠成最内层的根本原因，供级联编码前调用。
+    """Collapse a nested cascade reason to the innermost root cause; call before cascade encoding.
 
-    逐层包裹会让串近指数增长：每一层都把上一层的整个信封重新编码进 JSON，转义使长度翻倍，
-    七层左右就会撑破落库预算，裁剪只能从尾部切字符，把内层信封切在 JSON 中途——外层仍可解析，
-    读侧却把残缺的内层当普通文本原样嵌进本地化文案里。
+    Wrapping layer by layer makes the string grow almost exponentially: each layer re-encodes the whole previous envelope
+    into JSON, escaping doubles the length, and around seven layers it bursts the persistence budget; trimming can only cut
+    characters from the tail, cutting the inner envelope mid-JSON -- the outer layer still parses, but the read side embeds
+    the broken inner layer as plain text verbatim into the localised message.
 
-    中间层携带的只是「另一个同样被阻塞的任务 id」，用户能据以行动的是直接依赖与根本原因两项，
-    前者由外层自己的 ``dependency_task_id`` 保留。折叠后串长与依赖链深度无关。
+    Intermediate layers only carry "the id of another task that was also blocked"; what the user can act on is the direct
+    dependency and the root cause, and the former is kept by the outer layer's own ``dependency_task_id``. After collapsing,
+    the string length is independent of dependency chain depth.
     """
     seen = 0
     while True:
@@ -239,25 +270,28 @@ def collapse_cascade_reason(reason: str) -> str:
         reason = nested
         seen += 1
         if seen > _MAX_CASCADE_UNWRAP:
+            # Normal chains never reach this depth (they are collapsed before bursting the budget). Actually hitting it means a
+            # malformed or artificial deep string; stop right there: return the current layer, don't spin on the persistence path.
             return reason
 
 
 def bound_reason(reason: str, limit: int) -> str:
-    """把 ``reason`` 裁剪到 ``limit`` 字符内，供级联失败编码前调用。
+    """Trim ``reason`` to within ``limit`` characters; call before cascade failure encoding.
 
-    直接按字符截断合法的 ``[code] {params}`` 结构化串会切断 JSON 尾部，使
-    :func:`render_failure` 无法解析、原文未翻译地泄露给界面（如 ``resume_expired_detail``
-    的 ``detail`` 参数源自远端错误响应，可能长达上千字符）。这里优先裁剪结构化串里最长的
-    字符串参数，保持重新编码后仍是合法的 ``[code] {params}``；非结构化文本或裁剪后仍超限
-    时退回按原始字符裁剪。
+    Truncating a valid ``[code] {params}`` structured string by characters directly would cut off the JSON tail, so
+    :func:`render_failure` cannot parse it and the original text leaks untranslated to the UI (e.g. the ``detail``
+    parameter of ``resume_expired_detail`` comes from a remote error response and can be thousands of characters long).
+    This first trims the longest string parameter in the structured string, so it is still a valid ``[code] {params}``
+    after re-encoding; for unstructured text or when still over the limit after trimming, fall back to raw character truncation.
 
-    超长的非字符串参数先降级成自身的 JSON 文本再参与裁剪：容器值同样可能撑爆预算——
-    ``video_duration_invalid`` 回显的是调用方拒绝的原始配置值，导入或手工编辑的
-    ``project.json`` 能把它写成一个大数组——而 JSON 原生类型不经 ``default=str``，
-    没有字符串参数可收窄时就会退到裸切片，把信封切在 JSON 中途。
+    Overlong non-string parameters are first degraded to their own JSON text before taking part in trimming: container
+    values can blow the budget too -- ``video_duration_invalid`` echoes the raw config value the caller rejected, which an
+    imported or hand-edited ``project.json`` can make a big array -- and native JSON types don't pass through
+    ``default=str``, so with no string parameter to narrow it would fall back to a bare slice, cutting the envelope mid-JSON.
 
-    裁剪按重新编码后的实际长度迭代收敛，不用一次算准的差值：``"`` 与 ``\\`` 之类的字符经
-    JSON 转义后占两列，超额长度与原始字符数不等长，一次估算会把本可收窄的参数误判成砍不动。
+    Trimming iterates to convergence on the actual re-encoded length, rather than a difference computed once: characters
+    like ``"`` and ``\\`` take two columns after JSON escaping, so the excess length is not equal to the raw character count,
+    and a one-shot estimate would misjudge a narrowable parameter as uncuttable.
     """
     if len(reason) <= limit:
         return reason
@@ -273,6 +307,8 @@ def bound_reason(reason: str, limit: int) -> str:
     try:
         parsed = json.loads(raw_params)
     except (ValueError, RecursionError):
+        # Malformed JSON, and params nested so deep that ``json.loads`` itself hits the recursion limit. Trimming happens on the
+        # persistence path, and an escaping exception would leave the task stuck in running, so treat both as unparsable and fall back to character truncation.
         return reason[:limit]
     if not isinstance(parsed, dict):
         return reason[:limit]
@@ -292,6 +328,7 @@ def bound_reason(reason: str, limit: int) -> str:
             for gap in gaps
         )
     ):
+        # When over the limit, keep one gap per reason plus the omitted count; machine codes and grouping structure don't take part in string trimming.
         for gap in gaps:
             kept_gaps.setdefault(gap["code"], {key: gap.get(key) for key in ("code", "asset_type", "name")})
         params["gaps"] = list(kept_gaps.values())
@@ -307,10 +344,12 @@ def bound_reason(reason: str, limit: int) -> str:
         return reason[:limit]
 
     if not shrink_json_strings(params, shrinkable, params_budget(code, limit)):
+        # All string parameters shaved empty and still over the limit means the budget can't even hold the envelope skeleton; only character truncation remains.
         return reason[:limit]
     return encode_failure(code, **params)
 
 
+#: The two failure codes whose message includes "the extensions this endpoint should produce"; the list is computed at render time from the persisted media_type.
 _COMFYUI_ARTIFACT_MISMATCH_CODES = frozenset({"comfyui_output_type_mismatch", "comfyui_output_container_mismatch"})
 
 
@@ -366,7 +405,7 @@ def render_failure(error_message: str | None, translate: Callable[..., str], nam
 
 
 def parse_failure(error_message: str | None) -> tuple[str, dict[str, Any]] | None:
-    """把已登记的 ``[code] {params}`` 拆成机器码与参数；原始/畸形原因返回 ``None``。"""
+    """Split a registered ``[code] {params}`` into machine code and parameters; raw/malformed reasons return ``None``."""
     if not error_message:
         return None
     match = _STRUCTURED_RE.match(error_message)
@@ -381,6 +420,8 @@ def parse_failure(error_message: str | None) -> tuple[str, dict[str, Any]] | Non
     try:
         parsed = json.loads(raw_params)
     except (ValueError, RecursionError):
+        # Malformed JSON, and payloads nested so deep that ``json.loads`` itself hits the recursion limit. Rendering happens
+        # inside an HTTP request, and an escaping exception means a 500, so treat both as unrecognised: the caller passes it through as is, and the reason is not lost.
         return None
     if not isinstance(parsed, dict):
         return None

@@ -1,18 +1,24 @@
-"""分集规划服务：读源文窗口 → 调项目配置的文本模型 → 写分集账本并派生集文件。
+"""Episode planning service: read a source window → call the project's configured text model → write the episode ledger and derive episode files.
 
-plan() 从账本推导的规划起点（按源文位置排在最后的切出集的结尾，见
-:func:`lib.episode.episode_sources.planning_start`）起取一个源文窗口，由文本模型一次规划出窗口内所有
-剧情弧完整的集（标题/钩子/切分锚点；drama 另含分集大纲），schema 强约束 + 锚点存在性/唯一性/连续性
-机械校验，失败自动重试并附上一轮失败原因。整本源文的文件先后取项目登记的清单顺序。自带原文与无原文的
-集不占用整本源文，也不挡规划；新切出的集紧接在最后一个切出集之后，账本里还没有切出集时排在末尾。
-窗口内找不到剧情弧完整的切分点时，模型返回空列表，这一批以 :class:`NoCutPointError` 报错。
+plan() takes a source window starting from the planning start derived from the ledger (the end of the last cut
+episode by source position, see :func:`lib.episode.episode_sources.planning_start`); the text model plans, in one
+go, all episodes in the window with complete story arcs (title/hook/cut anchor; drama also gets an episode outline),
+with strict schema constraints + mechanical checks of anchor existence/uniqueness/continuity, retrying
+automatically with the previous round's failure reasons on failure. The file order of the whole source follows the
+manifest order registered in the project. Episodes with their own source and episodes without source do not occupy
+the whole source and do not block planning; newly cut episodes come right after the last cut episode, at the end
+when the ledger has no cut episodes yet.
+When no cut point with a complete story arc is found in the window, the model returns an empty list and this batch
+fails with :class:`NoCutPointError`.
 
-写入阶段在同一把项目锁内完成：写账本 + 写本批新集的集文件（其他集的集文件不动）+ 清理余文文件 + 同步源文
-快照。重新规划的候选由 :meth:`EpisodePlanner.plan_candidate` 逐窗生成，写进候选而不写账本（见
-:mod:`lib.episode.episode_replan`）。窗口固定取
-:data:`PLANNING_WINDOW_CHARS`，每批集数由文本模型实际生效的输出上限推导（见 :func:`episodes_per_batch`），
-二者都不是创作者参数，项目设置不能覆盖（见 docs/adr/0032、0044）。新提交的集 ID 若在磁盘上已有下游产物
-（历史残留），标 stale 而非直接覆盖状态，产物不删除。
+The write phase is done under the same project lock: write the ledger + write the episode files of this batch's new
+episodes (other episodes' files are untouched) + clean up the remainder file + sync the source snapshot. Replan
+candidates are generated window by window by :meth:`EpisodePlanner.plan_candidate`, written into the candidate and
+not the ledger (see :mod:`lib.episode.episode_replan`). The window is fixed at
+:data:`PLANNING_WINDOW_CHARS`, and the number of episodes per batch is derived from the text model's actual effective
+output limit (see :func:`episodes_per_batch`); neither is a creator parameter and project settings cannot override
+them (see docs/adr/0032, 0044). If a newly committed episode ID already has downstream artifacts on disk (historical
+leftovers), it is marked stale rather than having its status overwritten, and the artifacts are not deleted.
 """
 
 from __future__ import annotations
@@ -85,29 +91,36 @@ from lib.script import script_review
 
 logger = logging.getLogger(__name__)
 
+# Source window size per batch in characters; not a creator parameter, cannot be overridden by Web, Agent or project settings
 PLANNING_WINDOW_CHARS = 50000
 
+# Estimated tokens each episode takes in structured output (title, hook, anchor; drama also story beats and next-episode teaser),
+# erring on the high side; drama is actually about 250–450 tokens
 _EPISODE_OUTPUT_TOKENS = {"drama": 500, "narration": 200}
 
+# Share of the output limit reserved for episode entries: reasoning models' thinking tokens and the JSON wrapper count against the same limit
 _OUTPUT_SAFETY_FACTOR = 0.5
 
 _MAX_PLAN_ATTEMPTS = 3
 
+# Maximum number of already-planned context entries injected into the prompt (keeps continuation coherent without bloating the prompt)
 _CONTEXT_EPISODES_LIMIT = 5
 
+# Maximum number of episode numbers missing position records listed one by one in the rejection message (an old whole-book project may lack it
+# for every episode; listing each would blow the error message up into a list of hundreds of episodes)
 _MISSING_RANGE_LISTED_LIMIT = 10
 
 
 class EpisodePlanningError(RuntimeError):
-    """分集规划失败（源文缺失、校验重试耗尽等）。"""
+    """Episode planning failed (source missing, validation retries exhausted, etc.)."""
 
 
 class PlanningConflictError(EpisodePlanningError):
-    """规划期间账本被并发修改，提交被拒绝；重新调用即可基于新状态规划。"""
+    """The ledger was modified concurrently during planning and the commit was rejected; calling again plans from the new state."""
 
 
 class NoCutPointError(EpisodePlanningError):
-    """窗口内找不到剧情弧完整的切分点。``source_file`` / ``offset`` 是这一批未切分原文的起点。"""
+    """No cut point with a complete story arc in the window. ``source_file`` / ``offset`` is the start of this batch's unsplit source."""
 
     def __init__(self, *, source_file: str, offset: int):
         self.source_file = source_file
@@ -119,7 +132,7 @@ class NoCutPointError(EpisodePlanningError):
 
 
 class PlanningOutputTruncatedError(EpisodePlanningError, TextOutputTruncatedError):
-    """分集规划中文本模型的输出被截断：同时是规划失败与 :class:`TextOutputTruncatedError`，字段沿用后者。"""
+    """The text model's output was truncated during episode planning: both a planning failure and a :class:`TextOutputTruncatedError`, with the latter's fields."""
 
     def __init__(self, cause: TextOutputTruncatedError):
         TextOutputTruncatedError.__init__(
@@ -140,7 +153,7 @@ def episodes_per_batch(max_output_tokens: int, content_mode: str) -> int:
 
 @dataclass
 class EpisodePlanSummary:
-    """单集摘要：标题 + 钩子 + 体量（按 source_language 计的阅读单位）+ 本集原文首句与尾句。"""
+    """Single-episode summary: title + hook + size (reading units by source_language) + first and last sentence of the episode source."""
 
     episode: int
     title: str
@@ -153,10 +166,10 @@ class EpisodePlanSummary:
 
 @dataclass
 class LedgerStats:
-    """全账本体量分布快照（机械现算，不做「多小算畸小」之类的阈值判断）。
+    """Snapshot of the size distribution across the whole ledger (computed mechanically, no threshold judgments like "how small counts as tiny").
 
-    语义判断（是否与用户结构性偏好如「一章一集」「共 32 集」有出入）留给主 Agent 做——
-    这里只报分布事实。
+    Semantic judgments (whether it conflicts with the user's structural preferences such as "one chapter per episode" or
+    "32 episodes in total") are left to the main Agent; this only reports distribution facts.
     """
 
     total_episodes: int
@@ -177,7 +190,7 @@ class PlanResult:
 
 @dataclass
 class _PlanningProgress:
-    """本批规划时的全局进度快照，仅在 instructions 非空时注入 prompt（供模型换算切分节奏）。"""
+    """Global progress snapshot when planning this batch; injected into the prompt only when instructions are non-empty (for the model to work out the cut pace)."""
 
     planned_count: int
     remaining_units: int
@@ -186,7 +199,7 @@ class _PlanningProgress:
 
 @dataclass(frozen=True)
 class CandidateEpisodeSummary:
-    """候选集摘要：尚未分配集 ID。"""
+    """Candidate episode summary: no episode ID allocated yet."""
 
     title: str
     hook: str
@@ -197,7 +210,7 @@ class CandidateEpisodeSummary:
 
 @dataclass
 class CandidatePlanResult:
-    """候选生成一批的结果：本批追加的候选集、候选是否已覆盖到整本源文结尾，以及候选的集数。"""
+    """Result of one candidate generation batch: the candidate episodes appended in this batch, whether the candidate already covers the end of the whole source, and the candidate's episode count."""
 
     episodes: list[CandidateEpisodeSummary]
     source_exhausted: bool
@@ -206,16 +219,21 @@ class CandidatePlanResult:
 
 @dataclass(frozen=True)
 class _Window:
-    """本批要读的源文：一个文件里从 ``start`` 到 ``limit`` 的原文，窗口从 ``start`` 起取。"""
+    """The source to read in this batch: the text in one file from ``start`` to ``limit``; the window is taken from ``start``."""
 
     source_rel: str
     text: str
     start: int
     limit: int
+    #: There is no more source to plan after ``limit``: the last file of the whole source, or the end of the gap when planning a gap.
     reaches_end: bool
+    #: An existing episode comes right after ``limit`` (planning a gap): the last window must plan up to ``limit``, leaving no tail.
     followed_by_episode: bool = False
 
     def end(self, window_chars: int) -> int:
+        # Window elasticity: when the remaining text is less than 1.2× the window, take it all, so the next batch is not left with only an orphan remainder
+        # forced to become an episode on its own (the mechanical cause of tiny episodes). The variation bought by the factor 1.2 is small enough
+        # that regular batches do not noticeably exceed the size expected from the window setting.
         return self.limit if self.limit - self.start <= window_chars * 1.2 else self.start + window_chars
 
     def is_final(self, window_chars: int) -> bool:
@@ -259,13 +277,15 @@ class DramaPlanDraft(BaseModel):
 
 
 class _DraftRejected(Exception):
-    """单轮 LLM 输出被 schema / 机械校验拒绝；reasons 注入下一轮重试 prompt。"""
+    """A single round of LLM output was rejected by schema / mechanical validation; reasons are injected into the next retry prompt."""
 
     def __init__(self, reasons: list[str]):
         super().__init__("; ".join(reasons))
         self.reasons = reasons
 
 
+# Full/half-width punctuation folding table: maps the full-width / ideographic forms of the same punctuation to the half-width canonical form, only used to build
+# the folded copy for matching, never persisted. Character-by-character 1:1 mapping (length unchanged), so folded coordinates are exact NFC coordinates.
 _PUNCT_FOLD: dict[str, str] = {
     "。": ".",
     "．": ".",
@@ -285,15 +305,18 @@ _PUNCT_FOLD: dict[str, str] = {
     "＂": '"',
     "＇": "'",
 }
+# Folded values must be single characters: the 1:1 equal-length per-character mapping of _fold_for_match depends on it. If a mapping folded into several characters,
+# offsets in the folded string would drift from the NFC source and end = start + len(anchor) would compute a wrong cut. Violations are caught at import time.
 assert all(len(dst) == 1 for dst in _PUNCT_FOLD.values()), "fold table values must be single characters to keep the mapping length-preserving"
 
 
 def _fold_for_match(text: str) -> str:
-    """构造匹配用折叠副本：折叠全/半角标点 + 把每个空白字符折成一个半角空格（逐字符等长，不合并连续空白）。
+    """Build the folded copy for matching: fold full/half-width punctuation + fold each whitespace character into one half-width space (equal length per character, consecutive whitespace not merged).
 
-    严格逐字符 1:1 映射（每个字符映射为恰好一个字符，连续空白按原数量逐个保留、不压缩），
-    长度与原文一致，因而折叠串上的偏移即原文 NFC 坐标系内的精确偏移。容差只限定在标点
-    全/半角与单个空白字符的宽度，不做编辑距离 / 语义级模糊匹配。
+    Strict 1:1 per-character mapping (each character maps to exactly one character; consecutive whitespace is kept one by
+    one at the original count, not compressed), so the length equals the source and offsets in the folded string are
+    exact offsets in the source's NFC coordinate system. Tolerance is limited to full/half-width punctuation and the
+    width of single whitespace characters; no edit-distance / semantic fuzzy matching.
     """
     out: list[str] = []
     for ch in text:
@@ -308,11 +331,12 @@ def _fold_for_match(text: str) -> str:
 
 
 def _find_all_overlapping(haystack: str, needle: str) -> list[int]:
-    """收集 needle 在 haystack 内的全部起点（允许重叠）。
+    """Collect all start positions of needle in haystack (overlaps allowed).
 
-    str.count 只统计非重叠匹配，会把重叠出现（如 "aaaa" 中的 "aaa"）误判为唯一；
-    步进 1 滑动查找，按允许重叠的口径判定 0/1/多次。空 needle 直接返回空列表
-    （调用方的 anchor 受 min_length=2 约束不会为空，此处仅作 helper 的防御边界）。
+    str.count only counts non-overlapping matches and would misjudge overlapping occurrences (e.g. "aaa" in "aaaa") as
+    unique; a sliding search with step 1 decides 0/1/many under the overlap-allowed rule. An empty needle returns an
+    empty list right away (the caller's anchor is constrained by min_length=2 and cannot be empty; this is only the
+    helper's defensive boundary).
     """
     if not needle:
         return []
@@ -330,19 +354,23 @@ def _resolve_boundaries(
     *,
     snap_whitespace_tail: bool,
 ) -> list[int]:
-    """把每集 end_anchor 解析为窗口内相对结束偏移，校验存在/唯一/连续。
+    """Resolve each episode's end_anchor to an end offset relative to the window, checking existence/uniqueness/continuity.
 
-    范围由锚点构造性保证连续不重叠：第 i 集 = [第 i-1 集末尾, 第 i 集锚点末尾)。
-    末尾只剩空白时（``snap_whitespace_tail=True``，即 plan 命中全文结尾窗口）把
-    最后一集贴齐到窗口末尾，贴齐后每个字符都归属某一集。
+    Ranges are continuous and non-overlapping by construction from the anchors: episode i = [end of episode i-1, end of
+    episode i's anchor). When only whitespace remains at the end (``snap_whitespace_tail=True``, i.e. plan hit the
+    window at the end of the full text), the last episode is snapped to the end of the window, so after snapping every
+    character belongs to some episode.
 
-    锚点定位分级：先精确 ``find``（命中即与逐字节匹配完全一致，Tier1 不做任何归一）；
-    精确落空时退化到容错——先对锚副本施加与 window 相同的 ``normalize_source_text`` 归一
-    （NFC + 换行统一），把「window 已归一、anchor 未归一」整类失配一次性闭合，再按折叠
-    全/半角标点 + 折叠空白宽度的等价口径在折叠副本上扫描。折叠对 window 为 1:1 等长映射，
-    故命中起点即归一坐标系下的精确起点；跨度取归一后的锚长（``normalize_source_text`` 非
-    长度保持，end 必须用归一锚长而非原 anchor 长，否则 \\r 或组合字符撑长会让偏移漂移）。
-    切片仍取归一后的原文、不改写源文标点。折叠后仍多处命中时维持「无法唯一定位」拒绝。
+    Anchor location is tiered: first an exact ``find`` (a hit equals a byte-by-byte match exactly; Tier1 does no
+    normalization at all); when exact matching misses, fall back to tolerance: first apply the same
+    ``normalize_source_text`` normalization as the window (NFC + unified line breaks) to a copy of the anchor, closing
+    the whole class of "window normalized, anchor not" mismatches at once, then scan the folded copy under the
+    equivalence of folded full/half-width punctuation + folded whitespace width. Folding is a 1:1 equal-length mapping
+    over the window, so the hit start is the exact start in the normalized coordinate system; the span uses the
+    normalized anchor length (``normalize_source_text`` is not length-preserving; end must use the normalized anchor
+    length, not the original anchor length, otherwise \\r or combining characters lengthening it would make offsets
+    drift). Slices are still taken from the normalized source, without rewriting source punctuation. If there are still
+    several hits after folding, the "cannot be located uniquely" rejection stands.
     """
     reasons: list[str] = []
     ends: list[int] = []
@@ -351,10 +379,16 @@ def _resolve_boundaries(
     folded_window: str | None = None
     for idx, ep in enumerate(drafts, start=1):
         anchor = ep.end_anchor
+        # exact hit: span is the original anchor length (byte-identical with the window)
         match_len = len(anchor)
         starts = _find_all_overlapping(window, anchor)
         matched_by_fold = False
         if not starts:
+            # Exact match missed: fall back to tolerant matching. Apply exactly the same normalization as the window to the "anchor copy used for matching"
+            # (normalize_source_text: NFC + unified line breaks; the window is produced by it in the first place), then fold full/half-width punctuation
+            # and whitespace width, and locate the exact offset in the folded copy of equal length to the window; Tier1 byte-level behavior and source coordinates
+            # are unchanged. normalize_source_text is not length-preserving, so the end span uses the normalized anchor length match_len (not the original
+            # anchor length), aligned with the normalized coordinate system, avoiding offset drift from \r / combining characters lengthening it and corrupting slice coordinates.
             if folded_window is None:
                 folded_window = _fold_for_match(window)
             normalized_anchor = normalize_source_text(anchor)
@@ -368,6 +402,8 @@ def _resolve_boundaries(
             continue
         if len(starts) > 1:
             if matched_by_fold:
+                # On the folding path, "occurs N times" is the count after aligning punctuation / whitespace folding; counting the literal anchor character by character the model
+                # often finds 0; the counting rule must be stated, otherwise the model cannot reconcile it and may resubmit the same anchor until retries run out
                 reasons.append(
                     f"第 {idx} 条的 end_anchor 在原文窗口中按归一（NFC 与换行统一）及标点全/半角、空白折叠对齐后出现 {len(starts)} 次"
                     f"（逐字精确匹配可能为 0 次），无法唯一定位，请改用更长或更独特、与原文逐字一致的片段: {anchor!r}"
@@ -404,7 +440,7 @@ def _ledger_entry_from_draft(
     end: int,
     status: str,
 ) -> dict[str, Any]:
-    """把单集草稿物化为账本条目。"""
+    """Materialize a single-episode draft as a ledger entry."""
     entry: dict[str, Any] = {
         "episode": num,
         "title": draft_ep.title,
@@ -425,7 +461,7 @@ def _ledger_entry_from_draft(
 def _candidate_entry_from_draft(
     draft_ep: NarrationEpisodeDraft, *, source_rel: str, start: int, end: int
 ) -> dict[str, Any]:
-    """把单集草稿物化为候选集：与账本条目同样的标题、钩子、原文范围与分集大纲，集 ID 留到采纳时分配。"""
+    """Materialize a single-episode draft as a candidate episode: same title, hook, source range and episode outline as a ledger entry; the episode ID is allocated on adoption."""
     entry: dict[str, Any] = {
         "title": draft_ep.title,
         "hook": draft_ep.hook,
@@ -448,7 +484,7 @@ _REPLAN_FROM_FIRST = "in the \"Episodes\" view select the first cut episode and 
 
 
 def _source_changed_error(paths: list[str]) -> EpisodePlanningError:
-    """构造源文已变动的拒绝错误：指名变动文件并指路全量重置。"""
+    """Build the rejection error for changed source: name the changed files and point to a full reset."""
     return EpisodePlanningError(
         f"Source files were modified or removed: {', '.join(paths)}. Ledger coordinates are bound to the source text "
         f"before the change, so continuing would silently cut the wrong text; replan from the first cut episode: "
@@ -457,7 +493,7 @@ def _source_changed_error(paths: list[str]) -> EpisodePlanningError:
 
 
 def _missing_source_range_error(nums: list[int]) -> EpisodePlanningError:
-    """构造账本有旧拆分流程存量集的拒绝错误：指名集 ID 并指路全量重置。"""
+    """Build the rejection error for a ledger with leftover episodes from the old split flow: name the episode IDs and point to a full reset."""
     listed = ", ".join(str(num) for num in nums[:_MISSING_RANGE_LISTED_LIMIT])
     if len(nums) > _MISSING_RANGE_LISTED_LIMIT:
         listed += f" ({len(nums)} episodes in total)"
@@ -471,9 +507,9 @@ def _missing_source_range_error(nums: list[int]) -> EpisodePlanningError:
 
 
 class EpisodePlanner:
-    """分集规划器。``generator`` 为 None 时仅可构造，调用 plan() 会报错。
+    """Episode planner. When ``generator`` is None it can only be constructed; calling plan() raises.
 
-    ``window_chars`` 只供测试缩小窗口，生产调用一律取 :data:`PLANNING_WINDOW_CHARS`。
+    ``window_chars`` is only for tests to shrink the window; production calls always use :data:`PLANNING_WINDOW_CHARS`.
     """
 
     def __init__(
@@ -493,7 +529,7 @@ class EpisodePlanner:
 
     @classmethod
     async def create(cls, project_path: str | Path) -> EpisodePlanner:
-        """异步工厂：按项目配置创建文本后端（与剧本生成同一条 SCRIPT 任务配置链）。"""
+        """Async factory: create the text backend from project config (the same SCRIPT task config chain as script generation)."""
         project_name = Path(project_path).name
         generator = await TextGenerator.create(TextTaskType.SCRIPT, project_name, purpose=CallPurpose.EPISODE_PLANNING)
         return await asyncio.to_thread(cls, project_path, generator)
@@ -505,29 +541,33 @@ class EpisodePlanner:
         on_more_to_plan: Callable[[], Awaitable[None]] | None = None,
         gap: tuple[str, int] | None = None,
     ) -> PlanResult:
-        """规划下一批集：从账本推导的规划起点取窗口，产出剧情弧完整的集并提交账本。
+        """Plan the next batch of episodes: take a window from the planning start derived from the ledger, produce episodes with complete story arcs and commit them to the ledger.
 
-        当前源文件已无剩余有效内容时按整本源文清单的顺序推进到下一个文件；
-        ``source_exhausted=True`` 表示全部源文件都已规划完毕。
+        When the current source file has no valid content left, advance to the next file in whole-source manifest order;
+        ``source_exhausted=True`` means all source files have been planned.
 
-        ``on_more_to_plan`` 在本批之后整本源文还有待规划的原文时调用一次：窗口不含整本源文的结尾时，
-        在请求模型之前调用；含结尾时，在模型给出的本批没有规划到结尾（如被每批集数上限截断）时调用。
-        源文已全部规划完毕、或本批报错时不调用。
+        ``on_more_to_plan`` is called once when the whole source still has source to plan after this batch: when the window
+        does not contain the end of the whole source, it is called before requesting the model; when it does, it is called
+        when the batch the model returned did not plan up to the end (e.g. cut off by the per-batch episode limit).
+        It is not called when the source is fully planned or this batch fails.
 
-        ``gap`` 是一段未切分原文的终点 ``(源文件, 偏移)``：只规划以它为终点的那段未切分原文（删除切出集等留下的空段），
-        起点是同一文件里前面最近的切出集的结尾，终点之后不再规划；新集按源文位置插入，不替换任何集。
-        ``source_exhausted=True`` 此时表示这段原文已全部规划完毕。
+        ``gap`` is the end ``(source file, offset)`` of an unsplit stretch: only the unsplit stretch ending there is planned
+        (a gap left by deleting a cut episode, etc.), starting from the end of the nearest preceding cut episode in the same
+        file, with nothing planned past the end; new episodes are inserted by source position and replace no episode.
+        ``source_exhausted=True`` then means this stretch has been fully planned.
 
-        ``instructions`` 是可选的用户分集附加指令（如按章节对齐切分），strip 后为空视同未传；
-        非空则原样注入规划 prompt 的中性「附加指令」分节，遵循强度由附加指令正文自行表达。规划按窗口
-        分多批、附加指令不持久化，调用方须在每批 plan 调用都重复带上。
+        ``instructions`` are optional user instructions for episode planning (e.g. align cuts with chapters); empty after
+        strip counts as not passed; when non-empty they are injected as is into the neutral "instructions" section of the
+        planning prompt, and how strongly to follow them is expressed by the instructions text itself. Planning runs in
+        several batches by window and instructions are not persisted, so callers must pass them again on every batch's plan
+        call.
 
-        新提交的集号若在磁盘上已有下游产物（剧本/script_plan/媒体，见
-        :func:`lib.episode.episode_ledger.has_downstream_products`），说明该集实际已被消费过
-        （典型场景：先 ``reset_episode_planning`` 部分重置到更早集号、再带新 ``instructions``
-        重新规划，新布局与原消费范围重叠）；这类集提交时直接标 ``stale``（产物不删除），
-        随 ``PlanResult.stale_episodes`` 返回，不再需要额外确认——重置阶段已完成过一次
-        已消费集确认。
+        If a newly committed episode number already has downstream artifacts on disk (script/script_plan/media, see
+        :func:`lib.episode.episode_ledger.has_downstream_products`), the episode has actually been consumed already
+        (typical case: first a partial ``reset_episode_planning`` back to an earlier episode number, then replanning with
+        new ``instructions`` where the new layout overlaps the originally consumed range); such episodes are marked
+        ``stale`` directly on commit (artifacts not deleted) and returned in ``PlanResult.stale_episodes``, with no extra
+        confirmation needed, since the reset phase already confirmed the consumed episodes once.
         """
         planning_instructions = (instructions or "").strip() or None
 
@@ -538,6 +578,9 @@ class EpisodePlanner:
             self._check_source_fingerprints(project, sources=sources)
             return project, sources, compute_source_fingerprints(sources)
 
+        # The baseline re-checked at commit keeps only the fingerprint digests, without holding the full text of source files not involved in this batch:
+        # discover_sources has already read the text of all files in the whole source to compute this batch's fingerprints; below, this function
+        # explicitly releases that list, so large multi-source projects do not keep holding the whole text set while waiting across model calls
         project, pre_call_sources, used_fingerprints = await asyncio.to_thread(snapshot)
         source_order = [doc.rel_path for doc in pre_call_sources]
 
@@ -550,6 +593,7 @@ class EpisodePlanner:
         text = next(doc.text for doc in pre_call_sources if doc.rel_path == source_rel)
         if start > len(text):
             raise EpisodePlanningError(f"Planning start out of range: {source_rel} length {len(text)}, start {start}; check the ledger")
+        # End point of planning in the current file: the end of the gap when planning a gap, otherwise the end of the file
         limit = len(text) if gap is None else gap[1]
         while not text[start:limit].strip():
             next_rel = None if gap is not None else _next_source_rel(source_order, source_rel)
@@ -568,6 +612,7 @@ class EpisodePlanner:
             source_rel, start = next_rel, 0
             text = next(doc.text for doc in pre_call_sources if doc.rel_path == source_rel)
             limit = len(text)
+        # Global progress is injected into the prompt only when there are instructions; the size of later files is computed before the source text is released
         later_units = (
             sum(
                 count_reading_units(doc.text, _language_of(project))
@@ -579,6 +624,7 @@ class EpisodePlanner:
         context_entries = (
             _context_entries(project) if gap is None else _gap_context_entries(project, pre_call_sources, start_ref)
         )
+        # afterwards only used_fingerprints (digests) and the text actually used by this batch are needed; explicitly release the source references
         pre_call_sources = []
 
         window = _Window(
@@ -603,10 +649,13 @@ class EpisodePlanner:
 
         summaries: list[EpisodePlanSummary] = []
         committed: dict[str, Any] = {"stale": []}
+        # The transaction-protected paths of derived files are precomputed from the snapshot outside the lock; episode IDs allocated inside the lock must match them
         next_num = episode_id_high_water(project) + 1
         protected_ids = list(range(next_num, next_num + len(drafts)))
 
         def _commit(p: dict) -> None:
+            # Re-check inside the lock: both the ledger and source files may be changed concurrently during the model call (newly registered old-split leftover episodes,
+            # externally changed source); same escape hatch as the pre-check outside the lock, reusing the same error message; a retry would only hit the same comparison again, a reset is needed first
             self._check_source_ranges(p)
             current_sources = discover_sources(self.project_path, p)
             self._check_source_fingerprints(p, sources=current_sources)
@@ -615,11 +664,16 @@ class EpisodePlanner:
             )
             if locked_start != start_ref:
                 raise PlanningConflictError("Ledger progress was changed concurrently during planning; result discarded, run planning again")
+            # The fingerprint comparison only covers "recorded" files and is always empty on the backfill path of existing projects; but the cut coordinates and derived
+            # files are all based on the used_fingerprints read in this call, so comparing fingerprints directly closes the window exposed on the backfill path:
+            # if any source read in this call is changed during the model call, it is likewise caught here
             current_fingerprints = compute_source_fingerprints(current_sources)
             changed = sorted(rel for rel, fp in used_fingerprints.items() if current_fingerprints.get(rel) != fp)
             if changed:
                 raise _source_changed_error(changed)
             episodes_list = [e for e in (p.get("episodes") or []) if e is not None]
+            # New episodes always get episode IDs after the historical highest number, placed right after the last cut episode (at the end when there are no cut episodes);
+            # when planning a gap, they are inserted by source position between the cut episodes on either side of the gap
             if gap is None:
                 insert_at = next(
                     (
@@ -644,6 +698,8 @@ class EpisodePlanner:
                 entry = _ledger_entry_from_draft(
                     draft_ep, num=num, source_rel=source_rel, start=prev, end=abs_end, status="planned"
                 )
+                # A new episode ID already has script/script_plan artifacts on disk (manual leftovers beyond the historical highest number), meaning that ID
+                # has actually been consumed; mark it stale to tell the main Agent the downstream artifacts need redoing; the artifacts themselves are not deleted
                 if has_downstream_products(self.project_path, num, entry):
                     script_review.mark_ledger_stale(self.project_path, p, entry, num)
                     committed["stale"].append(num)
@@ -690,6 +746,8 @@ class EpisodePlanner:
             source_exhausted=exhausted,
             stale_episodes=list(committed["stale"]),
             total_planned=_count_planned_episodes(final_project),
+            # Global check material is attached only when the last batch exhausts the source; regular batches only report "N episodes planned so far",
+            # so the main Agent's context does not grow batch by batch (the tool layer renders the total_planned line)
             ledger_stats=await asyncio.to_thread(self._compute_ledger_stats, final_project) if exhausted else None,
         )
 
@@ -700,11 +758,13 @@ class EpisodePlanner:
         *,
         on_more_to_plan: Callable[[], Awaitable[None]] | None = None,
     ) -> CandidatePlanResult:
-        """为重新规划的候选生成下一批集：从候选的结尾取窗口，产出的集追加到候选，分集账本不动。
+        """Generate the next batch of episodes for a replan candidate: take a window from the candidate's end and append the produced episodes to the candidate; the episode ledger is untouched.
 
-        候选见 :mod:`lib.episode.episode_replan`。候选不在了（已放弃或已采纳）、被并发追加过，或整本源文在
-        候选生成后有改动时拒绝。账本里旧拆分流程的存量集与已记录的源文指纹不挡候选生成：这两种情况下候选从
-        整本源文开头起。``on_more_to_plan`` 与 :meth:`plan` 同义；候选已覆盖到整本源文结尾时标记候选完成。
+        For candidates see :mod:`lib.episode.episode_replan`. Rejected when the candidate is gone (discarded or adopted), was
+        appended to concurrently, or the whole source changed after the candidate was generated. Leftover episodes from the
+        old split flow in the ledger and recorded source fingerprints do not block candidate generation: in those two cases
+        the candidate starts from the beginning of the whole source. ``on_more_to_plan`` means the same as in :meth:`plan`;
+        when the candidate covers the end of the whole source, the candidate is marked complete.
         """
         planning_instructions = (instructions or "").strip() or None
 
@@ -743,6 +803,7 @@ class EpisodePlanner:
             {"episode": index, "title": entry.get("title"), "hook": entry.get("hook")}
             for index, entry in enumerate([*before, *drafted], start=1)
         ]
+        # afterwards only the text actually used by this batch is needed; explicitly release the source references
         sources = []
 
         window = _Window(
@@ -794,7 +855,7 @@ class EpisodePlanner:
         complete: bool,
         fingerprints: Mapping[str, str],
     ) -> int:
-        """在项目锁内把本批追加到候选，返回候选的集数。"""
+        """Append this batch to the candidate under the project lock; returns the candidate's episode count."""
         committed: dict[str, int] = {}
 
         def _commit(p: dict) -> None:
@@ -822,9 +883,10 @@ class EpisodePlanner:
         later_units: int,
         on_more_to_plan: Callable[[], Awaitable[None]] | None,
     ) -> tuple[list[NarrationEpisodeDraft], list[int]]:
-        """取窗口、请求模型并校验，返回本批的集草稿与各集在窗口内的结尾偏移。
+        """Take the window, request the model and validate; returns this batch's episode drafts and each episode's end offset within the window.
 
-        窗口内找不到剧情弧完整的切分点时抛 :class:`NoCutPointError`。``on_more_to_plan`` 的调用时机见 :meth:`plan`。
+        Raises :class:`NoCutPointError` when no cut point with a complete story arc is found in the window. For when
+        ``on_more_to_plan`` is called see :meth:`plan`.
         """
         if self.generator is None:
             raise RuntimeError("TextGenerator is not initialized; use the EpisodePlanner.create() factory method")
@@ -840,6 +902,9 @@ class EpisodePlanner:
             DramaPlanDraft if content_mode == "drama" else NarrationPlanDraft
         )
         language = _language_of(project)
+        # Global progress is computed only when there are instructions and injected into the prompt only when there are instructions:
+        # the prompt on the no-instructions path must stay verbatim unchanged: batched planning requires the no-instructions path to behave reproducibly within the same batch,
+        # and injecting global progress would rewrite the prompt, so it is computed and injected only when there are instructions.
         progress: _PlanningProgress | None = None
         if instructions:
             progress = _PlanningProgress(
@@ -916,6 +981,7 @@ class EpisodePlanner:
                 failure = None
                 continue
             except StructuredOutputExhaustedError as exc:
+                # The backend's degradation chain has already gone through every tier and the retries within each tier; retrying again at this layer would just repeat the same failing path.
                 raise EpisodePlanningError(str(exc)) from exc
             try:
                 draft = self._parse_draft(result.text, draft_model)
@@ -959,7 +1025,7 @@ class EpisodePlanner:
 
     @staticmethod
     def _effective_start(project: Mapping[str, Any], sources: list[SourceDoc]) -> tuple[str, int]:
-        """下一批规划起点：由账本推导，见 :func:`lib.episode.episode_sources.planning_start`。"""
+        """Start of the next planning batch: derived from the ledger, see :func:`lib.episode.episode_sources.planning_start`."""
         start = planning_start(project, sources)
         if start is None:
             raise EpisodePlanningError("The whole source has no files yet; upload the novel text first")
@@ -967,7 +1033,7 @@ class EpisodePlanner:
 
     @staticmethod
     def _span_files(order: list[str], span: SourceSpan) -> list[str]:
-        """原文范围经过的文件，按整本源文顺序；起止文件不在清单里时只给起止两个文件。"""
+        """Files the source range passes through, in whole-source order; when the start or end file is not in the manifest, only the start and end files are given."""
         if span.source_file in order and span.end_file in order:
             return order[order.index(span.source_file) : order.index(span.end_file) + 1]
         return list(dict.fromkeys((span.source_file, span.end_file)))
@@ -985,10 +1051,11 @@ class EpisodePlanner:
             raise EpisodePlanningError(f"Failed to read source file: {rel}: {exc}") from exc
 
     def _check_source_fingerprints(self, project: Mapping[str, Any], *, sources: list[SourceDoc] | None = None) -> None:
-        """比对账本记录的源文指纹与当前源文，不一致（含记录文件已消失）即拒绝规划。
+        """Compare the source fingerprints recorded in the ledger with the current source; reject planning on any mismatch (including a recorded file that has disappeared).
 
-        存量项目无记录 / 新源文件尚未记录时不比对（首次 plan 只补记不报错）。``sources`` 由
-        调用方传入以复用已读取的源文快照，缺省时现读一次。
+        No comparison when an existing project has no records / a new source file is not yet recorded (the first plan only
+        backfills, no error). ``sources`` is passed in by the caller to reuse an already-read source snapshot; when omitted
+        it is read once now.
         """
         docs = sources if sources is not None else discover_sources(self.project_path, project)
         mismatched = mismatched_source_fingerprints(project.get(SOURCE_FINGERPRINTS_KEY), docs)
@@ -997,11 +1064,12 @@ class EpisodePlanner:
 
     @staticmethod
     def _check_source_ranges(project: Mapping[str, Any]) -> None:
-        """账本存在没有位置记录的切出集即拒绝规划（旧拆分流程遗留，指路全量重置）。
+        """Reject planning when the ledger has cut episodes without a position record (left over from the old split flow; point to a full reset).
 
-        没有 ``source_range`` 的切出集既无法重造派生文件、也无法证明其覆盖的原文范围，
-        续接规划只会与它重叠或遗漏。消费链路（剧本 / 媒体 / 状态 / 导出）不受影响；
-        自带原文与无原文的集不占用整本源文，不在此列。
+        A cut episode without ``source_range`` can neither rebuild its derived file nor prove which source range it covers;
+        continued planning would only overlap or miss it. The consumption chain (script / media / status / export) is not
+        affected; episodes with their own source and episodes without source do not occupy the whole source and are not
+        included here.
         """
         missing = legacy_cut_episode_ids(project)
         if missing:
@@ -1013,14 +1081,16 @@ class EpisodePlanner:
         *,
         used_fingerprints: dict[str, str],
     ) -> dict:
-        """存量项目在 ``source_exhausted`` 早退路径上补记指纹：该路径不经过 ``plan()`` 的
-        提交闭包，若跳过会让「首次 plan 补记指纹」对源文已规划完的存量项目失效——后续等长
-        编辑旧正文都因无基线可比而放行。已有指纹的项目直接原样返回，不重复计算。
+        """Backfill fingerprints for existing projects on the ``source_exhausted`` early-return path: that path does not go through ``plan()``'s
+        commit closure; skipping it would defeat "the first plan backfills fingerprints" for existing projects whose source is fully planned,
+        and later same-length edits of the old text would all pass because there is no baseline to compare against. Projects that already
+        have fingerprints are returned as is, without recomputing.
 
-        ``used_fingerprints`` 是本次 plan() 调用锁外读入的源文摘要基线（入口快照 + 循环
-        中途新发现的源文件）：锁内复核与常规提交路径同一套逃生口——若 plan() 保存快照后、
-        本闭包读取前源文被改动，直接把变更内容登记为基线会让这次变更永久失去可比对象，
-        须先拒绝。
+        ``used_fingerprints`` is the source digest baseline read outside the lock in this plan() call (entry snapshot + source
+        files newly discovered mid-loop): the re-check inside the lock uses the same escape hatch as the regular commit path;
+        if the source was changed after plan() saved the snapshot and before this closure reads it, registering the changed
+        content directly as the baseline would leave this change permanently without anything to compare against, so it must
+        be rejected first.
         """
         if project.get(SOURCE_FINGERPRINTS_KEY) is not None:
             return dict(project)
@@ -1057,15 +1127,18 @@ class EpisodePlanner:
         new_ids: frozenset[int],
         archives: EpisodeFileArchives,
     ) -> None:
-        """写本次新规划的集的派生集文件，其他集的集文件不动。
+        """Write the derived episode files of the episodes newly planned this time; other episodes' files are untouched.
 
-        新集 ID 上已有的同名文件不在账本里，不是任何一集的原文，先改名留底，再写新集的派生文件。余文文件
-        ``_remaining.txt`` 不是源文，也不记录规划进度，一并清理。
+        A same-named file already present for a new episode ID is not in the ledger and is not the source of any episode; it
+        is renamed as a backup first, then the new episode's derived file is written. The remainder file
+        ``_remaining.txt`` is not source and does not record planning progress; it is cleaned up as well.
 
-        两阶段执行：先校验并构建写入计划，全部通过后再统一落盘——原文范围非法或源文不可读时在校验阶段抛错中止
-        提交（账本写回随之回滚，集文件未动）。
+        Two-phase execution: first validate and build the write plan, and only write to disk once everything passes; an
+        invalid source range or unreadable source raises during validation and aborts the commit (the ledger write is
+        rolled back with it, and episode files are untouched).
         """
         source_dir = self.project_path / "source"
+        # Refuse to write when source/ is a symlink: derived files would land in the link target (possibly outside the project)
         if source_dir.is_symlink():
             raise EpisodePlanningError("source/ must not be a symlink; refusing to derive episode files")
         writes: list[tuple[Path, str]] = []
@@ -1085,6 +1158,7 @@ class EpisodePlanner:
                         text_cache[rel] = self._load_normalized_source(rel)
                     except EpisodePlanningError as exc:
                         raise EpisodePlanningError(f"Writing the episode file of episode (id={num}) failed, commit aborted: {exc}") from exc
+            # Python slicing silently tolerates negative/out-of-range values; dirty coordinates would write content that does not match the ledger, so they must be caught explicitly
             content = span_text(text_cache, order, span)
             if content is None:
                 raise EpisodePlanningError(
@@ -1095,19 +1169,22 @@ class EpisodePlanner:
         source_dir.mkdir(exist_ok=True)
         archives.apply()
         for episode_path, content in writes:
+            # The bytes of the derived file equal the ledger slice text: no platform newline translation, so recomputing the Manifest basis by bytes stays stable.
             episode_path.write_text(content, encoding="utf-8", newline="\n")
         remaining = source_dir / "_remaining.txt"
         if remaining.is_file():
             try:
+                # derived file of unsplit source; can be regenerated from the episode ledger
                 remaining.unlink()  # hard-delete: derived -- 未切分原文的派生文件，可由分集账本重新生成
             except OSError as exc:
                 logger.warning("failed to clean up the remaining-text file (does not block the commit): %s: %s", remaining, exc)
 
     def _compute_ledger_stats(self, project: Mapping[str, Any]) -> LedgerStats:
-        """账本现算全局体量分布：累计集数、最小 5 集、体量中位数（供偏差核对用）。
+        """Compute the global size distribution from the ledger: cumulative episode count, 5 smallest episodes, median size (for deviation checks).
 
-        读原文按 source_range 切片计体量。无位置记录或原文读取失败的条目跳过，
-        不阻断整体统计（核对材料本身是尽力而为、非提交前置校验）。
+        Sizes are counted by reading the source sliced by source_range. Entries without a position record or whose source
+        fails to read are skipped, without blocking the overall statistics (the check material itself is best-effort, not
+        a pre-commit validation).
         """
         language = _language_of(project)
         text_cache: dict[str, str] = {}
@@ -1144,7 +1221,7 @@ class EpisodePlanner:
 
 
 def _next_source_rel(source_order: list[str], rel: str) -> str | None:
-    """整本源文清单中 ``rel`` 之后的下一个文件；``rel`` 不在清单或已是最后一个时返回 None。"""
+    """The next file after ``rel`` in the whole-source manifest; returns None when ``rel`` is not in the manifest or is already the last one."""
     try:
         index = source_order.index(rel)
     except ValueError:
@@ -1153,7 +1230,7 @@ def _next_source_rel(source_order: list[str], rel: str) -> str | None:
 
 
 def _gap_start(project: Mapping[str, Any], sources: list[SourceDoc], gap: tuple[str, int]) -> tuple[str, int]:
-    """以 ``gap`` 为终点的那段未切分原文的起点；它已不是未切分的原文时拒绝。"""
+    """Start of the unsplit stretch that ends at ``gap``; rejected when it is no longer unsplit source."""
     rel, end = gap
     index = next((i for i, doc in enumerate(sources) if doc.rel_path == rel), None)
     if index is None:
@@ -1169,7 +1246,7 @@ def _gap_start(project: Mapping[str, Any], sources: list[SourceDoc], gap: tuple[
 def _gap_context_entries(
     project: Mapping[str, Any], sources: list[SourceDoc], start_ref: tuple[str, int]
 ) -> list[dict[str, Any]]:
-    """规划空段时的续写上下文：按源文位置排在空段之前的末尾若干个切出集。"""
+    """Continuation context when planning a gap: the last few cut episodes before the gap by source position."""
     placements = cut_episode_placements(project, sources)
     index = next(i for i, doc in enumerate(sources) if doc.rel_path == start_ref[0])
     before = sorted((p for p in placements.values() if p.position < (index, start_ref[1])), key=lambda p: p.position)
@@ -1207,7 +1284,7 @@ def _check_candidate_sources(candidate: Mapping[str, Any], sources: list[SourceD
 def _candidate_context_before(
     project: Mapping[str, Any], sources: list[SourceDoc], candidate: Mapping[str, Any]
 ) -> list[Mapping[str, Any]]:
-    """候选起点之前的切出集，按源文位置；从整本源文开头重新规划时为空。"""
+    """Cut episodes before the candidate's start, by source position; empty when replanning from the start of the whole source."""
     if candidate.get("from_beginning"):
         return []
     try:
@@ -1228,7 +1305,7 @@ def _candidate_context_before(
 
 
 def _count_planned_episodes(project: Mapping[str, Any]) -> int:
-    """账本现算已切出的集数（含全部 ledger_status），供全局进度提示使用；其他来源的集不计。"""
+    """Number of cut episodes computed from the ledger (all ledger_status values), for the global progress hint; episodes from other sources are not counted."""
     return sum(
         1
         for entry in (project.get("episodes") or [])
@@ -1237,10 +1314,11 @@ def _count_planned_episodes(project: Mapping[str, Any]) -> int:
 
 
 def _context_entries(project: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """已规划末尾若干集的 标题+钩子，作为续写连贯性上下文。
+    """Title + hook of the last few planned episodes, as context for continuation coherence.
 
-    只取有位置记录的切出集：其他来源的集与没有 source_range 的旧拆分存量集不是本机制规划出来的，
-    它们的标题/钩子未必出自同一套分集口径，不拿来当续写基准。
+    Only cut episodes with a position record are taken: episodes from other sources and old-split leftover episodes
+    without source_range were not planned by this mechanism, their titles/hooks do not necessarily follow the same
+    episode rules, and they are not used as the continuation reference.
     """
     anchored = [
         entry
@@ -1267,10 +1345,11 @@ def _build_planning_prompt(
     failure: list[str] | None,
     progress: _PlanningProgress | None = None,
 ) -> str:
-    """规划 prompt。仅面向文本模型，不做 i18n。
+    """Planning prompt. Only for the text model; no i18n.
 
-    ``instructions`` 为空时不注入附加指令分节，prompt 与无附加指令时逐字一致。``progress``
-    非 None 时注入「全局进度」分节（调用方只在 instructions 非空时传入）。
+    When ``instructions`` is empty, no instructions section is injected and the prompt is verbatim identical to the
+    no-instructions case. When ``progress`` is not None, a "global progress" section is injected (callers only pass it
+    when instructions are non-empty).
     """
     overview = project.get("overview")
     if not isinstance(overview, Mapping):

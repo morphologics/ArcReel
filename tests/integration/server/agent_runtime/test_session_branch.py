@@ -1,7 +1,7 @@
-"""分支会话服务：锚点校验、前缀落库、原会话 superseded、事件日志重建。
+"""Branch session service: anchor validation, prefix persistence, origin session superseded, event log rebuild.
 
-用真实 DB fixture（transcript 镜像表 + 会话元数据表 + 身份映射表同库），
-断言的是服务的外部行为，不触及前缀是怎么拼出来的。
+Uses a real DB fixture (transcript mirror table + session metadata table + identity mapping table in one DB);
+asserts the service's external behaviour, not how the prefix is assembled.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ SECOND_USER_ENTRY = "user-second"
 
 @pytest.fixture
 async def branching(session_factory, tmp_path):
-    """一个有两轮对话、两条用户消息都已建立身份映射的原会话。"""
+    """An origin session with two rounds, both user messages already having identity mappings."""
     store = DbSessionStore(session_factory)
     meta_store = SessionMetaStore(session_factory=session_factory)
     log_store = EventLogStore(session_factory=session_factory)
@@ -99,7 +99,9 @@ async def test_superseded_session_leaves_the_list_and_the_new_one_joins(branchin
 
 
 async def test_editing_the_first_message_yields_a_fresh_session(branching):
-    """AC：空前缀 = 新会话——仍有新 session_id 与 superseded 指针，只是无可 resume 的前缀。"""
+    """AC: empty prefix = fresh session -- it still gets a new session_id and a superseded pointer, just no prefix to
+    resume.
+    """
     service, meta_store, store, _, session_id, tmp_path = branching
 
     branched = await service.branch(session_id, FIRST_USER_ENTRY)
@@ -112,7 +114,7 @@ async def test_editing_the_first_message_yields_a_fresh_session(branching):
 
 
 async def test_new_session_id_is_a_uuid_the_sdk_accepts(branching):
-    """SDK 以 session_id 作路径分量并校验 UUID 形态，非 UUID 会被当作无此会话。"""
+    """The SDK uses session_id as a path component and checks it is UUID-shaped; a non-UUID is treated as no such session."""
     from uuid import UUID
 
     service, _, _, _, session_id, _ = branching
@@ -139,7 +141,9 @@ async def test_unmapped_anchor_is_rejected(branching):
 
 
 async def test_anchor_pointing_at_a_non_user_entry_is_rejected(branching):
-    """身份映射表若因脏数据指向 Agent 条目，仍按「锚点非用户消息」拒绝。"""
+    """If dirty data makes the identity mapping table point at an Agent entry, it is still rejected as 'anchor is not a
+    user message'.
+    """
     service, _, store, log_store, session_id, tmp_path = branching
     main = await store.load({"project_key": make_project_key(tmp_path), "session_id": session_id})
     assert main is not None
@@ -171,12 +175,16 @@ async def test_rejection_leaves_no_new_session_behind(branching):
 
 
 async def test_second_branch_of_the_same_origin_is_refused(branching):
-    """已被取代的会话再分叉即冲突：首个指针不被覆盖，冲突分支的元数据与 transcript 都不留。"""
+    """Branching an already superseded session is a conflict: the first pointer is not overwritten, and neither metadata
+    nor transcript of the conflicting branch remain.
+    """
     service, meta_store, store, _, session_id, tmp_path = branching
     project_key = make_project_key(tmp_path)
     first = await service.branch(session_id, SECOND_USER_ENTRY)
     sessions_before = {row["session_id"] for row in await store.list_sessions(project_key)}
 
+    # Same non-empty anchor: the second branch first copies the prefix under a new session_id and must withdraw it
+    # entirely after the conflict.
     with pytest.raises(SessionBranchError):
         await service.branch(session_id, SECOND_USER_ENTRY)
 
@@ -188,7 +196,9 @@ async def test_second_branch_of_the_same_origin_is_refused(branching):
 
 
 async def test_deleting_the_branch_brings_the_origin_back_to_the_list(branching):
-    """删掉分支会话后原会话必须回到列表——否则它会带着一个指向不存在会话的指针永久消失。"""
+    """After deleting the branch session the origin must come back to the list -- otherwise it vanishes forever with a
+    pointer to a session that does not exist.
+    """
     service, meta_store, _, _, session_id, _ = branching
     branched = await service.branch(session_id, SECOND_USER_ENTRY)
 
@@ -202,9 +212,13 @@ async def test_deleting_the_branch_brings_the_origin_back_to_the_list(branching)
 
 
 async def test_deleting_a_middle_branch_keeps_the_origin_pointing_at_the_live_end(branching):
-    """链中间被删时前身改指后继：否则前身与末端会同时出现在列表里，取代关系断掉。"""
+    """When the middle of a chain is deleted, the predecessor repoints to the successor: otherwise predecessor and tail both
+    show in the list and the supersede relation breaks.
+    """
     service, meta_store, store, log_store, session_id, tmp_path = branching
     middle = await service.branch(session_id, SECOND_USER_ENTRY)
+    # Only after the branch session is continued do new messages get identity mappings and can be branched again --
+    # that is how the chain forms.
     project_key = make_project_key(tmp_path)
     copied = await store.load({"project_key": project_key, "session_id": middle.session_id})
     assert copied is not None
@@ -226,11 +240,11 @@ async def test_deleting_a_middle_branch_keeps_the_origin_pointing_at_the_live_en
 
 
 class _StoreGone(Exception):
-    """store 在复制途中失联。"""
+    """Store lost mid-copy."""
 
 
 class _StoreFailingAfterMainWrite:
-    """主 transcript 已写入、收集子智能体子路径时失败的 store。"""
+    """A store that fails while collecting subagent subpaths, after the main transcript has been written."""
 
     def __init__(self, inner: DbSessionStore) -> None:
         self._inner = inner
@@ -249,7 +263,7 @@ class _StoreFailingAfterMainWrite:
 
 
 class _MetaStoreLosingTheCallerAfterCommit(SessionMetaStore):
-    """指针已提交、调用方在拿到结果前被取消。"""
+    """Pointer committed, caller cancelled before receiving the result."""
 
     async def mark_superseded(self, session_id: str, superseded_by: str) -> bool:
         await super().mark_superseded(session_id, superseded_by)
@@ -257,7 +271,7 @@ class _MetaStoreLosingTheCallerAfterCommit(SessionMetaStore):
 
 
 async def _seed_session_with_a_subagent(store, meta_store, log_store, project_key, tmp_path):
-    """一个前缀里派出过子智能体的原会话，锚点是末轮用户消息。"""
+    """An origin session whose prefix dispatched a subagent; the anchor is the last round's user message."""
     session_id = str(uuid4())
     await meta_store.create(PROJECT_NAME, session_id)
     u1, a1, r1, u2 = (f"m{i}-{uuid4().hex[:8]}" for i in range(4))
@@ -275,7 +289,9 @@ async def _seed_session_with_a_subagent(store, meta_store, log_store, project_ke
 
 
 async def test_failure_midway_through_copying_leaves_no_trace_of_the_new_session(session_factory, tmp_path):
-    """store 的每次 append 各自提交，半份 transcript 会被会话枚举看见——中途失败须整体撤回。"""
+    """Each store append commits on its own, so a half transcript would be visible to session listing -- a failure
+    midway must be withdrawn entirely.
+    """
     store = DbSessionStore(session_factory)
     meta_store = SessionMetaStore(session_factory=session_factory)
     log_store = EventLogStore(session_factory=session_factory)
@@ -298,7 +314,9 @@ async def test_failure_midway_through_copying_leaves_no_trace_of_the_new_session
 
 
 async def test_pointer_is_withdrawn_when_the_caller_is_cancelled_after_it_commits(session_factory, tmp_path):
-    """指针提交后当场被取消：撤回不能只删新会话，否则原会话指向一个不存在的会话且自己也从列表消失。"""
+    """Cancelled right after the pointer commits: the withdrawal cannot just delete the new session, or the origin
+    points at a non-existent session and also drops out of the list.
+    """
     store = DbSessionStore(session_factory)
     meta_store = _MetaStoreLosingTheCallerAfterCommit(session_factory=session_factory)
     log_store = EventLogStore(session_factory=session_factory)
@@ -324,7 +342,7 @@ async def test_pointer_is_withdrawn_when_the_caller_is_cancelled_after_it_commit
 
 
 async def test_branching_requires_the_db_transcript_store(session_factory, tmp_path):
-    """ARCREEL_SDK_SESSION_STORE=off 时没有可复制的镜像，拒绝而非静默产出空会话。"""
+    """With ARCREEL_SDK_SESSION_STORE=off there is no mirror to copy; refuse rather than silently produce an empty session."""
     service = SessionBranchService(
         store=None,
         meta_store=SessionMetaStore(session_factory=session_factory),
@@ -337,10 +355,10 @@ async def test_branching_requires_the_db_transcript_store(session_factory, tmp_p
 
 
 async def _seed_three_rounds(store, meta_store, project_key):
-    """三轮对话的原会话，只有末轮用户消息建了身份映射。
+    """An origin session with three rounds where only the last round's user message has an identity mapping.
 
-    前两轮模拟「早于映射表的历史」：分支会话拿到的前缀条目同样没有映射行，
-    正是恒等回退要服务的那一类锚点。
+    The first two rounds simulate 'history older than the mapping table': prefix entries copied into the branch have no
+    mapping rows either -- exactly the kind of anchor the identity fallback serves.
     """
     session_id = str(uuid4())
     await meta_store.create(PROJECT_NAME, session_id)
@@ -359,13 +377,17 @@ async def _seed_three_rounds(store, meta_store, project_key):
 
 
 async def test_a_prefix_message_without_a_mapping_row_can_still_be_rewritten(branching):
-    """AC：分支会话的前缀历史消息没有映射行，靠恒等性仍能作锚点再分叉。"""
+    """AC: prefix history messages of a branch session have no mapping rows, yet thanks to identity they can still be
+    anchors for another branch.
+    """
     service, meta_store, store, log_store, _, tmp_path = branching
     project_key = make_project_key(tmp_path)
     origin, uuids = await _seed_three_rounds(store, meta_store, project_key)
     await log_store.record_user_message_link(origin, "user-third", uuids[4])
 
     branched = await service.branch(origin, "user-third")
+    # The branch session's prefix is the first two rounds; the second user message there has no mapping row in the new
+    # session.
     again = await service.branch(branched.session_id, uuids[2])
 
     assert again.resumable is True
@@ -375,7 +397,9 @@ async def test_a_prefix_message_without_a_mapping_row_can_still_be_rewritten(bra
 
 
 async def test_rewriting_recurses_through_branches_of_branches(branching):
-    """AC：分支的分支同样可再改写——uuid 随前缀复制原样保留，恒等性递归成立。"""
+    """AC: a branch of a branch can be rewritten again too -- uuids are kept verbatim when the prefix is copied, so
+    identity holds recursively.
+    """
     service, meta_store, store, log_store, _, tmp_path = branching
     project_key = make_project_key(tmp_path)
     origin, uuids = await _seed_three_rounds(store, meta_store, project_key)
@@ -386,11 +410,14 @@ async def test_rewriting_recurses_through_branches_of_branches(branching):
     third = await service.branch(second.session_id, uuids[0])
 
     assert third.session_id not in {origin, first.session_id, second.session_id}
+    # The anchor is the very first entry of the history, the prefix is empty -- the new session is a brand-new session.
     assert third.resumable is False
 
 
 async def test_a_continued_branch_message_is_anchored_through_the_mapping(branching):
-    """续写进分支会话的新消息走映射表这一段，与前缀历史消息两类锚点并存。"""
+    """New messages continued into a branch session go through the mapping table; both kinds of anchor coexist with prefix
+    history messages.
+    """
     service, _, store, log_store, session_id, tmp_path = branching
     project_key = make_project_key(tmp_path)
     branched = await service.branch(session_id, SECOND_USER_ENTRY)
@@ -409,7 +436,7 @@ async def test_a_continued_branch_message_is_anchored_through_the_mapping(branch
 
 
 async def test_branch_records_where_it_forked_from(branching):
-    """分叉血统在 branch 时刻写入：父会话 + transcript 域的锚点 uuid。"""
+    """Branch lineage is written at branch time: parent session + the anchor uuid in the transcript domain."""
     service, meta_store, store, _, session_id, tmp_path = branching
     main = await store.load({"project_key": make_project_key(tmp_path), "session_id": session_id})
     assert main is not None
@@ -427,7 +454,9 @@ async def test_branch_records_where_it_forked_from(branching):
 
 
 async def test_a_tool_result_carrying_entry_is_refused_as_an_anchor(branching):
-    """transcript 把工具回执也写成 type:"user"；混排 tool_result 的条目作锚会悬空前一轮 tool_use。"""
+    """The transcript also writes tool receipts as type:'user'; anchoring on an entry mixed with tool_result would leave
+    the previous round's tool_use dangling.
+    """
     service, meta_store, store, _, _, tmp_path = branching
     project_key = make_project_key(tmp_path)
     session_id = str(uuid4())
@@ -460,7 +489,9 @@ async def test_a_tool_result_carrying_entry_is_refused_as_an_anchor(branching):
 
 
 async def test_an_identity_anchor_that_transcript_never_saw_fails_loud(branching):
-    """活跃路径条目丢了映射行：恒等回退放行，由前缀切片拒绝，不静默切错位置。"""
+    """An active-path entry lost its mapping row: the identity fallback lets it through, the prefix slice rejects it,
+    so nothing is silently cut at the wrong place.
+    """
     service, meta_store, store, log_store, _, tmp_path = branching
     project_key = make_project_key(tmp_path)
     session_id = str(uuid4())
@@ -473,11 +504,14 @@ async def test_an_identity_anchor_that_transcript_never_saw_fails_loud(branching
             make_sdk_transcript_entry(a1, u1, "assistant", session_id, "在"),
         ],
     )
+    # The event log has this main-line user entry but the transcript does not -- the minted id should have been claimed
+    # via echo into the mapping table; a failed claim looks like this.
     ghost = f"user-{uuid4().hex[:8]}"
     await log_store.append(session_id, [{"type": "user", "uuid": ghost, "content": "改我"}])
 
     sessions_before = {row["session_id"] for row in await store.list_sessions(project_key)}
 
+    # The rejection comes from the prefix slice ('not on the main timeline'), not from the identity fallback itself.
     with pytest.raises(SessionBranchError, match="main timeline"):
         await service.branch(session_id, ghost)
 
@@ -485,7 +519,7 @@ async def test_an_identity_anchor_that_transcript_never_saw_fails_loud(branching
 
 
 async def test_new_session_event_log_is_rebuilt_from_the_copied_transcript(branching):
-    """AC：新会话的事件日志按既有重放重建机制从 transcript 懒生成。"""
+    """AC: the new session's event log is lazily rebuilt from the transcript via the existing replay rebuild mechanism."""
     service, _, store, log_store, session_id, tmp_path = branching
     event_log = EventLogService(log_store, SdkTranscriptAdapter(store=store))
 

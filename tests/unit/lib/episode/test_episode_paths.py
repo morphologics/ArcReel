@@ -1,7 +1,7 @@
-"""script_plan / episode 路径单一真相源的行为测试。
+"""Behaviour tests for the single source of truth of script_plan / episode paths.
 
-只测外部可观察契约：结构化 script_plan 文件名解析、旧版 .md 兼认边界、episode 剧本路径，
-以及"新增 content_mode 登记一处即被 gate / web / Agent 写盘共同覆盖"这一收敛不变量。
+Only the externally observable contract is tested: structured script_plan file name resolution, the boundary of also accepting old .md, episode script paths,
+and the convergence invariant "registering a new content_mode in one place is covered by gate / web / Agent writes alike".
 """
 
 from __future__ import annotations
@@ -56,6 +56,7 @@ def test_gate_recognizes_registered_content_mode(monkeypatch, tmp_path):
 
 def test_ad_has_no_structured_script_plan(tmp_path):
     """ad 不走结构化 script_plan：web 阶段映射为空、gate 路径解析为 None。"""
+    # gate: ad has no structured script_plan to probe, so the episode's script progress is never judged "segmented"
     assert script_review.script_plan_path(tmp_path, {"content_mode": "ad", "episodes": [{"episode": 1}]}, 1) is None
 
 
@@ -67,8 +68,8 @@ def test_gate_only_json_and_legacy_read_candidates_also_md():
 
 
 def test_script_plan_path_follows_reference_video_across_content_modes(tmp_path):
-    """rv 是跨 content_mode 的 generation_mode 维度：narration/drama 项目挂 rv 后，gate 路径都改落
-    rv 专属结构化文件名，而非各自 content_mode 对应名——该集脚本进度的产物态探测同走这条路径。
+    """rv is a generation_mode dimension across content_modes: once a narration/drama project has rv, its gate path moves to
+    the rv-specific structured file name rather than its own content_mode's name; the artifact state probe of the episode's script progress follows the same path.
     """
     for content_mode in ("narration", "drama"):
         project = {"content_mode": content_mode, "generation_mode": "reference_video", "episodes": [{"episode": 1}]}
@@ -79,6 +80,7 @@ def test_script_plan_path_follows_reference_video_across_content_modes(tmp_path)
     assert script_review.script_plan_path(tmp_path, {"content_mode": "narration", "episodes": [{"episode": 1}]}, 1) == (
         episode_paths.episode_drafts_dir(tmp_path, 1) / episode_paths.script_plan_filename("narration")
     )
+    # ad takes precedence over generation_mode: even with rv there is no structured script_plan (same measure as gate/web, see the previous test)
     assert (
         script_review.script_plan_path(
             tmp_path,

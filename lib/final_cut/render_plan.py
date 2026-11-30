@@ -1,14 +1,16 @@
-"""成片的渲染规划：把一个修订的剪辑片段落到输出帧网格上，并按硬切边界分段。
+"""Final cut render plan: places one revision's edit clips onto the output frame grid and splits into segments at hard cuts.
 
-规划是纯函数。片段边界按时间线累计时长舍入到帧，而不是逐段舍入，因此总帧数与剪辑时间线
-总时长相差不超过半帧，且不随片段数累积漂移；画面与整集混音都按同一组帧边界摆放。
+Planning is a pure function. Clip boundaries are rounded to frames from the timeline's cumulative duration rather than
+per clip, so the total frame count differs from the edit timeline's total duration by at most half a frame and does
+not drift with clip count; picture and the episode mix use the same set of frame boundaries.
 
-转场不改变片段的帧边界，窗口以切点为中心，前一半在切点之前、后一半在切点之后：
+Transitions do not change clip frame boundaries; the window is centred on the cut, half before and half after:
 
-- 重叠型转场：前一片段在出点之后、后一片段在入点之前各多取半个窗口的源素材，两者在窗口内交叉过渡；
-  源素材余量不足（或前一片段带定格延长）时，用边缘帧定格补齐。相邻片段因此同属一段。
-- 非重叠型转场（闪黑、闪白）：不借素材，前一片段在最后半个窗口淡出，后一片段在开头半个窗口淡入，
-  切点两侧仍按硬切分段。
+- Overlapping transitions: the previous clip takes an extra half window of source after its out point, the next clip
+  an extra half window before its in point, and the two cross-dissolve within the window; when source headroom is
+  short (or the previous clip has a freeze extension), edge-frame freezes fill in. Adjacent clips thus share a segment.
+- Non-overlapping transitions (dip to black, dip to white): no borrowed footage; the previous clip fades out over the
+  last half window and the next fades in over the first half window; segments still split at the cut.
 """
 
 from __future__ import annotations
@@ -32,14 +34,14 @@ _SHORT_EDGE = 1080
 
 @dataclass(frozen=True, slots=True)
 class OutputProfile:
-    """成片的画布与帧率。"""
+    """Canvas and frame rate of the final cut."""
 
     width: int
     height: int
     fps: int
 
     def frame_at(self, microseconds: int) -> int:
-        """时间线上某一时刻最近的帧边界。"""
+        """The nearest frame boundary to a given moment on the timeline."""
         return round(Fraction(microseconds * self.fps, MICROSECONDS_PER_SECOND))
 
     def seconds(self, frames: int) -> float:
@@ -78,7 +80,7 @@ def stream_profile(profile: OutputProfile, short_edge: int = 720) -> OutputProfi
 
 @dataclass(frozen=True, slots=True)
 class RenderMedia:
-    """一个视频单元 current 视频的渲染素材：路径、版本、实测时长与是否带音频流。"""
+    """Render source of a video unit's current video: path, version, measured duration and whether it has an audio stream."""
 
     path: Path
     video_version: int
@@ -88,7 +90,7 @@ class RenderMedia:
 
 @dataclass(frozen=True, slots=True)
 class RenderClip:
-    """一个剪辑片段实际取用的素材：源区间已按截取规则解析。"""
+    """The source an edit clip actually uses: the source range is already resolved by the trim rules."""
 
     clip_id: str
     unit_id: str
@@ -107,7 +109,7 @@ class RenderClip:
 
 
 def render_clips(clips: Sequence[EditClip], media: Mapping[str, RenderMedia]) -> tuple[RenderClip, ...]:
-    """按修订的片段顺序解析每个剪辑片段的素材；没有渲染素材的片段（视频单元已删除）跳过。"""
+    """Resolve each edit clip's source in the revision's clip order; clips without a render source (video unit deleted) are skipped."""
     resolved: list[RenderClip] = []
     for clip in clips:
         unit_media = media.get(clip.unit_id)
@@ -133,7 +135,7 @@ def render_clips(clips: Sequence[EditClip], media: Mapping[str, RenderMedia]) ->
 
 @dataclass(frozen=True, slots=True)
 class Extension:
-    """片段为重叠型转场在自身区间之外多出的画面：先取 ``source_frames`` 帧源素材，再补 ``freeze_frames`` 帧定格。"""
+    """Extra picture a clip has outside its own range for an overlapping transition: first ``source_frames`` source frames, then ``freeze_frames`` freeze frames."""
 
     source_frames: int = 0
     freeze_frames: int = 0
@@ -144,7 +146,7 @@ class Extension:
 
 
 def borrow_frames(needed: int, available_us: int, fps: int) -> Extension:
-    """从余量 ``available_us`` 的源素材里借 ``needed`` 帧；余量不足一帧的部分用边缘帧定格补齐。"""
+    """Borrow ``needed`` frames from source headroom ``available_us``; what falls short by less than a frame is filled with an edge-frame freeze."""
     available = max(available_us, 0) * fps // MICROSECONDS_PER_SECOND
     source = min(needed, available)
     return Extension(source_frames=source, freeze_frames=needed - source)
@@ -152,7 +154,7 @@ def borrow_frames(needed: int, available_us: int, fps: int) -> Extension:
 
 @dataclass(frozen=True, slots=True)
 class Fade:
-    """非重叠型转场在片段一端的淡入或淡出。"""
+    """Fade in or out at one end of a clip for a non-overlapping transition."""
 
     frames: int
     color: str
@@ -160,10 +162,10 @@ class Fade:
 
 @dataclass(frozen=True, slots=True)
 class PlannedClip:
-    """落到帧网格上的剪辑片段：先取 ``source_frames`` 帧源画面，再用出点帧补 ``hold_frames`` 帧。
+    """An edit clip on the frame grid: first ``source_frames`` source frames, then ``hold_frames`` frames of the out-point frame.
 
-    ``lead`` / ``trail`` 是为前后重叠型转场在片段区间之外多取的画面，``fade_in`` / ``fade_out`` 是
-    前后非重叠型转场的淡入、淡出；它们都不改变片段在时间线上的帧边界。
+    ``lead`` / ``trail`` are the extra picture taken outside the clip range for overlapping transitions before/after;
+    ``fade_in`` / ``fade_out`` are the fades of non-overlapping transitions before/after; none of them change the clip's frame boundaries on the timeline.
     """
 
     clip: RenderClip
@@ -185,13 +187,13 @@ class PlannedClip:
 
     @property
     def stream_frames(self) -> int:
-        """渲染这一片段要产出的画面帧数：前借、自身与后借之和。"""
+        """Number of frames rendering this clip produces: borrowed lead, own and borrowed trail combined."""
         return self.lead.frames + self.frames + self.trail.frames
 
 
 @dataclass(frozen=True, slots=True)
 class Crossfade:
-    """段内一次重叠型转场：``offset_frames`` 是窗口起点相对段起点的帧数。"""
+    """One overlapping transition inside a segment: ``offset_frames`` is the window start in frames relative to the segment start."""
 
     effect: str
     offset_frames: int
@@ -200,7 +202,7 @@ class Crossfade:
 
 @dataclass(frozen=True, slots=True)
 class RenderSegment:
-    """硬切边界之间的一段：段内相邻片段以重叠型转场衔接，段与段之间直接拼接。"""
+    """A stretch between hard cuts: adjacent clips within it are joined by overlapping transitions; segments are concatenated directly."""
 
     clips: tuple[PlannedClip, ...]
     crossfades: tuple[Crossfade, ...] = ()
@@ -236,7 +238,7 @@ class RenderPlan:
 
 
 def _window_frames(transition: Transition, profile: OutputProfile) -> tuple[int, int]:
-    """转场窗口在切点之前、之后各占的帧数。"""
+    """Number of frames the transition window takes before and after the cut."""
     frames = max(profile.frame_at(transition.duration_us), 1)
     before = frames // 2
     return before, frames - before
@@ -260,7 +262,7 @@ def _lay_out(clips: Sequence[RenderClip], profile: OutputProfile) -> tuple[list[
 
 
 def _join(previous: PlannedClip, following: PlannedClip, profile: OutputProfile) -> tuple[PlannedClip, PlannedClip]:
-    """按前一片段上的转场改写切点两侧的片段。"""
+    """Rewrite the clips on both sides of a cut according to the transition on the previous clip."""
     transition = previous.clip.transition_to_next
     if transition is None:
         return previous, following
@@ -284,9 +286,9 @@ def _overlaps(planned: PlannedClip) -> bool:
 
 
 def plan_render(clips: Sequence[RenderClip], profile: OutputProfile) -> RenderPlan:
-    """把片段首尾相接地排到帧网格上，展开转场，再按硬切边界分段；不足半帧的片段不进入成片。
+    """Lay clips end to end on the frame grid, expand transitions, then split into segments at hard cuts; clips shorter than half a frame are left out of the final cut.
 
-    转场只作用于到下一个进入成片的片段之间的切点，最后一个片段上的转场没有效果。
+    A transition only applies to the cut to the next clip that makes it into the final cut; a transition on the last clip has no effect.
     """
     planned, total_frames = _lay_out(clips, profile)
     for index in range(len(planned) - 1):

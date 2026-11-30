@@ -36,6 +36,7 @@ def _normalize_key(key: SessionKey) -> tuple[str, str, str]:
     return key["project_key"], key["session_id"], key.get("subpath", "") or ""
 
 
+# Entries come from the SDK or local JSONL import; field types are not validated, treat them as object when reading.
 def _entry_type(entry: Mapping[str, object]) -> str:
     t = entry.get("type")
     return t if isinstance(t, str) else ""
@@ -73,6 +74,11 @@ class DbSessionStore:
                 await self._append_once(project_key, session_id, subpath, entries, now_ms)
                 return
             except IntegrityError as exc:
+                # Narrow retry to the seq-PK race only. Both SQLite ("UNIQUE
+                # constraint failed: ... seq") and PostgreSQL ("duplicate key
+                # value violates unique constraint" with the seq column in the
+                # detail) include these tokens for this specific PK collision;
+                # other unique violations (e.g. uuid dedup) bubble up.
                 msg = str(exc.orig) if exc.orig else str(exc)
                 is_seq_race = "seq" in msg and ("UNIQUE" in msg or "duplicate key" in msg)
                 if not is_seq_race:
@@ -93,6 +99,9 @@ class DbSessionStore:
                     subpath or "<main>",
                     exc,
                 )
+                # Jittered exponential backoff capped at ~50ms — keeps SQLite's
+                # writer-lock contention from amplifying under high concurrency
+                # while staying well below the busy_timeout.
                 delay = random.uniform(0, min(_APPEND_BACKOFF_CAP_S, 0.001 * (2**attempt)))
                 await asyncio.sleep(delay)
 
@@ -134,6 +143,8 @@ class DbSessionStore:
 
             await self._insert_entries(session, rows)
 
+            # Maintain per-session summary for list_session_summaries fast path.
+            # Per SDK protocol: skip for subagent transcripts (subpath != "").
             if subpath == "":
                 await self._fold_summary_locked(session, project_key, session_id, entries, now_ms, now_dt)
 
@@ -286,6 +297,7 @@ class DbSessionStore:
 
             sum_rows = 0
             if subpath == "" and "subpath" not in key:
+                # main delete cascades to summary
                 sum_result = await session.execute(
                     sa_delete(AgentSessionSummary).where(
                         AgentSessionSummary.project_key == project_key,

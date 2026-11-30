@@ -1,4 +1,4 @@
-"""市场源地址解析：四种合法形态落到索引地址与规范键，其余形态拒绝。"""
+"""Market source address parsing: the four legal forms resolve to an index address and a canonical key, and all other forms are rejected."""
 
 from __future__ import annotations
 
@@ -122,6 +122,7 @@ def test_rejected_address_forms(address: str, code: SourceAddressErrorCode) -> N
 @pytest.mark.parametrize(
     "address",
     [
+        # The direct link itself is within the limit; the canonical key with the ``url:`` prefix added exceeds it.
         "https://mirror.example.com/"
         + "a" * (2048 - len("https://mirror.example.com/") - len("/arcreel-market.json"))
         + "/arcreel-market.json",

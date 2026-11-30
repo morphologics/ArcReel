@@ -1,7 +1,7 @@
-"""大项目性能基准入口，用法见同目录 README.md。
+"""Large-project performance benchmark entry point; see README.md in the same directory for usage.
 
-uv run python -m scripts.perf.bench all                 # 构建 90 集项目，跑空闲测量与高峰模拟，输出汇总
-uv run python -m scripts.perf.bench idle --only cost    # 只测某个接口
+uv run python -m scripts.perf.bench all                 # build a 90-episode project, run idle measurement and peak simulation, print the summary
+uv run python -m scripts.perf.bench idle --only cost    # measure just one endpoint
 """
 
 from __future__ import annotations
@@ -116,7 +116,7 @@ async def _memory_request(client, name: str, episode: int, trace: bool) -> dict[
 
 
 async def _first_open(name: str, episode: int, memory: str | None) -> dict[str, Any]:
-    """新进程里的第一次请求：服务重启后第一次打开。模块导入与建表不计入。"""
+    """The first request in a fresh process: the first open after a service restart. Module import and table creation are not counted."""
 
     await h.ensure_db()
     probe = h.Probe()
@@ -216,8 +216,9 @@ def cmd_idle(a: argparse.Namespace) -> dict[str, Any]:
     return result
 
 
+# ---------------------------------------------------------------- profiling
 def cmd_profile(a: argparse.Namespace) -> None:
-    """每个接口一次清缓存后的请求与一次热请求，cProfile 输出到 out/<接口>-<cold|warm>.prof。"""
+    """For each endpoint, one request after clearing caches and one warm request, with cProfile output to out/<endpoint>-<cold|warm>.prof."""
 
     _ensure(a)
 
@@ -227,7 +228,7 @@ def cmd_profile(a: argparse.Namespace) -> None:
         async def inline(func, /, *args, **kwargs):
             return func(*args, **kwargs)
 
-        # 让 cProfile 看见线程里的同步核心：剖析时线程调用改为在事件循环线程内联执行。
+        # Let cProfile see the synchronous core inside threads: while profiling, thread calls are changed to run inline in the event loop thread.
         asyncio.to_thread = inline
         async with _client(h.build_app()) as c:
             for name in a.only or ENDPOINTS:
@@ -253,8 +254,9 @@ def cmd_profile(a: argparse.Namespace) -> None:
     asyncio.run(run())
 
 
+# ---------------------------------------------------------------- peak
 def _complete_video(unit_id: str, episode: int, video_kb: int) -> None:
-    """一次视频任务完成：提交版本并登记产物清单，再把产物写回剧本。"""
+    """One video task finishing: commit the version and register the artifact manifest, then write the artifacts back into the script."""
 
     from lib.project.project_manager import get_project_manager
     from server.services.tasks.reference_video_tasks import apply_unit_video_assets
@@ -402,6 +404,7 @@ async def _peak(a: argparse.Namespace) -> dict[str, Any]:
                     {
                         "t": time.perf_counter() - t0,
                         "loop_lag": wall - 0.5,
+                        # CPU cores used by the process: several computations running at once while it stays pinned near 1 means they are serialized by the GIL.
                         "cpu_cores": (time.process_time() - cpu) / wall,
                         "qsize": executor._work_queue.qsize() if executor else 0,
                         "inflight": dict(inflight),
@@ -431,17 +434,20 @@ async def _peak(a: argparse.Namespace) -> dict[str, Any]:
         if stacks is not None:
             stacks.stop()
         await asyncio.gather(*bg)
+        # The cost estimate triggered by the last write is still being debounced; wait for it to fire before judging whether any request is in flight.
         await asyncio.gather(*(cl.cost_timer for cl in clients if cl.cost_timer), return_exceptions=True)
-        # 防抖期间在途请求可能一度清零、提前置位 drained，而防抖随后发出的请求还没完成。
+        # During debouncing, in-flight requests may briefly drop to zero and set drained early, while the request the debounce then fires has not yet completed.
         drained.clear()
         if any(inflight.values()):
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(drained.wait(), a.drain)
         drain_s = time.perf_counter() - t_stop
         if stacks is not None:
+            # Written to disk after the drain timing, outside the event loop, so it does not slow requests still in flight.
             await asyncio.to_thread(stacks.write_collapsed, _out_dir() / f"peak-{a.tag}.stacks.txt")
         smp.cancel()
         leftover = {k: v for k, v in inflight.items() if v}
+        # Requests still unfinished at the drain deadline are timed as of the deadline (the real value can only be larger) and marked unfinished.
         for r in reqs:
             if "server_s" not in r:
                 r["server_s"] = time.perf_counter() - t0 - r["t_start"]
@@ -473,6 +479,7 @@ async def _peak(a: argparse.Namespace) -> dict[str, Any]:
             "mean_thread_hops": statistics.mean(r["hops"] for r in rs) if rs else 0,
             "mean_thread_qwait_s": statistics.mean(r["qwait"] for r in rs) if rs else 0,
             "mean_lock_wait_s": statistics.mean(r["lock_wait"] for r in rs) if rs else 0,
+            # Wall clock and thread CPU inside the worker thread: CPU far below wall clock means waiting on the GIL or IO.
             "mean_thread_run_s": statistics.mean(r["run"] for r in rs) if rs else 0,
             "mean_thread_cpu_s": statistics.mean(r["cpu"] for r in rs) if rs else 0,
         }
@@ -486,6 +493,7 @@ async def _peak(a: argparse.Namespace) -> dict[str, Any]:
         "manifest_lock_wait_s": probe.manifest_lock_wait_s,
         "version_write_lock_wait_s": probe.version_write_lock_s,
         "manifest_lock_nb_failures": probe.lock_fail,
+        # After the writer registers, every manifest entry should carry a content fingerprint, otherwise the warm-state check falls back to reading the video content.
         "video_facts_after": h.video_fact_coverage(),
         "thread_queue_max": max((s["qsize"] for s in samples), default=0),
         "loop_lag_max_s": max((s["loop_lag"] for s in samples), default=0),
@@ -502,7 +510,7 @@ async def _peak(a: argparse.Namespace) -> dict[str, Any]:
 
 def cmd_peak(a: argparse.Namespace) -> dict[str, Any]:
     _ensure(a)
-    # 不用 asyncio.run：它收尾时会等默认线程池里被放弃的计算（最多 300 秒），结果文件写入随之推迟。
+    # Do not use asyncio.run: at shutdown it waits for abandoned computations in the default thread pool (up to 300 seconds), delaying the result file write.
     result = asyncio.new_event_loop().run_until_complete(_peak(a))
     print(
         f"\n=== peak {a.duration:.0f}s: writes={result['writes']} drain_after_stop={result['drain_s']:.1f}s"
@@ -530,9 +538,11 @@ def cmd_peak(a: argparse.Namespace) -> dict[str, Any]:
             print(f"    self {share:6.1%} {label}")
     (_out_dir() / f"peak-{a.tag}.json").write_text(json.dumps(result, indent=1))
     sys.stdout.flush()
+    # Abandoned requests may still be running in threads (when the drain was truncated); a normal exit would wait for them, so end the process directly here.
     os._exit(0)
 
 
+# ---------------------------------------------------------------- summary
 def summarize(idle: dict[str, Any], peak: dict[str, Any]) -> str:
     def s(x: float | None) -> str:
         return "-" if x is None or x != x else f"{x:.2f}s"
@@ -547,7 +557,7 @@ def summarize(idle: dict[str, Any], peak: dict[str, Any]) -> str:
             continue
         ip95 = i["p95"] if i else None
         pp95 = p["p95"] if p else None
-        ratio = f"{pp95 / ip95:.1f}x" if ip95 and pp95 and pp95 == pp95 else "-"
+        ratio = f"{pp95 / ip95:.1f}x" if ip95 and pp95 and pp95 == pp95 else "-"  # nan != nan
         # 有未完成请求时 p95 只是下限
         at_least = "≥" if p and p["unfinished"] else ""
         lines.append(
@@ -610,7 +620,9 @@ def cmd_all(a: argparse.Namespace) -> None:
     print(f"\n=== summary ({a.episodes} episodes x {a.units} units, total {time.perf_counter() - t:.0f}s) ===\n{table}")
 
 
+# ---------------------------------------------------------------- CLI
 def _sample_hz(value: str) -> float:
+    # A negative number or inf gives a non-positive sampling interval, the sampling thread spins and takes CPU from the process under test.
     hz = float(value)
     if hz != 0 and not (math.isfinite(hz) and hz > 0):
         raise argparse.ArgumentTypeError("sampling rate must be 0 or a finite positive number")

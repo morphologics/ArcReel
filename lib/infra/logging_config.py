@@ -1,4 +1,4 @@
-"""统一日志配置。"""
+"""Unified logging config."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ LEGACY_LOG_DIR = PROJECT_ROOT / "logs"
 
 
 def warn_if_log_dir_env_set() -> None:
-    """日志位置不读取 ``ARCREEL_LOG_DIR``；它仍被设置时提示一次日志的实际去向。"""
+    """Log location does not read ``ARCREEL_LOG_DIR``; if it is still set, say once where logs actually go."""
     raw = os.environ.get("ARCREEL_LOG_DIR", "").strip()
     if not raw:
         return
@@ -69,16 +69,18 @@ def warn_if_log_dir_env_set() -> None:
 
 
 def migrate_legacy_log_dir(*, legacy_dir: Path = LEGACY_LOG_DIR) -> None:
-    """把旧位置的日志逐项迁入数据根下的日志目录；须在挂文件日志 handler 之前调用。
+    """Move logs from the old location item by item into the log dir under the data root; must be called before the file log handler is attached.
 
-    - 新旧位置相同、互相包含或旧位置不存在 → 不动
-    - 旧位置不可写（只读代码目录）→ 告警，原样保留，不做只复制不删源的半截迁移
-    - 逐项 ``shutil.move``：同设备 rename，跨设备（Docker 旧卷）复制后删源
-    - 新位置已有同名条目 → 该条目留在旧位置并告警，不覆盖；重跑只会再次跳过它
-    - 单个条目迁移失败 → 该条目留在旧位置并记 ERROR，其余条目照常迁入
-    - 旧位置清空后尝试删除；删不掉（挂载点 EBUSY）就留下空目录
-    - 新位置被项目占着 → 不动（告警由 :func:`attach_file_handler` 记）
-    - OSError 记 ERROR，不中止启动：日志留在旧位置不影响数据根布局
+    - old and new location are the same, contain each other, or the old one doesn't exist -> do nothing
+    - old location not writable (read-only code dir) -> warn, keep as is, no half migration that copies without
+      deleting the source
+    - item by item ``shutil.move``: rename on the same device, copy then delete source across devices (old Docker volume)
+    - new location already has a same-named entry -> that entry stays at the old location with a warning, no overwrite;
+      a rerun just skips it again
+    - a single entry fails to migrate -> that entry stays at the old location with an ERROR, other entries migrate as usual
+    - after the old location is emptied, try to delete it; if it can't be deleted (mount point EBUSY), leave the empty dir
+    - new location occupied by a project -> do nothing (the warning is logged by :func:`attach_file_handler`)
+    - OSError logs ERROR and does not abort startup: logs left at the old location don't affect the data root layout
     """
     logger = logging.getLogger(__name__)
     old_dir = legacy_dir
@@ -130,14 +132,17 @@ def migrate_legacy_log_dir(*, legacy_dir: Path = LEGACY_LOG_DIR) -> None:
 
 
 def setup_logging(level: str | None = None, *, file: bool = True) -> None:
-    """配置根 logger。
+    """Configure the root logger.
 
     Args:
-        level: 日志级别字符串（DEBUG/INFO/WARNING/ERROR）。
-               如未提供，从环境变量 LOG_LEVEL 读取，默认 INFO。
-        file: 是否挂 TimedRotatingFileHandler。模块导入期传 False 推迟到
-              lifespan 之后挂——避免 import 期在数据根下创建 logs/，
-              也让 migrate_legacy_log_dir() 先于 handler 把旧的同名日志文件迁入。
+        level: log level string (DEBUG/INFO/WARNING/ERROR).
+               If not given, read from env var LOG_LEVEL, default INFO.
+        file: whether to attach TimedRotatingFileHandler. Pass False at module import time to defer attaching until
+              after lifespan -- avoids creating logs/ under the data root at import time, and lets
+              migrate_legacy_log_dir() move old same-named log files in before the handler.
+
+
+    Args:
     """
     if level is None:
         level = os.environ.get("LOG_LEVEL", "INFO")
@@ -180,11 +185,11 @@ def setup_logging(level: str | None = None, *, file: bool = True) -> None:
 
 
 def attach_file_handler(formatter: logging.Formatter | None = None) -> None:
-    """为 root logger 挂 TimedRotatingFileHandler（默认开启，按天切，保留 7 份）。
+    """Attach a TimedRotatingFileHandler to the root logger (on by default, rotates daily, keeps 7).
 
-    幂等：已挂则直接返回。被 setup_logging 调用，也可在 lifespan 内
-    单独触发——后者用于先跑 migrate_legacy_log_dir() 迁入旧日志，再挂
-    file handler，避免 handler 先创建 arcreel.log 使旧的同名文件留在原处。
+    Idempotent: returns directly if already attached. Called by setup_logging, and can also be triggered on its own in
+    lifespan -- the latter is used to run migrate_legacy_log_dir() first to move old logs in, then attach the file
+    handler, so the handler doesn't create arcreel.log first and leave the old same-named file behind.
     """
     if _file_logging_disabled():
         return

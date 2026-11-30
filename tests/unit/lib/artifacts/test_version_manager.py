@@ -49,6 +49,7 @@ class TestVersionManager:
         assert vm.backup_current("characters", "Alice", current, "p1") == 1
         assert vm.ensure_current_tracked("characters", "Alice", current, "p2") is None
 
+        # create v2
         current.write_bytes(b"png-v2")
         assert vm.add_version("characters", "Alice", "p2", source_file=current) == 2
 
@@ -204,6 +205,7 @@ class TestVersionManager:
         with pytest.raises(NotFoundError):
             vm.restore_version("characters", "missing", 1, current)
 
+        # create record and delete version file to hit FileNotFoundError branch
         vm.add_version("characters", "Alice", "p", source_file=current)
         version_file = project / vm.get_versions("characters", "Alice")["versions"][0]["file"]
         version_file.unlink()
@@ -644,6 +646,7 @@ def test_version_changes_advance_activity_only_after_commit(tmp_path, operation)
 
 
 def test_failed_batch_rejection_keeps_activity_recorded_by_other_writers(tmp_path):
+    # The ledger is project-global and writers such as drafts and memory do not go through the version manager's lock: rolling back a batch rejection must not erase their concurrent bookkeeping.
     vm = VersionManager(tmp_path)
     current = tmp_path / "characters" / "Alice.png"
     current.parent.mkdir()

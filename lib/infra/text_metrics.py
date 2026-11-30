@@ -1,25 +1,29 @@
-"""按源文语言计『阅读单位』的轻量度量工具。
+"""Lightweight metric counting "reading units" per source language.
 
-`count_reading_units` 是语义级、按源文语言裁剪的「阅读单位」计数器,贴合用户
-「N 字一集」的心智(区别于字符级、语言无关的偏移定位度量)。
+`count_reading_units` is a semantic-level "reading unit" counter tailored to the source language, matching the user's
+mental model of "N characters per episode" (as opposed to character-level, language-agnostic offset metrics).
 
-输入约定:
-- 调用方应传入 NFC normalize 过的文本。NFD/组合重音形式的越南语等会让 `\\w` word
-  boundary 把组合标记拆出 token,导致 ``Hôm``(``H + o + ̂ + m``) 这类词被计为多 token。
-  调用方在文件读入边界 ``unicodedata.normalize("NFC", text)`` 即可。lib 本身不主动
-  normalize 以保持纯字符串处理 + offset 与输入文本同坐标系。
+Input conventions:
+- callers should pass NFC-normalized text. NFD/combining-accent forms of Vietnamese etc. make the `\\w` word boundary
+  split combining marks into tokens, so words like ``Hôm`` (``H + o + ̂ + m``) are counted as multiple tokens.
+  Callers just do ``unicodedata.normalize("NFC", text)`` at the file-read boundary. lib itself doesn't normalize, to
+  keep pure string processing + offsets in the same coordinate system as the input text.
 
-设计约束:
-- 本模块不依赖任何 lib/ 内部模块,以便 agent skill 脚本通过 sys.path 注入后干净引入。
-- 接口稳定:加新语言时只新增分支,不破调用方。
+Design constraints:
+- this module depends on no lib/ internal module, so agent skill scripts can import it cleanly after sys.path
+  injection.
+- stable interface: adding a language only adds a branch, without breaking callers.
 """
 
 from __future__ import annotations
 
 import re
 
+# zh: CJK Unified Ideographs (basic block + Extension A) + CJK Compatibility Ideographs + CJK Symbols and Punctuation +
+# fullwidth forms + SIP plane CJK Ext B-H (rare / classical / rare name and place characters, U+20000-U+323AF)
 _ZH_UNIT_PATTERN = re.compile("[㐀-鿿豈-﫿　-〿＀-￯𠀀-𲎯]")
 
+# Word-counted languages such as en / vi / ru (Latin, Cyrillic scripts) use the unicode word boundary
 _LATIN_WORD_PATTERN = re.compile(r"\b\w+\b", re.UNICODE)
 
 
@@ -31,12 +35,13 @@ def _pattern_for(language: str | None) -> re.Pattern[str]:
 
 
 def count_reading_units(text: str, language: str | None) -> int:
-    """按源文语言数『阅读单位』。
+    """Count "reading units" per source language.
 
-    zh: 汉字 + CJK 标点 / 全角符号
-    en / vi / ru: unicode word-boundary 词数（数字计作词;缩写如 "don't" 会按 word-boundary
-        规则拆分为 ``don`` + ``t``。如需把缩写计为单一 token，需换用不同的正则。）
-    未知 / None / 空 language: 按 zh 路径处理(向后兼容老项目缺 source_language 的场景)
+    zh: Han characters + CJK punctuation / fullwidth symbols
+    en / vi / ru: unicode word-boundary word count (numbers count as words; contractions like "don't" are split by the
+        word-boundary rule into ``don`` + ``t``. Counting contractions as a single token needs a different regex.)
+    unknown / None / empty language: handled via the zh path (backward compatible with old projects lacking
+        source_language)
     """
     if not text:
         return 0

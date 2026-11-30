@@ -35,7 +35,6 @@ router = APIRouter()
 AssetType = Literal["character", "scene", "prop", "product"]
 
 #: Not-found key per asset type (existing keys; scenes keep the historical ``project_scene_*`` prefix).
-#: 各资产类型的不存在 key（沿用既有 key；场景保留历史前缀 ``project_scene_*``）。
 _ASSET_NOT_FOUND_KEYS: dict[str, str] = {
     "character": "character_not_found",
     "scene": "project_scene_not_found",

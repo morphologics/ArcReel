@@ -1,9 +1,10 @@
-"""按 Agent 工具集声明表驱动的双宿主一致性。
+"""Two-host consistency, driven by the Agent toolset declaration table.
 
-每条声明在 ArcReel Agent（内嵌 SDK server）与外部 Agent（远程 MCP）两侧投影出的名字、schema、
-描述、迁移阻断与结果信封必须一致；允许的差异只有远程 schema 的 ``project`` 与长任务附注。
-无 scope 声明（列出、创建项目）两侧都不带 ``project``。
-领域行为在 handler 的 ``ToolOutcome`` 层测，这里的 fake handler 只用于观察 adapter 是否原样透传。
+For every declaration, the name, schema, description, migration blocking and result envelope projected on both the
+ArcReel Agent (embedded SDK server) and the external Agent (remote MCP) must match; the only allowed differences are
+``project`` in the remote schema and the long-task note. Declarations without scope (list, create project) carry no
+``project`` on either side. Domain behaviour is tested at the handler's ``ToolOutcome`` layer; the fake handler here
+only observes whether the adapter passes through verbatim.
 """
 
 from __future__ import annotations
@@ -188,7 +189,7 @@ def _answering[DeclarationT: ToolDeclaration[Any, Any]](
 
 
 async def _call_server(server: Server, name: str, arguments: dict[str, Any]) -> types.CallToolResult:
-    """经 in-process server 的请求入口调用，拿到的就是模型能看到的 content 与 isError。"""
+    """Call through the in-process server's request entry; what comes back is the content and isError the model sees."""
     request = types.CallToolRequest(params=types.CallToolRequestParams(name=name, arguments=arguments))
     result = (await server.request_handlers[types.CallToolRequest](request)).root
     assert isinstance(result, types.CallToolResult)
@@ -303,6 +304,8 @@ async def test_invalid_arguments_are_rejected_as_the_same_invalid_request_by_bot
 ) -> None:
     declaration = GET_PROJECT_CONTENT
     arguments = {"unexpected": 1}
+    # Call via the in-process server really registered by the session: the MCP layer does no schema pre-validation; bad
+    # arguments are rejected by the request model.
     session_server = build_arcreel_mcp_server(project_name="demo", data_root=seeded_projects.data_root)["instance"]
 
     embedded = await _call_server(session_server, declaration.name, arguments)
@@ -409,7 +412,7 @@ async def test_patch_episode_script_reports_a_missing_script_as_script_not_found
 
 
 def _twin_services(seeded_projects: ProjectManager, tmp_path: Path) -> Services:
-    """同一初始状态的另一份项目根，让写入类工具在两宿主各跑一次、互不影响。"""
+    """Another project root with the same initial state, so write tools run once on each host without interfering."""
     root = tmp_path / "twin"
     shutil.copytree(seeded_projects.data_root, root, symlinks=True)
     twin = ProjectManager(root)
@@ -541,7 +544,9 @@ async def test_remote_missing_project_returns_invalid_project_before_the_handler
 async def test_embedded_terminal_generation_result_has_the_shape_remote_polling_reads_at_the_terminal_state(
     seeded_projects: ProjectManager, services: Services, db_factory
 ) -> None:
-    """长任务是唯一允许的结果差异：内嵌拿终态结果，远程拿批次句柄；两边的终态生成结果同形。"""
+    """Long tasks are the only allowed result difference: embedded gets the terminal result, remote gets a batch handle;
+    the terminal generation results on both sides have the same shape.
+    """
     project = seeded_projects.load_project("demo")
     project["characters"] = {"李四": {"description": ""}}
     seeded_projects.save_project("demo", project)
@@ -574,10 +579,12 @@ async def test_embedded_terminal_generation_result_has_the_shape_remote_polling_
         services,
     )
 
+    # Embedded: summary first, terminal result JSON after; all batches blocked means a result-level failure.
     terminal = _embedded_json(embedded)
     assert embedded.isError is True
     assert len(_texts(embedded)) == 2
     assert set(terminal) == {"generation_result", "batch_id"}
+    # Remote: get a batch handle immediately, poll the handle to the terminal state, then read the attached generation result.
     assert remote.isError is False
     assert set(remote.structuredContent) == {"generation_batch"}
     assert polled.value is not None
@@ -592,7 +599,9 @@ async def test_embedded_terminal_generation_result_has_the_shape_remote_polling_
 async def test_grid_list_only_preview_is_the_same_json_in_both_hosts(
     seeded_projects: ProjectManager, services: Services
 ) -> None:
-    """宫格预览不是生成结果：两宿主都立即拿到同一份规划文本，放在工具名下，没有批次可轮询。"""
+    """A grid preview is not a generation result: both hosts immediately get the same planning text under the tool name,
+    with no batch to poll.
+    """
     project = seeded_projects.load_project("demo")
     project.update(
         {
@@ -622,7 +631,7 @@ async def test_grid_list_only_preview_is_the_same_json_in_both_hosts(
 async def test_a_text_generation_dry_run_returns_the_same_prompt_in_both_hosts(
     seeded_projects: ProjectManager, services: Services, tmp_path: Path
 ) -> None:
-    """长任务的 dry_run 不提交批次：两宿主都立即拿到同一份 ``text_generation``，没有批次句柄。"""
+    """dry_run of a long task submits no batch: both hosts immediately get the same ``text_generation`` and no batch handle."""
     pending_scene = {
         "scene_id": "E1S01",
         "duration_seconds": 4,

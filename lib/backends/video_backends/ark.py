@@ -1,4 +1,4 @@
-"""ArkVideoBackend — 火山方舟 Ark 视频生成后端。"""
+"""ArkVideoBackend — Volcengine Ark video generation backend."""
 
 from __future__ import annotations
 
@@ -45,8 +45,19 @@ from lib.infra.retry import with_retry_async
 
 logger = logging.getLogger(__name__)
 
+# Data URI MIME of reference audio: officially wav / mp3 are accepted, requiring `data:audio/<format>;base64,<content>`
+# with a lowercase format. Asset upload already narrows to the same set of formats; here it is filled in from the
+# extension, and unknown extensions are rejected rather than guessed.
+# Deliberately kept separate from dashscope's same-named table: here mp3 is written audio/mp3 per the official example,
+# while dashscope uses the standard audio/mpeg; each provider has its own acceptance rule, and merging them into one
+# shared table would send one of them an unverified MIME.
 _REFERENCE_AUDIO_MIME_TYPES = {".wav": "audio/wav", ".mp3": "audio/mp3"}
 
+# Official estimation formula for Seedance video tokens ("Model pricing", video generation section):
+#   (input video duration + output video duration) × output video width × height × frame rate / 1024
+# Frame rate and output pixels per "resolution × aspect ratio" come from "Create video generation task API": output
+# frame rate 24; the 2.5 and 2.0 series differ only in the 480p 16:9 / 9:16 cells, and 2.5 has no 4k. When resolution
+# is not sent the API defaults to 720p. Settlement uses the completion_tokens reported by the provider.
 _SEEDANCE_FPS = 24
 _SEEDANCE_DEFAULT_RESOLUTION = "720p"
 _SEEDANCE_2_PIXELS: dict[tuple[str, str], tuple[int, int]] = {
@@ -81,6 +92,7 @@ _SEEDANCE_2_5_PIXELS: dict[tuple[str, str], tuple[int, int]] = {
     ("480p", "9:16"): (480, 854),
 }
 
+# Requested service tier value → price table service tier value: ``default`` in Ark requests is the standard tier.
 _CATALOG_SERVICE_TIERS = {"default": "standard"}
 
 
@@ -123,7 +135,7 @@ SEEDANCE_2_5 = SeedanceEndpoint(
 
 
 def _retry_ark_download(exc: Exception) -> bool:
-    """产物下载共用谓词 ⊕ Ark 特有的「任务已成功但产物未就绪」形态（400 video_not_ready）。"""
+    """Shared artifact download predicate ⊕ Ark's own "task succeeded but artifact not ready" form (400 video_not_ready)."""
     if (
         isinstance(exc, httpx.HTTPStatusError)
         and exc.response.status_code == 400
@@ -134,15 +146,15 @@ def _retry_ark_download(exc: Exception) -> bool:
 
 
 def _safe_create_params_for_log(create_params: dict[str, Any]) -> dict[str, Any]:
-    """请求参数的安全日志视图：content 数组按条目类型折叠成计数，不展开内嵌素材。
+    """Safe log view of the request parameters: the content array is folded into counts by item type, without expanding embedded materials.
 
-    content 里的图片与音频都是 base64 data URI。``format_kwargs_for_log`` 只截断长字符串、
-    不认识这层结构，直接交给它会把每个素材的 base64 前缀写进 info 日志（音频还可能带上
-    mp3 文件头的 ID3 元数据）。dashscope / vidu / minimax 三家各有同名的安全视图，同为
-    对齐 CodeQL clear-text-logging。
+    Images and audio in content are all base64 data URIs. ``format_kwargs_for_log`` only truncates long strings and does
+    not understand this structure; passing it directly would write each material's base64 prefix into the info log
+    (audio might even carry ID3 metadata from the mp3 header). dashscope / vidu / minimax each have a safe view of the
+    same name, likewise to satisfy CodeQL clear-text-logging.
 
-    prompt 是用户文本、不是素材，仍按 ``format_kwargs_for_log`` 的既有截断规则输出，
-    以保留排查生成效果时最常用的那一项。
+    The prompt is user text, not material, and is still output under ``format_kwargs_for_log``'s existing truncation
+    rules, keeping the item most often needed when troubleshooting generation results.
     """
     view = {key: value for key, value in create_params.items() if key != "content"}
     content = create_params.get("content")
@@ -223,7 +235,9 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
     ):
         self._client = create_ark_client(api_key=api_key, base_url=base_url, transport_layer=transport_layer)
         self._transport_layer = transport_layer
+        # When a resumed run replays the submit domain, a separate client must be built with the same credentials (the SDK binds base_url at construction and has no public way to change the domain).
         self._api_key = api_key
+        # Domain this instance's requests actually go to, with the same normalization as create_ark_client; stored together with job_id on submit.
         self._base_url = ark_base_url(base_url)
         if not model:
             raise ValueError("ArkVideoBackend requires a model")
@@ -316,7 +330,7 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
         return self.video_capabilities_for_model(self._model)
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """生成视频。任务创建和轮询阶段分离重试，避免瞬态错误导致重建任务。"""
+        """Generate a video. Task creation and polling phases retry separately, so transient errors do not cause the task to be recreated."""
         try:
             provider_task_id = await self._create_task(request)
         except Exception as exc:
@@ -326,14 +340,16 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
             if rejection is not None:
                 raise rejection from exc
             raise
+        # Also write back the domain actually requested this time: resume replays it; otherwise changing base_url mid-flight would query the old task on the new domain.
         await self._persist_provider_job_id(request, provider_task_id, provider=PROVIDER_ARK, endpoint=self._base_url)
         return await self._poll_until_done(provider_task_id, request)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """接续已 submit 的 Ark task：仅 poll + 下载。
+        """Resume an already submitted Ark task: only poll + download.
 
-        Ark 端 task 不存在/已过期通常表现为 SDK 抛 404 类异常或返回 status='expired'；
-        本接口在 _poll_until_done 内识别后者，前者由本方法拦截转 ResumeExpiredError。
+        A nonexistent/expired task on the Ark side usually shows up as the SDK raising a 404-type exception or returning
+        status='expired'; this interface recognizes the latter inside _poll_until_done, and the former is intercepted by
+        this method and converted to ResumeExpiredError.
         """
         try:
             return await self._poll_until_done(job_id, request)
@@ -344,12 +360,22 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
 
     @with_retry_async()
     async def _create_task(self, request: VideoGenerationRequest) -> str:
-        """创建 Ark 视频生成任务（带重试保护）。"""
+        """Create an Ark video generation task (with retry protection)."""
+        # 1. Build content list
         content: list[dict[str, Any]] = [{"type": "text", "text": request.prompt}]
 
+        # The Ark video API requires each image_url item to carry a top-level `role` field
+        # (first_frame / last_frame / reference_image), otherwise 400 InvalidParameter.
+        # Existence checks and image reading/encoding are blocking I/O, offloaded to a thread as a whole.
         content.extend(await asyncio.to_thread(self._build_image_content, request))
 
         if request.reference_audio_files:
+            # Audio items and image items share the content array, each numbered independently by type: "audio N" in the prompt
+            # means the N-th type="audio_url" item (official "Quick start" prompt rules). So the original order of
+            # reference_audio_files must be kept here without skipping any clip: skipping would shift all the reference text the
+            # orchestration layer assembled, putting character A's voice on character B. gather returns in argument order, so
+            # concurrency does not affect the numbering. Reading a whole audio clip for base64 encoding is blocking I/O, offloaded
+            # to a thread clip by clip.
             audio_data_uris = await asyncio.gather(
                 *[
                     asyncio.to_thread(
@@ -370,6 +396,10 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
                 for data_uri in audio_data_uris
             )
 
+        # Aspect ratio first: ratio is a separate SDK field decided directly by aspect_ratio; resolution is only the
+        # resolution tier, orthogonal to ratio (the SDK computes pixels from ratio×resolution internally); the ratio is not
+        # squeezed into a pixel size, so there is no size bug.
+        # 2. Build API params
         create_params = {
             "model": self._model,
             "content": content,
@@ -385,6 +415,7 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
         if request.seed is not None:
             create_params["seed"] = request.seed
 
+        # 3. Create task (sync SDK call, run in executor)
         logger.info(
             "Calling %s video SDK kwargs=%s", self.name, format_kwargs_for_log(_safe_create_params_for_log(create_params))
         )
@@ -397,15 +428,15 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
 
     @staticmethod
     async def _download_video_with_retry(video_url: str, output_path) -> None:
-        """单独重试视频下载，避免下载失败导致重新生成视频而浪费额度。
+        """Retry the video download separately, so a download failure does not regenerate the video and waste quota.
 
-        Ark 的视频 URL 在任务 succeeded 后可能仍未就绪，此时返回的是 400 video_not_ready
-        而非产物通道常见的 403/404，故在共用谓词之上补这一条。
+        Ark's video URL may still not be ready after the task succeeded; it then returns 400 video_not_ready rather than the
+        403/404 common on artifact channels, so this case is added on top of the shared predicate.
         """
         await download_video(video_url, output_path, label="Ark", retry_if=_retry_ark_download)
 
     def _build_image_content(self, request: VideoGenerationRequest) -> list[dict[str, Any]]:
-        """首帧 / 尾帧 / 参考图 → image_url 条目（同步：读本地图片，调用方放线程里跑）。"""
+        """First frame / last frame / reference images → image_url items (sync: reads local images; the caller runs it in a thread)."""
         asset_uris = _reference_asset_uris(request)
         if any(asset_uris) and REFERENCE_IMAGE_ROLE not in self.provider_asset_roles:
             raise ValueError(f"model {self._model} does not accept provider asset references")
@@ -427,11 +458,12 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
 
     @contextmanager
     def _polling_client(self, request: VideoGenerationRequest) -> Generator[Any]:
-        """轮询用的 SDK client：续跑且提交域名与当下配置不同时，按同一份凭据另建一个绑定提交域名的。
+        """SDK client for polling: when resuming and the submit domain differs from the current config, build another one bound to the submit domain with the same credentials.
 
-        任务 id 只在创建它的 endpoint 上可查，用户在途改 base_url 后按新域名去轮旧任务会 404，
-        被 ``resume_video`` 误判成过期。提交路径的 ``submitted_base_url`` 恒 None，沿用实例 client。
-        另建的 client 持有独立连接池，轮询结束即关闭。
+        A task id can only be queried on the endpoint that created it; after the user changes base_url mid-flight, polling
+        the old task on the new domain would 404 and be misjudged as expired by ``resume_video``. On the submit path
+        ``submitted_base_url`` is always None and the instance client is used. The separately built client has its own
+        connection pool and is closed when polling ends.
         """
         submitted = request.submitted_base_url
         if not submitted or ark_base_url(submitted) == self._base_url:
@@ -444,7 +476,7 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
             client.close()
 
     async def _poll_until_done(self, task_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """轮询任务状态直到完成，瞬态错误仅重试当次轮询请求。"""
+        """Poll the task status until done; transient errors only retry the current poll request."""
         with self._polling_client(request) as client:
             result = await poll_with_retry(
                 poll_fn=lambda: asyncio.to_thread(client.content_generation.tasks.get, task_id=task_id),
@@ -457,9 +489,11 @@ class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
                 ),
             )
 
+        # Download video
         video_url = result.content.video_url
         await self._download_video_with_retry(video_url, request.output_path)
 
+        # Extract result metadata
         seed = getattr(result, "seed", None)
         usage_tokens = None
         if hasattr(result, "usage") and result.usage:
@@ -502,12 +536,11 @@ SEEDANCE_BACKENDS: Mapping[str, type[ArkVideoBackend]] = {
 
 
 def _is_ark_not_found(exc: BaseException) -> bool:
-    """识别 Ark 任务「不存在 / 已过期」响应。
+    """Recognize Ark's task "not found / expired" response.
 
-    精确匹配官方稳定 ``task_not_found`` 错误码；移除宽泛的 ``"not found"`` 子串兜底，
-    避免业务侧错误（如 reference image not found）被误判为 provider 端任务过期。
-    ``expired`` 字串保留：Ark 自身 ``_poll_until_done`` 把 status in (failed, expired)
-    转成 ``RuntimeError("Ark 任务失败 ... status=expired")``，要靠该字串识别回 ResumeExpiredError。
+    Exact match on the official stable ``task_not_found`` error code; the broad ``"not found"`` substring fallback was
+    removed, so business-side errors (such as reference image not found) are not misjudged as provider-side task expiry.
+    The ``expired`` string is kept: Ark's own ``_poll_until_done`` turns status in (failed, expired) into
     """
     status_code = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
     if status_code == 404:

@@ -91,7 +91,9 @@ class MigrationSkippedArtifact(BaseModel):
 
 
 def skipped_artifact_identity(key: ArtifactKey) -> SkippedArtifactIdentity:
-    """一件产物在迁移报告里的身份：产物种类、集号（项目级产物为空）与资源 id。"""
+    """An artifact's identity in the migration report: artifact kind, episode number (empty for project-level
+    artifacts) and resource id.
+    """
 
     episode = key.components[0]
     return (key.kind.value, episode if type(episode) is int else None, str(key.components[-1]))
@@ -234,13 +236,16 @@ def build_migration_report(
     )
 
 
+#: Artifact kinds whose resource id is the script entry id: when the entry needs replan, they are not in the report.
 _UNIT_ARTIFACT_KINDS = frozenset(
     {ArtifactKind.EPISODE_STORYBOARD.value, ArtifactKind.EPISODE_VIDEO.value, ArtifactKind.EPISODE_AUDIO.value}
 )
 
 
 def _units_needing_replan(project_dir: Path) -> frozenset[tuple[int, str]]:
-    """绑定剧本里带 ``needs_replan`` 标记的条目，按（集号, 条目 id）。读不出的剧本不贡献条目。"""
+    """Entries flagged ``needs_replan`` in the bound scripts, keyed by (episode number, entry id). Unreadable scripts
+    contribute no entries.
+    """
 
     try:
         project = json.loads((project_dir / "project.json").read_bytes())
@@ -262,6 +267,8 @@ def _units_needing_replan(project_dir: Path) -> frozenset[tuple[int, str]]:
         except (OSError, ValueError):
             continue
         if not isinstance(script, dict):
+            # A script whose root is not an object is equally unreadable: when the migration chain fails, this is where its
+            # incomplete report is being written, and it must not mask the chain's own failure.
             continue
         try:
             items, id_field, _kind = resolve_items(script)
@@ -386,6 +393,8 @@ def extend_migration_report(
     earlier report does not cover them.
     """
 
+    # Skips whose basis can't be computed are not shown to the user, and merging them in would drop them at write
+    # time anyway; filter them first so they don't make an acknowledged report reappear.
     skipped = [item for item in skipped if item.category is not None]
     report = load_migration_report(project_dir)
     if report is None:

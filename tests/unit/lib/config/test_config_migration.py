@@ -71,7 +71,7 @@ async def test_migrate_max_workers_to_all_configured_providers(db_session: Async
 
 
 async def test_migrate_aistudio_001_to_preview(db_session: AsyncSession, tmp_path: Path):
-    """AI Studio 的 001 后缀应迁移为 preview。"""
+    """AI Studio's 001 suffix should be migrated to preview."""
     data = {
         "overrides": {
             "video_backend": "aistudio",
@@ -87,7 +87,7 @@ async def test_migrate_aistudio_001_to_preview(db_session: AsyncSession, tmp_pat
 
 
 async def test_migrate_noop_if_no_file(db_session: AsyncSession, tmp_path: Path):
-    """源文件不存在：迁移直接返回，不抛错也不落任何配置行。"""
+    """Source file missing: the migration returns directly, neither raising nor writing any config rows."""
     nonexistent = tmp_path / ".system_config.json"
 
     assert await migrate_json_to_db(db_session, nonexistent.parent) is None

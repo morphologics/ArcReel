@@ -220,6 +220,12 @@ async def enqueue_task_only(
     if not await queue.is_worker_online(name=lease_name):
         raise WorkerOfflineError("queue worker is offline")
 
+    # image_edit shares one task_type across four asset types + storyboard, and resource_id namespaces don't exclude each
+    # other (a character and a prop may have the same name); the top-level resource_type is part of the dedup/occupancy match
+    # key (see lib/generation/generation_queue.py::enqueue_task), backfilled from payload.resource_type rather than requiring
+    # every caller to pass it again -- direct queue.enqueue_task() calls in the route layer already pass it explicitly; this
+    # fills in the paths enqueued via enqueue_task_only()/enqueue_and_wait()/batch_enqueue_and_wait() (currently the SDK
+    # edit_images tool), so same-named resources of different types are not misjudged as duplicate tasks.
     raw_resource_type = (payload or {}).get("resource_type")
     resource_type = raw_resource_type if isinstance(raw_resource_type, str) and raw_resource_type else None
 
@@ -252,11 +258,11 @@ async def get_active_tasks_for_resources(
     user_id: str = DEFAULT_USER_ID,
     queue: GenerationQueue | None = None,
 ) -> list[dict[str, Any]]:
-    """查询命中入队去重键、当前处于活动态（queued/running）的任务。
+    """Query tasks that hit the enqueue dedup key and are currently active (queued/running).
 
-    match 条件与 ``GenerationQueue.enqueue_task`` 的唯一索引去重口径一致（``resource_type``
-    固定 None——调用方均非 image_edit 任务，不占用该维度）。供调用方在真正入队前探测冲突并
-    拒绝，不消费也不影响任务本身的去重状态。
+    The match conditions are consistent with the unique-index dedup rule of ``GenerationQueue.enqueue_task``
+    (``resource_type`` fixed to None -- callers are never image_edit tasks and don't occupy that dimension). Lets callers
+    probe for conflicts and reject before actually enqueuing; it neither consumes nor affects the task's own dedup state.
     """
     queue = queue or get_generation_queue()
     return await queue.get_active_tasks_for_resources(
@@ -284,6 +290,7 @@ def _run_sync(coro):
         loop = None
 
     if loop is not None and loop.is_running():
+        # Already inside an event loop — create a new thread to run the coroutine.
         import concurrent.futures
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
@@ -306,9 +313,15 @@ def enqueue_and_wait_sync(**kwargs) -> dict[str, Any]:
     return _run_sync(enqueue_and_wait(**kwargs))
 
 
+# Task types whose prompt is a *video* prompt (string or structured action object);
+# everything else carries an *image* prompt (string or structured scene object), and
+# plain-string-only asset prompts still flow through the image branch (no scene key).
 _VIDEO_TASK_TYPES = frozenset({"video"})
 _IMAGE_STRUCTURED_TASK_TYPES = frozenset({"storyboard"})
+# Narration synthesis task: text is by default read by the execution layer from the script's novel_text, so prompt may be omitted;
+# when passed explicitly it must be a non-empty string (overriding the text to synthesise).
 _TTS_TASK_TYPES = frozenset({"tts"})
+# Sheet task: the description is read by the execution layer from the entry stored in the project; enqueue takes no prompt and the payload stores no snapshot.
 _ASSET_SHEET_TASK_TYPES = frozenset(ASSET_SPECS)
 
 
@@ -323,6 +336,8 @@ def _validate_prompt(task_type: str, prompt: str | dict[str, Any] | None) -> Non
         if isinstance(prompt, dict):
             if not is_structured_video_prompt(prompt):
                 raise TaskSpecValidationError("video_prompt_must_be_string_or_action_object")
+            # ``or ""`` rather than a default argument: with ``{"action": null}`` get returns None,
+            # and ``str(None)`` would give the truthy string "None", bypassing the empty check.
             if not str(prompt.get("action") or "").strip():
                 raise TaskSpecValidationError("video_prompt_action_empty")
             dialogue = prompt.get("dialogue")
@@ -352,12 +367,15 @@ def _validate_prompt(task_type: str, prompt: str | dict[str, Any] | None) -> Non
     if task_type in _IMAGE_STRUCTURED_TASK_TYPES and isinstance(prompt, dict):
         if not is_structured_image_prompt(prompt):
             raise TaskSpecValidationError("prompt_must_be_string_or_scene_object")
+        # Share the scene criterion with the render outlet, so the accepted sets at enqueue and execution are identical;
+        # enqueue takes no normalised snapshot, and the projection is re-obtained from script_file at execution.
         try:
             require_storyboard_scene(prompt)
         except ValueError as exc:
             raise TaskSpecValidationError("prompt_scene_empty") from exc
         return
 
+    # String-form storyboard and image-edit prompts: non-empty string.
     if isinstance(prompt, str):
         if not prompt.strip():
             raise TaskSpecValidationError("prompt_text_empty")
@@ -379,16 +397,19 @@ class TaskSpecValidationError(ValueError):
         self.params = params
 
 
+#: Resources whose artifact id is naturally hierarchical -> number of segments. The segment count comes from the source of
+#: truth of the on-disk shape: a derivative sheet's id is ``base/derivative``, saved as
+#: ``characters/derivatives/{base}/{derivative}.png``, and each of the two segments is a valid asset name.
 _HIERARCHICAL_RESOURCE_ID_SEGMENTS: dict[str, int] = {
     DERIVATIVE_TASK_TYPE: resource_id_segments(CHARACTER_DERIVATIVE_RESOURCE_TYPE)
 }
 
 
 def _expected_resource_id_segments(task_type: str, extra_payload: Mapping[str, Any] | None) -> int:
-    """该请求的 resource_id 应有几段。
+    """How many segments this request's resource_id should have.
 
-    ``image_edit`` 跨多类资源共用一个 task_type，寻址的资源由 ``payload.resource_type``
-    指明；其余任务类型自身即资源类型。
+    ``image_edit`` shares one task_type across several resource types, and the addressed resource is given by
+    ``payload.resource_type``; for other task types the task type itself is the resource type.
     """
     resource = str((extra_payload or {}).get("resource_type") or "") if task_type == "image_edit" else task_type
     return _HIERARCHICAL_RESOURCE_ID_SEGMENTS.get(resource, 1)
@@ -410,6 +431,7 @@ class TaskSpec:
     payload: dict[str, Any] | None = None
     script_file: str | None = None
     source: str = "skill"
+    # Express dependency by resource_id; auto-resolved to task_id during enqueue.
     dependency_resource_id: str | None = None
     dependency_group: str | None = None
     dependency_index: int | None = None
@@ -440,8 +462,15 @@ class TaskSpec:
         both the WebUI routes and the SDK spec builders construct through here so the
         rules can't diverge. Raises :class:`TaskSpecValidationError` on invalid input.
         """
+        # An all-whitespace id is just as unusable as an empty one: it is non-empty and passes the character check below, but
+        # would become a whitespace filename segment at execution. Emptiness is always judged on the stripped value, so call sites need not each strip.
         if not resource_id.strip():
             raise TaskSpecValidationError("resource_id_required")
+        # At execution resource_id is a segment of the artifact path: a value containing path separators or .. would only be
+        # rejected by safe_join when the worker builds the path, by which time healthy tasks of the same batch are already running
+        # and billed. The structural guard rejects it right here, folding it into that unit's admission problem code like other
+        # structural problems. Task types with hierarchical ids apply the same rule per segment (fixed segment count, no separators
+        # within a segment), without relaxing the constraint on a single segment.
         expected_segments = _expected_resource_id_segments(task_type, extra_payload)
         segments = resource_id.split("/") if expected_segments > 1 else [resource_id]
         if len(segments) != expected_segments or any(
@@ -451,13 +480,19 @@ class TaskSpec:
             raise TaskSpecValidationError("invalid_resource_id", resource_id=resource_id)
         _validate_prompt(task_type, prompt)
 
+        # extra_payload must not carry reserved keys already validated at the guard point, otherwise callers could bypass the
+        # single guard point and enqueue unvalidated prompt / script_file.
         reserved = {"prompt", "script_file"}
+        # The tts execution layer reads payload.text before prompt (drain channel for historical tasks); new enqueues always use
+        # the validated prompt, and extra_payload.text may not be used to bypass structural validation.
         if task_type in _TTS_TASK_TYPES:
             reserved = reserved | {"text"}
         if extra_payload and (conflict := reserved & extra_payload.keys()):
             raise ValueError(f"extra_payload contains reserved keys: {', '.join(sorted(conflict))}")
 
         payload: dict[str, Any] = dict(extra_payload) if extra_payload else {}
+        # reference_video's prompt is mutable script content: here the current text is used only for the structural guard; the
+        # task only stores the unit locator and request options, and the worker rereads the latest shots by script_file + resource_id when it starts.
         if task_type != "reference_video" and task_type not in _ASSET_SHEET_TASK_TYPES:
             payload["prompt"] = prompt
         if script_file is not None:
@@ -494,7 +529,7 @@ class BatchTaskResult:
 
     resource_id: str
     task_id: str
-    status: str
+    status: str  # "succeeded" | "failed" | "cancelled" | "interrupted"
     result: dict[str, Any] | None = None
     error: str | None = None
     task: dict[str, Any] | None = None
@@ -643,6 +678,8 @@ async def _enqueue_sequentially(
                         resource_id=pending.unit_id or pending.resource_id,
                         task_id="",
                         status="failed",
+                        # detail and the two defaults of ``enqueue_problem`` are both English: it is a contract field
+                        # for Agents and troubleshooting; the user-readable sentence is localised by each side from the problem code.
                         error=f"batch enqueue stopped at '{spec.resource_id}'; this target was never queued",
                         enqueue_interrupted=True,
                     )
@@ -798,6 +835,7 @@ async def batch_enqueue_and_wait(
     """
     if not specs:
         return [], []
+    # Phase 1 — Sequential enqueue (dependency resolution requires order).
     enqueued, enqueue_failures = await _enqueue_sequentially(
         project_name=project_name,
         specs=specs,
@@ -810,6 +848,8 @@ async def batch_enqueue_and_wait(
         on_enqueued()
     task_ids = {item.unit_id or item.resource_id: item.task_id for item in enqueued}
 
+    # Phase 2 — Parallel wait via asyncio.gather (single event loop), only for
+    # specs that actually reached the queue.
     enqueued_specs = [spec for spec in specs if (spec.unit_id or spec.resource_id) in task_ids]
 
     async def _wait_one(spec: TaskSpec) -> BatchTaskResult:
@@ -819,6 +859,10 @@ async def batch_enqueue_and_wait(
             task = await wait_for_task(tid, queue=queue)
             return _task_result_from_finished(task, unit_id, tid)
         except (TaskWaitTimeoutError, WorkerOfflineError) as exc:
+            # wait_for_task just confirmed before raising that the task is still not terminal (not succeeded/failed/cancelled) --
+            # this is an interrupted wait, not a provider-decided failure, so a separate status distinguishes it, letting
+            # record_batch_outcomes report INTERRUPTED rather than FAILED, so downstream does not blindly retry a task that may
+            # still land normally and cause a duplicate paid submission.
             return BatchTaskResult(
                 resource_id=unit_id,
                 task_id=tid,

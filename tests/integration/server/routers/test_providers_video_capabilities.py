@@ -1,4 +1,4 @@
-"""providers 路由的无项目 video-capabilities 查询。"""
+"""Project-less video-capabilities query of the providers routes."""
 
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
@@ -46,7 +46,7 @@ def _client(monkeypatch, *, side_effect=None) -> TestClient:
 
 @pytest.fixture
 def real_resolver_client(db_engine, monkeypatch) -> TestClient:
-    """真实 ConfigResolver + 内存 DB：成功路径不替换仓库内协作者。"""
+    """Real ConfigResolver + in-memory DB: the success path replaces no in-repo collaborators."""
     monkeypatch.setattr(providers, "async_session_factory", async_sessionmaker(db_engine, expire_on_commit=False))
     return TestClient(_app())
 
@@ -76,7 +76,9 @@ class TestGetModelVideoCapabilities:
         assert detail == zh_errors.MESSAGES["video_model_capabilities_unresolved"].format(value="grok/unknown")
 
     def test_model_not_in_catalog_returns_reselect_400(self, monkeypatch):
-        """模型不在供应商清单中：交 app 级 handler 返回要求重新选择模型的 400，不被通用 422 吞掉。"""
+        """Model not in the provider list: the app-level handler returns a 400 asking to reselect the model, not swallowed by
+        a generic 422.
+        """
         with _client(
             monkeypatch,
             side_effect=ModelNotInCatalogError(provider_id="grok", model_id="grok-retired", media_type="video"),
@@ -109,10 +111,12 @@ class TestGetModelVideoCapabilities:
 
 
 class TestRealResolverResponse:
-    """成功路径走真实 ConfigResolver + registry，覆盖响应体经 JSON 序列化后的实际形状。"""
+    """The success path runs the real ConfigResolver + registry, covering the actual shape of the response body after JSON
+    serialization.
+    """
 
     def test_returns_narrowed_durations_with_exclusion_reasons(self, real_resolver_client):
-        """声明全集原样回传，收窄结果与成因由 duration_constraints 表达。"""
+        """The full declared set is returned as is; the narrowed result and causes are expressed by duration_constraints."""
         with real_resolver_client as client:
             resp = client.get(
                 "/api/v1/providers/video-capabilities",
@@ -123,6 +127,8 @@ class TestRealResolverResponse:
         assert body["provider_id"] == "gemini-vertex"
         assert body["model"] == "veo-3.1-generate-001"
         assert body["supported_durations"] == [4, 6, 8]
+        # excluded has int keys on the Python side; after JSON they can only be string keys, and the frontend looks them up
+        # by String(duration).
         assert body["duration_constraints"] == {
             "resolution": "1080p",
             "uses_reference_images": False,
@@ -153,9 +159,10 @@ class TestRealResolverResponse:
         )
 
     def test_reference_path_narrows_by_the_r2v_bucket(self, real_resolver_client):
-        """参考图路径按 r2v 桶求值。
+        """The reference image path evaluates by the r2v bucket.
 
-        取 720p：该档位本身不收窄时长，剔除成因只来自参考图约束。
+        Using 720p: that tier itself does not narrow durations, so exclusion causes come only from reference image
+        constraints.
         """
         with real_resolver_client as client:
             resp = client.get(
@@ -170,7 +177,9 @@ class TestRealResolverResponse:
         assert constraints["excluded"] == {"4": "reference", "6": "reference"}
 
     def test_reference_path_without_resolution_applies_no_resolution_constraint(self, real_resolver_client):
-        """参考图路径未选档位时请求不携带分辨率：只剩参考图约束。"""
+        """When no tier is chosen on the reference image path the request carries no resolution: only reference image
+        constraints remain.
+        """
         with real_resolver_client as client:
             resp = client.get(
                 "/api/v1/providers/video-capabilities",
@@ -183,7 +192,7 @@ class TestRealResolverResponse:
         assert constraints["excluded"] == {"4": "reference", "6": "reference"}
 
     def test_no_project_preferences_are_null(self, real_resolver_client):
-        """无项目上下文：项目偏好字段为 None，不借用任何项目的已保存档位。"""
+        """No project context: project preference fields are None, borrowing no project's saved tier."""
         with real_resolver_client as client:
             resp = client.get("/api/v1/providers/video-capabilities", params={"video_backend": VEO})
         assert resp.status_code == 200
@@ -211,7 +220,9 @@ class TestRealResolverResponse:
 async def test_duration_constraints_equal_facts_of_the_saved_candidate(
     db_engine, monkeypatch, uses_reference_images, resolution
 ):
-    """创建向导预览的收窄结果，等于把候选模型与分辨率存进项目后该桶视频请求事实的结果。"""
+    """The narrowed result previewed by the creation wizard equals the bucket's video request facts after saving the
+    candidate model and resolution into a project.
+    """
     factory = async_sessionmaker(db_engine, expire_on_commit=False)
     monkeypatch.setattr(providers, "async_session_factory", factory)
     params = {"video_backend": VEO, "uses_reference_images": str(uses_reference_images).lower()}
@@ -240,7 +251,7 @@ async def test_duration_constraints_equal_facts_of_the_saved_candidate(
 
 
 def test_facts_failure_reports_its_problem_code(real_resolver_client, set_video_request_facts):
-    """候选所在桶的视频请求事实解析不出时，按问题码返回本地化 422。"""
+    """When the video request facts of the candidate's bucket cannot be resolved, return a localized 422 by problem code."""
     set_video_request_facts(
         VideoRequestFactsFailure(
             "reference_supported_durations_incompatible",

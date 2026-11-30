@@ -71,8 +71,6 @@ GENERATION_MEDIA_TYPES: tuple[str, ...] = ("image", "video", "audio")
 
 #: Version-history resource type (``lib.project.resource_paths``) of each generation task type. Image edits name the
 #: edited kind in ``tasks.resource_type`` (singular, like the task types), mapped through the same table.
-#: 各生成任务类型对应的版本历史资源类型（``lib.project.resource_paths``）。改图任务在 ``tasks.resource_type`` 里写明改的是哪类
-#: （单数，同任务类型），经同一张表映射。
 RESOURCE_TYPE_BY_TASK_TYPE: dict[str, str] = {
     "storyboard": "storyboards",
     "video": "videos",
@@ -152,7 +150,6 @@ def build_request_snapshot(
     按项目此刻的状态取一条媒体生成任务的请求快照（同步：读 ``project.json``、任务有剧本时读剧本、读一次 ``versions.json``）。
     数据读不了时抛出；失败即不存快照由调用方决定。"""
     # Local import: lib.config pulls in the backend assembly; the read side of this module does not need it.
-    # 局部导入：lib.config 会拉进后端装配；本模块的读侧用不到。
     from lib.config.resolver import VIDEO_MODEL_OVERRIDE_KEY
 
     payload = dict(payload or {})
@@ -254,7 +251,6 @@ class _Builder:
         if not isinstance(text, str):
             return
         # Local import: the text parser pulls in the reference-video request projection, which only these tasks need.
-        # 局部导入：正文解析会拉进参考生视频的请求投影，只有这类任务需要。
         from lib.script.reference_video.text_parser import derive_references_from_text
 
         catalog = build_reference_catalog(self.project)
@@ -323,7 +319,6 @@ class _Builder:
             return resolve_video_aspect_ratio(self.project, "videos")
         if kind in ASSET_SPECS or kind == DERIVATIVE_TASK_TYPE:
             # Local import: generation_input is a heavy module; only its constant is needed here.
-            # 局部导入：generation_input 较重，这里只要它的常量。
             from lib.artifacts.generation_input import ASSET_SHEET_CANVAS_RATIO
 
             return ASSET_SHEET_CANVAS_RATIO
@@ -362,7 +357,6 @@ class _Builder:
         entry = catalog.lookup(asset_type, name)
         if entry is None:
             # Declared but not registered: kept, so the record shows what the request named.
-            # 声明了却未登记：照样记下，记录里能看到请求点了什么名。
             self._add("asset_sheet", ASSET_SPECS[asset_type].subdir, name, None, registered=False)
             return
         sheet = entry.asset.get(entry.spec.sheet_field)

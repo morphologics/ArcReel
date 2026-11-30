@@ -1,6 +1,6 @@
-"""TaskRepository SQL WHERE 守卫状态机测试。
+"""TaskRepository SQL WHERE guard state machine tests.
 
-只验证外部可观察行为：合法源 → rows=1 + DB 变化；非法源 → rows=0 + DB 不变。
+Only externally observable behaviour is checked: valid source → rows=1 + DB change; invalid source → rows=0 + DB unchanged.
 """
 
 from __future__ import annotations
@@ -62,12 +62,13 @@ class TestRepoStateMachineGuards:
             payload={},
             script_file="ep1.json",
         )
+        # queued → cancelled
         assert await repo.finalize_interrupted(t["task_id"]) == 1
         assert (await repo.get(t["task_id"]))["status"] == "cancelled"
         assert await repo.finalize_interrupted(t["task_id"]) == 0
 
     async def test_finalize_interrupted_rejects_terminal(self, db_session):
-        """从 succeeded/failed 等终态不可转入 cancelled。"""
+        """Terminal states such as succeeded/failed cannot transition to cancelled."""
         repo = TaskRepository(db_session)
         t = await repo.enqueue(
             project_name="demo",
@@ -134,8 +135,9 @@ class TestRepoStateMachineGuards:
         assert refreshed["provider_endpoint"] is None
 
     async def test_persist_provider_job_id_writes_endpoint_alongside(self, db_session):
-        """自定义供应商的 endpoint 与 job_id 同一次写入落地——两者必须同时可见，
-        否则续跑拿得到 job_id 却判不出协议是否已被换掉。"""
+        """A custom provider's endpoint and job_id land in the same write; both must be visible together,
+        otherwise a resume gets the job_id but cannot tell whether the protocol has been swapped.
+        """
         repo = TaskRepository(db_session)
         t = await repo.enqueue(
             project_name="demo",
@@ -152,7 +154,7 @@ class TestRepoStateMachineGuards:
         assert refreshed["provider_endpoint"] == "openai-video"
 
     async def test_persist_provider_job_id_without_endpoint_keeps_existing(self, db_session):
-        """endpoint 传 None 不清空已有值——清空等于放弃比对，比保留旧值更危险。"""
+        """Passing None for endpoint does not clear the existing value; clearing means giving up the comparison, which is more dangerous than keeping the old value."""
         repo = TaskRepository(db_session)
         t = await repo.enqueue(
             project_name="demo",
@@ -169,7 +171,7 @@ class TestRepoStateMachineGuards:
         assert refreshed["provider_endpoint"] == "openai-video"
 
     async def test_persist_provider_job_id_writes_base_url_alongside_endpoint(self, db_session):
-        """自定义供应商两个维度分列落地：endpoint 位存协议标识，域名存 submitted_base_url。"""
+        """The two dimensions of a custom provider land in separate columns: the endpoint slot stores the protocol id, the domain goes into submitted_base_url."""
         repo = TaskRepository(db_session)
         t = await repo.enqueue(
             project_name="demo",
@@ -192,7 +194,7 @@ class TestRepoStateMachineGuards:
         assert refreshed["submitted_base_url"] == "https://custom-a.example.com/api/v1"
 
     async def test_persist_provider_job_id_without_base_url_keeps_existing(self, db_session):
-        """base_url 传 None 不清空已有值——清空等于放弃回放，续跑会退回按当下配置的域名轮询。"""
+        """Passing None for base_url does not clear the existing value; clearing means giving up the replay, and a resume would fall back to polling the currently configured domain."""
         repo = TaskRepository(db_session)
         t = await repo.enqueue(
             project_name="demo",
@@ -282,7 +284,7 @@ class TestRepoStateMachineGuards:
         assert (await repo.get(t2["task_id"]))["status"] == "queued"
 
     async def test_claim_next_excludes_pool_full_providers(self, db_session):
-        """claim_next 用 pool_full_providers 黑名单：排除池满 provider；NULL 和未知 provider 不受影响。"""
+        """claim_next uses the pool_full_providers blocklist: providers with a full pool are excluded; NULL and unknown providers are unaffected."""
         repo = TaskRepository(db_session)
         t1 = await repo.enqueue(
             project_name="demo",
@@ -301,6 +303,7 @@ class TestRepoStateMachineGuards:
             payload={},
             script_file="ep1.json",
         )
+        # Unknown provider (e.g. the custom provider was deleted but the DB still holds the provider_id)
         t3 = await repo.enqueue(
             project_name="demo",
             task_type="storyboard",
@@ -310,10 +313,12 @@ class TestRepoStateMachineGuards:
             script_file="ep1.json",
             provider_id="custom-deleted",
         )
+        # gemini pool full → blocklist contains gemini-aistudio; t1 should be skipped and t2 (NULL) claimed FIFO
         first = await repo.claim_next("image", pool_full_providers=frozenset({"gemini-aistudio"}))
         assert first is not None
         assert first["task_id"] == t2["task_id"]
 
+        # Continue: still only gemini's pool is full, t1 cannot be claimed, t3 (custom-deleted is not on the blocklist) should be claimed
         await repo.mark_succeeded(t2["task_id"], {})
         second = await repo.claim_next("image", pool_full_providers=frozenset({"gemini-aistudio"}))
         assert second is not None
@@ -325,7 +330,7 @@ class TestRepoStateMachineGuards:
         assert third["task_id"] == t1["task_id"]
 
     async def test_claim_next_filters_reference_task_by_recorded_provider(self, db_session):
-        """参考生视频与其它任务同一口径：按排队记录的 provider 过滤，不为现状推算放行。"""
+        """Reference-to-video uses the same measure as other tasks: filtered by the provider recorded at queue time, not let through by re-deriving from the current state."""
         repo = TaskRepository(db_session)
         await repo.enqueue(
             project_name="demo",
@@ -355,7 +360,7 @@ class TestRepoStateMachineGuards:
         assert claimed["task_id"] == ready["task_id"]
 
     async def test_finalize_interrupted_from_running(self, db_session):
-        """进程级打断把 running 直接落 cancelled，任务不会停在 running 被重启自愈反复拉起。"""
+        """A process-level interruption takes running straight to cancelled, so the task does not stay running and get repeatedly revived by the restart self-heal."""
         repo = TaskRepository(db_session)
         t = await repo.enqueue(
             project_name="demo",

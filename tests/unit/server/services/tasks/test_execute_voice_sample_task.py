@@ -1,5 +1,6 @@
-"""execute_character_voice_sample_task 执行链单测：文本/音色显式必填、
-生成产物落盘 + 与上传同口径的时长/大小校验、resource_id 隔离命名空间、任务注册表。"""
+"""Unit tests for the execute_character_voice_sample_task execution chain: text/voice explicitly required,
+generated artifact persistence + duration/size checks with the same rules as upload, isolated resource_id namespace, task registry.
+"""
 
 from __future__ import annotations
 
@@ -58,6 +59,7 @@ class _FakeAudioGenerator:
             {"text": text, "resource_id": resource_id, "voice": voice, "speed": speed, "task_id": task_id}
         )
         path = self._project_path / resource_relative_path("audio", resource_id)
+        # The production backend persists artifacts in a worker thread; the stand-in likewise stays off the event loop
         await write_backend_output(path, self._content)
         return path, 1
 
@@ -97,6 +99,7 @@ class TestExecuteCharacterVoiceSampleTask:
                 "task_id": "task-1",
             }
         ]
+        # Preview samples belong to the character: when the character is deleted the sample goes to the trash, rather than being rechecked by the sample's own resource ID.
         assert gen.target_resource == ("characters", "艾莉")
         assert result["resource_type"] == "audio"
         assert result["resource_id"] == "voice_sample__艾莉__task-1"
@@ -106,7 +109,7 @@ class TestExecuteCharacterVoiceSampleTask:
         assert result["file_path"] == resource_relative_path("audio", "voice_sample__艾莉__task-1")
 
     async def test_provider_changed_since_claim_is_raised_before_synthesis(self, voice_sample_env):
-        """执行入口解析出的音频供应商与认领槽不一致：不合成，交给 worker 改记录并回队。"""
+        """The audio provider resolved at the execution entry differs from the claimed slot: do not synthesize; leave it to the worker to update the record and requeue."""
         _pm, gen = voice_sample_env
         with pytest.raises(DispatchProviderChanged) as caught:
             await generation_tasks.execute_character_voice_sample_task(
@@ -121,6 +124,7 @@ class TestExecuteCharacterVoiceSampleTask:
         assert gen.audio_calls == []
 
     async def test_resource_id_namespaced_away_from_narration_segments(self, voice_sample_env):
+        # Narration segment ids and character names may collide literally; the voice_sample_resource_id prefix ensures namespace isolation.
         _pm, gen = voice_sample_env
         await generation_tasks.execute_character_voice_sample_task(
             "demo", "E1S01", {"prompt": "文本", "voice": "Ethan"}, task_id="task-1"
@@ -129,6 +133,8 @@ class TestExecuteCharacterVoiceSampleTask:
         assert gen.audio_calls[0]["resource_id"] != "E1S01"
 
     async def test_distinct_tasks_get_distinct_files(self, voice_sample_env):
+        # Regenerating while the previous successful sample is unconfirmed opens a new task: the resource id must vary with task_id,
+        # otherwise the new task's persistence would overwrite in place the file the previous task's result.file_path still points to.
         _pm, gen = voice_sample_env
         await generation_tasks.execute_character_voice_sample_task(
             "demo", "艾莉", {"prompt": "文本 A", "voice": "Cherry"}, task_id="task-A"
@@ -174,6 +180,7 @@ class TestExecuteCharacterVoiceSampleTask:
             )
 
     async def test_duration_none_skips_validation(self, voice_sample_env, monkeypatch):
+        # When the bundled ffmpeg is unavailable, probe_audio_duration_seconds returns None and, per repo convention, degrades to allow.
         async def _unavailable(content, suffix):
             return None
 
@@ -191,6 +198,7 @@ class TestExecuteCharacterVoiceSampleTask:
             )
 
     async def test_character_deleted_after_enqueue_raises(self, voice_sample_env):
+        # The character was deleted after enqueueing but before the worker picked up the task: no money should be spent calling the synthesis API to produce an orphan preview.
         pm, gen = voice_sample_env
         del pm.project["characters"]["艾莉"]
         with pytest.raises(ValueError, match="character not found"):
@@ -208,6 +216,8 @@ class TestExecuteCharacterVoiceSampleTask:
     def test_voice_sample_resource_id_truncates_long_character_names(self):
         long_name = "A" * 200
         resource_id = generation_tasks.voice_sample_resource_id(long_name, "task-1")
+        # The trimmed character-name part does not exceed _SAMPLE_ID_NAME_MAX_BYTES, the task-specific suffix is kept intact,
+        # and the overall length leaves enough headroom for VersionManager's version file-name suffix, avoiding NAME_MAX overflow.
         assert resource_id.endswith("__task-1")
         assert len(resource_id.encode("utf-8")) < 128
 
@@ -217,6 +227,8 @@ class TestExecuteCharacterVoiceSampleTask:
         prefix = "voice_sample__"
         suffix = "__task-1"
         safe_name = resource_id[len(prefix) : -len(suffix)]
+        # When byte trimming lands in the middle of a multi-byte character, the whole character must be dropped; assert the actual number of characters trimmed to (not just
+        # that it can be re-encoded/decoded): a wrong limit or over-trimming would not be caught by a plain encode/decode check.
         expected_chars = generation_tasks._SAMPLE_ID_NAME_MAX_BYTES // len("艾".encode())
         assert safe_name == "艾" * expected_chars
         assert len(safe_name.encode("utf-8")) <= generation_tasks._SAMPLE_ID_NAME_MAX_BYTES

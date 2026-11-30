@@ -53,15 +53,22 @@ logger = logging.getLogger(__name__)
 
 SNAPSHOT_DIR = Path(__file__).parent / "snapshot"
 
+#: Closed vocabulary of capability tokens, derived from entry facts: only tokens with a consumer are included, with the same names and
+#: meanings as the backend capability enums (TextCapability / ImageCapability / AudioCapability). Video models' input modes, reference image
+#: limits and audio track shape are not here; the source of truth is each backend's VideoCapabilities and the request-time gate.
 ModelCapability = Literal[
     "text_generation",
     "structured_output",
     "vision",
+    # consumer: image task type bucket decision (lib/backends/generation_type_buckets.py)
     "text_to_image",
     "image_to_image",
     "text_to_speech",
 ]
 
+#: Legacy model keys kept by amphibious models. In catalog data a provider model's identity is (API model name, entry media type); the two
+#: provider models with the same API model name each take a key here; provider models not in the table use the API model name as key.
+#: It keeps keys already stored in settings and projects resolvable.
 _LEGACY_MODEL_KEYS: Mapping[tuple[str, str, str], str] = {
     ("kling", "kling-v3", "image"): "kling-v3-image",
     ("kling", "kling-v3-omni", "image"): "kling-v3-omni-image",
@@ -97,22 +104,25 @@ class CatalogModel:
 
 @functools.cache
 def factory_snapshot() -> CatalogData:
-    """随代码打包的出厂快照，进程内只读一次。快照无法通过校验时抛 ``CatalogFormatError``。"""
+    """The factory snapshot packaged with the code, read only once per process. Raises ``CatalogFormatError`` if the snapshot fails validation."""
     return load_catalog(
         (SNAPSHOT_DIR / MANIFEST_FILENAME).read_bytes(),
         (SNAPSHOT_DIR / CATALOG_FILENAME).read_bytes(),
     )
 
 
+# Data fetched by official sync: installed by official sync, see install_synced_data. A single-element list serves as a mailbox.
 _synced: list[CatalogData | None] = [None]
 
+# Official data cached per (factory snapshot, sync data) objects; rebuilt when a new sync data object is installed.
 _official_cache: list[tuple[CatalogData, CatalogData, CatalogData]] = []
 
 
 def install_synced_data(data: CatalogData | None) -> None:
-    """换上官方同步取回的数据，之后的查询读它与出厂快照合成的官方数据（:func:`merge_official`）。
+    """Install data fetched by official sync; later queries read the official data composed from it and the factory snapshot (:func:`merge_official`).
 
-    应用启动时装入已存的数据，每次同步应用新数据集之后再装入；整份替换，读点要么看到旧数据、要么看到新数据。
+    Stored data is loaded at app startup, and loaded again after each sync applies a new dataset; replacement is
+    wholesale, so readers see either the old data or the new.
     """
     _synced[0] = data
 
@@ -123,7 +133,7 @@ def synced_data() -> CatalogData | None:
 
 
 def official_data() -> CatalogData:
-    """官方数据：出厂快照与官方同步中数据集版本较新的一份，保留另一份独有的条目；没有同步数据时即出厂快照。"""
+    """Official data: the one of the factory snapshot and official sync with the newer dataset version, retaining entries unique to the other; the factory snapshot when there's no sync data."""
     snapshot, synced = factory_snapshot(), _synced[0]
     if synced is None:
         return snapshot
@@ -186,9 +196,10 @@ def _to_catalog_model(entry: CatalogEntry, api_model_name: str, key: str, defaul
 
 
 def _unmatched_catalog_model(user: UserAddedModel) -> CatalogModel:
-    """对应不上条目的用户添加模型：只知道媒体类型，模型事实按运行时回落（docs/adr/0104）。
+    """A user-added model that doesn't map to an entry: only the media type is known, model facts fall back at runtime (docs/adr/0104).
 
-    文本与音频只有基本能力；图片的文生图与图生图不加约束；视频的可选时长取装入时给出的回落时长。
+    Text and audio have only basic capabilities; image text-to-image and image-to-image are unconstrained; video's
+    supported durations take the fallback durations given at load time.
     """
     model_id, media_type = user.model_id, user.media_type
     match media_type:
@@ -234,9 +245,9 @@ class UserAddedModel:
 
 @dataclass(frozen=True)
 class _IndexedModel:
-    """索引里的一个供应商模型：对外的目录信息，加上它对应的条目（对应不上时为 ``None``）与供应商模型倍率。
+    """One provider model in the index: public catalog info, plus its corresponding entry (``None`` if none) and provider model multiplier.
 
-    ``base_model`` 是未叠加能力覆盖的目录信息（条目的值或运行时回落）；只有用户添加的模型带覆盖，其余与 ``model`` 相同。
+    ``base_model`` is the catalog info without capability overrides (the entry's values or runtime fallback); only user-added models have overrides, for the rest it equals ``model``.
     """
 
     model: CatalogModel
@@ -311,7 +322,7 @@ def _toggle(capabilities: list[ModelCapability], capability: ModelCapability, va
 
 
 def _with_model_fact_overrides(model: CatalogModel, overrides: Mapping[str, object]) -> CatalogModel:
-    """把能力覆盖里的模型事实维度整维替换进目录信息（docs/adr/0104）。值已由装入方校验过形状。"""
+    """Replace model-fact dimensions from capability overrides into catalog info wholesale per dimension (docs/adr/0104). Shapes were already validated by the loader."""
     capabilities = list(model.capabilities)
     capabilities = _toggle(capabilities, "vision", overrides.get("image_input"))
     capabilities = _toggle(capabilities, "structured_output", overrides.get("structured_output"))
@@ -384,30 +395,34 @@ def _build_index(
     return index
 
 
+# User-added models under built-in providers: loaded from the built-in provider model table, see install_user_added_models. A single-element list serves as a mailbox.
 _user_added: list[tuple[UserAddedModel, ...]] = [()]
 
 _index_cache: list[tuple[CatalogData, dict[str, _ProviderIndex]]] = []
 
+# User-modified entry copies: loaded from the user entry table, see install_user_entries. A single-element list serves as a mailbox.
 _user_entries: list[tuple[tuple[CatalogEntry, ...], frozenset[EntryKey]]] = [((), frozenset())]
 
 _composed_cache: list[tuple[CatalogData, ComposedCatalog]] = []
 
 
 def install_user_added_models(models: Iterable[UserAddedModel]) -> None:
-    """换上内置供应商下用户添加的模型，之后的查询把它们并进各自供应商的模型清单。
+    """Install the user-added models under built-in providers; later queries merge them into each provider's model list.
 
-    应用启动时与每次写入内置供应商模型表之后由写入方调用。读目录的代码（生成 worker、Agent 会话的工具、
-    接口）都跑在应用进程里，进程内替换即对全部读点生效。
+    Called by the writer at app startup and after each write to the built-in provider model table. Code reading the
+    catalog (generation workers, Agent session tools, APIs) all runs in the app process, so an in-process replacement
+    takes effect for all readers.
     """
     _user_added[0] = tuple(models)
     _index_cache.clear()
 
 
 def install_user_entries(entries: Iterable[CatalogEntry], created: Iterable[EntryKey] = ()) -> None:
-    """换上用户修改的条目副本，之后的查询（门面、能力、计价、按名字对应条目、搜索）都读合成后的条目。
+    """Install the user-modified entry copies; later queries (facade, capabilities, pricing, mapping names to entries, search) all read the composed entries.
 
-    应用启动时与每次写入用户条目表之后由写入方调用；与 :func:`install_user_added_models` 同理，全部读点都在
-    应用进程里，进程内替换即对全部读点生效。``created`` 是其中用户新建的条目身份。
+    Called by the writer at app startup and after each write to the user entry table; as with
+    :func:`install_user_added_models`, all readers are in the app process, so an in-process replacement takes effect for
+    all of them. ``created`` are the identities of user-created entries among them.
     """
     _user_entries[0] = (tuple(entries), frozenset(created))
     _composed_cache.clear()
@@ -415,32 +430,31 @@ def install_user_entries(entries: Iterable[CatalogEntry], created: Iterable[Entr
 
 
 def composed_catalog() -> ComposedCatalog:
-    """合成后的目录：官方数据加上用户修改的条目副本。"""
+    """The composed catalog: official data plus user-modified entry copies."""
     official = official_data()
     if not _composed_cache or _composed_cache[0][0] is not official:
         # Official display names are shown in English; see lib.catalog.english_display_names.
-        # 官方显示名以英文呈现，见 lib.catalog.english_display_names。
         _composed_cache[:] = [(official, compose_catalog(with_english_display_names(official), *_user_entries[0]))]
     return _composed_cache[0][1]
 
 
 def catalog_data() -> CatalogData:
-    """运行时读的目录数据（合成后）。"""
+    """Catalog data read at runtime (composed)."""
     return composed_catalog().data
 
 
 def entry_source(key: EntryKey) -> EntrySource:
-    """条目由谁维护：跟随官方、用户改过，或官方没有、由用户填写。"""
+    """Who maintains the entry: follows official, modified by the user, or not in official data and filled in by the user."""
     return composed_catalog().source_of(key)
 
 
 def official_entry(key: EntryKey) -> CatalogEntry | None:
-    """官方数据里这个身份的条目，用于显示官方值与恢复官方数据；用户新建的条目没有。"""
+    """The entry with this identity in official data, for showing official values and restoring official data; user-created entries have none."""
     return composed_catalog().official_entry(key)
 
 
 def get_entry(key: EntryKey) -> CatalogEntry | None:
-    """按身份取合成后的条目；目录里没有时为 ``None``。"""
+    """Get the composed entry by identity; ``None`` if not in the catalog."""
     return next((entry for entry in catalog_data().entries if entry.key == key), None)
 
 
@@ -468,7 +482,7 @@ def _provider_models(provider_id: str) -> dict[str, CatalogModel]:
 
 
 def reset_for_tests() -> None:
-    """清空出厂快照、同步数据、索引、用户添加模型与用户条目副本的进程级状态，下次查询重新读取快照。"""
+    """Clear the process-level state of the factory snapshot, sync data, index, user-added models and user entry copies; the next query re-reads the snapshot."""
     factory_snapshot.cache_clear()
     _synced[0] = None
     _official_cache.clear()
@@ -479,7 +493,7 @@ def reset_for_tests() -> None:
 
 
 def _indexed_model(provider_id: str, model_id: str, media_type: str | None) -> _IndexedModel | None:
-    """按供应商与模型键取索引项；给了 ``media_type`` 时，模型不是这一媒体类型也视为不存在。"""
+    """Get the index item by provider and model key; when ``media_type`` is given, a model not of that media type is treated as nonexistent."""
     indexed = _indexed_models(provider_id).get(model_id)
     if indexed is None or media_type not in (None, indexed.model.media_type):
         return None
@@ -487,10 +501,10 @@ def _indexed_model(provider_id: str, model_id: str, media_type: str | None) -> _
 
 
 def get_model(provider_id: str, model_id: str, *, media_type: str | None = None) -> CatalogModel | None:
-    """按供应商与模型键取目录信息；供应商或模型不在目录中时返回 ``None``。
+    """Get catalog info by provider and model key; returns ``None`` if the provider or model is not in the catalog.
 
-    给了 ``media_type`` 时，模型不是这一媒体类型也返回 ``None``：调用方要的是「这个供应商的这类模型」，
-    模型键引用到别的媒体类型与不在清单里同样不可用。
+    When ``media_type`` is given, a model not of that media type also returns ``None``: the caller wants "this kind of
+    model of this provider", and a model key referencing another media type is as unusable as one not in the list.
     """
     indexed = _indexed_model(provider_id, model_id, media_type)
     return _current_model(indexed) if indexed is not None else None
@@ -569,21 +583,24 @@ def provider_model_entry(provider_id: str, model_id: str, media_type: str) -> Ca
 
 
 def list_models(provider_id: str) -> dict[str, CatalogModel]:
-    """列出供应商的全部模型（按清单顺序，含 ``hidden`` 的模型）；供应商不在目录中时为空。"""
+    """List all models of the provider (in list order, including ``hidden`` models); empty if the provider is not in the catalog."""
     return _provider_models(provider_id)
 
 
 @dataclass(frozen=True)
 class ProviderModelView:
-    """供应商模型列表里的一个模型：目录信息、对应的条目（对应不上时为 ``None``），以及它是官方收录还是用户添加。"""
+    """One model in the provider model list: catalog info, the corresponding entry (``None`` if none), and whether it is officially listed or user-added."""
 
     model_id: str
     api_model_name: str
     model: CatalogModel
     entry: CatalogEntry | None
     official: bool
+    #: Provider model multiplier: shipped with official data for officially listed models, filled in by the user for user-added ones.
     multiplier: float
+    #: Catalog info without capability overrides: the entry's values, or the runtime fallback when no entry matches.
     base_model: CatalogModel | None = None
+    #: Capability overrides of user-added models (invalid keys/values filtered out); officially listed models have none.
     capability_overrides: Mapping[str, object] = field(default_factory=dict)
     lifecycle: Lifecycle = AVAILABLE
     endpoint: str | None = None
@@ -689,30 +706,32 @@ def default_model_in(data: CatalogData, provider_id: str, media_type: str, app_v
 
 
 def provider_media_types(provider_id: str) -> list[str]:
-    """供应商的模型覆盖到的媒体类型，升序。"""
+    """Media types covered by the provider's models, ascending."""
     return sorted({model.media_type for model in _provider_models(provider_id).values()})
 
 
 def provider_capabilities(provider_id: str) -> list[str]:
-    """供应商全部模型的能力并集，升序。"""
+    """Union of capabilities of all the provider's models, ascending."""
     return sorted({cap for model in _provider_models(provider_id).values() for cap in model.capabilities})
 
 
 def find_entry(
     model_name: str, *, media_type: str | None = None, binding: EntryKey | None = None
 ) -> CatalogEntry | None:
-    """模型名对应的模型条目（docs/adr/0105）：先看条目绑定，再按名字在当前目录里现查。
+    """The model entry corresponding to a model name (docs/adr/0105): check the entry binding first, then look up by name in the current catalog.
 
-    供自定义供应商的模型、Agent 凭证的档位这类只有模型名的场景使用；内置供应商的模型直接引用条目，不走这里。
-    ``media_type`` 取供应商模型调用端点的媒体类型，还没有调用端点时取按名字推断的媒体类型；``binding`` 是用户
-    为这个模型指定的条目（尚无存储时传 ``None``）。对应不上、或两栖模型没给 ``media_type`` 时返回 ``None``。
-    对应关系不缓存，目录变化（官方同步带来新条目或模型别名）后下次调用即得到新结果。规则见 :func:`match_entry`。
+    Used for cases that only have a model name, such as custom provider models and Agent credential tiers; built-in
+    provider models reference entries directly and don't go through here. ``media_type`` is the media type of the provider
+    model's endpoint, or the name-inferred media type when there's no endpoint yet; ``binding`` is the entry the user
+    designated for this model (pass ``None`` when nothing is stored yet). Returns ``None`` when nothing matches or an
+    amphibious model has no ``media_type``. The mapping isn't cached; after the catalog changes (official sync brings new
+    entries or model aliases) the next call gets the new result. Rules: see :func:`match_entry`.
     """
     return match_entry(catalog_data().entries, model_name, media_type=media_type, binding=binding)
 
 
 def binding_key(ref: str | None, media_type: str) -> EntryKey | None:
-    """条目绑定存的「模型厂商/官方模型名」加上调用端点的媒体类型，还原为条目键；没有绑定或形状不对时为 ``None``。"""
+    """Restore the "model maker/official model name" stored in the entry binding plus the endpoint's media type into an entry key; ``None`` when there's no binding or the shape is wrong."""
     if not ref or media_type not in MEDIA_TYPES:
         return None
     maker, sep, name = ref.partition("/")
@@ -722,7 +741,7 @@ def binding_key(ref: str | None, media_type: str) -> EntryKey | None:
 
 
 def find_bound_entry(ref: str, media_type: str) -> CatalogEntry | None:
-    """条目绑定指向的条目；目录里没有这个条目（或媒体类型不符）时为 ``None``。供写入侧校验绑定使用。"""
+    """The entry the entry binding points to; ``None`` if the catalog has no such entry (or the media type doesn't match). Used by the write side to validate bindings."""
     key = binding_key(ref, media_type)
     if key is None:
         return None
@@ -730,15 +749,15 @@ def find_bound_entry(ref: str, media_type: str) -> CatalogEntry | None:
 
 
 def entry_ref(entry: CatalogEntry) -> str:
-    """条目绑定的存储形状：「模型厂商/官方模型名」。"""
+    """Storage shape of an entry binding: "model maker/official model name"."""
     return entry.key.ref
 
 
 @dataclass(frozen=True)
 class ModelPrice:
-    """内置供应商模型的计价依据：所对应条目的价目表（没有时为 ``None``）与这个供应商模型的倍率。
+    """Pricing basis of a built-in provider model: the price table of the corresponding entry (``None`` if none) and this provider model's multiplier.
 
-    ``entry_found`` 为假时，这是一个对应不上条目的用户添加模型。
+    When ``entry_found`` is false, this is a user-added model that doesn't map to an entry.
     """
 
     price: PriceTable | None
@@ -747,10 +766,10 @@ class ModelPrice:
 
 
 def provider_model_price(provider_id: str, model_id: str, media_type: str) -> ModelPrice | None:
-    """内置供应商模型的价目表与供应商模型倍率。
+    """Price table and provider model multiplier of a built-in provider model.
 
-    供应商或模型键不在目录中、或模型不是调用的 ``media_type``（与 :func:`get_model` 同一口径）时返回 ``None``，
-    按对应不上条目计。
+    Returns ``None`` when the provider or model key is not in the catalog, or the model is not of the called
+    ``media_type`` (same rule as :func:`get_model`), counted as not mapping to an entry.
     """
     indexed = _indexed_model(provider_id, model_id, media_type)
     if indexed is None:
@@ -763,7 +782,7 @@ def provider_model_price(provider_id: str, model_id: str, media_type: str) -> Mo
 
 @dataclass(frozen=True)
 class CatalogSearchHit:
-    """目录搜索命中的一个模型条目。``maker`` 加 ``name`` 加 ``media_type`` 唯一确定条目（两栖模型有两个条目）。"""
+    """One model entry hit by catalog search. ``maker`` plus ``name`` plus ``media_type`` uniquely determine the entry (amphibious models have two entries)."""
 
     maker: str
     name: str
@@ -773,7 +792,7 @@ class CatalogSearchHit:
 
 
 def _search_keys(entry: CatalogEntry) -> list[str]:
-    """条目可被搜索词命中的名称：官方模型名与模型别名按归一化后的写法，显示名只忽略大小写并视点号同连字符。"""
+    """Names of the entry that search terms can hit: official model name and model aliases in normalized form; the display name only ignores case and treats dots as hyphens."""
     names = [entry.name, *entry.aliases]
     return [normalize_model_name(name) for name in names] + [entry.display_name.lower().replace(".", "-")]
 

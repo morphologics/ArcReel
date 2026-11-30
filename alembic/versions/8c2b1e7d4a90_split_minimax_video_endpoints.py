@@ -25,15 +25,15 @@ _NEW_ENDPOINTS = ("minimax-hailuo-v1", "minimax-hailuo-v1-fast", "minimax-s2v-01
 
 
 def _endpoint_for_model(model_id: object) -> str:
-    """模型名 → 新键，每档的宽度各自固定。
+    """Model name → new key; the width of each tier is fixed separately.
 
-    H3 按 `"minimax-h3" in lowered` 判，容忍大小写与命名空间前缀；Fast 与 S2V 按精确型号名
-    判（`MiniMax-Hailuo-2.3-Fast` / `S2V-01`），`proxy/MiniMax-Hailuo-2.3-Fast` 一类中转别名
-    因此落通用海螺键，而不是首帧必需的 Fast 定义——中转别名的上游是不是 Fast 无从确知，迁移
-    不替用户判定；要改判由用户在模型行上自己换端点。
+        H3 is judged by `"minimax-h3" in lowered`, tolerating case and namespace prefixes; Fast and S2V are judged by exact model
+        names (`MiniMax-Hailuo-2.3-Fast` / `S2V-01`), so a relay alias such as `proxy/MiniMax-Hailuo-2.3-Fast`
+        lands on the generic Hailuo key rather than the first-frame-required Fast definition. Whether a relay alias's upstream is Fast cannot be known, and the migration does
+        not decide for the user; to change the judgment, the user swaps the endpoint on the model row themselves.
 
-    迁移是时点快照，字面量在此各存一份而不 import 应用代码：日后路由改口径也不该改写
-    已迁移过的历史行。
+        A migration is a point-in-time snapshot, so literals are kept here as separate copies rather than importing application code: if routing later changes its rules, it should not
+        rewrite rows that have already been migrated.
     """
     model = str(model_id or "")
     lowered = model.lower()
@@ -67,6 +67,7 @@ def _rewrite_checkpoints(*, upgrading: bool) -> None:
         )
     )
     for task_id, raw in rows:
+        # A broken checkpoint is an identity problem for a single task (treated as unrecoverable at runtime) and should not abort the whole migration.
         try:
             checkpoint = json.loads(raw)
         except ValueError:

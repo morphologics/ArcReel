@@ -97,7 +97,6 @@ class TestTaskQueued:
         assert change["queued_at"]
         assert change["important"] is False and change["focus"] is None
         # The signal bus, not the change-batch bus: nothing is re-read for a queued task.
-        # 走信号总线而非变更批总线：任务入队不触发任何重读。
         assert batches == []
 
     async def test_deduplicated_enqueue_emits_nothing(self, queue, signals):
@@ -182,7 +181,6 @@ class TestBatchDone:
             "total": 2,
         }
         # Same change batch as the terminal change that completed it, after it.
-        # 与完成它的那条终态变更同批，且在其后。
         last = batches[-1][1]
         assert [c["action"] for c in last] == ["task_failed", "batch_done"]
 

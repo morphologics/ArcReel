@@ -78,6 +78,11 @@ class SdkTranscriptAdapter:
             )
             return []
 
+        # toolUseResult (the CLI's structured tool result, e.g. AskUserQuestion's answers) likewise exists only in the
+        # payload and is backfilled by uuid as well.
+        # SDK 0.1.71 SessionMessage has no timestamp field — backfill from the
+        # store payload we wrote in append() (preserves SDK's payload.timestamp
+        # verbatim). This keeps optimistic-turn dedup stable across rounds.
         payload_by_uuid = await self._load_payload_index_from_store(sdk_session_id, project_cwd)
         return [self._adapt(msg, payload_by_uuid) for msg in (messages or [])]
 
@@ -144,13 +149,12 @@ class SdkTranscriptAdapter:
         sdk_session_id: str | None,
         project_cwd: Path | str | None = None,
     ) -> dict[str, list[dict[str, Any]]]:
-        """读取 subagent 子时间线，按主线 Task tool_use id 锚定归组。
+        """Read subagent sub-timelines and group them anchored by the main-line Task tool_use id.
 
-        锚定依据主 transcript 原始载荷中 Task tool_result 的
-        ``toolUseResult.agentId`` 与同载荷 tool_result 块的 ``tool_use_id``。
-        文件系统回退路径（``ARCREEL_SDK_SESSION_STORE=off``）的公开读取接口
-        不携带该元数据，无法锚定，降级为不合并（子时间线仍在 transcript 中，
-        不丢数据）。
+        Anchoring is based on ``toolUseResult.agentId`` of the Task tool_result in the main transcript's raw payload
+        and ``tool_use_id`` of the tool_result block in the same payload. The public read interface of the
+        filesystem fallback path (``ARCREEL_SDK_SESSION_STORE=off``) does not carry this metadata and cannot anchor,
+        so it degrades to not merging (the sub-timeline is still in the transcript; no data is lost).
         """
         if not sdk_session_id or not SDK_AVAILABLE:
             return {}
@@ -176,6 +180,8 @@ class SdkTranscriptAdapter:
                 exc_info=True,
             )
             return {}
+        # Store reads of the subagents are independent of each other; fetch them concurrently to avoid the cold-read
+        # path stacking N network/disk round-trip latencies serially with N subagents.
         results = await asyncio.gather(
             *(
                 self._read_one_subagent_timeline(sdk_session_id, project_cwd, agent_id, anchors.get(agent_id))
@@ -191,7 +197,7 @@ class SdkTranscriptAdapter:
         agent_id: str,
         tool_use_id: str | None,
     ) -> tuple[str | None, list[dict[str, Any]] | None]:
-        """读取单个 subagent 的子时间线；无锚点或读取失败时返回 (None, None)。"""
+        """Read one subagent's sub-timeline; returns (None, None) when there is no anchor or the read fails."""
         if not tool_use_id:
             logger.debug("Subagent %s has no Task tool_use anchor; skipped", agent_id)
             return None, None
@@ -225,11 +231,12 @@ class SdkTranscriptAdapter:
         project_cwd: Path | str | None,
         tool_use_ids: Collection[str],
     ) -> dict[str, str]:
-        """主线原始载荷里子代理调用参数的 ``description``，按 tool_use id 取。
+        """The ``description`` of the subagent call arguments in the main-line raw payload, keyed by tool_use id.
 
-        压缩续接后主线沿 ``parentUuid`` 链只从续接摘要开始，摘要之前发起的
-        子代理调用不在主线里；原始载荷仍保留这些调用，缺锚点的子代理据此拿到
-        父代理写下的描述。找不到时不含该 id。
+        After compaction continuation, the main line along the ``parentUuid`` chain starts only from the
+        continuation summary, so subagent calls started before the summary are not in the main line; the raw payload
+        still keeps those calls, and subagents without an anchor get the description written by the parent agent
+        from it. The id is absent when not found.
         """
         if not sdk_session_id or self._store is None or not tool_use_ids:
             return {}
@@ -250,7 +257,7 @@ class SdkTranscriptAdapter:
         sdk_session_id: str,
         project_cwd: Path | str | None,
     ) -> dict[str, str]:
-        """agent_id → 主线 Task tool_use id 锚定映射。"""
+        """agent_id -> main-line Task tool_use id anchor mapping."""
         payloads = await self._load_raw_payloads(sdk_session_id, project_cwd)
         anchors: dict[str, str] = {}
         for entry in payloads:
@@ -270,6 +277,9 @@ class SdkTranscriptAdapter:
         if get_session_messages is None:
             return []
         try:
+            # SDK reader walks the JSONL transcript synchronously; offload so
+            # SSE streaming and other coroutines aren't blocked while we wait
+            # on disk I/O for large histories.
             sdk_messages = await asyncio.to_thread(get_session_messages, sdk_session_id)
         except Exception:
             logger.warning(
@@ -278,6 +288,7 @@ class SdkTranscriptAdapter:
                 exc_info=True,
             )
             return []
+        # Legacy SDK messages may carry timestamps directly; no map needed.
         return [self._adapt(m) for m in sdk_messages]
 
     @staticmethod
@@ -317,6 +328,8 @@ class SdkTranscriptAdapter:
         if isinstance(tool_use_result, dict):
             result["tool_use_result"] = tool_use_result
 
+        # The structured marker of a compaction continuation summary exists only on the raw payload; the write point
+        # uses it to mark the entry.
         if payload is not None and payload.get("isCompactSummary") is True:
             result["is_compact_summary"] = True
 
@@ -328,7 +341,7 @@ class SdkTranscriptAdapter:
 
 
 def _content_blocks(entry: dict[str, Any]) -> list[dict[str, Any]]:
-    """原始载荷 ``message.content`` 里的块；字符串正文或缺字段时为空。"""
+    """Blocks in the raw payload's ``message.content``; empty for a string body or missing fields."""
     message = entry.get("message")
     if not isinstance(message, dict):
         return []

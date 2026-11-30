@@ -1,4 +1,4 @@
-"""构建侧从严：目录数据有任何问题都不发布。"""
+"""Build side is strict: any problem in catalog data blocks publishing."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def test_provider_listing_referencing_missing_entry_is_rejected():
 
 
 def test_context_tiers_must_start_at_zero_in_every_tiered_meter():
-    """首档不是 0 时，比它短的请求不属于任何一档；分界相同也要拦下。"""
+    """When the first tier is not 0, requests shorter than it belong to no tier; block it even when the boundaries are the same."""
     data = catalog()
     for meter in data["entries"][0]["price"]["meters"][:2]:
         meter["rows"][0]["when"]["context_tier"] = 100000
@@ -51,7 +51,7 @@ def test_context_tiers_must_start_at_zero_in_every_tiered_meter():
 
 
 def _mutate(path: str, value: Any) -> Callable[[dict[str, Any]], None]:
-    """按 ``a.b[0].c`` 形式的路径写入一个值。"""
+    """Write a value at a path of the form ``a.b[0].c``."""
 
     def apply(data: dict[str, Any]) -> None:
         *parents, last = path.replace("[", ".").replace("]", "").split(".")
@@ -381,7 +381,7 @@ def test_invalid_multiplier_is_reported(multiplier: object, code: str):
 
 
 def test_price_rows_for_resolutions_beyond_entry_facts_are_allowed():
-    """条目声明之外的档位照常定价：存量设置或 Agent 入参仍可能带着它们进入计费。"""
+    """Tiers outside the entry's declaration are priced as usual: existing settings or Agent inputs may still carry them into billing."""
     data = catalog()
     data["entries"][2]["price"]["meters"][0]["rows"].append({"when": {"resolution": "4K"}, "price": 0.4})
     data["entries"][1]["price"]["meters"][0]["rows"].append({"when": {"resolution": "4k"}, "price": 2.0})

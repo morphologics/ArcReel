@@ -36,7 +36,7 @@ async def test_summary_mtime_monotonic_across_appends(session_factory):
         first = (await session.execute(select(AgentSessionSummary))).scalar_one()
     first_mtime = first.mtime_ms
 
-    await asyncio.sleep(0.01)
+    await asyncio.sleep(0.01)  # ensure clock advances at ms granularity
     await store.append(KEY, [{"type": "user", "uuid": "b", "timestamp": "2026-05-01T00:00:01Z"}])
 
     async with session_factory() as session:
@@ -46,7 +46,7 @@ async def test_summary_mtime_monotonic_across_appends(session_factory):
 
 @pytest.mark.asyncio
 async def test_summary_skipped_for_subpath(session_factory):
-    """SDK 协议：subagent transcripts (subpath != '') 不参与 main summary fold."""
+    """SDK protocol: subagent transcripts (subpath != '') do not take part in the main summary fold."""
     store = DbSessionStore(session_factory, user_id="u1")
     sub_key = {"project_key": "proj", "session_id": "sess", "subpath": "subagents/a"}
     await store.append(sub_key, [{"type": "user", "uuid": "x"}])

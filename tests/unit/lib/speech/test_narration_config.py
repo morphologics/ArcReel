@@ -1,4 +1,4 @@
-"""项目旁白配置：交付方式与 TTS 快照只从 project.json 读，不回落全局默认。"""
+"""Project narration config: the delivery mode and TTS snapshot are read only from project.json, with no fallback to the global default."""
 
 from __future__ import annotations
 
@@ -55,6 +55,7 @@ class TestProjectTtsSettings:
         assert settings.speed == 0.8
 
     def test_snapshot_is_independent_of_delivery(self):
+        # After switching to post-production dubbing the snapshot remains, so the basis of existing narration audio can still be recomputed
         settings = project_tts_settings({**_TTS_PROJECT, "narration_delivery": "post_production"})
         assert settings is not None
         assert settings.voice == "Cherry"

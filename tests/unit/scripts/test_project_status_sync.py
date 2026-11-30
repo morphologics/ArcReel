@@ -9,8 +9,10 @@ from scripts.project_status_sync import derive_status
         ("OPEN", {"Spec", "ready-for-agent"}, True, True, None),
         ("CLOSED", {"parked"}, False, False, None),
         ("CLOSED", {"needs-triage"}, True, True, "Done"),
+        # Open closing PR → In review, takes precedence over assignee and the ready label
         ("OPEN", {"ready-for-agent"}, True, True, "In review"),
         ("OPEN", {"ready-for-human", "needs-info"}, True, False, "In progress"),
+        # ready-for-agent takes precedence over ready-for-human, and ready-for-human over needs-info
         ("OPEN", {"ready-for-agent", "ready-for-human"}, False, False, "Ready · agent"),
         ("OPEN", {"ready-for-human", "needs-info"}, False, False, "Ready · human"),
         ("OPEN", {"needs-info", "needs-triage"}, False, False, "Needs info"),

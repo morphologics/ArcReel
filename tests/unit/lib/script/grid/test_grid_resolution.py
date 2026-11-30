@@ -1,4 +1,4 @@
-"""宫格 4K 门控的分辨率取档。"""
+"""Resolution tier selection for the grid 4K gate."""
 
 from types import SimpleNamespace
 from typing import Any
@@ -52,6 +52,7 @@ async def test_resolution_failure_blocks_large_grid(monkeypatch: pytest.MonkeyPa
 @pytest.mark.parametrize(
     ("provider_id", "model_id", "expected"),
     [
+        # The catalog only declares 1080p: do not send the fallback tier, leave it to the upstream default
         ("vidu", "viduq1", None),
         ("vidu", "viduq2", GRID_FALLBACK_RESOLUTION),
         ("ark", "doubao-seedream-4-5", GRID_FALLBACK_RESOLUTION),

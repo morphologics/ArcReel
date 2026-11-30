@@ -1,13 +1,13 @@
-"""Anthropic 兼容端点的连通性体检 + 诊断分类。
+"""Connectivity health check + diagnosis classification for Anthropic-compatible endpoints.
 
-只探测 Agent 真正调用的 ``POST {base_url}/v1/messages``：测试连接的结论必须与运行时
-一致，模型发现是独立的尽力而为路径，不参与体检。
+Only probes ``POST {base_url}/v1/messages``, which the Agent actually calls: the test-connection verdict must match
+runtime; model discovery is a separate best-effort path and takes no part in the check.
 
-走 httpx 直调（不走 Claude SDK 子进程）：
-- SDK 路径冷启动 6s+ / timeout 30s / stderr 不含 HTTP status，诊断精度差
-- httpx 直调能拿到精确 status code 和上游错误 body，分类更可靠也更快
+Uses httpx directly (not the Claude SDK subprocess):
+- the SDK path has a 6s+ cold start / 30s timeout / stderr without HTTP status, poor diagnostic precision
+- direct httpx gets the exact status code and upstream error body, so classification is more reliable and faster
 
-日志严格只打 URL 与 status，不打 body / headers / api_key。
+Logs strictly only URL and status, never body / headers / api_key.
 """
 
 from __future__ import annotations
@@ -33,17 +33,25 @@ logger = logging.getLogger(__name__)
 
 _ERR_TRUNCATE = 200
 
+# Timeouts and other network errors alike have status_code=None; an error starting with this prefix means "service
+# reachable but slow to respond", which classify uses to tell it apart from "network unreachable". Only ReadTimeout
+# (connection established, request sent, timed out waiting for the response) proves the service is reachable;
+# ConnectTimeout / WriteTimeout / PoolTimeout do not and take the same path as other network errors.
 _TIMEOUT_ERROR_PREFIX = "timeout: "
 
-# messages 探测上限。带推理的模型（如火山方舟 Agent Plan 的 doubao-seed 系列）
-# 首 token 常达 8~10s，上限须留出足够余量，否则正常端点会被误判为网络不通。
+# Upper bound for the messages probe. Reasoning models (e.g. the doubao-seed series of Volcengine Ark Agent Plan) often
+# take 8~10s to the first token; the bound must leave enough margin, or healthy endpoints get misjudged as unreachable.
 _MESSAGES_PROBE_TIMEOUT_S = 30.0
 
+# When "missing parameter" wording in a 400 error body sits right next to model = the model parameter was not sent
+# (not that the model name is unrecognized). Any characters are allowed in between to accommodate wording like
+# "missing parameter model", but the distance is limited so a missing-parameter hint for another parameter in the body
+# (e.g. missing max_tokens) does not implicate model.
 _MISSING_MODEL_RE = re.compile(r"(missing|required|empty).{0,16}model|model.{0,16}(missing|required|is empty)")
 
 
 def anthropic_auth_headers(api_key: str, *, bearer: bool = False) -> dict[str, str]:
-    """Anthropic 协议请求头；``bearer=True`` 给只认 Authorization 的网关（火山方舟）用。"""
+    """Anthropic protocol request headers; ``bearer=True`` is for gateways that only accept Authorization (Volcengine Ark)."""
     auth = {"Authorization": f"Bearer {api_key}"} if bearer else {"x-api-key": api_key}
     return {**auth, "anthropic-version": "2023-06-01"}
 
@@ -75,7 +83,7 @@ async def _post(
     timeout_s: float,
     http_client: httpx.AsyncClient | None = None,
 ) -> httpx.Response:
-    """POST 出站间接层；``http_client`` 缺省时用共享客户端。"""
+    """Outbound POST indirection; uses the shared client when ``http_client`` is omitted."""
     client = http_client or get_http_client()
     return await client.post(url, headers=headers, json=payload, timeout=timeout_s)
 
@@ -94,13 +102,13 @@ async def probe_messages(
     timeout_s: float = _MESSAGES_PROBE_TIMEOUT_S,
     http_client: httpx.AsyncClient | None = None,
 ) -> ProbeResult:
-    """POST {base_url}/v1/messages 发最小请求 (max_tokens=1)。
+    """POST a minimal request (max_tokens=1) to {base_url}/v1/messages.
 
-    判定:
-    - 2xx 且响应 JSON 含 type=message → success
-    - 2xx 但响应不像 anthropic JSON → 判失败 (后续 classify 为 OPENAI_COMPAT_ONLY)
-    - 非 2xx → 失败 (上游错误 body 截 200 字符放入 error 字段)
-    - 网络异常/超时 → 失败 (status_code=None)
+    Verdict:
+    - 2xx and response JSON contains type=message → success
+    - 2xx but the response does not look like anthropic JSON → failure (later classified as OPENAI_COMPAT_ONLY)
+    - non-2xx → failure (upstream error body truncated to 200 characters into the error field)
+    - network error / timeout → failure (status_code=None)
     """
     url = anthropic_endpoint_url(base_url, ANTHROPIC_MESSAGES_PATH)
     payload = {
@@ -132,6 +140,7 @@ async def probe_messages(
             error=_truncate(resp.text),
         )
 
+    # 2xx: check that it really is anthropic JSON (to spot OpenAI-compatible proxies posing as it)
     try:
         data = resp.json()
     except ValueError:
@@ -152,22 +161,26 @@ async def probe_messages(
 
 
 def classify_probe_failure(result: ProbeResult) -> DiagnosisCode:
-    """把失败 ProbeResult 映射到 DiagnosisCode。"""
+    """Map a failed ProbeResult to a DiagnosisCode."""
     if result.success:
-        return DiagnosisCode.UNKNOWN
+        return DiagnosisCode.UNKNOWN  # caller misuse
     err = (result.error or "").lower()
     code = result.status_code
     if code in (401, 403):
         return DiagnosisCode.AUTH_FAILED
     if code == 429:
         return DiagnosisCode.RATE_LIMITED
+    # Heuristic: a 404 body containing the keyword "model" counts as model not found; degrades to UNKNOWN if the backend changes its wording
     if code == 404 and ("model" in err or "model_not_found" in err):
         return DiagnosisCode.MODEL_NOT_FOUND
+    # 400 + body mentions model: the gateway rejected it at parameter validation. A missing parameter (Volcengine Ark's
+    # MissingParameter) and an unrecognized model name call for different user actions, so they are split by body keywords.
     if code == 400 and "model" in err:
         if _MISSING_MODEL_RE.search(err):
             return DiagnosisCode.MODEL_REQUIRED
         return DiagnosisCode.MODEL_NOT_FOUND
     if code is not None and 200 <= code < 300:
+        # 2xx but the probe judged failure = protocol mismatch (OpenAI-compatible response posing as anthropic)
         return DiagnosisCode.OPENAI_COMPAT_ONLY
     if code is None:
         if (result.error or "").startswith(_TIMEOUT_ERROR_PREFIX):
@@ -203,16 +216,20 @@ async def run_test(
     model: str | None,
     http_client: httpx.AsyncClient | None = None,
 ) -> TestConnectionResponse:
-    """校验 base_url → 探测 Agent 真正调用的 messages 端点 → 诊断。
+    """Validate base_url → probe the messages endpoint the Agent actually calls → diagnose.
 
     Raises:
-        ValueError: 未知 preset、自定义模式缺 base_url，或 base_url 不合法
-            （``InvalidAnthropicBaseUrlError`` 是其子类）。
+        ValueError: unknown preset, custom mode missing base_url, or invalid base_url
+            (``InvalidAnthropicBaseUrlError`` is a subclass of it).
+
+
+    Raises:
     """
     if preset_id and preset_id != CUSTOM_SENTINEL_ID:
         preset = get_preset(preset_id)
         if preset is None:
             raise ValueError(f"unknown preset: {preset_id!r}")
+        # When preset.messages_url is overridden (e.g. an internal proxy), take the same path as custom mode; otherwise use the catalog value
         effective_base = validate_anthropic_base_url(base_url) if base_url else preset.messages_url
         effective_model = model or preset.default_model
     else:
@@ -223,6 +240,8 @@ async def run_test(
 
     messages_url = anthropic_endpoint_url(effective_base, ANTHROPIC_MESSAGES_PATH)
 
+    # Empty preset model: the messages request is bound to be rejected upstream for "missing model", so short-circuit,
+    # letting the user see "fill in the default model first" instead of a generic upstream error.
     if not effective_model:
         return TestConnectionResponse(
             overall="fail",

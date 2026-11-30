@@ -3,7 +3,9 @@
 The selected version freezes execution-only dependency shape (duration tiers,
 reference clamping, and voice-style speakers).  Current currency reprojects only
 durable project/script inputs through that frozen shape; it never consults
-whichever provider configuration happens to be active later.
+whichever provider configuration happens to be active later.  From schema 16 the
+project's TTS snapshot is such a durable input; earlier schemas have no snapshot
+and reproject narration audio through the version's execution-frozen settings.
 """
 
 from __future__ import annotations
@@ -63,6 +65,7 @@ from lib.speech.speech_artifact_provenance import (
 )
 from lib.speech.speech_composition import SpeechPreparation, admit_script_unit
 
+#: Gap codes for absent items in the video basis; reuse the same codes the video generation entry refuses with.
 STORYBOARD_UNAVAILABLE_CODE = "generate_storyboard_first"
 END_FRAME_UNAVAILABLE_CODE = "invalid_end_frame_image_path"
 DURATION_UNSUPPORTED_CODE = "video_duration_not_supported"
@@ -211,6 +214,11 @@ def _admitted_speech_basis(
     shape: VideoExecutionShape,
 ) -> ArtifactBasis:
 
+    # How character voices are bound is part of the delivered content (the dividing line of ADR 0062: this bit changes
+    # what the user gets): after the project switches back to prompt soft constraints, final cuts that had reference audio
+    # attached no longer match the current setting, so the projection no longer replays that audio and the entry is judged
+    # stale. The reverse switch does not trigger it: those cuts never had audio attached, and the picture and declarations
+    # rendered under the reference-audio tier match them.
     replay_audio = character_voice_binding(project) == "reference_audio"
     available_audio = resolve_reference_audio_paths(project, project_path) if replay_audio else {}
     selected_audio = {
@@ -235,12 +243,13 @@ def _storyboard_visual_basis(
     resource_id: str,
     record_gaps: bool,
 ) -> ArtifactBasis:
-    """分镜视频的画面依据。``record_gaps`` 打开时，待生成的提示词与不可用的分镜图、尾帧记为缺席。"""
+    """Picture basis of a shot video. When ``record_gaps`` is on, a pending prompt and unusable storyboard image or end frame are recorded as absences."""
 
     prompt = item.get("video_prompt")
     gaps: list[InputGap] = []
     if prompt is None and record_gaps:
         gaps.append(InputGap(PROMPT_PENDING_CODE, name=resource_id))
+    # The two frames are resolved separately: when the storyboard image is missing the end frame is still an input of this video; only a frame that truly cannot be read is recorded as absent.
     storyboard = _video_frame_input(
         resolve_storyboard_video_image,
         StoryboardImageUnavailable,
@@ -279,7 +288,7 @@ def _video_frame_input(
     item: dict[str, Any],
     gaps: list[InputGap] | None,
 ) -> Path | None:
-    """解析一帧画面输入。``gaps`` 给出时，这一帧不可用（缺失或打不开）记为缺席并返回 ``None``；其余失败照常拒绝。"""
+    """Resolve one frame input. When ``gaps`` is given, an unusable frame (missing or cannot be opened) is recorded as absent and ``None`` is returned; other failures are rejected as usual."""
 
     try:
         frame = resolve(project_path=project_path, resource_id=resource_id, item=item)
@@ -417,7 +426,7 @@ def _current_duration_tier_basis(
 
 
 def _unplaceable_duration_basis(*, project: Mapping[str, Any], item: Mapping[str, Any]) -> ArtifactBasis:
-    """编排时长落不进冻结档位时的时长依据：记下编排时长，档位记为缺席。"""
+    """Duration basis when the planned duration does not fit a frozen tier: record the planned duration, with the tier recorded as absent."""
 
     planned = item.get("duration_seconds")
     if type(planned) is not int or planned <= 0:

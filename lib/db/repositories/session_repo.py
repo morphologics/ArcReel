@@ -72,6 +72,7 @@ class SessionRepository(BaseRepository):
         limit: int = 50,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
+        # Sessions superseded by a fork are not listed; the whole row is kept and can still be fetched by sdk_session_id.
         stmt = select(AgentSession).where(AgentSession.superseded_by.is_(None))
         if project_name:
             stmt = stmt.where(AgentSession.project_name == project_name)
@@ -93,7 +94,7 @@ class SessionRepository(BaseRepository):
         return rowcount(result) > 0
 
     async def mark_superseded(self, session_id: str, superseded_by: str) -> bool:
-        """标记会话已被取代；已有指针时不改写，返回 False 让调用方按分叉冲突处理。"""
+        """Mark a session as superseded; if a pointer already exists it is not overwritten, and False is returned so the caller handles it as a fork conflict."""
         now = utc_now()
         result = await self.session.execute(
             update(AgentSession)
@@ -104,7 +105,7 @@ class SessionRepository(BaseRepository):
         return rowcount(result) > 0
 
     async def clear_superseded(self, session_id: str, superseded_by: str) -> bool:
-        """撤回指向 ``superseded_by`` 的取代指针；指针已指向别的会话时不动。"""
+        """Withdraw the superseded pointer pointing to ``superseded_by``; leave it if it already points to another session."""
         now = utc_now()
         result = await self.session.execute(
             update(AgentSession)
@@ -115,6 +116,9 @@ class SessionRepository(BaseRepository):
         return rowcount(result) > 0
 
     async def delete(self, session_id: str) -> bool:
+        # Supersede pointers to the deleted session are re-pointed to its own successor: if a middle link is deleted, the
+        # predecessor keeps pointing to the still-living end; if the tail is deleted, the successor is empty and the predecessor
+        # returns to the session list. Otherwise the predecessor would carry a pointer to a nonexistent session and stay out of the list forever.
         successor = await self.session.scalar(
             select(AgentSession.superseded_by).where(AgentSession.sdk_session_id == session_id)
         )

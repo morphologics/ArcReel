@@ -217,6 +217,7 @@ MESSAGES = {
     "scene_task_submitted": "场景「{name}」资产图生成任务已提交",
     "prop_task_submitted": "道具「{name}」资产图生成任务已提交",
     "product_task_submitted": "商品「{name}」资产图生成任务已提交",
+    # Files
     "file_not_found": "文件不存在：{path}",
     "forbidden_access": "禁止访问项目目录外的文件",
     "invalid_upload_type": "无效的上传类型：{upload_type}",
@@ -292,12 +293,14 @@ MESSAGES = {
     "script_review_invalid_new_assets": "本集有新增资产无法按所选方式处理，本次确认未完成；请检查「归到」选择的资产与衍生的本体角色后重试",
     "script_review_unregistered_references": "以下条目引用的名字既未登记，也不是本集登记的新增资产，本次确认未完成：{details}。请从引用中移除这些名字或改选已登记的资产后重试",
     "script_review_foreign_formal_script": "集（id={episode}）绑定的剧本文件已不在，而规范路径 scripts/{filename} 上是另一集的剧本，本次确认未完成——写进去会重建那一集的剧本；请把该集的 script_file 改回它自己的剧本文件后重试",
+    # Source loader
     "source_unsupported_format": "不支持的源文件格式：{ext}（支持 .txt / .md / .docx / .epub / .pdf）",
     "source_name_reserved": "形如 episode_N.txt 的文件名留给集原文文件，作为整本源文上传前请先改名",
     "source_decode_failed": "源文件「{filename}」解码失败（已尝试：{tried}）",
     "source_corrupt_file": "源文件「{filename}」无法解析：{reason}",
     "source_too_large": "源文件「{filename}」过大（{size_mb} MB > {limit_mb} MB）",
     "source_conflict": "源文件「{existing}」已存在，建议改名为「{suggested}」",
+    # Providers
     "unknown_provider": "未知供应商：{value}",
     "max_workers_must_be_positive_integer": "{field} 必须是正整数，收到：{value}",
     "credentials_not_found": "凭证不存在",
@@ -311,6 +314,7 @@ MESSAGES = {
     "connectivity_check_unsupported": "供应商 {provider_id} 暂不支持连通性检查",
     "missing_credentials": "缺少凭证配置，请先添加密钥",
     "credential_group_ambiguous": "本次提交包含多组互斥凭证的字段，无法判断切换方向，请仅填写其中一组",
+    # Assistant
     "assistant_image_too_large": "每张图片的原图大小不能超过 5 MB",
     "assistant_images_total_too_large": "图片总大小不能超过 7.5 MB",
     "session_not_found": "会话 '{session_id}' 不存在",
@@ -320,6 +324,7 @@ MESSAGES = {
     "agent_startup_failed_title": "Agent 启动失败",
     "interface_offline": "该接口已下线，请使用推荐的接口",
     "answers_required": "answers 不能为空",
+    # Custom Providers
     "model_id_required": "已启用的模型必须填写 model_id",
     "duplicate_model_id": "model_id 重复：{model_id}",
     "default_model_conflict": "每个 media_type 最多只能有一个默认模型，冲突：{conflict}",
@@ -452,6 +457,7 @@ MESSAGES = {
     "project_deleted": "项目 '{name}' 已移入已删除项目，30 天内可以恢复",
     "scene_updated": "分镜 '{scene_id}' 已更新",
     "segment_updated": "分镜 '{segment_id}' 已更新",
+    # Characters / Scenes / Props
     "character_already_exists": "角色「{name}」已存在",
     "character_deleted": "角色「{name}」已删除",
     "project_scene_already_exists": "场景「{name}」已存在",
@@ -464,13 +470,17 @@ MESSAGES = {
     "product_not_found": "商品「{name}」不存在",
     "product_deleted": "商品「{name}」已删除",
     "project_asset_name_conflict": "{requested_type}名称「{name}」已被{existing_type}「{existing_name}」使用，项目内角色、场景、道具和商品不能同名",
+    # API Keys
     "jwt_auth_required": "API Key 无权执行此操作，请使用 JWT 认证",
     "api_key_name_exists": "名称 '{name}' 已存在",
     "api_key_not_found": "API Key {key_id} 不存在",
     "session_project_mismatch": "会话 '{session_id}' 属于项目 '{session_project}'，与请求项目 '{request_project}' 不符",
+    # Cost Estimation
     "cost_estimation_failed": "费用估算失败，请稍后重试",
+    # Validators
     "invalid_backend_format": "模型选择格式无效，应为「供应商/模型」",
     "backend_media_type_mismatch": "所选模型类型不符：该项需要 {expected} 模型，但 {provider}/{model} 是 {actual} 模型",
+    # Versions
     "unsupported_resource_type": "不支持的资源类型：{resource_type}",
     "invalid_resource_id": "非法的资源 ID: {resource_id}",
     "resource_id_required": "资源 ID 不能为空",
@@ -478,6 +488,7 @@ MESSAGES = {
     "end_frame_source_not_found": "尾帧来源图片不存在：{path}",
     "end_frame_source_too_large": "尾帧图超过大小上限（{max_mb} MB）: {path}",
     "end_frame_reference_video_unsupported": "参考生视频的视频单元无首尾帧概念，不支持设置尾帧",
+    # Reference Video
     "ref_missing_asset": "参考图引用的{type}「{name}」不在项目资产库中，请先生成",
     "ref_duration_exceeded": "脚本编排 {total}s 超出 {model} 最大档位，已按 {duration}s 生成，成片短于脚本编排",
     "ref_duration_rounded_up": "脚本编排 {total}s 不在 {model} 的时长档位内，已按 {duration}s 生成，成片长于脚本编排",
@@ -508,6 +519,7 @@ MESSAGES = {
     "ref_warn_silent_model": "当前视频模型「{model}」不会生成有声视频，台词仅用于提示词参考",
     "ref_warn_silent_episode": "本集已关闭参考音频：不会上传参考音频，声音一致性不生效，台词仅用于提示词参考；成片是否有声音由所选模型决定",
     "storyboard_warn_mention_unbound": "分镜 {unit_id} 的画面描述引用了 @[{name}]，但它未登记为资产或不在该分镜的引用字段里：不会编号为图N，将按名字原样发送",
+    # Episode meta
     "episode_not_found": "集（id={episode}）不存在或尚无脚本文件",
     "storyboard_batch_script_invalid": "第 {episode} 集的正式脚本不能用于分镜批量生成：脚本结构与项目的生成模式不符，或脚本未绑定到这一集",
     "episode_source_empty": "集原文不能为空",
@@ -588,6 +600,7 @@ MESSAGES = {
     "source_name_not_whole_source": "以下划线开头或形如 episode_N.txt 的文件名不能加入整本源文，可以把 {filename} 作为某一集的原文，或者删除",
     "about_update_check_failed": "检查更新失败，请稍后重试",
     "about_version_read_failed": "读取应用版本失败",
+    # Image Capability
     "image_endpoint_mismatch_no_i2i": "模型 {model} 仅支持文生图（不支持 /v1/images/edits）；请去掉参考图或换一个支持图生图的模型",
     "image_endpoint_mismatch_no_t2i": "模型 {model} 仅支持图生图（必须传参考图）；请提供参考图或换一个支持文生图的模型",
     "image_seedream_edits_unavailable": "模型 {model} 当前的调用端点不支持带参考图生成；请在模型设置里把调用端点改为「Seedream (1K) / Seedream (2K)」后重试",
@@ -599,6 +612,7 @@ MESSAGES = {
     "image_aspect_ratio_not_supported": "模型 {model} 不支持 {aspect_ratio} 比例（仅支持 {supported}）；请选择支持的比例",
     "image_reference_images_exceeded": "模型 {model} 最多接受 {limit} 张参考图，本次共 {count} 张。超出的参考图：{names}。请减少出场资产或 @ 引用、拆分镜头，或换用上限更高的模型。",
     "previous_storyboard_limit_hint": "将当前分镜设为章节切分点，即可不再参考上一分镜图 {previous_storyboard}。",
+    # Image Edit
     "image_edit_resource_type_invalid": "资源类型「{resource_type}」不支持图片编辑",
     "audition_id_invalid": "试镜图 ID 无效：{id}",
     "audition_prompt_required": "试镜图需要提示词",
@@ -610,6 +624,7 @@ MESSAGES = {
     "image_edit_no_current_image": "「{id}」还没有可编辑的当前图，请先生成或上传",
     "image_edit_i2i_unavailable": "当前未配置支持图生图（i2i）的图片供应商，请先在设置中配置",
     "image_edit_task_submitted": "「{id}」图片编辑任务已提交",
+    # Video Capability
     "video_duration_invalid": "视频时长 {duration} 不是合法的整数秒数",
     "video_duration_not_supported": "视频时长 {duration}s 不在该模型支持的时长（{supported}）内",
     "video_end_frame_durations_incompatible": "当前配置下没有可用的首尾帧视频时长，请修改视频配置或移除尾帧",
@@ -729,6 +744,7 @@ MESSAGES = {
     "official_service_error_github_unavailable": "官方服务暂时无法连接 GitHub，请稍后重试",
     "official_service_error_submissions_unconfigured": "官方服务暂未开放分享提交",
     "official_service_error_submission_not_found": "找不到这次提交",
+    # Edit timeline
     "edit_timeline_not_found": "剪辑时间线「{timeline_id}」不存在",
     "edit_timeline_revision_not_found": "剪辑时间线「{timeline_id}」没有修订 {revision}（最新修订为 {latest_revision}）",
     "edit_timeline_name_conflict": "集（id={episode}）已有名为「{name}」的剪辑时间线",
@@ -740,6 +756,7 @@ MESSAGES = {
     "edit_timeline_revision_conflict": "修订 {base_revision} 之后剪辑时间线已被改到修订 {latest_revision}：请重新读取后再改",
     "edit_timeline_operation_invalid": "这项修改无法应用到剪辑时间线",
     "edit_timeline_render_in_progress": "这条剪辑时间线还有成片或剪映草稿的渲染任务在排队或执行（{task_id}），任务结束后再删除",
+    # Final cut
     "final_cut_narration_unavailable": "只有 TTS 配音项目可以渲染带旁白版本的成片",
     "final_cut_presentation_unavailable": "视频单元 {unit_id} 的旁白配音或字幕无法用于成片，请检查旁白配音后重新渲染",
     "final_cut_blocked": "剪辑时间线有阻止渲染成片的问题，涉及视频单元：{units}。处理这些问题后再提交渲染",
@@ -750,6 +767,7 @@ MESSAGES = {
     "final_cut_render_failed": "成片渲染失败，请重试",
     "final_cut_acceptance_failed": "渲染出的成片未通过验收，请重试",
     "final_cut_render_in_progress": "这条剪辑时间线已有一个参数不同的成片渲染任务在排队或执行（{task_id}），请等它结束后再提交",
+    # Jianying draft
     "jianying_draft_narration_unavailable": "只有 TTS 配音项目可以导出带旁白版本的剪映草稿",
     "jianying_draft_blocked": "剪辑时间线有阻止导出剪映草稿的问题，涉及视频单元：{units}。处理这些问题后再提交导出",
     "jianying_draft_empty": "剪辑时间线没有可导出的剪辑片段",

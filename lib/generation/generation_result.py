@@ -44,6 +44,7 @@ from lib.project.project_migration_failure import (
     MigrationFailureRecord,
 )
 
+# Only for type annotations, to keep this pure contract module from dragging in the queue client at runtime.
 if TYPE_CHECKING:
     from lib.generation.generation_queue_client import BatchTaskResult
 
@@ -133,6 +134,11 @@ class GenerationAction(StrEnum):
     NONE = "none"
 
 
+# Next action per registered task-failure code. Every code in
+# ``lib.generation.task_failure.FAILURE_CODE_KEYS`` must appear here — an unregistered code
+# would silently degrade to ``RETRY``, which for a rejected request means paying
+# again for the same rejection. The coverage test in
+# ``tests/unit/lib/generation/test_generation_result.py`` is the drift guard.
 _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "text_default_model_not_set": GenerationAction.CONFIGURE_DEFAULT_MODEL,
     "audio_default_model_not_set": GenerationAction.CONFIGURE_DEFAULT_MODEL,
@@ -162,6 +168,7 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "image_capability_missing_t2i": GenerationAction.CONFIGURE_PROVIDER,
     "image_endpoint_mismatch_no_i2i": GenerationAction.CONFIGURE_PROVIDER,
     "image_endpoint_mismatch_no_t2i": GenerationAction.CONFIGURE_PROVIDER,
+    # Seedream is attached to the OpenAI image endpoint: just switch to the Ark Seedream endpoint.
     "image_seedream_edits_unavailable": GenerationAction.CONFIGURE_PROVIDER,
     "provider_unsupported_media": GenerationAction.CONFIGURE_PROVIDER,
     "narration_tts_voice_invalid": GenerationAction.FIX_INPUT,
@@ -178,29 +185,38 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     # The style picture still needs its text analysis: configure a (vision-capable) text provider, then generate again.
     "style_image_needs_text_provider": GenerationAction.CONFIGURE_PROVIDER,
     "vision_model_required": GenerationAction.CONFIGURE_PROVIDER,
+    # Upstream rejected this request with a deterministic 4xx: resending as is would only be rejected the same way, and paid for again.
     "provider_rejected": GenerationAction.FIX_INPUT,
     "image_output_missing": GenerationAction.FIX_INPUT,
     "image_output_format_unsupported": GenerationAction.CONFIGURE_PROVIDER,
     "declarative_template_render_failed": GenerationAction.CONFIGURE_PROVIDER,
     "declarative_response_extract_failed": GenerationAction.CONFIGURE_PROVIDER,
+    # The image was produced but not fetched: images don't resume, "retry download" cannot reconnect to the original task, so regenerating is the only step.
     "declarative_image_save_failed": GenerationAction.RETRY,
     "comfyui_reference_audio_invalid": GenerationAction.CONFIGURE_PROVIDER,
     "comfyui_aspect_ratio_unmapped": GenerationAction.CONFIGURE_PROVIDER,
     "comfyui_image_drop_unsupported": GenerationAction.CONFIGURE_PROVIDER,
+    # Upload failures are mostly one-off problems with address, credentials or disk; resending the same request may just work.
     "comfyui_upload_failed": GenerationAction.RETRY,
+    # Queue and execution are both gone (most likely a server restart); resending is the only step; ComfyUI doesn't charge, so resending costs nothing extra.
     "comfyui_job_lost": GenerationAction.RETRY,
+    # Interrupted by someone or another client: this run did not finish, which by itself says nothing wrong about this workflow.
     "comfyui_interrupted": GenerationAction.RETRY,
+    # The following five all point to this workflow or this machine's environment: missing model, parameter out of range,
+    # node raised an error, artifact node wired wrong, save node exported the wrong container.
     "comfyui_node_errors": GenerationAction.CONFIGURE_PROVIDER,
     "comfyui_execution_error": GenerationAction.CONFIGURE_PROVIDER,
     "comfyui_output_missing": GenerationAction.CONFIGURE_PROVIDER,
     "comfyui_output_type_mismatch": GenerationAction.CONFIGURE_PROVIDER,
     "comfyui_output_container_mismatch": GenerationAction.CONFIGURE_PROVIDER,
+    # The provider has produced the video but it wasn't fetched: resending the same request would create another paid task; the right step is to resume fetching.
     "artifact_download_failed": GenerationAction.RETRY_ARTIFACT_DOWNLOAD,
     "execution_identity_unrecoverable": GenerationAction.RETRY,
     "script_edit_error": GenerationAction.FIX_INPUT,
     "script_edit_items_not_list": GenerationAction.FIX_INPUT,
     "script_edit_unit_lists_invalid": GenerationAction.FIX_INPUT,
     "script_edit_generated_assets_invalid": GenerationAction.FIX_INPUT,
+    # The provider doesn't accept this tier / combination: change the configuration; retrying the same request would only be rejected the same way.
     "image_dashscope_4k_t2i_only": GenerationAction.CONFIGURE_PROVIDER,
     "video_supported_durations_missing": GenerationAction.CONFIGURE_PROVIDER,
     "video_supported_durations_invalid": GenerationAction.CONFIGURE_PROVIDER,
@@ -231,6 +247,7 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "video_reference_audio_exceeded": GenerationAction.FIX_INPUT,
     "video_reference_audio_format_unsupported": GenerationAction.FIX_INPUT,
     "video_reference_audio_slots_insufficient": GenerationAction.FIX_INPUT,
+    # A prerequisite artifact is missing or unreadable: produce the dependency first, then come back and retry this unit.
     "cascade_blocked_dependency": GenerationAction.GENERATE_DEPENDENCY,
     "image_reference_images_unreadable": GenerationAction.GENERATE_DEPENDENCY,
     "video_start_image_unreadable": GenerationAction.GENERATE_DEPENDENCY,
@@ -328,6 +345,8 @@ class ProviderCheckpoint(BaseModel):
     provider_job_id: str | None = None
 
 
+#: The parameter names of ``translate(key, ..., locale=...)`` itself. A same-named item in ``params`` would make the
+#: expanded call raise ``TypeError``, so they are not valid message parameters.
 _TRANSLATE_RESERVED_PARAMS = frozenset({"key", "locale"})
 
 
@@ -509,6 +528,10 @@ def observe_artifact_status(
     if not isinstance(artifact_path, str) or not artifact_path:
         return ArtifactStatus.MISSING, None
     if key is None:
+        # A resolver being active doesn't guarantee every caller can supply a key —
+        # e.g. a batch-outcome unit with no matching ``states`` entry. Without a key
+        # there is nothing to compare against, so this axis degrades to
+        # unobservable rather than raising and losing the whole batch's outcome.
         return None, None
     try:
         comparison = resolver.compare(key, artifact_path=artifact_path)
@@ -633,6 +656,9 @@ def problem_from_task_failure(
             action=GenerationAction.RETRY,
         )
     if interrupted:
+        # When the wait is interrupted the task is still not terminal on the worker side (wait_for_task just confirmed before
+        # raising), not a provider-decided failure -- action is WAIT_FOR_TASK rather than RETRY, so callers don't blindly
+        # resubmit a task that may still be running and land normally, causing duplicate payment.
         return GenerationProblem(
             code=GenerationProblemCode.TASK_INTERRUPTED,
             detail=error_message or "wait for task was interrupted before it reached a terminal state",
@@ -986,6 +1012,9 @@ def record_batch_outcomes(
         unit_id = unit_id_of(br.resource_id) if unit_id_of else br.resource_id
         state = _state(unit_id)
         rel = (br.result or {}).get("file_path") or (fallback_path(br.resource_id) if fallback_path else None)
+        # ``resolver=None`` is this entry point declining to report the currency
+        # axis at all (image edits do not register their output), never a
+        # second reading rule standing in for the Manifest.
         status, _blocker = (
             observe_artifact_status(resolver=resolver, key=state.artifact_key, artifact_path=rel)
             if resolver is not None
@@ -1004,6 +1033,13 @@ def record_batch_outcomes(
     for br in failures:
         unit_id = unit_id_of(br.resource_id) if unit_id_of else br.resource_id
         state = _state(unit_id)
+        # An empty ``task_id`` marks a spec that never reached the queue, so
+        # ``NOT_QUEUED`` (not ``FAILED``) reflects that no money was spent and there
+        # is no task row to look up. The problem code follows the same split: a
+        # never-queued spec gets its own enqueue code so downstream can tell
+        # "request never reached the queue" apart from "task executed and the
+        # provider failed it" — the two call for different follow-ups (queue it
+        # again vs. inspect the provider failure).
         if not br.task_id:
             task_state = GenerationTaskState.NOT_QUEUED
             dependency = (dependencies or {}).get(unit_id)
@@ -1070,6 +1106,9 @@ _ARTIFACT_STATUS_LABELS: dict[ArtifactStatus, str] = {
     ArtifactStatus.BLOCKED: "unavailable",
 }
 
+#: Product-language names of each generation entry point. Tool names don't appear in summaries -- they belong to the
+#: machine layer and stay only in the ``operation`` field of the structured ``generation_result``. Unregistered entry
+#: points fall back to neutral wording rather than exposing the tool name; registration completeness is guarded by tests.
 _OPERATION_LABELS: dict[str, str] = {
     "generate_assets": "Asset image generation",
     "generate_storyboards": "Storyboard image generation",

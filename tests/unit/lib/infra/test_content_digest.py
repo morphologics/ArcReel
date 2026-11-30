@@ -1,4 +1,4 @@
-"""内容摘要原语的口径测试。"""
+"""Tests of the measure of the content digest primitives."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ from lib.infra.content_digest import (
 
 
 def test_sha256_file_streams_large_payload(tmp_path: Path) -> None:
-    """流式读避免大文件 OOM；跨 CHUNK_BYTES 边界的多块读取结果应与标准 hashlib 一致。"""
+    """Streaming reads avoid OOM on large files; multi-chunk reads crossing the CHUNK_BYTES boundary should match standard hashlib."""
 
     big = tmp_path / "big.bin"
     payload = b"abc" * (CHUNK_BYTES // len(b"abc") + 1)
@@ -69,6 +69,7 @@ def test_unprefixed_strips_only_a_valid_algorithm_prefix() -> None:
     hexdigest = "ab" * 32
     assert unprefixed(prefixed(hexdigest)) == hexdigest
     assert unprefixed(hexdigest) == hexdigest
+    # When what follows the prefix is not a valid hexdigest, return it as is and let the caller's comparison judge it as different.
     assert unprefixed(f"{HASH_ALGORITHM}:xyz") == f"{HASH_ALGORITHM}:xyz"
     assert unprefixed(f"{HASH_ALGORITHM}:{hexdigest}\n") == f"{HASH_ALGORITHM}:{hexdigest}\n"
 
@@ -95,7 +96,7 @@ def test_canonical_json_keeps_non_ascii_literal() -> None:
 
 
 def test_canonical_json_accepts_non_finite_floats_by_default() -> None:
-    """项目与剧本快照沿用 json 默认口径：能被 ``json.loads`` 读进来的就能算出摘要。"""
+    """Project and script snapshots keep json's default measure: anything ``json.loads`` can read in can be digested."""
 
     payload = json.loads('{"value": NaN}')
     assert math.isnan(payload["value"])
@@ -147,7 +148,7 @@ def test_text_mode_digest_matches_whole_read_view(content: bytes) -> None:
     ],
 )
 def test_text_mode_digest_folds_across_chunk_boundaries(chunks: tuple[bytes, ...], content: bytes) -> None:
-    """块边界上的 ``\\r`` 要等到下一块才能决定是否折叠，结果须与一次性读取一致。"""
+    """A ``\\r`` at a chunk boundary can only be folded or not once the next chunk arrives; the result must match a one-shot read."""
     digest = TextModeDigest()
     for chunk in chunks:
         digest.update(chunk)
@@ -162,7 +163,7 @@ def fresh_digest_cache() -> None:
 
 @pytest.fixture
 def hashed_files(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """在摘要循环上记录每次真正哈希的字节数；缓存命中不会调到这里。"""
+    """Records the bytes actually hashed on each pass of the digest loop; cache hits do not reach here."""
 
     hashed: list[int] = []
     original = content_digest.digest_stream
@@ -177,7 +178,7 @@ def hashed_files(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
 
 def _aged_file(path: Path, payload: bytes, *, age_seconds: int = 3600) -> Path:
-    """写文件并把 mtime 拨到足够久以前：刚写的文件不入缓存，要观察缓存行为得先让它「老」。"""
+    """Write a file and set its mtime far enough back: freshly written files are not cached, so to observe cache behaviour it must first be made "old"."""
 
     path.write_bytes(payload)
     aged = time.time_ns() - age_seconds * 1_000_000_000
@@ -222,7 +223,7 @@ def test_replaced_content_is_rehashed_when_only_the_mtime_changes(tmp_path: Path
 
 
 def test_touched_file_with_identical_content_keeps_its_digest(tmp_path: Path, hashed_files: list[int]) -> None:
-    """复制、导入、恢复只改 mtime：重算一次，摘要不变。"""
+    """Copy, import and restore only change mtime: recompute once, the digest is unchanged."""
 
     target = _aged_file(tmp_path / "sheet.png", b"same bytes")
     before = sha256_file(target)
@@ -234,7 +235,7 @@ def test_touched_file_with_identical_content_keeps_its_digest(tmp_path: Path, ha
 
 
 def test_rewrite_within_the_racy_window_is_never_served_stale(tmp_path: Path, hashed_files: list[int]) -> None:
-    """同一时间戳下的连续改写可能不改任何一项 stat 标识；刚写的文件不入缓存，所以每次都读到最新内容。"""
+    """Consecutive rewrites at the same timestamp may change none of the stat identifiers; freshly written files are not cached, so the latest content is always read."""
 
     target = tmp_path / "sheet.png"
     for payload in (b"aaaa", b"bbbb", b"cccc"):

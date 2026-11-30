@@ -1,6 +1,6 @@
-"""作为 ``response_schema`` 发给文本模型的全部结构化输出模型，供 schema 内容用例参数化。
+"""All structured-output models sent to text models as ``response_schema``, for parametrizing the schema content cases.
 
-新增结构化输出调用点时把它的模型补进 :func:`response_schema_models`，让 schema 内容约束覆盖到它。
+When adding a structured-output call site, add its model to :func:`response_schema_models` so the schema content constraints cover it.
 """
 
 from typing import get_args
@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 
 def response_schema_models() -> list[type[BaseModel]]:
-    """各调用点实际传入的 response_schema；动态模型按多值与单值时长枚举各取一份。"""
+    """The response_schema actually passed at each call site; dynamic models are built once each for a multi-value and a single-value duration enum."""
     from lib.episode.episode_planner import DramaPlanDraft, NarrationPlanDraft
     from lib.project.project_manager import ProjectOverview
     from lib.script.script_models import (
@@ -49,12 +49,12 @@ def response_schema_models() -> list[type[BaseModel]]:
 
 
 def response_schema_params() -> list:
-    """:func:`response_schema_models` 的 pytest 参数形态；动态模型同名，id 带序号区分。"""
+    """pytest param form of :func:`response_schema_models`; dynamic models share a name, so ids carry an index to tell them apart."""
     return [pytest.param(model, id=f"{i}-{model.__name__}") for i, model in enumerate(response_schema_models())]
 
 
 def _model_field_descriptions(model: type[BaseModel]) -> set[str]:
-    """模型及其嵌套模型上全部字段的 ``description``。"""
+    """All field ``description`` values on the model and its nested models."""
     seen: set[type[BaseModel]] = set()
     found: set[str] = set()
 

@@ -52,10 +52,10 @@ from tests.http_capture import capture_http, only_request, request_json
 
 
 class _FakeClock:
-    """轮询时钟替身：sleep 只记不等，monotonic 按给定序列或固定步长推进。
+    """Polling clock stand-in: sleep only records and does not wait; monotonic advances by a given sequence or a fixed step.
 
-    不传 times 时表按 step 无限推进——终态判定失灵的回归会在若干轮内撞上 max_wait 抛
-    TimeoutError，而不是以近乎为零的真实耗时空转成挂起。
+    Without times it advances by step indefinitely -- a regression where the terminal-state check breaks hits max_wait
+    and raises TimeoutError within a few rounds, instead of spinning into a hang with almost zero real time.
     """
 
     def __init__(self, times: list[float] | None = None, *, step: float = 1.0) -> None:
@@ -70,7 +70,7 @@ class _FakeClock:
 
 
 def _http_status_error(status_code: int, *, text: str = "boom") -> httpx.HTTPStatusError:
-    """构造真实 httpx.HTTPStatusError；URL 故意含 "503" 子串以验证不会按字符串误判。"""
+    """Build a real httpx.HTTPStatusError; the URL deliberately contains "503" to verify there is no string-based misjudgment."""
     request = httpx.Request("GET", "https://relay.example/v2/video/generations?generation_id=task-503")
     response = httpx.Response(status_code, request=request, text=text)
     return httpx.HTTPStatusError(f"error '{status_code}'", request=request, response=response)
@@ -83,10 +83,10 @@ def _http_status_error_with_headers(status_code: int, headers: dict[str, str]) -
 
 
 class TestPollWithRetry:
-    """poll_with_retry 通用轮询辅助函数测试。"""
+    """Tests for the generic polling helper poll_with_retry."""
 
     async def test_immediate_done(self):
-        """poll_fn 首次返回即完成。"""
+        """poll_fn completes on its first return."""
         poll_fn = AsyncMock(return_value="done_result")
 
         result = await poll_with_retry(
@@ -102,7 +102,7 @@ class TestPollWithRetry:
         assert poll_fn.await_count == 1
 
     async def test_polls_until_done(self):
-        """多次轮询后完成。"""
+        """Completes after several polls."""
         poll_fn = AsyncMock(side_effect=["pending", "pending", "done"])
 
         result = await poll_with_retry(
@@ -118,7 +118,7 @@ class TestPollWithRetry:
         assert poll_fn.await_count == 3
 
     async def test_transient_error_retries(self):
-        """轮询瞬态错误后重试成功。"""
+        """Retry succeeds after a transient polling error."""
         poll_fn = AsyncMock(side_effect=[ConnectionError("reset"), "done"])
 
         result = await poll_with_retry(
@@ -134,7 +134,7 @@ class TestPollWithRetry:
         assert poll_fn.await_count == 2
 
     async def test_non_retryable_error_propagates(self):
-        """不可重试的错误立即抛出。"""
+        """A non-retryable error is raised immediately."""
         poll_fn = AsyncMock(side_effect=ValueError("invalid"))
 
         with pytest.raises(ValueError, match="invalid"):
@@ -150,7 +150,7 @@ class TestPollWithRetry:
         assert poll_fn.await_count == 1
 
     async def test_timeout_raises(self):
-        """超时抛出 TimeoutError。"""
+        """Timeout raises TimeoutError."""
         poll_fn = AsyncMock(return_value="pending")
         clock = _FakeClock([0.0, 0.0, 100.0])
 
@@ -184,7 +184,7 @@ class TestPollWithRetry:
         assert clock.sleeps == [5]
 
     async def test_failed_status_raises(self):
-        """is_failed 返回错误信息时抛出 RuntimeError。"""
+        """RuntimeError is raised when is_failed returns an error message."""
         poll_fn = AsyncMock(return_value="failed_result")
 
         with pytest.raises(RuntimeError, match="任务失败"):
@@ -198,7 +198,7 @@ class TestPollWithRetry:
             )
 
     async def test_on_progress_called(self):
-        """on_progress 每轮非终态回调一次，终态轮不回调。"""
+        """on_progress is called once per non-terminal round, not on the terminal round."""
         poll_fn = AsyncMock(side_effect=["pending", "done"])
         progress_calls = []
         clock = _FakeClock([0.0, 1.0, 2.0, 3.0])
@@ -218,7 +218,7 @@ class TestPollWithRetry:
         assert progress_calls == ["pending"]
 
     async def test_retry_if_overrides_default_and_fails_fast(self):
-        """retry_if 返回 False 时即便异常属"可重试类型"也立即抛，不重试。"""
+        """When retry_if returns False, raise immediately without retrying, even if the exception is a "retryable type"."""
         poll_fn = AsyncMock(side_effect=ConnectionError("would normally retry"))
 
         with pytest.raises(ConnectionError):
@@ -235,7 +235,7 @@ class TestPollWithRetry:
         assert poll_fn.await_count == 1
 
     async def test_retry_if_overrides_default_and_retries(self):
-        """retry_if 返回 True 时重试，即便异常类型默认不可重试。"""
+        """When retry_if returns True, retry even if the exception type is not retryable by default."""
         poll_fn = AsyncMock(side_effect=[ValueError("transient"), "done"])
 
         result = await poll_with_retry(
@@ -315,7 +315,7 @@ class TestPollWithRetry:
         assert clock.sleeps == [5]
 
     async def test_backoff_base_follows_caller_poll_interval(self):
-        """图片通道等调用方自带节奏：退避以调用方的 poll_interval 为基数，不是视频通道的 5 秒。"""
+        """Callers such as the image channel bring their own cadence: backoff is based on the caller's poll_interval, not the video channel's 5 seconds."""
         poll_fn = AsyncMock(side_effect=[ConnectionError("a"), ConnectionError("b"), "done"])
         clock = _FakeClock(step=0)
 
@@ -331,7 +331,7 @@ class TestPollWithRetry:
         assert clock.sleeps == [3, 6]
 
     async def test_backoff_never_sleeps_past_the_deadline(self):
-        """退避等待受剩余预算限制：第二次退避要 10 秒而只剩 5 秒，睡 5 秒后即到截止时刻。"""
+        """Backoff waits are capped by the remaining budget: the second backoff wants 10s but only 5s remain; after sleeping 5s the deadline is reached."""
         poll_fn = AsyncMock(side_effect=[ConnectionError("a"), ConnectionError("b"), ConnectionError("c")])
         clock = _FakeClock([0.0, 0.0, 55.0, 60.0])
 
@@ -403,7 +403,7 @@ class TestExtractProviderErrorMessage:
 
 
 class TestIsRetryableHttpStatus:
-    """is_retryable_http_status 状态码分类。"""
+    """Status-code classification of is_retryable_http_status."""
 
     def test_transient_statuses_retry(self):
         for code in (408, 425, 429, 500, 502, 503, 504):
@@ -421,10 +421,10 @@ class TestIsRetryableHttpStatus:
 
 
 class TestRetryPredicates:
-    """should_retry_submit / should_retry_poll 中转视频后端重试谓词。
+    """should_retry_submit / should_retry_poll retry predicates for relay video backends.
 
-    submit 是非幂等的「创建 + 计费」：传输错误只重试「请求确定未送达」的子集；
-    poll 是幂等 GET：传输错误一律重试。
+    submit is a non-idempotent "create + bill": among transport errors only the subset where "the request definitely
+    did not arrive" is retried; poll is an idempotent GET: all transport errors are retried.
     """
 
     def test_deterministic_4xx_fail_fast(self):
@@ -445,6 +445,7 @@ class TestRetryPredicates:
             assert should_retry_poll(err) is True
 
     def test_submit_retries_only_not_sent_transport_errors(self):
+        # Connection setup failed / never got a connection / proxy handshake failed -> request definitely not delivered -> submit retry is safe.
         for exc in (
             httpx.ConnectError("refused"),
             httpx.ConnectTimeout("connect timed out"),
@@ -454,6 +455,10 @@ class TestRetryPredicates:
             assert should_retry_submit(exc) is True
 
     def test_submit_does_not_retry_ambiguous_transport_errors(self):
+        # The request may have reached the server (task created / billed) -> submit is not retried, to avoid double billing.
+        # Note: on the real create path these raw exceptions are first wrapped by submit_post into AmbiguousSubmitError before
+        # reaching the retry predicate, so should_retry_submit never receives them directly at runtime; here we separately assert
+        # the predicate's defensive behavior on raw exceptions (a documented fallback), a double safeguard alongside submit_post's wrapping.
         for exc in (
             httpx.ReadTimeout("read timed out"),
             httpx.WriteTimeout("write timed out"),
@@ -476,10 +481,13 @@ class TestRetryPredicates:
             assert should_retry_poll(exc) is True
 
     def test_ambiguous_submit_error_never_retries(self):
+        # AmbiguousSubmitError is terminal: once caught by the decorator the predicate must return False.
         assert should_retry_submit(AmbiguousSubmitError(provider="v2")) is False
         assert should_retry_poll(AmbiguousSubmitError(provider="v2")) is False
 
     def test_local_protocol_errors_fail_fast_both_paths(self):
+        # UnsupportedProtocol / LocalProtocolError fail definitively before the request is sent (both RequestError
+        # subclasses); both paths fail fast -- poll should not retry until max_wait, and submit has no double-billing risk.
         for exc in (
             httpx.UnsupportedProtocol("scheme not http(s)"),
             httpx.LocalProtocolError("bad local request"),
@@ -488,18 +496,22 @@ class TestRetryPredicates:
             assert should_retry_submit(exc) is False
 
     def test_poll_still_retries_remote_protocol_error(self):
+        # RemoteProtocolError is a ProtocolError subclass like LocalProtocolError, but it means "the server disconnected
+        # midway", so retrying an idempotent GET is safe -- confirm that excluding local errors did not catch it too.
         assert should_retry_poll(httpx.RemoteProtocolError("server disconnected")) is True
 
     def test_business_exceptions_fail_fast(self):
+        # ResumeExpiredError's job_id contains "503": a string fallback would misjudge it as retryable.
         resume_exc = ResumeExpiredError(job_id="job-503", provider="v2")
         assert should_retry_poll(resume_exc) is False
         assert should_retry_submit(resume_exc) is False
+        # A plain exception is not retried even if its message contains a status-code substring (avoiding string misjudgment).
         assert should_retry_poll(ValueError("503 in message")) is False
         assert should_retry_submit(RuntimeError("got 500 somewhere")) is False
 
 
 class TestShouldRetryDownload:
-    """should_retry_download 下载阶段谓词：403/404 未就绪及瞬态错误重试。"""
+    """should_retry_download download-phase predicate: retry on 403/404 not-ready and on transient errors."""
 
     def test_download_retries_not_ready_403_and_404(self):
         for code in (400, 401, 413, 422):
@@ -512,6 +524,7 @@ class TestShouldRetryDownload:
             assert should_retry_download(_http_status_error(code)) is True
 
     def test_retries_all_transport_errors(self):
+        # Idempotent GET download: connection setup failures and read-phase errors are all retried (same as poll, no double-billing risk).
         for exc in (
             httpx.ConnectError("refused"),
             httpx.ReadTimeout("read timed out"),
@@ -524,17 +537,19 @@ class TestShouldRetryDownload:
     def test_local_protocol_errors_and_business_exceptions_fail_fast(self):
         assert should_retry_download(httpx.UnsupportedProtocol("scheme")) is False
         assert should_retry_download(httpx.LocalProtocolError("bad")) is False
+        # A plain exception is not retried even if its message contains a status-code substring (avoiding string misjudgment).
         assert should_retry_download(ValueError("503 in message")) is False
 
 
 class TestShouldRetrySignedDownload:
-    """should_retry_signed_download：预签发 URL 的 4xx 一律确定性失败，瞬态码照常重试。"""
+    """should_retry_signed_download: any 4xx on a presigned URL is a definitive failure; transient codes are retried as usual."""
 
     def test_all_client_errors_fail_fast(self):
         for code in (400, 401, 403, 404, 413, 422):
             assert should_retry_signed_download(_http_status_error(code)) is False
 
     def test_transient_codes_still_retry(self):
+        # 429/408/425 are rate limiting and transient, not a "definitive signed-URL failure"; retried just like 5xx.
         for code in (408, 425, 429, 500, 503):
             assert should_retry_signed_download(_http_status_error(code)) is True
 
@@ -544,7 +559,7 @@ class TestShouldRetrySignedDownload:
 
 
 class TestSubmitPost:
-    """submit_post：create/提交阶段按「请求是否确定送达」给失败分流。"""
+    """submit_post: the create/submit phase routes failures by "whether the request definitely arrived"."""
 
     async def test_returns_response_on_success(self):
         resp = httpx.Response(200, request=httpx.Request("POST", "https://x/v2"), json={"id": "ok"})
@@ -562,6 +577,7 @@ class TestSubmitPost:
         assert recorded == [("submit", {"id": "ok"})]
 
     async def test_recorded_response_is_sanitized_before_it_is_persisted(self):
+        # The trace is stored in the DB and read back via the API: when upstream echoes credentials in fields, they must not be stored verbatim.
         request_obj = httpx.Request("POST", "https://x/v2")
         resp = httpx.Response(
             200,
@@ -586,6 +602,8 @@ class TestSubmitPost:
 
         await submit_post(_post, provider="v2", request=request)
 
+        # Vendor-specific query param names are not on the generic masker's list; only stripping the whole query string stops them.
+        # The same goes for a bare-token userinfo part without a colon (https://TOKEN@host): the generic masker only knows user:password@
         assert recorded == [
             (
                 "submit",
@@ -599,6 +617,7 @@ class TestSubmitPost:
         ]
 
     async def test_not_sent_error_propagates_for_retry(self):
+        # Connection setup / proxy handshake failures are re-raised as is, left to should_retry_submit to retry (not wrapped as terminal).
         for exc in (httpx.ConnectError("refused"), httpx.ProxyError("proxy handshake failed")):
 
             async def _post(_exc: httpx.RequestError = exc) -> httpx.Response:
@@ -609,6 +628,8 @@ class TestSubmitPost:
             assert excinfo.value is exc
 
     async def test_local_protocol_error_propagates_raw_not_ambiguous(self):
+        # Local/protocol errors fail before the request is sent, with no billing risk -> re-raised as is, not wrapped in AmbiguousSubmitError
+        # (otherwise ops would be misled into checking on the provider side for a task that was never created).
         for exc in (
             httpx.UnsupportedProtocol("scheme not http(s)"),
             httpx.LocalProtocolError("bad local request"),
@@ -621,6 +642,7 @@ class TestSubmitPost:
                 await submit_post(_post, provider="v2")
 
     async def test_ambiguous_error_wrapped_with_manual_retry_hint(self):
+        # ReadTimeout (the request may have arrived) is wrapped in AmbiguousSubmitError; the message includes a manual-retry hint.
         async def _post() -> httpx.Response:
             raise httpx.ReadTimeout("read timed out")
 
@@ -632,6 +654,7 @@ class TestSubmitPost:
         assert isinstance(excinfo.value.__cause__, httpx.ReadTimeout)
 
     async def test_http_status_error_propagates_for_status_gate(self):
+        # A >=400 response raises HTTPStatusError via raise_for_status, left to should_retry_submit to route by status_code.
         request = httpx.Request("POST", "https://x/v2")
         resp = httpx.Response(503, request=request, text="upstream busy")
 
@@ -642,6 +665,8 @@ class TestSubmitPost:
             await submit_post(_post, provider="v2")
 
     async def test_deterministic_4xx_carries_the_redacted_provider_reason(self):
+        # A definitive 4xx raises ProviderRejectedError: the message still has no api_key from the query string; the rejection reason
+        # is attached separately on provider_reason so the persistence side can encode it as its own field.
         request = httpx.Request("POST", "https://x/v2?api_key=SECRETKEY")
         resp = httpx.Response(
             400,
@@ -660,6 +685,7 @@ class TestSubmitPost:
         assert should_retry_submit(excinfo.value) is False
 
     async def test_server_error_stays_a_plain_status_error(self):
+        # 5xx means "upstream is unavailable right now"; the response body is not merged into the error message -- the exception type also stays as is.
         request = httpx.Request("POST", "https://x/v2")
         resp = httpx.Response(502, request=request, json={"message": "bad gateway"})
 
@@ -673,6 +699,8 @@ class TestSubmitPost:
         assert str(excinfo.value) == "502 response for https://x/v2"
 
     async def test_error_message_drops_url_userinfo(self):
+        # base_url can be user-entered: written as https://user:pw@host the password sits in the userinfo part, which stripping the query
+        # does not remove, and this message goes into task.error_message and is returned with the task list.
         request = httpx.Request("POST", "https://user:SECRETPW@x/v2?api_key=SECRETKEY")
         resp = httpx.Response(502, request=request, json={"message": "bad gateway"})
 
@@ -689,6 +717,8 @@ class TestSubmitPost:
         [(401, {"message": "Incorrect API key provided: vda_live_SECRET"}), (400, {}), (403, {"unknown": "shape"})],
     )
     async def test_deterministic_4xx_is_structured_even_without_a_reason(self, status: int, body: dict[str, str]):
+        # When the summary is absent (auth errors not passed through, empty body, no recognized fields) the rejection itself must still be
+        # structured, otherwise the read side gets no localized text and no "edit input" follow-up action, only a bare status line.
         request = httpx.Request("POST", "https://x/v2")
         resp = httpx.Response(status, request=request, json=body)
 
@@ -702,6 +732,7 @@ class TestSubmitPost:
         assert excinfo.value.response.status_code == status
 
     async def test_failure_body_is_redacted_before_it_reaches_the_log(self, caplog):
+        # The failure response body is still logged for diagnosability, but credentials do not go into the log file with it.
         request = httpx.Request("POST", "https://x/v2")
         resp = httpx.Response(
             401,
@@ -744,13 +775,14 @@ class TestSubmitPost:
 
 
 class TestProviderReasonSummary:
-    """provider_reason_summary：4xx 响应体 → 脱敏、截断后的拒因摘要。"""
+    """provider_reason_summary: 4xx response body -> redacted, truncated rejection-reason summary."""
 
     @staticmethod
     def _response(status: int, **kwargs: object) -> httpx.Response:
         return httpx.Response(status, request=httpx.Request("POST", "https://x/v2"), **kwargs)
 
     def test_prefers_the_message_field_over_the_whole_body(self):
+        # Error bodies often echo the request back; only the message field is taken, so the full prompt never enters the summary.
         summary = provider_reason_summary(
             self._response(
                 400,
@@ -770,7 +802,6 @@ class TestProviderReasonSummary:
 
     def test_reads_the_first_of_an_error_list(self):
         # Runware's 4xx body (YouReel 2026-11-28: the reason was lost and only "HTTP 400" reached the user)
-        # Runware 的 4xx 响应体（YouReel：拒因曾丢失，用户只看到 "HTTP 400"）
         summary = provider_reason_summary(
             self._response(
                 400,
@@ -832,6 +863,7 @@ class TestProviderReasonSummary:
 
     @pytest.mark.parametrize("status", [401, 407])
     def test_returns_none_for_credential_errors(self, status: int):
+        # An auth-failure body is about credentials, and upstream often echoes the whole key in the sentence; such reasons are not passed through.
         assert (
             provider_reason_summary(
                 self._response(status, json={"message": "Incorrect API key provided: vda_live_SECRET"})
@@ -848,15 +880,15 @@ class TestProviderReasonSummary:
 
 
 def _make_operational_error(msg: str) -> OperationalError:
-    """构造 sqlalchemy OperationalError（params/orig/connection 仅签名形式占位）。"""
+    """Build a sqlalchemy OperationalError (params/orig/connection are only signature placeholders)."""
     return OperationalError(msg, params=None, orig=Exception(msg))
 
 
 class TestPersistJobIdRetry:
-    """persist_provider_job_id 在 DB 瞬态错误下重试 + 结构化日志。"""
+    """persist_provider_job_id retries on transient DB errors + structured logging."""
 
     async def test_retries_on_sqlite_locked(self, caplog):
-        """前 2 次 OperationalError → 第 3 次成功；retry 实际执行 3 次。"""
+        """First 2 attempts OperationalError -> 3rd succeeds; retry actually runs 3 times."""
         attempts = 0
 
         async def _flaky_persist(_tid: str, _job: str) -> None:
@@ -884,7 +916,7 @@ class TestPersistJobIdRetry:
         assert any("provider_job_id persisted" in r.message for r in caplog.records)
 
     async def test_terminal_failure_logs_structured(self, caplog):
-        """全部重试失败 → logger.error 记录 task_id / provider / job_id 三键 + 重抛。"""
+        """All retries fail -> logger.error records the three keys task_id / provider / job_id + re-raise."""
 
         async def _always_fail(_tid: str, _job: str) -> None:
             raise _make_operational_error("database is locked")
@@ -913,7 +945,7 @@ class TestPersistJobIdRetry:
         assert "job_id=job-X" in msg
 
     async def test_no_retry_for_value_error(self):
-        """ValueError 不在 retryable_errors 内 → 立即抛出，retry 仅尝试 1 次。"""
+        """ValueError is not in retryable_errors -> raised immediately, retry tries only once."""
         attempts = 0
 
         async def _bad(_tid: str, _job: str) -> None:
@@ -939,10 +971,10 @@ class TestPersistJobIdRetry:
         assert attempts == 1
 
     async def test_no_retry_for_value_error_with_transient_string(self):
-        """业务异常即使消息含 ``timed out`` / ``503`` 等串，也不该被字符串兜底吞掉重试。
+        """A business exception must not be swallowed and retried by the string fallback, even if its message contains ``timed out`` / ``503``.
 
-        `should_retry` 在 isinstance 不匹配时会做 RETRYABLE_STATUS_PATTERNS 字符串子串兜底，
-        因而须显式传 `retry_if=lambda e: isinstance(e, _PERSIST_RETRYABLE_ERRORS)` 严格按类型判断。
+        `should_retry` falls back to RETRYABLE_STATUS_PATTERNS substring matching when isinstance does not match,
+        so `retry_if=lambda e: isinstance(e, _PERSIST_RETRYABLE_ERRORS)` must be passed explicitly to judge strictly by type.
         """
         attempts = 0
 
@@ -970,16 +1002,17 @@ class TestPersistJobIdRetry:
 
 
 class TestProviderJobIdPersistenceMixin:
-    """提交-轮询型 video backend 的持久化收口点：单一统一调用点承接 None 判断 + 写回 + fail-fast。"""
+    """Persistence funnel of submit-poll video backends: one unified call site handles the None check + write-back + fail-fast."""
 
     def _backend(self) -> ProviderJobIdPersistenceMixin:
+        # A bare mixin instance is enough -- _persist_provider_job_id does not depend on any subclass state.
         return ProviderJobIdPersistenceMixin()
 
     def _request(self, *, task_id: str | None) -> VideoGenerationRequest:
         return VideoGenerationRequest(prompt="p", output_path=Path("/tmp/out.mp4"), task_id=task_id)
 
     async def test_worker_path_persists_via_module_helper(self):
-        """worker 路径（task_id 非空）经统一点转调模块级 persist_provider_job_id。"""
+        """The worker path (non-empty task_id) delegates via the unified point to the module-level persist_provider_job_id."""
         with captured_provider_job_ids() as persisted:
             await self._backend()._persist_provider_job_id(
                 self._request(task_id="local-task-1"), "job-1", provider="ark"
@@ -995,7 +1028,7 @@ class TestProviderJobIdPersistenceMixin:
         ]
 
     async def test_worker_path_persists_execution_endpoint(self):
-        """自定义供应商包装层注入的 endpoint 与 job_id 一并落库，供续跑比对协议是否被换掉。"""
+        """The endpoint injected by the custom-provider wrapper is stored with job_id, so resume can check whether the protocol was swapped."""
         request = self._request(task_id="local-task-1")
         request.execution_endpoint = "openai-video"
         with captured_provider_job_ids() as persisted:
@@ -1003,7 +1036,7 @@ class TestProviderJobIdPersistenceMixin:
         assert [(r["endpoint"], r["base_url"]) for r in persisted] == [("openai-video", None)]
 
     async def test_worker_path_persists_backend_domain_when_builtin(self):
-        """内置供应商由 backend 传入实际请求域名 → 落域名列供续跑回放，协议标识位保持空。"""
+        """Built-in providers: the backend passes the actual request domain -> stored in the domain column for resume replay; the protocol flag stays empty."""
         with captured_provider_job_ids() as persisted:
             await self._backend()._persist_provider_job_id(
                 self._request(task_id="local-task-1"),
@@ -1014,7 +1047,7 @@ class TestProviderJobIdPersistenceMixin:
         assert [(r["endpoint"], r["base_url"]) for r in persisted] == [(None, "https://maas.example.com/api/v1")]
 
     async def test_execution_endpoint_and_backend_domain_land_in_separate_columns(self):
-        """自定义供应商：协议标识走 endpoint 位供比对，域名走 base_url 位供回放，互不覆盖。"""
+        """Custom providers: the protocol flag goes in the endpoint slot for comparison, the domain in the base_url slot for replay; neither overwrites the other."""
         request = self._request(task_id="local-task-1")
         request.execution_endpoint = "dashscope-video"
         with captured_provider_job_ids() as persisted:
@@ -1026,13 +1059,13 @@ class TestProviderJobIdPersistenceMixin:
         ]
 
     async def test_non_worker_path_skips_persist(self):
-        """非 worker 路径（grid / 直生 / 测试，task_id=None）跳过持久化，不触碰 DB。"""
+        """Non-worker paths (grid / direct generation / tests, task_id=None) skip persistence and do not touch the DB."""
         with captured_provider_job_ids() as persisted:
             await self._backend()._persist_provider_job_id(self._request(task_id=None), "job-1", provider="ark")
         assert persisted == []
 
     async def test_persist_failure_propagates_fail_fast(self):
-        """持久化失败抛出原异常，由 worker finally 兜底 mark_failed（fail-fast，不吞）。"""
+        """A persistence failure raises the original exception; the worker's finally marks it failed (fail-fast, not swallowed)."""
         boom = _make_operational_error("database is locked")
         with (
             captured_provider_job_ids(fail=boom),
@@ -1044,7 +1077,7 @@ class TestProviderJobIdPersistenceMixin:
 
 
 class TestRedirectMethodRewrite:
-    """跟随重定向时的方法改写规则，与 httpx / RFC 9110 同口径。"""
+    """Method rewrite rules when following redirects, same as httpx / RFC 9110."""
 
     @pytest.mark.parametrize(
         ("status_code", "method", "expected"),
@@ -1054,6 +1087,7 @@ class TestRedirectMethodRewrite:
             (303, "HEAD", False),
             (301, "POST", True),
             (302, "POST", True),
+            # PUT keeps its method and body on 301/302: rewriting would make the endpoint receive a request with a completely different meaning.
             (301, "PUT", False),
             (302, "PUT", False),
             (307, "POST", False),
@@ -1065,11 +1099,11 @@ class TestRedirectMethodRewrite:
 
 
 class TestScopedCredentialRedirect:
-    """``request_with_scoped_credentials`` 逐跳跟随时随行数据的作用域。"""
+    """Scope of the data carried along when ``request_with_scoped_credentials`` follows hop by hop."""
 
     @pytest.mark.parametrize("status", [307, 308])
     async def test_a_cross_origin_hop_forwards_neither_credentials_nor_the_body(self, status: int):
-        """307 / 308 保留方法，但请求体与凭证都不带出凭证作用域。"""
+        """307 / 308 keep the method, but neither the body nor the credentials leave the credential scope."""
         with capture_http() as router:
             router.post("https://relay.test/submit").mock(
                 return_value=httpx.Response(status, headers={"Location": "https://other.test/submit"})
@@ -1115,9 +1149,9 @@ class TestScopedCredentialRedirect:
 
 class TestWithArtifactRetry:
     async def test_single_slow_attempt_is_cut_off_at_max_wait(self):
-        """一次取件迟迟不返回时也要受墙钟上限约束——poll_with_retry 只在返回后才比对预算。
+        """A fetch that takes forever to return must still be bound by the wall-clock limit -- poll_with_retry only checks the budget after a return.
 
-        判据不靠真实等待：预算给 0，取件停在一个永不置位的事件上，截止时刻即刻到达。
+        The check does not rely on real waiting: the budget is 0 and the fetch blocks on an event that is never set, so the deadline arrives at once.
         """
         never_ready = asyncio.Event()
 
@@ -1147,7 +1181,7 @@ class TestStreamToFile:
         assert not (output.parent / f"{output.name}.part").exists()
 
     async def test_redirect_without_location_is_not_written_as_the_artifact(self, tmp_path: Path):
-        """raise_for_status 放行 3xx：没有 Location 就无处可跳，跳转响应体不能当成片存下来。"""
+        """raise_for_status lets 3xx through: without Location there is nowhere to go, and a redirect body must not be saved as the final video."""
         output = tmp_path / "out.mp4"
 
         with capture_http() as router:
@@ -1223,6 +1257,7 @@ class TestDownloadVideoDestination:
         assert not output.exists()
 
     async def test_resumable_download_keeps_destination_rejection_terminal(self, tmp_path: Path):
+        # A non-compliant destination does not change on a retried fetch, so no retryable-download ArtifactDownloadError is raised.
         with capture_http() as router:
             target = router.get("http://169.254.169.254/a.mp4").mock(return_value=httpx.Response(200))
             with pytest.raises(ArtifactDestinationRejectedError):
@@ -1242,7 +1277,7 @@ class TestDownloadVideoDestination:
 
 
 class TestRecordingPoll:
-    """轮询留痕：每收到一次响应即写入，早于状态与错误解读。"""
+    """Poll trace: written on every response received, before interpreting status and errors."""
 
     @staticmethod
     def _request(recorded: list[tuple[str, object]]) -> VideoGenerationRequest:
@@ -1257,7 +1292,7 @@ class TestRecordingPoll:
         )
 
     async def test_terminal_failure_body_is_recorded_before_it_raises(self):
-        """终态失败由 is_failed 在 poll_with_retry 内抛出，留痕仍须拿到该响应体。"""
+        """A terminal failure is raised by is_failed inside poll_with_retry; the trace must still get that response body."""
         recorded: list[tuple[str, object]] = []
         body = {"status": "failed", "error": "provider said no"}
 
@@ -1274,7 +1309,7 @@ class TestRecordingPoll:
         assert recorded == [("poll", body)]
 
     async def test_http_error_response_body_is_recorded(self):
-        """4xx/5xx 响应从 poll_fn 自己抛出，同样是需要诊断的那次调用。"""
+        """A 4xx/5xx response raised by poll_fn itself is likewise the call that needs diagnosing."""
         recorded: list[tuple[str, object]] = []
         response = httpx.Response(500, json={"detail": "boom"}, request=httpx.Request("GET", "https://x/t"))
         error = httpx.HTTPStatusError("500", request=response.request, response=response)
@@ -1306,7 +1341,7 @@ class TestRecordingPoll:
         assert recorded == [("result", {"video_url": "https://cdn.test/video.mp4"})]
 
     async def test_diagnostic_write_failure_does_not_fail_the_generation(self):
-        """留痕列写不进去时任务照常推进——供应商已受理的生成不因诊断数据失败。"""
+        """When the trace column cannot be written the task proceeds as usual -- a generation the provider accepted does not fail over diagnostic data."""
         request = VideoGenerationRequest(
             prompt="p",
             output_path=Path("out.mp4"),
@@ -1318,7 +1353,7 @@ class TestRecordingPoll:
 
 
 class TestResumeExpiryGate:
-    """续跑轮询闸门：只有续跑时的 404 转 ResumeExpiredError，其余异常与新提交路径原样透出。"""
+    """Resume polling gate: only a 404 during resume becomes ResumeExpiredError; other exceptions and the new-submit path pass through unchanged."""
 
     async def test_resume_404_becomes_resume_expired(self):
         gated = resume_expiry_gate(AsyncMock(side_effect=_http_status_error(404)), resume_job_id="job-1", provider="p")

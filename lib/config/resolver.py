@@ -1,7 +1,7 @@
-"""统一运行时配置解析器。
+"""Unified runtime configuration resolver.
 
-将散落在多个文件中的配置读取和默认值定义集中到一处。
-每次调用从 DB 读取，不缓存（本地 SQLite 开销可忽略）。
+Brings config reads and default value definitions scattered across many files into one place.
+Each call reads from the DB, no caching (local SQLite overhead is negligible).
 """
 
 from __future__ import annotations
@@ -50,11 +50,12 @@ _TRUTHY = frozenset({"true", "1", "yes"})
 
 @dataclass(frozen=True)
 class ProviderModel:
-    """provider 解析的结果值对象：一对 (规范 provider_id, model_id)。
+    """Result value object of provider resolution: a pair (canonical provider_id, model_id).
 
-    见 GLOSSARY.md「ProviderModel」。这是"选了哪个 provider 及其 model"，**不是** backend
-    （未构造任何客户端）；命名刻意避开 ``*Backend`` 以保持 provider 身份与 backend 构造的区分。
-    ``provider_id`` 一律为规范 id——解析链假设输入即规范形态（由项目迁移 + 写边界保证），不做归一化。
+    See "ProviderModel" in GLOSSARY.md. This is "which provider and model were chosen", **not** a backend (no client is
+    constructed); the name deliberately avoids ``*Backend`` to keep provider identity distinct from backend construction.
+    ``provider_id`` is always the canonical id — the resolution chain assumes input is already canonical (guaranteed by
+    project migration + the write boundary) and does no normalization.
     """
 
     provider_id: str
@@ -62,21 +63,21 @@ class ProviderModel:
 
     @property
     def pair_key(self) -> str:
-        """复合键形态 ``"<provider>/<model>"``，与 ``_split_pair`` 互逆。
+        """Composite key form ``"<provider>/<model>"``, the inverse of ``_split_pair``.
 
-        配置层与 payload 层的 provider 字段、按执行模型取键的 per-model 存储都用这一形态；
-        写入方一律经此属性成形，格式只此一处定义。
+        The provider fields of the config and payload layers and per-model storage keyed by execution model all use this
+        form; writers always build it via this property, so the format is defined in this one place.
         """
         return f"{self.provider_id}/{self.model_id}"
 
 
 def _parse_bool(raw: str) -> bool:
-    """将配置字符串解析为布尔值。"""
+    """Parse a config string into a bool."""
     return raw.strip().lower() in _TRUTHY
 
 
 def _parse_int(raw: object, default: int) -> int:
-    """将配置值解析为正整数；空串 / 非数字 / 非正一律回 default（容错，不抛）。"""
+    """Parse a config value into a positive int; empty string / non-numeric / non-positive all return default (tolerant, no raise)."""
     if isinstance(raw, bool):
         return default
     if isinstance(raw, int):
@@ -87,6 +88,7 @@ def _parse_int(raw: object, default: int) -> int:
     return default
 
 
+# Per-provider override keys for the reference upload copy limits (settable via the bare API PATCH /providers/{id}/config).
 _REFERENCE_TOTAL_MAX_BYTES_KEY = "reference_total_max_bytes"
 _REFERENCE_SINGLE_MAX_BYTES_KEY = "reference_single_max_bytes"
 
@@ -141,11 +143,13 @@ def _reject_bare_builtin_provider(provider: str, media_type: str) -> None:
 
 
 def _trusted_payload_provider(provider_id: object) -> str | None:
-    """返回可信任的规范 provider_id（已知供应商），否则 None。
+    """Return a trusted canonical provider_id (a known provider), else None.
 
-    payload 是解析链唯一绕过写边界校验的输入来源（in-flight 队列任务在旧代码入队时即序列化）。
-    据此守卫：非字符串 / 空白 / 不可识别的 provider（如 legacy ``seedance``/``vertex``）一律不予
-    信任，返回 None 让解析回退到已迁移的 project/global——不做 legacy→规范映射，仅拒绝不可信输入。"""
+    The payload is the only input source in the resolution chain that bypasses write-boundary validation (in-flight queue
+    tasks were serialized when enqueued by old code). Guard accordingly: non-string / blank / unrecognized providers (e.g.
+    legacy ``seedance``/``vertex``) are never trusted, returning None so resolution falls back to the migrated
+    project/global — no legacy→canonical mapping, only rejection of untrusted input.
+    """
     if not isinstance(provider_id, str):
         return None
     provider_id = provider_id.strip()
@@ -167,11 +171,12 @@ def _payload_model(raw_model: object) -> str | None:
 
 @dataclass(frozen=True)
 class _LayeredBackendKeys:
-    """「默认 + 任务类型桶」四级解析骨架的键位声明，媒体类型无关（见 ``docs/adr/0054``）。
+    """Key declaration for the four-level "default + task type bucket" resolution skeleton, media type agnostic (see ``docs/adr/0054``).
 
-    每个媒体类型的每个任务类型桶声明一份键位，由 ``ConfigResolver._resolve_layered_backend``
-    按固定顺序消费：项目桶 > 项目默认 > 全局桶 > 全局默认 > 自动推断。键为 None 表示该层
-    不存在、直接跳过——新媒体 / 新桶接入只需补一份键位声明，不改骨架本身。
+    Each task type bucket of each media type declares one key set, consumed by ``ConfigResolver._resolve_layered_backend``
+    in fixed order: project bucket > project default > global bucket > global default > auto inference. A None key means
+    the layer does not exist and is skipped — onboarding a new media type / bucket only needs one more key declaration,
+    the skeleton itself is unchanged.
     """
 
     media_type: str
@@ -179,9 +184,15 @@ class _LayeredBackendKeys:
     project_default_key: str | None = None
     global_bucket_key: str | None = None
     global_default_key: str | None = None
+    # The task type bucket this key set belongs to, used by the auto inference layer to filter custom default models by
+    # bucket. Empty for video and text / audio: the former's custom defaults are already at most one per media_type at save
+    # time, the latter two have no buckets.
     generation_type: str | None = None
 
 
+# Image bucket (t2i / i2i) keys. Buckets are optional overrides, an empty bucket falls back to the default layer: the
+# project default layer uses project.json's default_image_backend field (same name and position as the text tier's
+# default_text_backend), the global default layer uses the default_image_backend setting key.
 _IMAGE_LAYERED_KEYS: dict[str, _LayeredBackendKeys] = {
     generation_type: _LayeredBackendKeys(
         media_type="image",
@@ -195,6 +206,9 @@ _IMAGE_LAYERED_KEYS: dict[str, _LayeredBackendKeys] = {
 }
 
 
+# Video bucket (i2v / r2v) keys. An empty bucket falls back to the default layer (docs/adr/0054 semantics). Zero
+# migration for the default layer: the project default layer reuses the existing video_backend field, the global
+# default layer reuses the default_video_backend key.
 _VIDEO_LAYERED_KEYS: dict[str, _LayeredBackendKeys] = {
     generation_type: _LayeredBackendKeys(
         media_type="video",
@@ -207,6 +221,9 @@ _VIDEO_LAYERED_KEYS: dict[str, _LayeredBackendKeys] = {
 }
 
 
+# Bucketless video keys: same source and layers as ``_VIDEO_LAYERED_KEYS``, just without the bucket layer (None is
+# skipped by the skeleton). For callers that do not commit to a task type bucket (cost estimation, rate-limit routing
+# fallback, config display); no bucket key override and no capability gate.
 _VIDEO_DEFAULT_LAYERED_KEYS = _LayeredBackendKeys(
     media_type="video",
     project_default_key="video_backend",
@@ -214,31 +231,51 @@ _VIDEO_DEFAULT_LAYERED_KEYS = _LayeredBackendKeys(
 )
 
 
+# Audio keys. Audio has no task type buckets; the bucket layer is left empty (None) and skipped by the skeleton: the
+# project default layer uses project.json's audio_backend field, the global default layer uses the default_audio_backend setting key.
 _AUDIO_LAYERED_KEYS = _LayeredBackendKeys(
     media_type="audio",
     project_default_key="audio_backend",
     global_default_key="default_audio_backend",
 )
 
+#: Video task type buckets: i2v (image-to-video / grid, driven by the first frame; also takes the degraded execution of
+#: reference-to-video video units without reference images), r2v (video units with reference images in reference-to-video). No bucket for t2v (docs/adr/0054).
 VideoGenerationType = Literal["i2v", "r2v"]
 
+#: Video task type → task type bucket. The mapping of execution paths to buckets is fixed in code (docs/adr/0054):
+#: image-to-video / grid video (task_type ``video``) → i2v; reference-to-video splits by whether the video unit carries
+#: reference images (``lib.script.reference_video.units``), and this table registers its representative bucket r2v,
+#: only as a fallback when the script / unit cannot be read. Task types outside the table have no video bucket and
+#: callers treat them as "bucketless". Defined in this module (rather than lib.backends.generation_type_buckets) due to
+#: a layering constraint: the enqueue and claim paths of the queue / worker lie within the dependency closure of
+#: lib.backends.video_backends and must not indirectly pull in lib.custom_provider via the bucket decision module.
 VIDEO_BUCKET_BY_TASK_TYPE: dict[str, VideoGenerationType] = {
     "video": "i2v",
     "reference_video": "r2v",
 }
 
+#: Generation mode → task type bucket. Two entry points describing the same mapping as ``VIDEO_BUCKET_BY_TASK_TYPE``:
+#: the execution path picks the bucket by the task_type of an already formed task; the read side (capability queries /
+#: duration constraint narrowing etc.) only has the project's generation_mode before a task is formed and picks the same
+#: bucket by it, so both sides answer the same "model the current config will really execute".
+#: Degradation of shots without reference images in reference-to-video projects (→ i2v) does not go through this table,
+#: see ``lib.script.reference_video.units``.
 VIDEO_BUCKET_BY_GENERATION_MODE: dict[str, VideoGenerationType] = {
     "storyboard": "i2v",
     "reference_video": "r2v",
 }
 
+#: Bucket for generation_mode values outside the table (no project context and dirty data). project.json is a plaintext
+#: file and the generation mode field may be hand-edited into garbage; without project context (e.g. provider catalog
+#: queries) there is no generation mode to go on either.
 _DEFAULT_VIDEO_BUCKET: VideoGenerationType = "i2v"
 
 
 def video_bucket_for_generation_mode(generation_mode: str | None) -> VideoGenerationType:
-    """项目的 generation_mode 归到哪个视频任务类型桶——读侧定桶的唯一入口。
+    """Which video task type bucket a project's generation_mode maps to — the single entry for read-side bucket choice.
 
-    project.json 是明文文件，``generation_mode`` 可能被写成非字符串，一并落默认桶。
+    project.json is a plaintext file and ``generation_mode`` may be written as a non-string, which also lands in the default bucket.
     """
     if not isinstance(generation_mode, str):
         return _DEFAULT_VIDEO_BUCKET
@@ -279,13 +316,15 @@ def payload_video_pinned_pair(
 
 
 def caps_generation_mode(project: dict | None) -> str | None:
-    """能力查询口径的 generation_mode：直读项目字段，无项目上下文时为 None。
+    """generation_mode under capability query rules: read directly from the project field, None without project context.
 
-    生成模式创建即定、整个项目按同一条路径生成，能力解析因此不需要剧集上下文：定桶、声音
-    一致性、以及下游按 caps ``generation_mode`` 求值的分辨率与参考图约束全部按项目生成模式定轴。
+    The generation mode is fixed at creation and the whole project generates along one path, so capability resolution
+    needs no episode context: bucket choice, voice consistency, and the resolution and reference image constraints
+    downstream evaluated from caps ``generation_mode`` all take the project's generation mode as their axis.
 
-    返回 None 而非默认档，是因为 ``generation_mode`` 是 caps 的对外字段（回前端与 Agent）：
-    无项目上下文（provider 目录查询等）时「未声明」不该渲染成用户显式选过某种生成模式。
+    Returns None instead of the default tier because ``generation_mode`` is an external caps field (returned to the
+    frontend and Agent): without project context (provider catalog queries etc.) "undeclared" should not render as if the
+    user had explicitly chosen a generation mode.
     """
     if project is None:
         return None
@@ -350,6 +389,7 @@ _TEXT_LAYERED_KEYS: dict[TextTierKey, _LayeredBackendKeys] = {
 AutoResolvePurpose = Literal["t2i", "i2i", "i2v", "r2v", "text", "audio"]
 
 
+#: Three-level voice consistency tiers. The frontend `VoiceConsistencyTier` maps one to one; adding or removing tiers must be synced on both sides.
 VoiceConsistency = Literal["native", "soft", "none"]
 
 
@@ -360,21 +400,21 @@ def derive_voice_consistency(
     has_audio: bool,
     character_voice_binding: CharacterVoiceBinding | None,
 ) -> VoiceConsistency:
-    """三级声音一致性标识派生（native / soft / none）：模型能力 × 生效 generation_mode × 绑定方式。
+    """Derive the three-level voice consistency tier (native / soft / none): model capability × effective generation_mode × binding method.
 
-    全仓库唯一派生点：项目内场景经 `_resolve_video_caps_for_model` 走这里，无项目上下文的
-    目录场景由 `server/routers/providers.py` 以 ``generation_mode=None`` /
-    ``character_voice_binding=None`` 调同一函数，前端不复制第二份公式。
+    The only derivation point in the whole repo: in-project scenarios come here via `_resolve_video_caps_for_model`, and
+    catalog scenarios without project context call the same function from `server/routers/providers.py` with
+    ``generation_mode=None`` / ``character_voice_binding=None``; the frontend does not copy a second formula.
 
-    ``reference_audio_mode`` 按字面量比较（``ReferenceAudioMode`` 是 ``StrEnum``，两者可
-    直接 ``==``），不在 lib.config 层导入 lib.backends.video_backends（分层契约，config 是最底层）。
+    ``reference_audio_mode`` is compared by literal (``ReferenceAudioMode`` is a ``StrEnum``, the two can be compared
+    directly with ``==``), so lib.config does not import lib.backends.video_backends (layering contract, config is the bottom layer).
 
-    native 蕴含有音轨：generation_mode 非参考生视频、或项目选的是提示词软约束
-    （``character_voice_binding == "prompt"``，默认档）时一律降格 soft，不降到 none。降格是全链路
-    的总闸：脚本预览的参考音频类 warning、提示词里的 ``@音频N`` 编号与执行期的参考音频挂线都只认
-    ``native``，因此绑定方式不必再沿渲染链逐层传递。``has_audio`` 问的是「成片有没有音轨」而非
-    「开关可不可控」，故恒有声（开关不可控）的型号同样算有音轨；调用方由
-    :func:`builtin_video_audio_track` 得出该位，不各自解读一份声明。
+    native implies an audio track: when generation_mode is not reference-to-video, or the project chose the prompt soft
+    constraint (``character_voice_binding == "prompt"``, the default), it is always demoted to soft, never to none. The
+    numbering in prompts and execution-time reference audio wiring all only recognize ``native``, so the binding method
+    need not be passed down the render chain layer by layer. ``has_audio`` asks "does the output have an audio track",
+    not "is the switch controllable", so always-audio models (switch not controllable) count as having an audio track
+    too; callers get this bit from :func:`builtin_video_audio_track` instead of each interpreting its own declaration.
     """
     if (
         reference_audio_mode == "direct"
@@ -386,11 +426,11 @@ def derive_voice_consistency(
 
 
 def _safe_dict(value: object, *, field: str) -> dict:
-    """确保 value 可当作 dict 继续链式解析；非 dict（含 None）一律降级为空 dict。
+    """Make sure value can keep being parsed as a dict in a chain; anything not a dict (including None) degrades to an empty dict.
 
-    project.json 是明文文件，用户手编或外部脚本写坏后，嵌套字段可能变成 string / list，
-    直接 ``.get()`` 会抛 ``AttributeError``。None 是显式「未配置」，静默降级；其余非 dict
-    类型记录 warning（字段名 + 实际类型）便于定位脏数据来源。
+    project.json is a plaintext file; after users hand-edit it or external scripts break it, nested fields may become
+    string / list, and a direct ``.get()`` would raise ``AttributeError``. None is an explicit "not configured" and
+    degrades silently; other non-dict types log a warning (field name + actual type) to help locate the source of dirty data.
     """
     if value is None:
         return {}
@@ -475,7 +515,7 @@ def constrain_durations(
 
 
 def builtin_duration_constraints(provider_id: str | None, model_id: str | None) -> DurationConstraints | None:
-    """内置型号在目录上声明的时长联动约束；型号不在目录中时为 None。"""
+    """Duration coupling constraints declared on the catalog for a built-in model; None when the model is not in the catalog."""
     model_info = catalog.get_model(provider_id, model_id) if provider_id and model_id else None
     if model_info is None:
         return None
@@ -515,11 +555,12 @@ def apply_duration_constraints(
 DurationExclusionReason = Literal["resolution", "reference", "end_frame"]
 
 
+#: Cause value of the endpoint-fixed flag: the only value of ``*_endpoint_fixed_reason`` in the capability payload; the cause is None when the flag is false.
 DURATION_ENDPOINT_FIXED_REASON = "endpoint"
 
 
 def duration_endpoint_fixed_reason(fixed: bool) -> str | None:
-    """端点固定标志对应的成因：标志为真给 :data:`DURATION_ENDPOINT_FIXED_REASON`，否则 None。"""
+    """The cause for the endpoint-fixed flag: :data:`DURATION_ENDPOINT_FIXED_REASON` when the flag is true, otherwise None."""
     return DURATION_ENDPOINT_FIXED_REASON if fixed else None
 
 
@@ -536,10 +577,11 @@ class NoAvailableProviderError(ValueError):
 
 
 class VisionCapabilityError(ValueError):
-    """解析出的文本模型不支持图像输入（vision），无法执行需要 vision 的任务。
+    """The resolved text model does not support image input (vision) and cannot run tasks that need vision.
 
-    携带结构化字段供调用方（如面向用户的 router）按需本地化；``str(exc)`` 是英文技术
-    消息，供 log / 非用户可见路径直接使用。"""
+    Carries structured fields for callers (e.g. user-facing routers) to localize as needed; ``str(exc)`` is an English
+    technical message for logs / non-user-visible paths.
+    """
 
     def __init__(self, *, task_type: object, provider_id: str, model_id: str):
         self.task_type: Any = task_type
@@ -552,11 +594,12 @@ class VisionCapabilityError(ValueError):
 
 
 class VideoBucketCapabilityError(ValueError):
-    """视频解析闸报错：解析出的模型缺所属任务类型桶要求的能力，或配置引用已不可用。
+    """Video resolution gate error: the resolved model lacks a capability its task type bucket requires, or the config reference is no longer usable.
 
-    ``code`` 是 errors 目录 key、``params`` 是其渲染参数：router 可直接
-    ``_t(exc.code, **exc.params)`` 本地化，worker 落库经 ``lib.generation.task_failure.encode_failure``
-    结构化编码。``str(exc)`` 是英文技术消息，供 log / 非用户可见路径直接使用。"""
+    ``code`` is an errors catalog key and ``params`` its render parameters: routers can localize directly with
+    ``_t(exc.code, **exc.params)``, and the worker stores it structurally encoded via
+    ``lib.generation.task_failure.encode_failure``. ``str(exc)`` is an English technical message for logs / non-user-visible paths.
+    """
 
     def __init__(
         self,
@@ -576,10 +619,11 @@ class VideoBucketCapabilityError(ValueError):
 
 
 class VideoSupportedDurationsError(ValueError):
-    """能力合成时模型行的时长档位声明缺失（``missing``）。
+    """The duration options declaration of the model row is missing (``missing``) during capability composition.
 
-    ``provider_id`` / ``model_id`` 是收敛后的有效身份。消费方按 ``kind`` 映射到各自路线的问题码，
-    不解析 ``str(exc)``；消息文本保持原样，供 log 与仍按 ``ValueError`` 捕获的调用方使用。
+    ``provider_id`` / ``model_id`` are the converged effective identity. Consumers map by ``kind`` to the problem codes of
+    their own routes without parsing ``str(exc)``; the message text stays as is, for logs and callers still catching
+    ``ValueError``.
     """
 
     kind: Literal["missing"]
@@ -592,11 +636,11 @@ class VideoSupportedDurationsError(ValueError):
 
 
 class ImageBucketCapabilityError(ValueError):
-    """图片解析闸报错：解析出的模型缺所属任务类型桶（t2i / i2i）要求的能力。
+    """Image resolution gate error: the resolved model lacks a capability its task type bucket (t2i / i2i) requires.
 
-    ``code`` 与执行层 ``lib.backends.image_backends.base.ImageCapabilityError`` 同一批
-    （``image_capability_missing_<桶>``）：同一件事在解析期与执行期报出，读侧渲染与失败编码不分叉。
-    ``params`` 是其渲染参数；``str(exc)`` 是英文技术消息，供 log / 非用户可见路径直接使用。
+    ``code`` is from the same batch as the execution layer's ``lib.backends.image_backends.base.ImageCapabilityError``
+    rendering and failure encoding do not diverge. ``params`` are its render parameters; ``str(exc)`` is an English
+    technical message for logs / non-user-visible paths.
     """
 
     def __init__(self, *, generation_type: str, provider_id: str, model_id: str):
@@ -653,6 +697,9 @@ class ConfigResolver:
     不承载跨内置与自定义供应商的目标选型、能力合成或项目能力投影。
     """
 
+    # ── The single place where defaults are defined ──
+    # Consistent with Seedance / Grok being on by default and with storyboard user expectations.
+    # server/routers/system_config.py and lib/generation/media_generator.py both read it by referencing this constant.
     _DEFAULT_VIDEO_GENERATE_AUDIO = True
 
     def __init__(
@@ -670,7 +717,7 @@ class ConfigResolver:
 
     @asynccontextmanager
     async def session(self, *, snapshot_settings: bool = False) -> AsyncGenerator[ConfigResolver]:
-        """打开共享 session，返回绑定到该 session 的 ConfigResolver。"""
+        """Open a shared session and return a ConfigResolver bound to it."""
         if self._bound_session is not None:
             if snapshot_settings and self._bound_service is None:
                 yield ConfigResolver(self._session_factory, _bound_session=self._bound_session, _snapshot_settings=True)
@@ -682,7 +729,7 @@ class ConfigResolver:
 
     @asynccontextmanager
     async def _open_session(self) -> AsyncGenerator[tuple[AsyncSession, ConfigService]]:
-        """获取 (session, ConfigService)，优先复用 bound session。"""
+        """Get (session, ConfigService), reusing the bound session first."""
         if self._bound_session is not None:
             yield self._bound_session, self._bound_service or ConfigService(self._bound_session)
         else:
@@ -753,7 +800,7 @@ class ConfigResolver:
             )
 
     async def provider_config(self, provider_id: str) -> dict[str, str]:
-        """获取单个供应商配置。"""
+        """Get a single provider config."""
         async with self._open_session() as (session, svc):
             return await self._resolve_provider_config(svc, session, provider_id)
 
@@ -766,12 +813,17 @@ class ConfigResolver:
             return await self._resolve_provider_config_and_credential(svc, session, provider_id)
 
     async def all_provider_configs(self) -> dict[str, dict[str, str]]:
-        """批量获取所有供应商配置。"""
+        """Get all provider configs in bulk."""
         async with self._open_session() as (session, svc):
             return await self._resolve_all_provider_configs(svc, session)
 
     async def reference_payload_limits(self, provider_id: str | None) -> tuple[int, int]:
-        """解析参考上传副本的 (total_max_bytes, single_max_bytes)。"""
+        """Resolve (total_max_bytes, single_max_bytes) for reference upload copies.
+
+        Priority: per-provider config override > the service layer's conservative generic default. provider_id None (zero
+        config / generic limit scenarios) returns the default tuple directly without touching the DB. Returns a plain int
+        tuple and does not import reference_compression, to avoid dragging PIL indirectly into the widely depended-on resolver.
+        """
         if provider_id is None:
             return DEFAULT_REFERENCE_TOTAL_MAX_BYTES, DEFAULT_REFERENCE_SINGLE_MAX_BYTES
         async with self._open_session() as (session, svc):
@@ -901,6 +953,7 @@ class ConfigResolver:
         cred_repo = CredentialRepository(session)
         active = await cred_repo.get_active(provider_id)
         if active:
+            # Credential overlay probes whether the Vertex credential file exists, so run it in a worker thread.
             await asyncio.to_thread(active.overlay_config, config)
         return config, active.id if active else None
 
@@ -913,6 +966,7 @@ class ConfigResolver:
         try:
             cfg = await self._resolve_provider_config(svc, session, provider_id)
         except ValueError:
+            # Unknown / custom provider (_validate_provider raises ValueError) → fall back to the conservative generic default
             return DEFAULT_REFERENCE_TOTAL_MAX_BYTES, DEFAULT_REFERENCE_SINGLE_MAX_BYTES
         return reference_limits_from_config(cfg)
 
@@ -929,6 +983,7 @@ class ConfigResolver:
             for provider_id, cred in active_creds.items():
                 cred.overlay_config(configs.setdefault(provider_id, {}))
 
+        # Credential overlay probes whether the Vertex credential file exists, so run the whole batch in a worker thread.
         await asyncio.to_thread(overlay_all)
         return configs
 

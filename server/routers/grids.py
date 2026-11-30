@@ -1,8 +1,8 @@
 """
-宫格图生成 API 路由
+Grid image generation API routes
 
-处理宫格图（grid-image）的生成、列表查询、单项查询和重新生成请求。
-所有生成请求入队到 GenerationQueue，由 GenerationWorker 异步执行。
+Handles generation, list queries, single-item queries and regeneration requests for grid images (grid-image). All
+generation requests are enqueued to GenerationQueue and executed asynchronously by GenerationWorker.
 """
 
 from __future__ import annotations
@@ -78,6 +78,9 @@ class GenerateGridResponse(BaseModel):
     success: bool
     grid_ids: list[str]
     task_ids: list[str]
+    # Give each grid its own task row: the caller's optimistic busy markers must each wait for their own; handing over
+    # the whole batch list would make every grid wait until the whole batch is persisted. Groups that produced no grid
+    # are not in the map, so the caller does not mark them.
     task_ids_by_grid: dict[str, str]
     unsplit_grid_ids: list[str]
     deduped: bool
@@ -124,7 +127,13 @@ async def generate_grid(
     """
 
     def _prepare() -> tuple[dict, dict, Path]:
+        # Ad/short projects and projects with the grid switch off are both rejected here: beyond the write boundary
+        # (create/PATCH reject ad enabling grid_storyboard), the action endpoint adds another line of defense so
+        # direct HTTP calls cannot bypass the switch and create billed tasks
         project = _load_project_for_grid_write(project_name)
+        # Path traversal, unbinding and episode number mismatch are all bad requests: 400, not falling into the 500
+        # fallback below; a corrupt script file (JSONDecodeError) must not be misjudged as an invalid script_file, and
+        # is left to the app-level catch-all to close out as a generic 500.
         script = _load_admitted_grid_script(project_name, project, req.script_file, episode)
         return project, script, get_project_manager().get_project_path(project_name)
 
@@ -202,7 +211,9 @@ def _submission_message(_t: Callable[..., str], *, submitted: int, unsplit: int)
 
 
 def _raise_for_refused_submission(project: dict, plan: GridSubmissionPlan) -> None:
-    """整批受阻时按类别报出一条错误；同一类别的缺口一次报全。"""
+    """When the whole batch is blocked, report one error per category; all gaps of the same category are reported at
+    once.
+    """
 
     if not plan.refused:
         return
@@ -303,7 +314,9 @@ def _grid_project_path(project_name: str) -> Path:
 
 
 def _load_grid_or_404(project_path: Path, grid_id: str) -> GridGeneration:
-    """按 ID 取宫格记录；ID 格式非法与记录不存在同样收口为 404，不泄漏格式细节。"""
+    """Get the grid record by ID; an invalid ID format and a missing record both close out as 404, without leaking
+    format details.
+    """
     try:
         grid = GridManager(project_path).get(grid_id)
     except ValueError as exc:
@@ -321,14 +334,20 @@ async def get_grid(project_name: str, grid_id: str, request: Request, _t: Transl
 
 
 def _require_grid_prompts_written(items: list[dict], id_field: str) -> None:
-    """任一分镜的 ``image_prompt`` 待生成即拒绝：联合图的提示词由各格拼成，缺一格整张图都出不了。"""
+    """Refuse if any shot's ``image_prompt`` is pending generation: the composite's prompt is assembled from the cells,
+    and with one cell missing the whole image cannot be produced.
+    """
     pending_ids = pending_grid_prompt_ids(items, id_field)
     if pending_ids:
         raise ConflictError("script_prompt_pending", segment_id=", ".join(pending_ids))
 
 
 def _load_project_for_grid_write(project_name: str) -> dict:
-    """加载项目并校验宫格写操作闸门；判定与版本还原共用 ``ensure_grid_writable``。"""
+    """Load the project and check the grid write gate; the decision is shared with version restore via
+    ``ensure_grid_writable``.
+    """
+    # A corrupt project.json (JSONDecodeError) must not be misjudged as an invalid project name; left to the app-level
+    # catch-all to close out as a generic 500
     with domain_error_on_value_error(lambda _exc: BadRequestError("invalid_project_name", name=project_name)):
         project = get_project_manager().load_project(project_name)
     ensure_grid_writable(project)
@@ -336,15 +355,17 @@ def _load_project_for_grid_write(project_name: str) -> dict:
 
 
 def _grid_write_target(project_name: str) -> tuple[dict, Path]:
-    """宫格写操作的项目与项目目录。"""
+    """Project and project directory for grid write operations."""
     project = _load_project_for_grid_write(project_name)
     return project, get_project_manager().get_project_path(project_name)
 
 
 async def _ensure_grid_idle(project_name: str, grid: GridGeneration, user_id: str) -> None:
-    """生成在途（pending/generating）的宫格拒绝切分/上传：worker 完成时会覆写联合图，
-    与刚上传的图或按旧图的切分互相踩踏。只有队列里仍有活动任务才算在途；任务被取消、
-    重启丢失或入队失败后，停在中间态的孤儿记录可以由用户动作接管。"""
+    """A grid with generation in flight (pending/generating) refuses split/upload: the worker overwrites the composite
+    when done, clashing with a just-uploaded image or a split based on the old image. It only counts as in flight if
+    the queue still has an active task; after a task is cancelled, lost on restart or fails to enqueue, an orphan
+    record stuck in an intermediate state can be taken over by a user action.
+    """
     if await grid_is_in_flight(
         grid,
         queue=get_generation_queue(),
@@ -372,6 +393,9 @@ async def regenerate_grid(project_name: str, grid_id: str, user: CurrentUser, cl
         grid, script = await run_sync_transaction(_load_grid_and_script)
         ensure_grid_submittable(project, script)
         items, id_field, _, _, _ = get_storyboard_items(script)
+        # Regeneration is another paid image: admission uses the same decision as the first generation, evaluated on
+        # the shot set frozen in the record. If the script was changed between the two generations, gaps follow the
+        # current script -- the worker also rebuilds the request from the current script.
         scene_ids = set(grid.scene_ids)
         members = [item for item in items if str(item.get(id_field, "")) in scene_ids]
         missing = scene_ids.difference(str(item[id_field]) for item in members)
@@ -385,6 +409,11 @@ async def regenerate_grid(project_name: str, grid_id: str, user: CurrentUser, cl
         except ImageCapabilityError as exc:
             raise BadRequestError(exc.code, **exc.params) from exc
 
+        # Regeneration reuses the rows/cols and aspect ratio frozen on the record. At execution time the worker
+        # rebuilds the provider prompt and provenance basis from the same current script, style and frozen layout; the
+        # prompt in the queue is only a compatibility field and must not become a second source of truth detached from
+        # the current basis. Legacy records without a frozen aspect ratio fall back to the project's current ratio and
+        # are filled in place; users who want a new ratio layout must rerun generation planning.
         aspect_ratio = grid.video_aspect_ratio or video_aspect_ratio_of(project)
         grid_aspect_ratio = grid_aspect_ratio_for(grid.rows, grid.cols, aspect_ratio)
 
@@ -392,6 +421,8 @@ async def regenerate_grid(project_name: str, grid_id: str, user: CurrentUser, cl
         grid.error_message = None
         grid.provider = ""
         grid.model = ""
+        # Frozen values of legacy records are filled in here; when frozen values already exist this is an identity
+        # write
         grid.video_aspect_ratio = aspect_ratio
         await run_sync_transaction(lambda: GridManager(project_path).save(grid))
         task = await queue.enqueue_task(
@@ -437,6 +468,8 @@ async def split_grid(project_name: str, grid_id: str, user: CurrentUser):
             with project_change_source("webui"):
                 result = await apply_grid_split(project_name, grid)
         except GridImageNotReadyError as exc:
+            # Service-side fallback (there is a window between the precheck above and here where the file can be
+            # deleted concurrently)
             raise BadRequestError("grid_image_not_ready", grid_id=grid_id) from exc
 
     return {
@@ -473,6 +506,7 @@ async def upload_grid_image(
 
     try:
         max_bytes = validate_upload(file.filename, file.size, kind="image")
+        # Limit the number of bytes read into memory: no OOM when Content-Length is missing/bypassed
         content = await file.read(max_bytes + 1)
         if len(content) > max_bytes:
             raise UploadTooLargeError(max_bytes)
@@ -485,6 +519,8 @@ async def upload_grid_image(
     except ValueError as exc:
         raise BadRequestError("invalid_image_file") from exc
 
+    # Register the staging file as soon as it hits disk: if cancelled mid-staging the return value is lost, and
+    # finally reclaims it from the registration.
     staged_files: list[Path] = []
 
     def _stage() -> Path:
@@ -497,6 +533,9 @@ async def upload_grid_image(
             target = await run_sync_transaction(_stage)
         staged_file = staged_files[0]
         async with grid_submission_section(project_name):
+            # Enqueue and record write happen in the same critical section. Here, after entering the critical section,
+            # re-read and probe again to prevent a regeneration slipping in after the earlier orphan decision and
+            # before commit.
             current_grid = await asyncio.to_thread(_load_grid_or_404, project_path, grid_id)
             await _ensure_grid_idle(project_name, current_grid, user.id)
 
@@ -506,9 +545,14 @@ async def upload_grid_image(
                 version_box: list[int] = []
 
                 def _replace_record(current_grid: GridGeneration) -> None:
+                    # A manual image fill is equivalent to a successful composite output: a failed record returns to
+                    # ready; the composite content changed, so clearing split_at means "awaiting explicit split".
                     current_grid.status = "completed"
                     current_grid.error_message = None
                     current_grid.mark_composite_replaced()
+                    # Uploads are laid out with the project's current aspect ratio and the frozen values are rewritten
+                    # accordingly; reusing the old values would center-crop the new image to the old ratio after the
+                    # project ratio changed.
                     current_grid.video_aspect_ratio = aspect_ratio
 
                 def _activate() -> None:

@@ -31,7 +31,7 @@ def capability_names(model: str, entry: CatalogEntry | None = None) -> tuple[str
 
 
 def match_by_names[T](model: str, match: Callable[[str], T | None], *, entry: CatalogEntry | None = None) -> T | None:
-    """依次用 :func:`capability_names` 的名字调 ``match``，返回第一个非 ``None`` 的结果；都认不得时为 ``None``。"""
+    """Call ``match`` with the names from :func:`capability_names` in turn and return the first non-``None`` result; ``None`` when none is recognized."""
     for name in capability_names(model, entry):
         found = match(name)
         if found is not None:

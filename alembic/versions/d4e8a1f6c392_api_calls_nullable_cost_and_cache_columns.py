@@ -22,6 +22,8 @@ _NEW_COLUMNS = ("unpriced_reason", "cache_read_tokens", "cache_write_5m_tokens",
 
 
 def upgrade() -> None:
+    # cost_amount NULL means unpriced, distinct from 0 (priced at zero); historical rows keep their original values, no backfill.
+    # New columns are not backfilled either: historical rows have no record of the cache split or the unpriced reason. input_tokens still records total input (including cache).
     with preserve_sqlite_indexes("api_calls"), op.batch_alter_table("api_calls") as batch_op:
         batch_op.alter_column(
             "cost_amount",
@@ -36,6 +38,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Cost is not nullable in the old schema: unpriced rows fall back to 0, the only value that can keep the row on downgrade.
     op.execute(sa.text("UPDATE api_calls SET cost_amount = 0.0 WHERE cost_amount IS NULL"))
     with preserve_sqlite_indexes("api_calls"), op.batch_alter_table("api_calls") as batch_op:
         for column in reversed(_NEW_COLUMNS):

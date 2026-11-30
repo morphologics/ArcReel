@@ -1,7 +1,8 @@
-"""内置供应商图片调用的预估用量（docs/adr/0100）。
+"""Estimated usage of built-in provider image calls (docs/adr/0100).
 
-预估与结算用同一个计算器：结算时调用通道上报实际发生的计量项，预估时由同一条调用通道按请求事实推出
-（见各内置调用通道的 ``estimate_usage``），选择维度取自它会发给供应商的请求字段（docs/adr/0056）。
+Estimates and settlement use the same calculator: at settlement the backend reports the meters that actually occurred;
+for estimates the same backend derives them from the request facts (see each built-in backend's ``estimate_usage``),
+with selection dimensions taken from the request fields it would send to the provider (docs/adr/0056).
 """
 
 from __future__ import annotations

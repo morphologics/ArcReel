@@ -32,32 +32,40 @@ from lib.script.script_models import ReferenceResource
 from lib.speech.speech_composition import admit_script_unit
 from lib.speech.speech_rate import estimate_spoken_seconds
 
+#: Tolerance factor of dialogue speaking time relative to unit duration: overload only when the estimate exceeds
+#: the unit duration by this ratio. Speech rate is a statistical estimate (``lib.speech.speech_rate``), so
+#: per-character counting will inevitably differ from real voice-over pacing; without tolerance, normal output that
+#: "just fills" the unit would be flagged. Same order of magnitude as the 20% of the drama save-time upper-bound
+#: warning -- both compare "the same speech rate estimate vs a fixed duration", so there is no reason for different tolerance.
 SPEECH_OVERFLOW_TOLERANCE = 0.20
 
 
 def _normalize_for_anchor(text: str) -> str:
-    """Unicode NFC 归一后把连续空白折叠为单个空格，只消除编码与空白差异，不删除空白本身。
+    """Apply Unicode NFC normalization, then collapse runs of whitespace into a single space; only removes encoding and
+    whitespace differences, does not delete whitespace itself.
 
-    与 narration 覆盖校验的 ``_normalize_for_coverage`` 同一口径：模型复制原文时换行与
-    缩进的还原不可靠，但删字改字必须被抓住。NFC 与 ``lib.episode.episode_ledger.normalize_source_text``
-    定义的源文坐标系一致——带组合附加符的语种（如 vi）源文可能以 NFD 落盘、模型回写 NFC，
-    纯编码形式差异不该被判成改写。
+    Same convention as ``_normalize_for_coverage`` in narration coverage validation: models don't reliably
+    reproduce line breaks and indentation when copying the source, but deleted or changed characters must be
+    caught. NFC matches the source coordinate system defined by ``lib.episode.episode_ledger.normalize_source_text``
+    -- for languages with combining marks (e.g. vi) the source may be stored as NFD while the model writes back NFC,
+    and a pure encoding-form difference should not be judged as a rewrite.
     """
     return re.sub(r"\s+", " ", unicodedata.normalize("NFC", text)).strip()
 
 
 def is_verbatim_source_anchor(source_text: str, novel_text: str) -> bool:
-    """``source_text`` 在空白归一后是否为源文的逐字子串（空锚不算命中）。"""
+    """Whether ``source_text`` is a verbatim substring of the source after whitespace normalization (an empty anchor is not a hit)."""
     anchor = _normalize_for_anchor(source_text)
     return bool(anchor) and anchor in _normalize_for_anchor(novel_text)
 
 
 def validate_source_text_anchor(label: str, source_text: str, novel_text: str) -> None:
-    """校验 ``source_text`` 是源文的逐字子串（空白归一后）。
+    """Check that ``source_text`` is a verbatim substring of the source (after whitespace normalization).
 
-    script_plan 的 unit 边界要能追溯回原文，锚失配意味着模型在拆分时改写或杜撰了原文——这是内容
-    层的根本违约，比任何下游画面问题都更早需要被拦下。只判子串、不判顺序与完整覆盖：unit
-    是画面单元不是朗读单元，允许原文中的对话提示语、转述段落不进任何 unit 的锚。
+    script_plan unit boundaries must be traceable back to the source; an anchor mismatch means the model rewrote or
+    invented source text while splitting -- a fundamental content-level violation that must be stopped earlier than
+    any downstream visual problem. Only substring is checked, not order or full coverage: a unit is a visual unit,
+    not a reading unit, so dialogue tags and paraphrased passages in the source may stay out of every unit's anchor.
     """
     anchor = _normalize_for_anchor(source_text)
     if not anchor:
@@ -77,15 +85,21 @@ def validate_source_text_anchor(label: str, source_text: str, novel_text: str) -
         )
 
 
+#: Full-width curly braces. The syntax only accepts half-width, but with a Chinese IME models easily write the
+#: full-width form; when a line contains full-width braces, that segment is not an utterance marker and passes as
+#: visual description -- the dialogue line silently degrades into description, and the speaker gets derived into
+#: a reference image instead. So they are explicitly recognized and rejected in the syntax check: not silently,
+#: and without rewriting for the model.
 _FULLWIDTH_BRACES = "｛｝"
 
 
 def _assert_line_syntax(label: str, text: str, character_references: Container[str]) -> None:
-    """逐行判引用语法：花括号用法、写坏的 ``@[`` 引用、缺花括号的台词。
+    """Check writing syntax line by line: curly brace usage, broken ``@[`` references, dialogue lines missing braces.
 
-    三类共性是「解析器不报错、但派生结果与作者意图相反」：台词降级成画面描述、说话人反被
-    派生成参考图、坏 token 原样进供应商请求。机器产物没有作者意图可保护，一律在语法判定处
-    响亮拒绝，不静默、也不代模型改写。
+    What the three have in common is "the parser doesn't error, but the derived result is the opposite of author
+    intent": dialogue degrades into visual description, the speaker gets derived into a reference image, a broken
+    token goes as-is into the provider request. Machine output has no author intent to protect, so all are
+    rejected loudly in the syntax check: not silently, and without rewriting for the model.
     """
     for idx, line in enumerate(text.splitlines()):
         if any(ch in line for ch in _FULLWIDTH_BRACES):
@@ -110,6 +124,8 @@ def _assert_line_syntax(label: str, text: str, character_references: Container[s
             )
         parts = split_speech_line(line)
         leads_with_speech = bool(parts) and isinstance(parts[0], SpeechMark) and bool(parts[0].speaker)
+        # Only a registered character + colon counts as a broken dialogue line: a scene / prop as a subheading
+        # normal script_plan output.
         if not leads_with_speech and (leading_mention_before_colon(line) or "") in character_references:
             raise DraftViolation(
                 f"{label} has invalid dialogue syntax: {line.strip()[:40]!r}; "
@@ -120,6 +136,7 @@ def _assert_line_syntax(label: str, text: str, character_references: Container[s
                 line=idx,
                 params={"label": label, "excerpt": repr(line.strip()[:40])},
             )
+        # Only check what remains outside markers: a dialogue line already recognized on a line is not penalized because the same line has other braces.
         rest = speech_line_description(parts)
         if "{" not in rest and "}" not in rest:
             continue
@@ -144,19 +161,20 @@ def _assert_line_syntax(label: str, text: str, character_references: Container[s
 
 
 def _has_description_line(text: str) -> bool:
-    """该单元是否有画面描述：某一行剥掉全部发声记号后仍有非空文本。"""
+    """Whether the unit has visual description: some line still has non-empty text after stripping all utterance markers."""
     return any(strip_speech_marks(line).strip() for line in text.splitlines())
 
 
 def dialogue_speakers(text: str) -> list[str]:
-    """按出现顺序取出台词记号的说话人（去重）——登记校验据此判说话人是否为登记角色。
+    """Speakers of dialogue markers in order of appearance (deduplicated) -- registration validation uses this to check
+    whether a speaker is a registered character.
 
-    说话人取自 ``split_speech_line``，已在解析器入口归一到资产名比对坐标系
-    （``lib.script.reference_video.text_parser`` 的 ``_normalize_source``），与资产表归一后的 key
-    同形，本函数直接使用该结果，不再额外归一。
+    Speakers come from ``split_speech_line`` and are already normalized at the parser entry into the asset-name
+    comparison coordinate system (``_normalize_source`` in ``lib.script.reference_video.text_parser``), the same
+    form as the normalized asset table keys; this function uses that result directly without further normalization.
 
-    说话人位写 ``@[角色/衍生]`` 时给出的是本体名：声音属于身份，衍生共享本体的参考音频与
-    音色（见 ``docs/adr/0072``）。写下的那套外观见 ``speech_speaker_references``。
+    voice belongs to the identity, and a derivative shares the base look's reference audio and voice (see
+    ``docs/adr/0072``). The written appearance is covered by ``speech_speaker_references``.
     """
     seen: set[str] = set()
     speakers: list[str] = []
@@ -169,14 +187,17 @@ def dialogue_speakers(text: str) -> list[str]:
 
 
 def normative_lines(text: str) -> list[tuple[str, str, str]]:
-    """按出现顺序取出全部发声记号：``(kind, speaker, 台词)``，``kind`` 为 dialogue / voiceover。
+    """All utterance markers in order of appearance: ``(kind, speaker, line text)``, ``kind`` is dialogue / voiceover.
 
-    prompt_authoring 的保结构 diff 以此为比对项：画面描述可自由展开，发声记号必须逐字不变。
+    prompt_authoring's structure-preserving diff compares these: visual description may expand freely, utterance
+    markers must stay verbatim.
 
-    台词与说话人已在解析器入口归一到 NFC（``lib.script.reference_video.text_parser`` 的
-    ``_normalize_source``）：源文可能以 NFD 落盘而模型回写 NFC，两种形式肉眼同字、逐字比对
-    却不等，保结构 diff 会把纯编码差异判成改写；口播时长估算同样要求 NFC（按词计的语种下
-    组合附加符会把一个词拆成多个阅读单位）。归一在解析器一处完成，两个消费方口径天然一致。
+    Dialogue lines and speakers are already normalized to NFC at the parser entry (``_normalize_source`` in
+    ``lib.script.reference_video.text_parser``): the source may be stored as NFD while the model writes back NFC;
+    the two forms look identical but differ under verbatim comparison, so the structure-preserving diff would judge
+    a pure encoding difference as a rewrite; speaking time estimation also requires NFC (in word-counted languages
+    combining marks split one word into several reading units). Normalizing once in the parser keeps both consumers
+    consistent by construction.
     """
     result: list[tuple[str, str, str]] = []
     for line in text.splitlines():
@@ -218,9 +239,12 @@ def validate_unit_text(
             params={"label": label},
         )
 
+    # Registered names are always taken from the reference catalog: catalog names are already in the comparison
+    # coordinate system, the text side is normalized at the parser entry, and only same-form sides compare correctly.
     catalog = build_reference_catalog(project)
     _assert_line_syntax(label, text, catalog.reference_names("character"))
 
+    # Text with only dialogue and voiceover has no visual to generate: the empty-text check above can't catch it when the whole text is non-empty.
     if not _has_description_line(text):
         raise DraftViolation(
             f"{label} has no visual description; a unit with only dialogue and voiceover has nothing to render",
@@ -229,6 +253,7 @@ def validate_unit_text(
             params={"label": label},
         )
 
+    # Shares ``derive_references_from_text`` with the editor preview: strictness differs (here missing and over-limit
     refs, missing = derive_references_from_text(text, project)
     if missing:
         raise DraftViolation(
@@ -238,6 +263,7 @@ def validate_unit_text(
             params={"label": label, "field": "text", "names": missing},
         )
 
+    # The speaker slot asks not "can it be referenced" but "is it a character asset": that decides which reference audio the line binds to.
     tolerated = {asset_name_comparison_key(name) for name in tolerated_speakers}
     registered_speakers = catalog.asset_names("character")
     bad_speakers = sorted({s for s in dialogue_speakers(text) if s not in registered_speakers and s not in tolerated})
@@ -249,6 +275,9 @@ def validate_unit_text(
             params={"label": label, "names": bad_speakers},
         )
 
+    # The base look is registered but the speaker slot is still not among the reference names, so that character can
+    # only lack this derivative. Split into two violations: one says register the character, the other says register
+    # the derivative or rename; merging them into one sentence would point the fix in the wrong direction.
     character_references = catalog.reference_names("character")
     bad_forms = sorted(
         {name for name in speech_speaker_references(text) if name not in character_references and name not in tolerated}
@@ -287,8 +316,15 @@ def validate_unit_text(
 
 
 def dialogue_spoken_seconds(text: str, language: object, speech_rate_override: float | None = None) -> float:
-    """该 unit 全部台词的口播估算秒数；``speech_rate_override`` 为 None 时按语言默认语速。"""
+    """Estimated speaking seconds of all dialogue in the unit; when ``speech_rate_override`` is None the language default speech rate is used."""
+    # language comes from project.json and may be dirty non-string data; non-strings fall back to None (default speech
+    # rate estimate), same convention as the prompt construction side -- otherwise ``language.strip()`` in
+    # ``count_reading_units`` would raise AttributeError after an already-paid call, losing the draft too.
     language = language if isinstance(language, str) else None
+    # Dialogue comes from normative_lines, already NFC-normalized: the en / vi branches of ``count_reading_units``
+    # count words with ``\b\w+\b``, and in NFD form combining marks don't count as word characters, so one Vietnamese
+    # word would be split into several units (a 9-word sentence counted as 16), inflating the estimate and flagging a
+    # unit that can be spoken in time as overloaded.
     return sum(estimate_spoken_seconds(line[2], language, speech_rate_override) for line in normative_lines(text))
 
 
@@ -299,12 +335,14 @@ def validate_dialogue_load(
     language: object,
     speech_rate_override: float | None = None,
 ) -> None:
-    """校验该 unit 的台词量念得完：口播估算超出 unit 时长（含宽容系数）即违约。
+    """Check that the unit's dialogue can be spoken in time: a violation when the speaking estimate exceeds the unit
+    duration (with tolerance factor).
 
-    时长就是计费，unit 时长在 script_plan 定稿；台词写超了意味着成片必然吞词或抢拍，且这在
-    script_plan 阶段是可改的（重拆 unit 或删台词），拖到生成后才发现只能重来。
-    ``speech_rate_override`` 是项目级语速覆盖，None 即回退语言默认——与 prompt 构造侧同源，
-    prompt 给的下界与此处判的上界始终是同一把尺。
+    Duration is billing, and unit duration is finalized in script_plan; overwritten dialogue means the final cut will
+    inevitably swallow words or rush, and this is fixable at the script_plan stage (re-split units or cut dialogue),
+    whereas finding it after generation means starting over. ``speech_rate_override`` is the project-level speech
+    rate override, None falls back to the language default -- same source as the prompt construction side, so the
+    lower bound the prompt gives and the upper bound checked here always use the same ruler.
     """
     spoken = dialogue_spoken_seconds(text, language, speech_rate_override)
     budget = duration_seconds * (1 + SPEECH_OVERFLOW_TOLERANCE)
@@ -326,11 +364,12 @@ def validate_dialogue_load(
 
 
 def assert_dialogue_preserved(label: str, script_plan_text: str, prompt_authoring_text: str) -> None:
-    """prompt_authoring 保结构 diff：发声记号的序列必须与 script_plan 逐字一致。
+    """prompt_authoring structure-preserving diff: the sequence of utterance markers must match script_plan verbatim.
 
-    prompt_authoring 的职责是提示词编写，台词属于 script_plan 已由用户完成内容确认的内容契约。改词、增删、
-    重排一律响亮失败，不静默接受——台词不配画面时正确的出路是报错回到 script_plan，而不是让 prompt_authoring
-    自行把台词改成好配的样子。
+    prompt_authoring's job is prompt authoring; dialogue is part of the content contract for which the user already
+    completed content review in script_plan. Changed words, additions, deletions and reordering all fail loudly and
+    are never silently accepted -- when dialogue doesn't fit the visuals, the right way out is to error back to
+    script_plan, not to have prompt_authoring rewrite the dialogue to fit.
     """
 
     def _speech_syntax(line: tuple[str, str, str]) -> str:

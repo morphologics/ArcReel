@@ -1,12 +1,15 @@
-"""一集分镜图与分镜视频的批量生成入口（时间线与宫格工具栏）。
+"""Batch generation entry point for an episode's storyboard images and shot videos (timeline and grid toolbar).
 
-- 分镜图：与 Agent 的 ``generate_storyboards`` 同一份规划（:mod:`server.services.admission.storyboard_batch`），
-  只补本集没有可用分镜图的分镜；缺提示词、引用不可用的分镜列为跳过项，其余照常提交。
-- 分镜视频：只补本集没有可用视频的分镜；缺提示词、缺分镜图、已在生成中的分镜列为跳过项，其余分镜整批准入，
-  任一目标不满足时整批拒绝，一个任务也不建，并逐项说明原因。
+- Storyboard images: the same plan as the Agent's ``generate_storyboards``
+  (:mod:`server.services.admission.storyboard_batch`); only fills shots in this episode without a usable storyboard
+  image; shots missing prompts or with unusable references are listed as skipped, the rest are submitted as usual.
+- Shot videos: only fills shots in this episode without a usable video; shots missing prompts, missing storyboard
+  images or already generating are listed as skipped; the remaining shots are admitted as a whole batch -- if any
+  target fails, the whole batch is rejected, no task is created, and the reason is given item by item.
 
-两者都分预览与提交：预览只规划不建任务，供确认框列名单、跳过项与已定价部分的预估费用及未定价项数；提交重新规划后建一个
-持久批次，立即返回。过期的产物不进批量。
+Both have preview and submit: preview only plans and creates no tasks, so the confirm dialog can list names, skipped
+items, the estimated cost of the priced part and the number of unpriced items; submit re-plans, creates one
+persistent batch and returns immediately. Stale artifacts do not enter the batch.
 """
 
 from __future__ import annotations
@@ -72,7 +75,9 @@ def _image_skips(plan: StoryboardImageBatchPlan, translate: Translator) -> list[
 
 @contextmanager
 def _planning_errors(project_name: str, episode: int) -> Generator[None]:
-    """把规划阶段读项目、读剧本与把守生成模式的失败映射成 HTTP 错误。"""
+    """Map failures in the planning phase -- reading the project, reading the script, and guarding the generation mode
+    -- to HTTP errors.
+    """
 
     try:
         yield

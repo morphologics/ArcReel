@@ -19,11 +19,14 @@ from tests.import_support import assert_first_import
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
-# 核心子模块白名单。新增包时请在此追加（而不是用 pkgutil.walk_packages，
-# 以避免意外拉起 lib.i18n.zh/en 的翻译数据包和 alembic.versions 迁移脚本）。
-# 参与模块级互引的模块（lib.config ↔ lib.custom_provider、端点定义的分派方 ↔ 各 kind 的实现方）
-# 及要求保持轻量的基础模块另需登记 FIRST_IMPORT_MODULES。
+# Allowlist of core submodules. Append here when adding packages (instead of using pkgutil.walk_packages,
+# to avoid accidentally pulling in lib.i18n.zh/en translation data packages and alembic.versions migration
+# scripts).
+# Modules involved in module-level mutual imports (lib.config <-> lib.custom_provider, the endpoint definition
+# dispatcher <-> each kind's implementer) and base modules required to stay light must also be registered in
+# FIRST_IMPORT_MODULES.
 MODULES = [
+    # lib top-level single-file modules
     "lib.backends.ark_shared",
     "lib.backends.backend_runtime",
     "arcreel_market_core.video_backend_contract",
@@ -57,6 +60,7 @@ MODULES = [
     "lib.backends.text_generator",
     "lib.infra.thumbnail",
     "lib.artifacts.version_manager",
+    # lib subpackages
     "lib.config",
     "lib.custom_provider",
     "lib.custom_provider.comfyui",
@@ -68,6 +72,7 @@ MODULES = [
     "lib.prompts.prompt_templates",
     "lib.backends.text_backends",
     "lib.backends.video_backends",
+    # server
     "server",
     "server.agent_runtime",
     "server.app",
@@ -79,6 +84,8 @@ MODULES = [
 ]
 
 
+# Modules that must work as the first import, each verified in a fresh interpreter (see the case docstring for
+# why).
 FIRST_IMPORT_MODULES = [
     "lib.backends.backend_runtime",
     "lib.backends.image_backends.base",
@@ -101,7 +108,9 @@ FIRST_IMPORT_MODULES = [
 
 @pytest.mark.parametrize("module_name", MODULES)
 def test_module_imports_cleanly(module_name: str) -> None:
-    """冒烟：模块能按全名导入，import 期副作用（配置读取、循环 import）不抛错。"""
+    """Smoke: the module imports by full name, and import-time side effects (config reads, circular imports) do not
+    raise.
+    """
     assert importlib.import_module(module_name).__name__ == module_name
 
 
@@ -119,7 +128,9 @@ def test_module_imports_first_in_fresh_process(module_name: str) -> None:
 
 
 def test_video_backend_contract_first_import_stays_light() -> None:
-    """视频契约首位导入不加载运行支持、第三方 HTTP/ORM 或视频实现包。"""
+    """First import of the video contract loads no runtime support, third-party HTTP/ORM or video implementation
+    packages.
+    """
     code = """
 import sys
 import arcreel_market_core.video_backend_contract

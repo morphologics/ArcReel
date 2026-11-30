@@ -1,8 +1,8 @@
-"""日志安全格式化工具。
+"""Safe log formatting utilities.
 
-提供 ``format_kwargs_for_log``：把任意 dict / Pydantic 对象 / 列表
-序列化为单行字符串，专门用于 logger.info 调用前对参数做"截断 + 摘要"，
-避免长 prompt、参考图 base64、bytes 等大字段把日志撑爆。
+Provides ``format_kwargs_for_log``: serializes any dict / Pydantic object / list into a single-line string,
+specifically to "truncate + summarize" arguments before logger.info calls, so large fields such as long prompts,
+reference image base64 and bytes don't blow up the logs.
 """
 
 from __future__ import annotations
@@ -50,6 +50,9 @@ _SIGNED_QUERY_RE = re.compile(
 )
 _URL_PASSWORD_RE = re.compile(r"(?i)([a-z][a-z0-9+.-]*://[^/@\s:]*:)([^@/\s]+)(@)")
 _API_KEY_VALUE_RE = re.compile(r"(?<![A-Za-z0-9])sk-(?:ant-|proj-)?[A-Za-z0-9_-]{8,}")
+# Credentials in prose: upstream 4xx often echo the key within a sentence ("Incorrect API key provided: <key>"), with
+# plain words between label and value, which key-value rules don't match. After the label, up to two words may come
+# before a : / =, and the value after it is masked.
 _PROSE_CREDENTIAL_RE = re.compile(
     r"(?i)(\b(?:api|access|secret|auth|private|signing)[ _-]?(?:key|token)s?\b(?:[ \t]+[A-Za-z]+){0,2}[ \t]*[:=]\s*)"
     r"([\'\"]?)[^\s,;&\'\"]+\2"
@@ -65,17 +68,21 @@ def _is_sensitive_key(key: str | None) -> bool:
     return bool(key and (_SENSITIVE_KEY_RE.fullmatch(key) or _CAMEL_SENSITIVE_KEY_RE.fullmatch(key)))
 
 
+#: Key shape of usage counts: names ending in token(s) such as ``prompt_tokens`` / ``total_tokens`` also match the
+#: sensitive key shape, but they carry numbers.
 _TOKEN_COUNT_KEY_RE = re.compile(r"(?i)(?:[A-Za-z0-9]+[_-])*tokens?")
+#: Credential words that directly qualify token: ``access_token`` and the like are treated as credentials whatever the value.
 _CREDENTIAL_TOKEN_QUALIFIERS = frozenset(
     {"access", "auth", "bearer", "refresh", "id", "api", "secret", "private", "signing", "session", "csrf"}
 )
 
 
 def _is_token_count(key: str | None, value: object) -> bool:
-    """键形像 token 计数、值又是数字时，它是用量计数而不是凭证。
+    """When the key looks like a token count and the value is a number, it is a usage count, not a credential.
 
-    凭证是字符串；``prompt_tokens: 128`` 这类计数被当成凭证遮蔽，会让读侧的用量与计费信息
-    静默消失。数字之外、以及被凭证词直接限定的 token 一律仍按凭证处理。
+    Credentials are strings; masking counts like ``prompt_tokens: 128`` as credentials would silently drop usage and
+    billing info on the read side. Anything other than numbers, and tokens directly qualified by a credential word, are
+    still treated as credentials.
     """
     if isinstance(value, bool) or not isinstance(value, int | float):
         return False
@@ -86,7 +93,7 @@ def _is_token_count(key: str | None, value: object) -> bool:
 
 
 def redact_diagnostic_text(value: object) -> str:
-    """完整保留诊断文本，只遮蔽可直接用于认证或签名的值。"""
+    """Keep diagnostic text in full, only masking values directly usable for authentication or signing."""
     try:
         rendered = str(value)
     except Exception:
@@ -110,12 +117,13 @@ def redact_diagnostic_text(value: object) -> str:
 def sanitize_diagnostic_payload(
     value: Any, *, redact_text: Callable[[object], str] = redact_diagnostic_text, _key: str | None = None
 ) -> Any:
-    """清洗 JSON 兼容诊断载荷：不截断未知字段，只完整遮蔽秘密值。
+    """Sanitize a JSON-compatible diagnostic payload: don't truncate unknown fields, only fully mask secret values.
 
-    ``redact_text`` 是逐个字符串的脱敏口径。默认只遮蔽认得出的凭证；载荷会落库或经 API
-    回读时传更严的口径（如连 URL 查询串一起剥掉），不必各调用点自己重走一遍递归。
+    ``redact_text`` is the per-string redaction policy. By default only recognizable credentials are masked; when the
+    payload is stored or read back via the API, pass a stricter policy (e.g. also strip URL query strings), so call sites
+    don't each redo the recursion.
 
-    敏感键形上的数字型 token 计数照原样保留，见 :func:`_is_token_count`。
+    Numeric token counts on sensitive key shapes are kept as is, see :func:`_is_token_count`.
     """
     if _is_sensitive_key(_key) and not _is_token_count(_key, value):
         return None if value is None else _MASKED
@@ -136,10 +144,10 @@ def sanitize_diagnostic_payload(
 
 
 def redact_value(value: str) -> str:
-    """返回凭证的遮蔽显示值：仅保留首尾各 4 字符供人工识别，短值整体替换。
+    """Return the masked display value of a credential: only the first and last 4 characters are kept for human recognition; short values are replaced entirely.
 
-    命名刻意不含 secret/key 等敏感词：返回值是脱敏产物，避免日志静态分析
-    按名字启发式把它误判为敏感数据源。
+    The name deliberately avoids sensitive words like secret/key: the return value is redacted output, so static log
+    analysis doesn't heuristically misjudge it by name as a sensitive data source.
     """
     raw = value.strip()
     if len(raw) <= 8:
@@ -167,7 +175,11 @@ def _summarize_image_like(obj: Any) -> str | None:
 
 
 def _to_safe(obj: Any, key_hint: str | None = None) -> Any:
+    # On a sensitive key hit, redact the whole value: otherwise nested structures like {"api_key": {"value": "secret"}}
+    # would leak the secret when recursing into the "value" subkey, since key_hint is no longer sensitive.
     if _is_sensitive_key(key_hint):
+        # None passes through to distinguish "not configured" from "configured but redacted"; any other type (including
+        # int/bool/float) is replaced entirely with ••••, so cases using a number as secret like {"password": 123456} don't leak.
         if obj is None:
             return None
         if isinstance(obj, str):
@@ -219,19 +231,21 @@ def _to_safe(obj: Any, key_hint: str | None = None) -> Any:
 
 
 def format_kwargs_for_log(payload: Any) -> str:
-    """把任意对象转成单行、安全可读的字符串，供 logger 输出。
+    """Turn any object into a single-line, safe, readable string for logger output.
 
-    - 长字符串截断到 500 字
-    - bytes/bytearray 替换为 ``<bytes:N>``
-    - 嵌套 dict/list 递归处理
-    - 敏感 key（api_key/secret/token/password/authorization）整体脱敏
-    - Pydantic / dataclass 自动转 dict
+    - long strings truncated to 500 characters
+    - bytes/bytearray replaced with ``<bytes:N>``
+    - nested dict/list handled recursively
+    - sensitive keys (api_key/secret/token/password/authorization) redacted entirely
+    - Pydantic / dataclass converted to dict automatically
 
-    "失败不影响主流程"：日志辅助逻辑任何异常都吞掉，最差也只返回 ``<unserializable>``，
-    保证生成调用链不会因为日志格式化崩溃。
+    "Failure doesn't affect the main flow": any exception in the log helper is swallowed, at worst ``<unserializable>``
+    is returned, so the generation call chain never crashes because of log formatting.
     """
     try:
         safe = _to_safe(payload)
         return json.dumps(safe, ensure_ascii=False, default=str)
     except Exception:
+        # Can't fall back to repr(payload): the raw object is not redacted and could bring sensitive field
+        # literals back into the log, bypassing all the redaction above. A fixed placeholder is safer.
         return "<unserializable>"

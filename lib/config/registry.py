@@ -8,14 +8,16 @@ from lib.backends.ark_shared import ARK_BASE_URL
 from lib.backends.dashscope_shared import DASHSCOPE_BASE_URL
 from lib.backends.minimax_shared import MINIMAX_BASE_URL
 
+# Legal concurrency lane names, aligned with CapacityTable's three capacity channels image/video/audio.
 _VALID_LANES = frozenset({"image", "video", "audio"})
 
 
 @dataclass(frozen=True)
 class ProviderMeta:
-    """一个内置供应商的代码事实：显示名、凭证形态、默认地址与各条 lane 的出厂并发。
+    """Code facts of one built-in provider: display name, credential shape, default address and factory concurrency per lane.
 
-    供应商的模型清单、默认模型、模型能力与价格不在这里，经目录查询（``lib.catalog.query``）读取。
+    The provider's model list, default model, model capabilities and prices are not here; they are read via catalog
+    queries (``lib.catalog.query``).
     """
 
     display_name: str
@@ -23,22 +25,40 @@ class ProviderMeta:
     optional_keys: list[str] = field(default_factory=list)
     secret_keys: list[str] = field(default_factory=list)
     default_base_url: str | None = None
+    # Credential "either-or" groups: when non-empty, the credential form validates "any one group satisfied" (all fields in
+    # the group filled) instead of the default "all of required_keys ∩ secret_keys filled". Currently only Kling needs it
+    # (single api_key / access_key+secret_key pair, either-or); an empty list (default) keeps the original semantics, with
+    # the router falling back to [[all secret fields]] as a single required group. Every declared key must be a subset of
+    # required_keys ∩ secret_keys, checked in __post_init__, misconfig fails fast.
     credential_groups: list[list[str]] = field(default_factory=list)
+    # Factory default concurrency limits declared per lane (image / video / audio); a lane not listed uses the global
+    # default. Capacity fallback priority: user-configured value > default declared here > global default. Declaring an
+    # unsupported lane is harmless — _lane_limits projects unsupported lanes to 0 by media_types. Key names and limit values
+    # are checked in __post_init__.
     default_concurrency: dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # default_concurrency is a static registry declaration: a misspelled lane key would be silently ignored and that lane
+        # drift back to the global default (concurrency limit lost), and a non-positive limit becomes capacity<=0 after
+        # projection, misjudging a supported lane as unsupported. Both are author typos that should fail fast at import time,
+        # not surface only when a worker loads the capacity table.
         for lane, limit in self.default_concurrency.items():
             if lane not in _VALID_LANES:
                 raise ValueError(
                     f"{self.display_name} default_concurrency has unknown lane {lane!r};"
                     f" valid values: {sorted(_VALID_LANES)}"
                 )
+            # The registry is hand-written static data and Python does not enforce annotations at runtime; exact type checks catch author typos.
+            # bool is a subclass of int, isinstance(True, int) is true and would silently let True through as concurrency 1; the
+            # string "1" and the float 3.0 also violate the declared type. type() is int blocks all of these at import time.
             if type(limit) is not int or limit < 1:
                 raise ValueError(f"{self.display_name} default_concurrency[{lane!r}] must be an integer >= 1, got {limit!r}")
         if self.credential_groups:
             allowed = set(self.required_keys) & set(self.secret_keys)
             covered: set[str] = set()
             for group in self.credential_groups:
+                # An empty group would be judged legal by unknown=set(), and the frontend's group.every(...) is always true for an empty
+                # array, misjudging the group as "satisfied" — likewise an author typo to block at import time.
                 if not group:
                     raise ValueError(f"{self.display_name} credential_groups has an empty group")
                 unknown = set(group) - allowed
@@ -48,14 +68,17 @@ class ProviderMeta:
                         f" required∩secret: {sorted(unknown)}"
                     )
                 covered |= set(group)
+            # A key not covered by any group is bound neither by the old "all required" rule nor by any group —
+            # if groups are declared but a key is left unregistered, the frontend would misjudge that key as optional.
             if covered != allowed:
                 raise ValueError(f"{self.display_name} credential_groups does not cover {sorted(allowed - covered)}")
 
     def fully_covered_credential_groups(self, values: Mapping[str, str | None]) -> list[list[str]]:
-        """返回被 ``values`` 完整覆盖的凭证组（组内所有 key 均非空）。
+        """Return the credential groups fully covered by ``values`` (every key in the group non-empty).
 
-        驱动凭证创建/更新端点的切组判定：未声明 credential_groups 的 provider
-        （绝大多数）该列表恒为空，调用方据此保持"不做切组处理"的原语义不变。
+        Drives the group-switch decision of the credential create/update endpoints: for providers that declare no
+        credential_groups (the vast majority) this list is always empty, and callers keep the original "no group switching"
+        semantics accordingly.
         """
         return [group for group in self.credential_groups if all(values.get(k) for k in group)]
 
@@ -124,9 +147,9 @@ PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
     "dashscope": ProviderMeta(
         display_name="Alibaba Model Studio",
         required_keys=["api_key"],
-        # wan3_base_url：万相 3.0 走独立 maas 域名，且域名里含地域与 workspace，
-        # 无法由通用 base_url 派生，故单列一键。仅 wan3.0-video 的请求消费它（见
-        # lib/backends/video_backends/dashscope.py），留空则该模型回落通用 base_url。
+        # wan3_base_url: Wan 3.0 uses a separate maas domain that contains region and workspace,
+        # which cannot be derived from the generic base_url, hence a separate key. Only wan3.0-video requests consume it (see
+        # lib/backends/video_backends/dashscope.py); if empty, that model falls back to the generic base_url.
         optional_keys=["base_url", "wan3_base_url", "image_max_workers", "video_max_workers", "audio_max_workers"],
         secret_keys=["api_key"],
         default_base_url=DASHSCOPE_BASE_URL,
@@ -140,10 +163,17 @@ PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
     ),
     "kling": ProviderMeta(
         display_name="Kling",
+        # The first built-in provider needing two secret strings (JWT HS256 auth); credentials are stored by registry key name
+        # in the typed access_key / secret_key columns of provider_credential (see ADR 0037). api_key reuses the table's
+        # existing typed api_key column (where other providers' static Bearer keys go), no new migration needed.
         required_keys=["api_key", "access_key", "secret_key"],
         optional_keys=["base_url", "image_max_workers", "video_max_workers"],
         secret_keys=["api_key", "access_key", "secret_key"],
+        # Single api_key / access_key+secret_key pair, either-or (official API Key auth works for all models, AK/SK JWT
+        # only for 3.0 and earlier models); when both are filled, backend_assembly dispatches with api_key first.
         credential_groups=[["api_key"], ["access_key", "secret_key"]],
+        # The official domestic API domain has moved from api.klingai.com to api-beijing.klingai.com (the old domain still
+        # works and has not been forcibly retired); this only affects new users who have not set base_url explicitly, existing explicit configs are unaffected.
         default_base_url="https://api-beijing.klingai.com/v1",
     ),
     "agnes": ProviderMeta(
@@ -152,8 +182,8 @@ PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
         optional_keys=["base_url", "image_max_workers", "video_max_workers"],
         secret_keys=["api_key"],
         default_base_url=AGNES_BASE_URL,
-        # Agnes 视频上游对并发敏感，出厂串行（默认 1）避免主动制造 503 Service busy；
-        # 用户可经 video_max_workers 覆盖。其余 lane 未声明，走全局默认。
+        # The Agnes video upstream is sensitive to concurrency; the factory default is serial (default 1) to avoid provoking 503 Service busy;
+        # users can override via video_max_workers. Other lanes are not declared and use the global default.
         default_concurrency={"video": 1},
     ),
 }

@@ -1,11 +1,15 @@
-"""项目资产图的读取视图与批量生成入口。
+"""Read view and batch generation entry point for project asset sheets.
 
-- 状态：每张资产图（含衍生）按产物清单判定的现状与是否缺描述，供卡片状态、画廊筛选与批量按钮计数；
-  清单读不出时各图报告 blocked。
-- 批量生成：画廊各类型页（类型范围）与集层下一步（集范围）共用一个服务命令
-  （:mod:`server.services.admission.asset_sheet_batch`），与 Agent 的 ``generate_assets`` 同一份规划。
-  预览只规划不建任务，供确认框列名单、跳过项与预估费用；提交不等待结果，返回成员任务供界面跟踪整批终态。
-- 重生影响：单张重生一张过期资产图前，列出会随之过期的分镜图、视频与衍生资产图数量。
+- Status: the current state of each asset sheet (including derivatives) as judged by the artifact manifest, and
+  whether its description is missing, for card status, gallery filters and batch button counts; when the manifest
+  cannot be read, every sheet reports blocked.
+- Batch generation: the gallery's per-type pages (type scope) and the episode-level next step (episode scope) share
+  one service command (:mod:`server.services.admission.asset_sheet_batch`), the same plan as the Agent's
+  ``generate_assets``. Preview only plans and creates no tasks, so the confirm dialog can list names, skipped items
+  and estimated cost; submit does not wait for results and returns the member tasks so the UI can track the whole
+  batch's final state.
+- Regeneration impact: before regenerating a single stale asset sheet, list how many storyboard images, videos and
+  derivative asset sheets will go stale with it.
 """
 
 from __future__ import annotations
@@ -50,6 +54,7 @@ router = APIRouter()
 
 AssetType = Literal["character", "scene", "prop", "product"]
 
+#: Text key when the asset does not exist; scenes keep the historical prefix ``project_scene_*``.
 _NOT_FOUND_KEYS: dict[str, str] = {
     "character": "character_not_found",
     "scene": "project_scene_not_found",

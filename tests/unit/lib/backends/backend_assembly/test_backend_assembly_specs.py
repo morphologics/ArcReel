@@ -1,8 +1,9 @@
-"""内置 ProviderSpec 表 + _build_simple 闭包的 sync 构造单测。
+"""Sync construction unit tests for the built-in ProviderSpec table + the _build_simple closure.
 
-装配层的产出是「往哪个 media registry、用什么后端名、什么构造参数建后端」：用记录型工厂
-替下四个 registry 的真实后端，逐 (provider, media) 断言整条构造记录，覆盖简单族 base_url
-优先级、gemini/kling 特例族的分叉与参数解耦。
+The assembly layer's output is "which media registry, which backend name and which constructor args to build
+the backend with": recording factories replace the real backends of the four registries, and each
+(provider, media) pair asserts the whole construction record, covering the simple-family base_url priority
+and the branching and parameter decoupling of the gemini/kling special families.
 """
 
 from __future__ import annotations
@@ -74,7 +75,7 @@ def _loaded(*, credentials: dict, provider_id: str) -> LoadedConfig:
 
 
 def _built(spec: ProviderSpec, config: LoadedConfig, model: str | None) -> dict[str, Any]:
-    """跑一次装配，返回唯一一条构造记录（media / backend 名 / 构造参数）。"""
+    """Run assembly once and return the single construction record (media / backend name / constructor args)."""
     with _captured_backend_construction() as records:
         build_builtin_backend(spec, config, model)
     assert len(records) == 1
@@ -104,7 +105,7 @@ def test_migrated_builtin_video_providers_use_shipped_definitions(provider_id: s
 
 
 class TestBuildSimpleBaseUrlPriority:
-    """简单族 base_url 优先级：用户显式 > registry default > 不传。"""
+    """Simple-family base_url priority: explicit user value > registry default > not passed."""
 
     def test_ark_image_falls_back_to_registry_default(self):
         config = _loaded(credentials={"api_key": "sk-test"}, provider_id="ark")
@@ -130,6 +131,8 @@ class TestBuildSimpleBaseUrlPriority:
         }
 
     def test_ark_agent_plan_uses_own_plan_base_url(self):
+        # ark-agent-plan reuses the Ark backend on the media side, but its registry default is a separate /api/plan/v3
+        # (not ark's /api/v3).
         config = _loaded(credentials={"api_key": "sk-test"}, provider_id="ark-agent-plan")
         built = _built(get_provider_spec("ark-agent-plan", "video"), config, "doubao-seedance-2.0")
         assert built == {
@@ -180,6 +183,7 @@ class TestBuildSimpleBaseUrlPriority:
         assert _built(spec, config, model_id)["backend"] == endpoint
 
     def test_grok_image_no_default_no_user_omits_base_url(self):
+        # grok has no registry default and the user set none -> base_url not passed (the grok backend does not accept it).
         config = _loaded(credentials={"api_key": "sk-test"}, provider_id="grok")
         assert _built(get_provider_spec("grok", "image"), config, "grok-2-image")["kwargs"] == {
             "api_key": "sk-test",
@@ -187,12 +191,14 @@ class TestBuildSimpleBaseUrlPriority:
         }
 
     def test_missing_api_key_omitted_so_sdk_env_fallback_survives(self):
+        # User has no api_key -> api_key not passed (rather than passing None): each backend decides on its env-var
+        # fallback (the OpenAI SDK reads OPENAI_API_KEY) or fails loudly; an explicit None would override the fallback.
         config = _loaded(credentials={}, provider_id="openai")
         assert _built(get_provider_spec("openai", "image"), config, "gpt-image-1")["kwargs"] == {"model": "gpt-image-1"}
 
 
 class TestMediaRegistryRouting:
-    """_build_simple 按 media_type 选对应 registry 的 create_backend（唯一分支逻辑）。"""
+    """_build_simple picks the create_backend of the matching registry by media_type (the only branching logic)."""
 
     def test_dashscope_video_uses_video_registry_and_default(self):
         config = _loaded(credentials={"api_key": "sk-test"}, provider_id="dashscope")
@@ -207,6 +213,7 @@ class TestMediaRegistryRouting:
         }
 
     def test_dashscope_video_passes_wan3_base_url(self):
+        # The wan3-only maas domain is a separate key, consumed only by the video lane; not written to kwargs when unset.
         config = _loaded(
             credentials={"api_key": "sk-test", "wan3_base_url": "https://maas.example.com/ws-1/api/v1"},
             provider_id="dashscope",
@@ -246,10 +253,12 @@ class TestMediaRegistryRouting:
 
 
 class TestGeminiSpec:
-    """gemini 特例族：backend_type 按 provider_id 分叉（aistudio/vertex 各一行），image/video 对等透传
-    base_url，注入共享 rate_limiter，image_model/video_model 命名差异。api_key 与 base_url 无条件透传
-    （含 None）：由 backend 内 resolve_gemini_api_key / normalize_base_url 处理 None（读环境变量 / 省略），
-    vertex 分支结构性忽略 base_url（vertexai=True + 服务账号凭证，无注入点）。"""
+    """gemini special family: backend_type branches by provider_id (one row each for aistudio/vertex), image/video
+    pass base_url through symmetrically, the shared rate_limiter is injected, and image_model/video_model differ
+    in naming. api_key and base_url are passed through unconditionally (including None): the backend's
+    resolve_gemini_api_key / normalize_base_url handle None (read env var / omit); the vertex branch structurally
+    ignores base_url (vertexai=True + service-account credentials, no injection point).
+    """
 
     def test_aistudio_image_sets_base_url_and_image_model(self):
         spec = get_provider_spec("gemini-aistudio", "image")
@@ -278,6 +287,7 @@ class TestGeminiSpec:
             provider_meta=PROVIDER_REGISTRY.get("gemini-vertex"),
             rate_limiter=None,
         )
+        # vertex has no api_key/base_url: still passes None through unconditionally (backend falls back to the credentials file / omits base_url).
         assert _built(get_provider_spec("gemini-vertex", "image"), config, None)["kwargs"] == {
             "backend_type": "vertex",
             "api_key": None,
@@ -296,6 +306,7 @@ class TestGeminiSpec:
             provider_meta=PROVIDER_REGISTRY.get("gemini-aistudio"),
             rate_limiter=limiter,
         )
+        # video mirrors image: aistudio passes the user base_url through; the named param is video_model, not image_model.
         assert _built(spec, config, "veo-3.1-lite-generate-preview") == {
             "media": "video",
             "backend": "gemini",
@@ -314,6 +325,7 @@ class TestGeminiSpec:
             provider_meta=PROVIDER_REGISTRY.get("gemini-vertex"),
             rate_limiter=None,
         )
+        # vertex has no api_key/base_url: still passes None unconditionally (symmetric with vertex image, ignored structurally in the backend).
         assert _built(get_provider_spec("gemini-vertex", "video"), config, "veo-3.1-generate-preview")["kwargs"] == {
             "backend_type": "vertex",
             "api_key": None,
@@ -385,15 +397,19 @@ class TestGeminiSpec:
         }
 
     def test_bare_gemini_not_registered(self):
+        # A bare "gemini" (no aistudio/vertex suffix) is a dead path: the resolver only produces suffixed ids.
+        # Fail loudly; do not register a fallback row for a dead path.
         assert ("gemini", "image") not in PROVIDER_SPEC_REGISTRY
         assert ("gemini", "video") not in PROVIDER_SPEC_REGISTRY
 
 
 class TestKlingSpec:
-    """kling 特例族：双模式鉴权二选一（api_key 优先 → auth_mode=bearer；否则 access_key+secret_key
-    → auth_mode=jwt），image 侧 api_model_name 解耦（两栖别名键读 registry api_model_name）、
-    base_url 兜底（db > registry default，国内域名已迁移至 api-beijing）。
-    video backend 不接受 api_model_name —— 非对称，video 闭包不传。"""
+    """kling special family: dual-mode auth, one or the other (api_key wins -> auth_mode=bearer; otherwise
+    access_key+secret_key -> auth_mode=jwt); on the image side api_model_name is decoupled (the amphibious alias
+    key reads the registry api_model_name) and base_url has a fallback (db > registry default; the domestic
+    domain has moved to api-beijing). The video backend does not accept api_model_name -- asymmetric, the video
+    closure does not pass it.
+    """
 
     @staticmethod
     def _kling_config(**credentials) -> LoadedConfig:
@@ -420,6 +436,7 @@ class TestKlingSpec:
         }
 
     def test_image_api_model_name_decoupled_for_amphibious_alias(self):
+        # The registry api_model_name of the amphibious alias key kling-v3-omni-image is kling-v3-omni (the real API name is sent).
         config = self._kling_config(access_key="ak-1", secret_key="sk-1")
         assert _built(get_provider_spec("kling", "image"), config, "kling-v3-omni-image")["kwargs"] == {
             "auth_mode": "jwt",
@@ -463,6 +480,7 @@ class TestKlingSpec:
         spec = get_provider_spec("kling", "video")
         assert spec.registry_backend == "kling-video-pro-silent"
         config = self._kling_config(access_key="ak-1", secret_key="sk-1")
+        # The video backend does not accept api_model_name: not passed even when the model is an alias.
         assert _built(spec, config, "kling-v3") == {
             "media": "video",
             "backend": "kling-video-pro-silent",
@@ -476,7 +494,7 @@ class TestKlingSpec:
         }
 
     def test_video_api_key_dispatches_bearer_mode(self):
-        """单填 api_key（无 access_key/secret_key）→ auth_mode=bearer，不透传 access_key/secret_key。"""
+        """Only api_key set (no access_key/secret_key) -> auth_mode=bearer; access_key/secret_key are not passed through."""
         config = self._kling_config(api_key="sk-api-1")
         assert _built(get_provider_spec("kling", "video"), config, "kling-v3")["kwargs"] == {
             "auth_mode": "bearer",
@@ -486,7 +504,7 @@ class TestKlingSpec:
         }
 
     def test_image_api_key_dispatches_bearer_mode_with_api_model_name(self):
-        """image 侧 bearer 模式同样叠加 api_model_name 解耦（两栖别名键）。"""
+        """On the image side, bearer mode also layers on the api_model_name decoupling (amphibious alias key)."""
         config = self._kling_config(api_key="sk-api-1")
         assert _built(get_provider_spec("kling", "image"), config, "kling-v3-omni-image")["kwargs"] == {
             "auth_mode": "bearer",
@@ -510,7 +528,7 @@ class TestKlingSpec:
             build_builtin_backend(spec, self._kling_config(access_key="ak-1", secret_key="sk-1"), "kling-4.0")
 
     def test_api_key_takes_priority_over_dual_secret_when_both_set(self):
-        """两者都填时 api_key 优先（不透传 access_key/secret_key）。"""
+        """When both are set, api_key wins (access_key/secret_key are not passed through)."""
         config = self._kling_config(api_key="sk-api-1", access_key="ak-1", secret_key="sk-1")
         assert _built(get_provider_spec("kling", "video"), config, "kling-v3")["kwargs"] == {
             "auth_mode": "bearer",
@@ -534,6 +552,7 @@ class TestTextSimpleSpec:
         }
 
     def test_api_key_passed_unconditionally_even_when_missing(self):
+        # The text simple family passes api_key through unconditionally (including None), asymmetric with the media simple family's "omit when unset".
         config = _loaded(credentials={}, provider_id="grok")
         assert _built(get_provider_spec("grok", "text"), config, "grok-4")["kwargs"] == {
             "model": "grok-4",
@@ -542,13 +561,15 @@ class TestTextSimpleSpec:
 
 
 class TestTextGeminiSpec:
-    """gemini 文本：aistudio（base_url 无条件透传用户值）/ vertex（backend=vertex + gcs_bucket）
-    按 provider_id 分两行，registry_backend 同为 "gemini"。文本 gemini 不接受 rate_limiter。"""
+    """gemini text: aistudio (base_url always passes the user value through) / vertex (backend=vertex + gcs_bucket)
+    are two rows by provider_id; registry_backend is "gemini" for both. Text gemini does not accept rate_limiter.
+    """
 
     def test_aistudio_passes_user_base_url_unconditionally(self):
         spec = get_provider_spec("gemini-aistudio", "text")
         assert spec.registry_backend == "gemini"
         config = _loaded(credentials={"api_key": "g-key", "base_url": ""}, provider_id="gemini-aistudio")
+        # base_url is passed through unconditionally (including the empty string), no fallback to the registry default.
         assert _built(spec, config, "gemini-3-flash-preview") == {
             "media": "text",
             "backend": "gemini",
@@ -571,9 +592,10 @@ class TestTextGeminiSpec:
 
 
 class TestTextOpenAICompatSpec:
-    """OpenAI-compat 文本：openai 映射到 "openai-responses"（Responses）并直传用户 base_url；
-    dashscope/minimax 映射到 "openai"（Chat Completions），经 helper 从 host 派生 base_url 并透传
-    provider_name 计费归因（保证 usage 记账命中自身 CNY 费率，非 OpenAI USD）。"""
+    """OpenAI-compat text: openai maps to "openai-responses" (Responses) and passes the user base_url directly;
+    dashscope/minimax map to "openai" (Chat Completions), derive base_url from host via the helper and pass
+    provider_name through for billing attribution (so usage accounting hits their own CNY rate, not OpenAI USD).
+    """
 
     def test_openai_uses_responses_and_passes_user_base_url(self):
         spec = get_provider_spec("openai", "text")
@@ -597,6 +619,7 @@ class TestTextOpenAICompatSpec:
         }
 
     def test_dashscope_user_host_derives_compatible_mode_path(self):
+        # User enters a custom host -> the helper still derives the /compatible-mode/v1 suffix.
         config = _loaded(
             credentials={"api_key": "ds", "base_url": "https://dashscope-intl.aliyuncs.com"},
             provider_id="dashscope",
@@ -652,6 +675,7 @@ class TestRegistryShape:
         }
 
     def test_bare_gemini_text_not_registered(self):
+        # Same as the media side: a bare "gemini" is a dead path, the resolver only produces suffixed ids; fail loudly, no fallback row.
         assert ("gemini", "text") not in PROVIDER_SPEC_REGISTRY
 
 
@@ -660,6 +684,7 @@ class TestValidateProviderSpecs:
 
     def test_passes_on_real_registry(self):
         _validate_provider_specs()
+        # An empty table does not raise either; validation must rest on the real table being non-empty.
         assert PROVIDER_SPEC_REGISTRY
 
     def test_key_field_mismatch_rejected(self, monkeypatch: pytest.MonkeyPatch):
@@ -669,7 +694,7 @@ class TestValidateProviderSpecs:
             _validate_provider_specs()
 
     def test_registry_backend_names_are_registered(self):
-        """registry 名都在对应后端 registry 里 —— 归单测（import 全部后端无碍），不进 import 期。"""
+        """Registry names all exist in the matching backend registry -- kept in unit tests (importing all backends is fine), not checked at import time."""
         from lib.backends.audio_backends import get_registered_backends as audio_names
         from lib.backends.image_backends import get_registered_backends as image_names
         from lib.backends.text_backends import get_registered_backends as text_names

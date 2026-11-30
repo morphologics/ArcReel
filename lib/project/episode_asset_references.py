@@ -35,9 +35,10 @@ def _resolve_bucket_key(bucket: object, name: str) -> str | None:
 
 @dataclass(frozen=True, slots=True)
 class ReferencedAsset:
-    """一条被本集引用的资产或衍生。"""
+    """One asset or derivative referenced by the episode."""
 
     asset_type: str
+    #: on-disk names).
     name: str
     owner: str | None = None
 
@@ -45,7 +46,9 @@ class ReferencedAsset:
 def episode_referenced_assets(
     project: Mapping[str, Any], script: Mapping[str, Any] | None, *, include_derivative_owners: bool = True
 ) -> frozenset[ReferencedAsset]:
-    """一集正式脚本引用的全部已登记资产与衍生；没有正式脚本时为空。"""
+    """All registered assets and derivatives referenced by an episode's final script; empty when there is no final
+    script.
+    """
 
     if script is None:
         return frozenset()

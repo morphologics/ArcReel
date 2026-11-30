@@ -1,8 +1,9 @@
 """
-版本管理模块
+Version management module
 
-管理分镜图、视频、角色图、场景资产图、道具资产图、宫格图的历史版本。
-支持版本备份、切换当前版本、记录和查询。
+Manages historical versions of storyboard images, videos, character sheets, scene asset sheets, prop asset sheets
+and grid images.
+Supports version backup, switching the current version, recording and querying.
 """
 
 import json
@@ -71,9 +72,6 @@ SCRIPT_PROMPT_VERSION_FIELD = "script_prompt"
 #: versions (and direct, taskless generations) don't have them and are matched to their call by time
 #: (``lib.artifacts.version_generation``). Video versions of reference-video / i2v tasks also carry the checkpoint's
 #: ``execution_task_id``.
-#: 生成版本与产出它的那次尝试的精确关联（生成记录，API G16）：队列任务 id 与用量账本调用 id（``api_calls.id``）。
-#: 自 2026-11 起队列任务提交的每个版本都写；更早的版本（以及无任务的直接生成）没有，按时间与调用匹配
-#: （``lib.artifacts.version_generation``）。参考生视频 / 图生视频任务的视频版本另带检查点的 ``execution_task_id``。
 GENERATION_TASK_VERSION_FIELD = "generation_task_id"
 GENERATION_CALL_VERSION_FIELD = "generation_call_id"
 logger = logging.getLogger(__name__)
@@ -194,7 +192,7 @@ def _unlink_paths(*paths: Path | None) -> list[tuple[Path, OSError]]:
         if path is None:
             continue
         try:
-            # hard-delete: temp -- 暂存、回滚与恢复失败时撤下的快照文件；数据删除都经项目回收站
+            # snapshot files removed when staging, rollback or restore fails; data deletions all go through the project trash
             path.unlink(missing_ok=True)
         except OSError as exc:
             failures.append((path, exc))
@@ -255,22 +253,27 @@ def _create_rollback_backup(current_file: Path) -> Path:
 
 
 class VersionManager:
-    """版本管理器
+    """Version manager
 
-    读写版本记录、提交版本与复制文件都是同步磁盘操作，并持有按 versions.json 共享的线程锁；
-    异步调用方只在工作线程里调用这些方法，不在事件循环线程上等锁。构造本身不碰文件系统，
-    可以在事件循环上进行。
+    Reading/writing version records, committing versions and copying files are all synchronous disk operations, and
+    they hold a thread lock shared per versions.json; async callers only call these methods from worker threads, never
+    waiting for the lock on the event loop thread. Construction itself does not touch the file system and may happen
+    on the event loop.
     """
 
+    # Supported resource types and extensions are all derived from the single source of truth lib.project.resource_paths, to avoid copies drifting apart.
     RESOURCE_TYPES = _RESOURCE_TYPES
     EXTENSIONS: ClassVar[dict[str, str]] = {rt: resource_extension(rt) for rt in _RESOURCE_TYPES}
 
     def __init__(self, project_path: Path):
         """
-        初始化版本管理器
+        Initialize the version manager
 
         Args:
-            project_path: 项目根目录路径
+            project_path: project root directory path
+
+
+        Args:
         """
         self.project_path = Path(project_path)
         self.versions_dir = self.project_path / "versions"
@@ -280,9 +283,10 @@ class VersionManager:
 
     @property
     def _lock(self):
-        """按 versions.json 的规范路径共享的线程锁。
+        """Thread lock shared per canonical path of versions.json.
 
-        解析规范路径要 stat，推迟到首次加锁时进行：加锁本就发生在工作线程里，构造因此不阻塞。
+        Resolving the canonical path needs a stat, so it is deferred to the first lock acquisition: locking already happens
+        in a worker thread, so construction does not block.
         """
         if self.sqlite.is_enabled():
             return project_metadata_lock(self.project_path)
@@ -303,15 +307,17 @@ class VersionManager:
         return nullcontext()
 
     def _ensure_dirs(self) -> None:
-        """确保版本目录结构存在。
+        """Ensure the version directory structure exists.
 
-        由写路径按需调用，不在 ``__init__`` 里建：只读用法（含改名的 ``dry_run`` 预演）
-        构造本类时不应在项目下留下空的 ``versions/`` 目录树。项目已在执行中的任务期间删除时，
-        写路径在这里以 ``ProjectDeletedDuringTaskError`` 中止，不写进同名的新项目。
+        Called on demand by write paths, not created in ``__init__``: read-only use (including the rename ``dry_run``
+        rehearsal) constructing this class should not leave an empty ``versions/`` tree in the project. If the project is
+        deleted during a running task, the write path aborts here with ``ProjectDeletedDuringTaskError`` instead of writing
+        into a new project with the same name.
         """
         ensure_task_project_claim(self.project_path.name)
         self.versions_dir.mkdir(parents=True, exist_ok=True)
         for resource_type in self.RESOURCE_TYPES:
+            # Snapshot bucket directories come from the path source of truth: types with multi-segment ids (character derivatives) land in nested subdirectories.
             (self.project_path / version_snapshot_dir(resource_type)).mkdir(parents=True, exist_ok=True)
 
     def _persist_snapshot(
@@ -454,7 +460,7 @@ class VersionManager:
             atomic_write_bytes(self.versions_file, snapshot)
 
     def _load_versions(self) -> dict:
-        """加载版本元数据"""
+        """Load version metadata"""
         if not self.versions_file.exists():
             return {rt: {} for rt in self.RESOURCE_TYPES}
 
@@ -462,7 +468,7 @@ class VersionManager:
             return json.load(f)
 
     def _save_versions(self, data: dict) -> None:
-        """保存版本元数据"""
+        """Save version metadata"""
         if isinstance(data, ResourceBatch):
             self.sqlite.save(data)
             return
@@ -470,23 +476,27 @@ class VersionManager:
         atomic_write_json(self.versions_file, data)
 
     def _generate_timestamp(self) -> str:
-        """生成时间戳字符串（用于文件名）"""
+        """Generate a timestamp string (for file names)"""
         return datetime.now().strftime("%Y%m%dT%H%M%S")
 
     def _generate_iso_timestamp(self) -> str:
-        """生成 ISO 格式时间戳（用于元数据）"""
+        """Generate an ISO-format timestamp (for metadata)"""
         return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def get_versions(self, resource_type: str, resource_id: str) -> dict:
         """
-        获取资源的所有版本信息
+        Get all version info of a resource
 
         Args:
-            resource_type: 资源类型 (storyboards, videos, characters, clues)
-            resource_id: 资源 ID (如 E1S01, 姜月茴)
+            resource_type: resource type (storyboards, videos, characters, clues)
 
         Returns:
-            版本信息字典，包含 current_version 和 versions 列表
+            Version info dict containing current_version and the versions list
+
+
+        Args:
+
+        Returns:
         """
         if resource_type not in self.RESOURCE_TYPES:
             raise BadRequestError("unsupported_resource_type", resource_type=resource_type)
@@ -525,14 +535,19 @@ class VersionManager:
 
     def get_current_version(self, resource_type: str, resource_id: str) -> int:
         """
-        获取当前版本号
+        Get the current version number
 
         Args:
-            resource_type: 资源类型
-            resource_id: 资源 ID
+            resource_type: resource type
+            resource_id: resource ID
 
         Returns:
-            当前版本号，无版本时返回 0
+            Current version number, 0 when there are no versions
+
+
+        Args:
+
+        Returns:
         """
         info = self.get_versions(resource_type, resource_id)
         return info["current_version"]
@@ -557,17 +572,22 @@ class VersionManager:
         self, resource_type: str, resource_id: str, prompt: str, source_file: Path | None = None, **metadata
     ) -> int:
         """
-        添加新版本记录
+        Add a new version record
 
         Args:
-            resource_type: 资源类型
-            resource_id: 资源 ID
-            prompt: 生成该版本使用的 prompt
-            source_file: 源文件路径（用于复制到版本目录）
-            **metadata: 额外的元数据（如 aspect_ratio, duration_seconds）
+            resource_type: resource type
+            resource_id: resource ID
+            prompt: prompt used to generate this version
+            source_file: source file path (copied into the version directory)
+            **metadata: extra metadata (e.g. aspect_ratio, duration_seconds)
 
         Returns:
-            新版本号
+            New version number
+
+
+        Args:
+
+        Returns:
         """
         if resource_type not in self.RESOURCE_TYPES:
             raise ValueError(f"Unsupported resource type: {resource_type}")
@@ -689,7 +709,7 @@ class VersionManager:
                 try:
                     if current_backup is None:
                         if not current_existed:
-                            # hard-delete: rollback -- 提交失败时移除本次新建的当前文件
+                            # remove the current file newly created by this commit when the commit fails
                             current_file.unlink(missing_ok=True)
                     else:
                         os.replace(current_backup, current_file)
@@ -701,6 +721,7 @@ class VersionManager:
                     rollback_errors.append(exc)
                 for path in created_snapshots:
                     try:
+                        # remove the snapshot newly created by this commit when the commit fails
                         path.unlink(missing_ok=True)  # hard-delete: rollback -- 提交失败时移除本次新建的快照
                     except OSError as exc:
                         rollback_errors.append(exc)
@@ -973,7 +994,7 @@ class VersionManager:
                     try:
                         if backup is None:
                             if not current_existed:
-                                # hard-delete: rollback -- 提交失败时移除本次新建的当前文件
+                                # remove the current file newly created by this commit when the commit fails
                                 current_file.unlink(missing_ok=True)
                         else:
                             os.replace(backup, current_file)
@@ -985,6 +1006,7 @@ class VersionManager:
                     rollback_errors.append(exc)
                 for path in created_snapshots:
                     try:
+                        # remove the snapshot newly created by this commit when the commit fails
                         path.unlink(missing_ok=True)  # hard-delete: rollback -- 提交失败时移除本次新建的快照
                     except OSError as exc:
                         rollback_errors.append(exc)
@@ -1092,6 +1114,7 @@ class VersionManager:
                         journal.discard_staged(staged_file)
                     self.sqlite.save(data, durable_snapshots=created_snapshots)
                 else:
+                    # Persist paid history before any selection callback can fail.
                     self._save_versions(data)
             except BaseException as failure:
                 history_rollback_errors: list[OSError] = []
@@ -1109,6 +1132,7 @@ class VersionManager:
                     ) from history_rollback_errors[0]
                 raise
 
+            # Paid history is already persisted; even if the selection fails afterwards, the history content is still added.
             record_project_activity(self.project_path)
             try:
                 should_select = (
@@ -1148,7 +1172,7 @@ class VersionManager:
                 try:
                     if current_backup is None:
                         if not current_existed:
-                            # hard-delete: rollback -- 选择失败时移除本次新建的当前文件
+                            # remove the current file newly created by this selection when the selection fails
                             current_file.unlink(missing_ok=True)
                     else:
                         os.replace(current_backup, current_file)
@@ -1258,7 +1282,7 @@ class VersionManager:
                     current_backup = _create_rollback_backup(current_file)
                 if previous is None or previous_file is None:
                     track_write(current_file)
-                    # hard-delete: derived -- 拒绝唯一版本：被拒版本的快照仍留在版本历史，当前文件只是它的副本
+                    # rejecting the only version: the rejected version's snapshot stays in the version history, the current file is just a copy of it
                     current_file.unlink(missing_ok=True)
                     resource_data["current_version"] = 0
                 else:
@@ -1279,7 +1303,7 @@ class VersionManager:
                 try:
                     if current_backup is None:
                         if not current_existed:
-                            # hard-delete: rollback -- 拒绝失败时移除本次新建的当前文件
+                            # remove the current file newly created by this rejection when the rejection fails
                             current_file.unlink(missing_ok=True)
                     else:
                         os.replace(current_backup, current_file)
@@ -1317,6 +1341,7 @@ class VersionManager:
             )
             if not current:
                 return current
+            # The ledger is project-global and not in the rollback set: individual rejections are not recorded, the whole batch is recorded once after commit
             with formal_write_transaction(
                 self.versions_file,
                 *(Path(rejections[identity][1]) for identity in current),
@@ -1337,19 +1362,26 @@ class VersionManager:
             return current
 
     def rename_resource(self, resource_type: str, old_id: str, new_id: str, *, dry_run: bool = False) -> int:
-        """把资源的版本历史整体迁移到新 id：re-key 元数据、重命名快照文件、改写记录内路径。
+        """Move a resource's whole version history to a new id: re-key the metadata, rename snapshot files, rewrite paths inside records.
 
-        资产重命名的版本时光机迁移入口。resource_id 与快照文件名都以资产名为前缀
-        （``{name}_v{n}_{timestamp}{ext}``），名字判等走比对坐标系（NFC）——存量记录
-        与文件名可能以 NFD 落盘。返回涉及的快照文件数；旧 id 无版本记录时返回 0
-        （幂等：级联事务中途失败后重跑安全）。``dry_run=True`` 只统计、不迁移。
+        The version time-machine migration entry point for asset renames. resource_id and snapshot file names are both
+        prefixed with the asset name (``{name}_v{n}_{timestamp}{ext}``); name equality uses the comparison coordinate
+        system (NFC), since existing records and file names may be stored as NFD. Returns the number of snapshot files
+        involved; returns 0 when the old id has no version records (idempotent: safe to rerun after a cascade transaction
+        fails midway). ``dry_run=True`` only counts, without migrating.
 
-        新 id 下已有他人的版本历史时整体拒绝：资产桶中没有对应条目时，仍可能留有版本记录与快照，
-        迁移过去会不可恢复地覆盖它。拒绝发生在 ``dry_run`` 分支之前，因此级联事务的扫描
-        阶段就能拦下，零写入承诺不破。
+        Rejected entirely when the new id already has someone else's version history: even when the asset bucket has no
+        matching entry, version records and snapshots may remain, and migrating onto them would irrecoverably overwrite
+        them. The rejection happens before the ``dry_run`` branch, so the cascade transaction's scan phase can already
+        stop it, keeping the zero-write promise.
 
         Raises:
-            AssetRenameHistoryCollisionError: 新 id 下已有属于别的资产的版本历史。
+            AssetRenameHistoryCollisionError: the new id already has version history belonging to another asset.
+
+
+
+
+        Raises:
         """
         if resource_type not in self.RESOURCE_TYPES:
             raise ValueError(f"Unsupported resource type: {resource_type}")
@@ -1367,6 +1399,7 @@ class VersionManager:
             if key is None or not isinstance(bucket.get(key), dict):
                 return 0
             record = bucket[key]
+            # Resolving to the key itself means only the encoding form or case changed; that is the same history, allow it.
             existing_new_key = resolve_asset_key(bucket, new_id)
             if existing_new_key is not None and existing_new_key != key:
                 raise AssetRenameHistoryCollisionError(new_id)
@@ -1376,6 +1409,7 @@ class VersionManager:
                 return len(versions)
 
             self._ensure_dirs()
+            # Snapshot file names only carry the last segment of the id (leading segments of a multi-segment id are directory levels), so both prefix and new name use the last segment.
             old_stem = normalize_asset_name(old_id).rpartition("/")[2]
             new_parent, _, new_stem = new_id.rpartition("/")
             bucket_dir = self.project_path / version_snapshot_dir(resource_type)
@@ -1392,6 +1426,9 @@ class VersionManager:
                     track_write(src, dst)
                     src.replace(dst)
                 version["file"] = dst.relative_to(self.project_path).as_posix()
+            # Visually identical equivalent keys (NFC / NFD coexisting) are folded under the new id too; leaving one would keep a
+            # leftover under the old name for a later recreated asset of the same name to pick up. The snapshot files of the
+            # merged-away record stay on disk, to avoid silently deleting the user's history.
             rekey_equivalent_entries(bucket, old_id, new_id)
             self._save_versions(data)
             record_project_activity(self.project_path)
@@ -1401,19 +1438,25 @@ class VersionManager:
         self, resource_type: str, resource_id: str, current_file: Path, prompt: str, **metadata
     ) -> int | None:
         """
-        将当前文件备份到版本目录
+        Back up the current file into the version directory
 
-        如果当前文件不存在，不执行任何操作。
+        Does nothing if the current file does not exist.
 
         Args:
-            resource_type: 资源类型
-            resource_id: 资源 ID
-            current_file: 当前文件路径
-            prompt: 当前版本的 prompt
-            **metadata: 额外的元数据
+            resource_type: resource type
+            resource_id: resource ID
+            current_file: current file path
+            prompt: prompt of the current version
+            **metadata: extra metadata
 
         Returns:
-            备份的版本号，如果未备份则返回 None
+            The backed-up version number, or None if nothing was backed up
+
+
+
+        Args:
+
+        Returns:
         """
         current_file = Path(current_file)
         if not current_file.exists():
@@ -1427,20 +1470,26 @@ class VersionManager:
         self, resource_type: str, resource_id: str, current_file: Path, prompt: str, **metadata
     ) -> int | None:
         """
-        确保“当前文件”至少有一个版本记录
+        Ensure the "current file" has at least one version record
 
-        用于升级/迁移场景：磁盘上已有 current_file，但 versions.json 还没有记录。
-        若该资源已存在版本记录（current_version > 0）则不会重复写入。
+        For upgrade/migration scenarios: current_file already exists on disk but versions.json has no record yet.
+        Nothing is written again if the resource already has version records (current_version > 0).
 
         Args:
-            resource_type: 资源类型
-            resource_id: 资源 ID
-            current_file: 当前文件路径
-            prompt: 当前文件对应的 prompt（用于记录）
-            **metadata: 额外元数据
+            resource_type: resource type
+            resource_id: resource ID
+            current_file: current file path
+            prompt: prompt of the current file (for the record)
+            **metadata: extra metadata
 
         Returns:
-            新增的版本号；若无需新增或文件不存在则返回 None
+            The newly added version number; None if nothing needed to be added or the file does not exist
+
+
+
+        Args:
+
+        Returns:
         """
         current_file = Path(current_file)
         if not current_file.exists():
@@ -1462,7 +1511,7 @@ class VersionManager:
 
     @contextmanager
     def history_transaction(self) -> Generator[None]:
-        """批量恢复失败时撤销新增历史快照与版本登记；调用方持项目锁，不改当前文件。"""
+        """When a batch restore fails, undo the newly added history snapshots and version registrations; the caller holds the project lock; the current file is not changed."""
 
         if self.sqlite.is_enabled():
             with self._lock:
@@ -1567,6 +1616,7 @@ class VersionManager:
         调用方持有项目锁（``project_metadata_lock``）。资源选择与结算期间拒绝删除，保留回退目标。
         恢复时它作为该资源的一条历史版本加回。
         """
+        # The trash module depends on this module (it adds historical versions back on restore), so it can only be imported here.
         from lib.project import project_trash
 
         with self._lock, self._sqlite_rollback_scope():
@@ -1618,7 +1668,7 @@ class VersionManager:
         raise NotFoundError("version_not_found", version=snapshot_path)
 
     def resource_records(self, resources: Iterable[tuple[str, str]]) -> dict[str, dict[str, Any]]:
-        """这些资源的版本记录（按资源类型分桶）；没有记录的资源不出现。"""
+        """Version records of these resources (bucketed by resource type); resources without records do not appear."""
         resources = tuple(resources)
         data = self._resources(resources)
         found: dict[str, dict[str, Any]] = {}
@@ -1629,7 +1679,7 @@ class VersionManager:
         return found
 
     def snapshot_files(self, records: Mapping[str, Mapping[str, Any]]) -> list[str]:
-        """版本记录里各版本快照的项目内相对路径（快照文件可能已不在盘上）。"""
+        """Project-relative paths of each version snapshot in the version records (snapshot files may no longer be on disk)."""
         return [
             version["file"]
             for resource_type, bucket in records.items()
@@ -1639,7 +1689,7 @@ class VersionManager:
         ]
 
     def detach_resources(self, resources: Iterable[tuple[str, str]]) -> None:
-        """从版本历史里摘掉这些资源的记录，不动快照文件：它们已随删除记录移进项目回收站。调用方持项目锁。"""
+        """Remove these resources' records from the version history without touching snapshot files: they have already moved into the project trash with the deletion record. The caller holds the project lock."""
         with self._lock:
             resources = tuple(resources)
             data = self._resources(resources)
@@ -1649,7 +1699,7 @@ class VersionManager:
                 record_project_activity(self.project_path)
 
     def attach_resources(self, records: Mapping[str, Mapping[str, Any]]) -> None:
-        """恢复删除记录时把整段版本记录加回，快照文件已放回原处；已有记录的资源保持现状。调用方持项目锁。"""
+        """When restoring a deletion record, add the whole set of version records back; snapshot files are already back in place; resources that already have records stay as they are. The caller holds the project lock."""
         with self._lock:
             data = self._resources(((kind, name) for kind, bucket in records.items() for name in bucket))
             added = False
@@ -1673,18 +1723,24 @@ class VersionManager:
         on_restore: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict:
         """
-        切换到指定版本
+        Switch to the given version
 
-        将指定版本复制到当前路径，并将 current_version 指向该版本。
+        Copies the given version to the current path and points current_version at it.
 
         Args:
-            resource_type: 资源类型
-            resource_id: 资源 ID
-            version: 要还原的版本号
-            current_file: 当前文件路径
+            resource_type: resource type
+            resource_id: resource ID
+            version: version number to restore
+            current_file: current file path
 
         Returns:
-            切换信息，包含 restored_version, current_version, prompt
+            Switch info containing restored_version, current_version, prompt
+
+
+
+        Args:
+
+        Returns:
         """
         if resource_type not in self.RESOURCE_TYPES:
             raise BadRequestError("unsupported_resource_type", resource_type=resource_type)
@@ -1732,7 +1788,7 @@ class VersionManager:
                 try:
                     if current_backup is None:
                         if not current_existed:
-                            # hard-delete: rollback -- 还原失败时移除本次新建的当前文件
+                            # remove the current file newly created by this restore when the restore fails
                             current_file.unlink(missing_ok=True)
                     else:
                         os.replace(current_backup, current_file)
@@ -1846,20 +1902,26 @@ class VersionManager:
         return None
 
     def update_version_metadata(self, resource_type: str, resource_id: str, version: int, **metadata) -> bool:
-        """为既有版本记录补写元数据键（覆盖同名键）。
+        """Backfill metadata keys onto an existing version record (overwriting keys of the same name).
 
-        供生成 finalize 在版本入库后回填只有 finalize 阶段才确定的元数据（如参考
-        单元产物的来源签名）。目标记录不存在时返回 False 不抛错：档案补写是
-        best-effort，缺失只降级为将来还原时拿不到该元数据。
+        Lets generation finalize backfill metadata that is only known at finalize time after the version is stored (e.g.
+        the source signature of reference unit artifacts). Returns False without raising when the target record does not
+        exist: record backfill is best-effort, and a miss only degrades to that metadata being unavailable on a later restore.
 
         Args:
-            resource_type: 资源类型
-            resource_id: 资源 ID
-            version: 版本号
-            **metadata: 要写入的元数据键值
+            resource_type: resource type
+            resource_id: resource ID
+            version: version number
+            **metadata: metadata keys and values to write
 
         Returns:
-            是否找到记录并写入
+            Whether the record was found and written
+
+
+
+        Args:
+
+        Returns:
         """
         if resource_type not in self.RESOURCE_TYPES:
             raise ValueError(f"Unsupported resource type: {resource_type}")
@@ -1881,7 +1943,7 @@ class VersionManager:
             return False
 
     def get_version_metadata(self, resource_type: str, resource_id: str, version: int, key: str) -> Any | None:
-        """读取指定版本记录上的元数据键，记录或键不存在时返回 None。"""
+        """Read a metadata key on the given version record; None when the record or key does not exist."""
         info = self.get_versions(resource_type, resource_id)
         for v in info["versions"]:
             if v["version"] == version:
@@ -1890,15 +1952,20 @@ class VersionManager:
 
     def get_version_file_url(self, resource_type: str, resource_id: str, version: int) -> str | None:
         """
-        获取指定版本的文件 URL
+        Get the file URL of the given version
 
         Args:
-            resource_type: 资源类型
-            resource_id: 资源 ID
-            version: 版本号
+            resource_type: resource type
+            resource_id: resource ID
+            version: version number
 
         Returns:
-            文件 URL，不存在时返回 None
+            File URL, None when it does not exist
+
+
+        Args:
+
+        Returns:
         """
         info = self.get_versions(resource_type, resource_id)
         for v in info["versions"]:
@@ -1908,15 +1975,20 @@ class VersionManager:
 
     def get_version_prompt(self, resource_type: str, resource_id: str, version: int) -> str | None:
         """
-        获取指定版本的 prompt
+        Get the prompt of the given version
 
         Args:
-            resource_type: 资源类型
-            resource_id: 资源 ID
-            version: 版本号
+            resource_type: resource type
+            resource_id: resource ID
+            version: version number
 
         Returns:
-            prompt 文本，不存在时返回 None
+            Prompt text, None when it does not exist
+
+
+        Args:
+
+        Returns:
         """
         info = self.get_versions(resource_type, resource_id)
         for v in info["versions"]:
@@ -1926,32 +1998,44 @@ class VersionManager:
 
     def get_version_created_at(self, resource_type: str, resource_id: str, version: int) -> str | None:
         """
-        获取指定版本的入库时间（ISO8601）
+        Get the storage time of the given version (ISO8601)
 
-        还原历史版本时用于把该版本的原始生成时间写回 generated_assets，而不是戳成
-        「现在」——还原回来的是旧内容，声音等派生判定须按旧时间成立。
+        When restoring a historical version, used to write that version's original generation time back into
+        generated_assets instead of stamping "now": what is restored is old content, so derived checks such as voice must
+        hold against the old time.
 
         Args:
-            resource_type: 资源类型
-            resource_id: 资源 ID
-            version: 版本号
+            resource_type: resource type
+            resource_id: resource ID
+            version: version number
 
         Returns:
-            ISO8601 时间戳，不存在时返回 None
+            ISO8601 timestamp, None when it does not exist
+
+
+
+        Args:
+
+        Returns:
         """
         value = self.get_version_metadata(resource_type, resource_id, version, "created_at")
         return value if isinstance(value, str) else None
 
     def has_versions(self, resource_type: str, resource_id: str) -> bool:
         """
-        检查资源是否有版本记录
+        Check whether the resource has version records
 
         Args:
-            resource_type: 资源类型
-            resource_id: 资源 ID
+            resource_type: resource type
+            resource_id: resource ID
 
         Returns:
-            是否有版本记录
+            Whether there are version records
+
+
+        Args:
+
+        Returns:
         """
         return self.get_current_version(resource_type, resource_id) > 0
 

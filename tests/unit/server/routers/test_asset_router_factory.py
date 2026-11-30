@@ -1,7 +1,7 @@
-"""统一资产工厂单测：覆盖 character 的 extra 字段透传与 409 冲突响应。
+"""Unified asset factory unit tests: covers pass-through of character extra fields and 409 conflict responses.
 
-scenes/props 的 CRUD 行为由 test_scenes_router / test_props_router 覆盖；本文件聚焦
-factory 引入的新能力（character extras + extra='allow' 创建语义）。
+scenes/props CRUD behavior is covered by test_scenes_router / test_props_router; this file focuses on
+the new capabilities the factory introduced (character extras + extra='allow' creation semantics).
 """
 
 import unicodedata
@@ -17,6 +17,8 @@ from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import make_translator
 from tests.fakes import FakeProjectAssetMutationMixin, use_project_manager
 
+# Default-locale message of the fallback 500: the tests do not override get_translator, so the endpoint falls back to DEFAULT_LOCALE("zh"),
+# consistent with make_translator()'s default locale.
 _INTERNAL_ERROR_DETAIL = make_translator()("internal_server_error")
 
 _NAME_NFC = unicodedata.normalize("NFC", "Hiếu")
@@ -114,11 +116,13 @@ class TestAssetRouterFactory:
             entry = fake_pm.projects["demo"]["characters"]["Bob"]
             assert entry["voice_style"] == "calm"
             assert entry["character_sheet"] == ""
+            # reference_image is a character extra field; if not passed on create it defaults to ""
             assert entry["reference_image"] == ""
 
     def test_character_post_with_reference_audio_stamps_voice_updated_at(self, monkeypatch):
-        """创建即携带 reference_audio 时同样须机械戳 voice_updated_at，与 PATCH/上传/
-        入库导入等其它写点同一口径，否则该角色的存量片段横幅永远感知不到这次设置。"""
+        """Creating with reference_audio must also mechanically stamp voice_updated_at, the same as PATCH/upload/
+        library import and the other write points, otherwise that character's existing-clip banner would never notice this setting.
+        """
         client, fake_pm = _client(monkeypatch)
         with client:
             resp = client.post(
@@ -143,8 +147,9 @@ class TestAssetRouterFactory:
             assert "voice_updated_at" not in entry
 
     def test_character_post_rejects_dismissed_at(self, monkeypatch):
-        """新建角色尚无 voice_updated_at，PATCH 侧的等值校验在创建时恒不成立；创建
-        端点直接拒绝携带该字段，防止绕过 PATCH 校验写入远未来时间戳。"""
+        """A new character has no voice_updated_at yet, so PATCH's equality check can never hold at creation; the create
+        endpoint rejects the field outright, preventing a far-future timestamp from being written while bypassing the PATCH check.
+        """
         client, fake_pm = _client(monkeypatch)
         with client:
             resp = client.post(
@@ -155,8 +160,9 @@ class TestAssetRouterFactory:
             assert "Bob" not in fake_pm.projects["demo"]["characters"]
 
     def test_character_post_400_on_path_unsafe_name(self, monkeypatch):
-        """名字含路径分隔符须在 HTTP 边界拒绝：这类名字会让生成（嵌套文件路径）
-        与后续单段路由（PATCH/DELETE/{name}）全部失效。"""
+        """Names containing path separators must be rejected at the HTTP boundary: such names break generation (nested file paths)
+        and all later single-segment routes (PATCH/DELETE/{name}).
+        """
         client, fake_pm = _client(monkeypatch)
         with client:
             for bad_name in ("李白/诗人", "a\\b", ".."):
@@ -247,9 +253,10 @@ class TestAssetRouterFactory:
             assert fake_pm.projects["demo"]["characters"]["Alice"]["reference_image"] == ""
 
     def test_character_patch_reference_audio_stamps_voice_updated_at(self, monkeypatch):
-        """reference_audio 本应只经 update_character_reference_audio 写入，但该字段仍在通用
-        PATCH 可写集合内；经这条路径改声音时也须补戳 voice_updated_at，否则存量过渡横幅
-        感知不到变化。"""
+        """reference_audio should only be written via update_character_reference_audio, but the field is still in the generic
+        PATCH-writable set; changing the voice via this path must also stamp voice_updated_at, otherwise the existing-clip transition banner
+        does not notice the change.
+        """
         client, fake_pm = _client(monkeypatch)
         fake_pm.projects["demo"]["characters"]["Alice"] = {
             "description": "old",
@@ -307,8 +314,9 @@ class TestAssetRouterFactory:
             assert entry["voice_notice_dismissed_at"] == "2026-01-01T00:00:00+00:00"
 
     def test_character_patch_rejects_dismissed_at_not_matching_voice_updated_at(self, monkeypatch):
-        """voice_notice_dismissed_at 只能确认到角色当前实际的 voice_updated_at，不接受任意
-        字符串——否则客户端可写入远未来时间戳，永久压制存量过渡横幅。"""
+        """voice_notice_dismissed_at can only acknowledge the character's actual current voice_updated_at, not an arbitrary
+        string; otherwise a client could write a far-future timestamp and suppress the existing-clip transition banner forever.
+        """
         client, fake_pm = _client(monkeypatch)
         fake_pm.projects["demo"]["characters"]["Alice"] = {
             "description": "old",
@@ -334,11 +342,11 @@ class TestAssetRouterFactory:
 
 
 class TestAssetRouterNoLeak:
-    """末端 catch-all：未预期异常返回通用 500，内部异常细节不泄露给客户端。
+    """Final catch-all: unexpected exceptions return a generic 500, and internal exception details are not leaked to the client.
 
-    把 add/update/delete 各自 try 块里最早调用的 pm_getter（get_project_manager）
-    monkeypatch 成抛带哨兵串的 RuntimeError，绕过前置的 FileNotFoundError/HTTPException
-    分支落到末端 except Exception，断言 500、detail 为通用 i18n 文案且哨兵串不出现在响应体。
+    The pm_getter (get_project_manager) called first inside each try block of add/update/delete is
+    monkeypatched to raise a RuntimeError carrying a sentinel string, bypassing the earlier FileNotFoundError/HTTPException
+    branches into the final except Exception; asserts 500, a generic i18n detail message, and no sentinel string in the response body.
     """
 
     def test_add_unexpected_error_no_leak(self, monkeypatch):
@@ -380,7 +388,7 @@ class TestAssetRouterNoLeak:
 
 
 class TestNfcConvergence:
-    """PATCH/DELETE 的路径参数与桶 key 形态可以不同：登记闸口落 NFC，存量 key 未迁移。"""
+    """PATCH/DELETE path parameters and bucket keys can differ in form: the registration gate stores NFC, while existing keys are not migrated."""
 
     def test_patch_resolves_across_normalization_forms(self, monkeypatch):
         client, fake_pm = _client(monkeypatch)
@@ -404,7 +412,7 @@ class TestNfcConvergence:
 
 
 class TestRenameEndpoint:
-    """级联重命名端点：dry_run 预览与执行同一路由，错误按 400/404/409 映射。"""
+    """Cascading rename endpoint: dry_run preview and execution share one route; errors map to 400/404/409."""
 
     def test_rename_executes_and_returns_counts(self, monkeypatch):
         client, fake_pm = _client(monkeypatch)
@@ -455,7 +463,7 @@ class TestRenameEndpoint:
 
 
 class TestDeleteDryRun:
-    """删除端点的 dry_run：只返回按集列出的引用数，资产保留。"""
+    """dry_run of the delete endpoint: only returns per-episode reference counts; the asset is kept."""
 
     def test_dry_run_returns_references_by_episode_and_keeps_the_asset(self, monkeypatch):
         client, fake_pm = _client(monkeypatch)

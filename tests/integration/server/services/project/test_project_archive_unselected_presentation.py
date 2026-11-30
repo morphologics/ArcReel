@@ -1,4 +1,6 @@
-"""单元换了选中媒体后，基于旧媒体版本物化的字幕与呈现登记在导出与导入时暂不适用，不让导出失败。"""
+"""After a unit switches its selected media, subtitles and presentation registrations materialized from the
+old media version do not apply for now on export and import, and do not make the export fail.
+"""
 
 from __future__ import annotations
 
@@ -41,6 +43,7 @@ async def presentation_template(tmp_path_factory: pytest.TempPathFactory) -> tup
 
     pm, project_path = setup_project(tmp_path_factory.mktemp("presentation-template"))
     migrate_project_dir(project_path)
+    # Fill in required script fields so the exported package passes import validation
     with pm.locked_script("demo", "episode_1.json", validate=False) as script:
         script["title"] = "One"
         for segment in script["segments"]:
@@ -113,11 +116,14 @@ async def test_manual_upload_keeps_export_available_and_full_archive_keeps_the_o
 
     await _upload_e1s01_video(pm, project_path, monkeypatch)
 
+    # JianYing draft download: the download token goes through the export check below; packaging the draft
+    # itself works as usual
     package, _name = await TimelineJianyingDraftService(pm).package_download(
         "demo", timeline_id, narration="with_narration", draft_root="/Users/me/JianyingPro Drafts", jianying_version="6"
     )
     shutil.rmtree(package.parent)
 
+    # Upload changes only the video: the same unit's subtitle and presentation registrations are kept as they are
     claims_after = ProjectArtifactManifestAdapter(project_path).snapshot_entries()
     assert {key: claims_after[key] for key in (_SUBTITLE, _PRESENTATION)} == {
         key: claims_before[key] for key in (_SUBTITLE, _PRESENTATION)
@@ -126,11 +132,14 @@ async def test_manual_upload_keeps_export_available_and_full_archive_keeps_the_o
     for scope in ("current", "full"):
         service.get_export_diagnostics("demo", scope=scope)
 
+    # A current-version-only package lacks the old AI video's snapshot, so the old registrations cannot be
+    # verified in the package and are left out; a full package carries them with the snapshot
     current_archive, _ = service.export_project("demo", scope="current")
     assert not {_SUBTITLE.encode(), _PRESENTATION.encode()} & _archived_claims(current_archive)
     full_archive, _ = service.export_project("demo", scope="full")
     assert {_SUBTITLE.encode(), _PRESENTATION.encode()} <= _archived_claims(full_archive)
 
+    # After importing the full package and switching back to the AI version, the old registrations still apply
     shutil.rmtree(project_path)
     service.import_project_archive(full_archive, uploaded_filename="demo.zip")
     imported = pm.get_project_path("demo")
@@ -175,10 +184,12 @@ async def test_regenerating_or_switching_the_ai_video_keeps_export_available(mat
     pm, project_path, _timeline_id = materialized_project
     service = ProjectArchiveService(pm)
 
+    # AI regeneration produces version 2; subtitles and presentations are not yet re-materialized for the new video
     _install_video(project_path, narration_segment("E1S01", "旁白一句"), 1.0)
     for scope in ("current", "full"):
         service.get_export_diagnostics("demo", scope=scope)
 
+    # Switch back to version 1, then to version 2: export works after both switches
     await _restore_e1s01_video(pm, project_path, 1)
     service.get_export_diagnostics("demo", scope="current")
     await _restore_e1s01_video(pm, project_path, 2)
@@ -236,10 +247,13 @@ async def test_regenerating_narration_keeps_export_and_draft_download_available(
     shutil.rmtree(package.parent)
     service.get_export_diagnostics("demo", scope="current")
 
+    # The current package lacks the old audio snapshot and registration and can still be imported.
     shutil.rmtree(project_path)
     service.import_project_archive(current_archive, uploaded_filename="demo.zip")
     assert not {_SUBTITLE, _PRESENTATION} & set(ProjectArtifactManifestAdapter(project_path).snapshot_entries())
 
+    # The full package keeps the old audio registration and snapshot; after switching back to the old version
+    # it is current again.
     shutil.rmtree(project_path)
     service.import_project_archive(full_archive, uploaded_filename="demo.zip")
     imported = pm.get_project_path("demo")

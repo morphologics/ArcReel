@@ -20,7 +20,7 @@ from tests.integration.lib.generation.worker_support import (
 
 
 def _phase_ids(slots: SlotTable, provider: str, media: str) -> tuple[set[str], set[str]]:
-    """返回某个容量桶的 inflight 与 pending task id。"""
+    """Return the inflight and pending task ids of a capacity bucket."""
     bucket = slots._slots.get((provider, media), {})
     inflight = {tid for tid, occ in bucket.items() if not occ.pending}
     pending = {tid for tid, occ in bucket.items() if occ.pending}
@@ -44,18 +44,18 @@ async def _task_error(factory, task_id: str) -> str | None:
 
 
 def _active_task_named(slots: SlotTable, name: str) -> asyncio.Future[Any]:
-    """按执行体名称从占用台账取得在跑任务。"""
+    """Get the running task from the occupancy ledger by execution name."""
     matches = [task for task in slots.all_active_tasks() if isinstance(task, asyncio.Task) and task.get_name() == name]
     assert len(matches) == 1, f"占用台账里没有唯一名为 {name} 的执行体"
     return matches[0]
 
 
 class TestRestartRecovery:
-    """重启自愈：孤儿分流（ADR 0007）与后台续跑派发。"""
+    """Restart self-healing: orphan triage (ADR 0007) and background resume dispatch."""
 
     @pytest.mark.asyncio
     async def test_handle_orphan_running_no_job_id_marks_restart_lost(self, monkeypatch):
-        """ADR 0007：running 但无 provider_job_id → [restart_lost]。"""
+        """ADR 0007: running but no provider_job_id -> [restart_lost]."""
         queue = FakeWorkerQueue()
         queue._orphans = [
             {
@@ -221,13 +221,20 @@ class TestRestartRecovery:
         await worker._recovery.handle_orphans()
         await worker._recovery.wait_dispatchers()
 
+        # The dispatch identity takes ark from the checkpoint, not Grok from the task projection column or the current config
+        # in the payload
         assert [t["task_id"] for t in resumed] == ["ref-ready"]
         assert resumed[0]["provider_id"] == "ark"
         assert queue.failed == []
 
+    # ------------------------------------------------------------------
+    # handle_orphans: triage completion
+    # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
     @pytest.mark.asyncio
     async def test_handle_orphan_image_running_marks_restart_lost(self, worker_db):
-        """image 孤儿无 resume 入口 → [restart_lost]，绝不主动 requeue（避免重复扣费）。"""
+        """Image orphans have no resume entry -> [restart_lost], never proactively requeued (avoids double charging)."""
         queue = FakeWorkerQueue()
         queue._orphans = [
             {
@@ -255,7 +262,9 @@ class TestRestartRecovery:
 
     @pytest.mark.asyncio
     async def test_handle_orphan_render_running_marks_restart_lost(self, tmp_path, monkeypatch):
-        """render 孤儿判失败、不重排，清理临时文件并保留正式成片与记录。"""
+        """Render orphans are judged failed and not rescheduled; temporary files are cleaned up and the final cut and its record
+        are kept.
+        """
         from lib.project.project_manager import ProjectManager
 
         projects = ProjectManager(tmp_path)
@@ -303,7 +312,7 @@ class TestRestartRecovery:
 
     @pytest.mark.asyncio
     async def test_handle_orphan_non_resumable_video_marks_resume_unsupported(self, worker_db, staged_project):
-        """Grok/Vidu video 孤儿 → [resume_unsupported]（backend 无 resume，绝不重跑）。"""
+        """Grok/Vidu video orphans -> [resume_unsupported] (backend has no resume, never re-run)."""
         from lib.backends.providers import PROVIDER_GROK
 
         queue = FakeWorkerQueue()
@@ -323,7 +332,9 @@ class TestRestartRecovery:
 
     @pytest.mark.asyncio
     async def test_handle_orphan_running_routes_through_real_queue(self, worker_db, staged_project):
-        """重启自愈只扫 running：image / 不可 resume 的视频孤儿落 failed，其余状态的行不被触碰。"""
+        """Restart self-healing only scans running: image / non-resumable video orphans land failed, rows in other states are
+        not touched.
+        """
         from lib.backends.providers import PROVIDER_GROK
 
         await seed_running_task(worker_db, "img-run", task_type="storyboard", media_type="image", resource_id="E1S02")
@@ -353,7 +364,9 @@ class TestRestartRecovery:
 
     @pytest.mark.asyncio
     async def test_handle_orphan_discard_paths_zero_rows_leave_task_untouched(self, worker_db, staged_project):
-        """丢弃路径的 mark_failed 命中 0 行（扫描后行已离开 running）：任务保持原状，不被改判为 cancelled。"""
+        """mark_failed on the discard path hits 0 rows (the row left running after the scan): the task stays as is and is not
+        re-judged as cancelled.
+        """
         from lib.backends.providers import PROVIDER_GROK
         from lib.generation.generation_queue import GenerationQueue
 
@@ -375,6 +388,8 @@ class TestRestartRecovery:
             async def list_orphan_tasks_on_start(self):
                 return stale_snapshot
 
+        # The row went back to queued after the scan: the terminal-write guard only lets running through, while the
+        # interruption fallback would flip queued to cancelled
         await seed_running_task(
             worker_db, "img-raced", task_type="storyboard", media_type="image", status="queued", started_at=None
         )
@@ -392,11 +407,11 @@ class TestRestartRecovery:
 
     @pytest.mark.asyncio
     async def test_handle_orphan_uses_checkpoint_provider_id(self, monkeypatch, worker_db, staged_project):
-        """checkpoint provider 优先于 task 投影列和当前项目解析。
+        """The checkpoint provider takes precedence over the task projection column and the current project resolution.
 
-        如果 checkpoint provider 是 Grok（不支持 resume），即便 task advisory 列和当前项目
-        已切换成 Ark（支持 resume），孤儿仍应被识别为 non_resumable → [resume_unsupported]，
-        而不是去派发 VideoResumeRunner.run 拿旧 job_id 给新 backend 轮询。
+        If the checkpoint provider is Grok (no resume support), even when the task advisory column and the current project
+        have switched to Ark (resume supported), the orphan must still be recognized as non_resumable -> [resume_unsupported],
+        rather than dispatching VideoResumeRunner.run to have the new backend poll the old job_id.
         """
         from lib.backends.providers import PROVIDER_GROK
 
@@ -419,6 +434,7 @@ class TestRestartRecovery:
 
         await worker._recovery.handle_orphans()
 
+        # Using the checkpoint's Grok -> [resume_unsupported]; wrongly using ark from advisory/payload -> would dispatch resume
         assert await task_status(worker_db, "ghost-orphan") == "running"
         assert resumed == []
         await worker._recovery.wait_dispatchers()
@@ -428,10 +444,10 @@ class TestRestartRecovery:
 
     @pytest.mark.asyncio
     async def test_handle_orphan_resumable_dispatches_resume_runner(self, monkeypatch, staged_project):
-        """video resumable provider + 有 job_id → 后台 dispatcher 派发 VideoResumeRunner.run。
+        """Video resumable provider + job_id present -> the background dispatcher dispatches VideoResumeRunner.run.
 
-        Semaphore-based dispatcher 在 sub-task 内填 inflight、finally pop；本测验证
-        dispatched 列表收到目标 task 即可（dispatcher 完成时 inflight 已被清理）。
+        The semaphore-based dispatcher fills inflight inside the sub-task and pops it in finally; this test only checks that
+        the dispatched list received the target task (inflight is already cleaned up when the dispatcher finishes).
         """
         queue = FakeWorkerQueue()
         queue._orphans = [_storyboard_orphan("ark-orphan", job_id="ark-job-1")]
@@ -446,11 +462,12 @@ class TestRestartRecovery:
 
         monkeypatch.setattr(stub_executors, "resume", _capture_resume)
         await worker._recovery.handle_orphans()
+        # Wait for the background dispatcher (orphan-dispatcher + provider bucket sub-tasks) to finish
         for _ in range(50):
             await asyncio.sleep(0)
             if dispatched:
                 break
-        # 让 dispatcher 自身的 task 跑完（避免 unawaited task 警告）
+        # Let the dispatcher's own task finish (avoids the unawaited task warning)
         for t in list(asyncio.all_tasks()):
             name = t.get_name()
             if name in ("orphan-dispatcher",) or name.startswith(("orphan-dispatch-", "resume-video-")):
@@ -461,9 +478,10 @@ class TestRestartRecovery:
 
     @pytest.mark.asyncio
     async def test_handle_orphan_fast_path_returns_immediately(self, monkeypatch, staged_project):
-        """fast path 不阻塞——5 个可 resume orphan + video_max=2，
-        resume 入口永不返回，`handle_orphans` 仍须返回，
-        实际 dispatch 由后台 dispatcher 处理。"""
+        """The fast path does not block: 5 resumable orphans + video_max=2,
+        the resume entry never returns, `handle_orphans` must still return,
+        and the actual dispatch is handled by the background dispatcher.
+        """
         queue = FakeWorkerQueue()
         queue._orphans = [_storyboard_orphan(f"orphan-{i}", job_id=f"job-{i}") for i in range(5)]
         worker = GenerationWorker(
@@ -480,6 +498,8 @@ class TestRestartRecovery:
             return {"job_id": job_id}
 
         monkeypatch.setattr(stub_executors, "resume", gated)
+        # The timeout is only a deadlock guard: if the fast path waited for resume to finish it would hang forever; this is not
+        # a timing assertion.
         await asyncio.wait_for(worker._recovery.handle_orphans(), timeout=10)
         release.set()
         await worker._recovery.wait_dispatchers()
@@ -487,8 +507,9 @@ class TestRestartRecovery:
 
     @pytest.mark.asyncio
     async def test_handle_orphan_dispatcher_respects_pool_capacity(self, monkeypatch, staged_project):
-        """后台 dispatcher 受 video 容量约束分批 promote 进 INFLIGHT，
-        任一时刻 inflight 占用 ≤ cap（pending 不消耗 sem，不计入此上限）。"""
+        """The background dispatcher, bounded by video capacity, promotes into INFLIGHT in batches;
+        inflight occupancy is <= cap at all times (pending does not consume the sem and does not count toward the limit).
+        """
         queue = FakeWorkerQueue()
         queue._orphans = [_storyboard_orphan(f"orphan-{i}", job_id=f"job-{i}") for i in range(4)]
         worker = GenerationWorker(
@@ -519,6 +540,7 @@ class TestRestartRecovery:
             await started.get()
             gates[first].set()
             await started.get()
+            # Wrap-up: release all gates and wait for the dispatcher to finish
             for gate in gates.values():
                 gate.set()
             await worker._recovery.wait_dispatchers()
@@ -527,7 +549,7 @@ class TestRestartRecovery:
 
     @pytest.mark.asyncio
     async def test_handle_orphan_dispatcher_exits_on_stop_event(self, monkeypatch, staged_project):
-        """`_stop_event` 触发时 dispatcher 干净退出，不再 dispatch 剩余 orphan。"""
+        """When `_stop_event` fires the dispatcher exits cleanly and does not dispatch the remaining orphans."""
         queue = FakeWorkerQueue()
         queue._orphans = [_storyboard_orphan(f"orphan-{i}", job_id=f"job-{i}") for i in range(3)]
         worker = GenerationWorker(
@@ -551,10 +573,13 @@ class TestRestartRecovery:
         monkeypatch.setattr(stub_executors, "resume", _maybe_block)
 
         await worker._recovery.handle_orphans()
+        # Wait for the first orphan to enter inflight
         await asyncio.wait_for(first_dispatched.wait(), timeout=1.0)
         assert dispatched_count == 1
+        # Trigger shutdown
         worker._stop_event.set()
         block_gate.set()
+        # Let the dispatcher see stop_event and exit (not dispatching the remaining 2)
         for _ in range(50):
             await asyncio.sleep(0)
             if dispatched_count == 1 and not any(
@@ -630,14 +655,14 @@ async def test_committed_video_success_write_rechecks_project_identity(concurren
 
 
 class TestDispatcherFailFastAndPendingTracking:
-    """dispatcher fail-fast + pending/inflight 分集合精确容量与 cancel 跟踪。"""
+    """Dispatcher fail-fast + exact capacity with separate pending/inflight sets and cancel tracking."""
 
     @pytest.mark.asyncio
     async def test_dispatch_provider_bucket_fail_fast_when_video_max_zero(self, worker_db):
-        """video 容量=0 → 直接 mark_failed[resume_unsupported]，不进 Semaphore(0) 死锁。
+        """Video capacity = 0 -> mark_failed[resume_unsupported] directly, no Semaphore(0) deadlock.
 
-        容量 0 会先触发一次 reload 兜底：库里这个自定义供应商一个启用模型都没有，
-        video lane 因而被真实投影成 0，fail-fast 才落地。
+        Capacity 0 first triggers one fallback reload: this custom provider has no enabled model in the database, so the
+        video lane is really projected to 0 and fail-fast takes effect.
         """
         from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 
@@ -667,10 +692,11 @@ class TestDispatcherFailFastAndPendingTracking:
 
     @pytest.mark.asyncio
     async def test_capacity_zero_settles_the_pending_call(self, worker_db):
-        """派发前就判死时那条 pending 的 ApiCall 也要翻 failed（零费用）。
+        """When judged dead before dispatch, the pending ApiCall must also flip to failed (zero cost).
 
-        续跑不开新记账括号，只翻任务不结算调用会在用量报表里留一条永不终态的行；
-        「重试下载」尤其明显——它刚把这条调用重开成 pending。
+        Resume does not open a new billing bracket; flipping only the task without settling the call would leave a row in
+        the usage report that never reaches a terminal state; "retry download" shows it most, since it just reopened this
+        call as pending.
         """
         from lib.db.repositories.custom_provider_repo import CustomProviderRepository
         from lib.db.repositories.usage_repo import UsageRepository
@@ -704,12 +730,13 @@ class TestDispatcherFailFastAndPendingTracking:
         async with worker_db() as session:
             row = await session.get(ApiCall, call_id)
         assert (row.status, row.cost_amount) == ("failed", 0)
+        # When judged dead there is no exception object to classify, only raw text: store error_message, no code
         assert row.error_message == f"resume unsupported: provider {provider_key} has no video capacity"
         assert (row.error_code, row.error_params) == (None, None)
 
     @pytest.mark.asyncio
     async def test_sub_task_registered_in_pending_before_sem_acquire(self, monkeypatch, staged_project):
-        """sem=1 + 2 task：第 2 个 sub-task sem 排队期间应以 PENDING 登记在台账。"""
+        """sem=1 + 2 tasks: while the 2nd sub-task waits on the sem it should be registered as PENDING in the ledger."""
         queue = FakeWorkerQueue()
         worker = GenerationWorker(
             queue=queue,
@@ -739,7 +766,7 @@ class TestDispatcherFailFastAndPendingTracking:
 
     @pytest.mark.asyncio
     async def test_sem_queued_interruption_lands_terminal(self, monkeypatch, staged_project):
-        """sem 排队期被打断：_run_one 显式落终态，任务不停在 running。"""
+        """Interrupted while queued on the sem: _run_one explicitly lands a terminal state, the task does not stay running."""
         queue = FakeWorkerQueue()
         worker = GenerationWorker(
             queue=queue,
@@ -761,12 +788,15 @@ class TestDispatcherFailFastAndPendingTracking:
         tasks = [storyboard_resume_task(f"orphan-{i}", job_id=f"job-{i}") for i in range(2)]
         dispatcher = asyncio.create_task(worker._recovery.dispatch_provider_bucket("ark", tasks))
 
+        # Wait for the 1st task to enter VideoResumeRunner.run (holding the sem) while the 2nd is still queued on the sem
         await asyncio.wait_for(first_started.wait(), timeout=1.0)
         _inflight, pending = _phase_ids(worker._slots, "ark", "video")
         assert "orphan-1" in pending
 
+        # Interrupt orphan-1, which is queued on the sem
         _active_task_named(worker._slots, "resume-video-orphan-1").cancel()
 
+        # Let the dispatcher finish
         gate.set()
         await dispatcher
 
@@ -775,10 +805,11 @@ class TestDispatcherFailFastAndPendingTracking:
 
     @pytest.mark.asyncio
     async def test_acquired_pre_process_interruption_lands_terminal(self, staged_project):
-        """acquire 后、VideoResumeRunner.run 入 try 之前被打断：_run_one 兜底落终态。
+        """Interrupted after acquire, before VideoResumeRunner.run enters try: _run_one lands the terminal state as fallback.
 
-        漏窗就是 VideoResumeRunner.run 内 try 块之前那段 provider 投影 await：打断落在
-        那里时内部不会落终态，必须由 _run_one 兜底。任务不带 checkpoint 才会走到投影。
+        The gap is the provider projection await before the try block in VideoResumeRunner.run: when the interruption lands
+        there, nothing inside lands a terminal state, so _run_one must catch it. Only tasks without a checkpoint reach the
+        projection.
         """
         queue = FakeWorkerQueue()
 
@@ -809,13 +840,17 @@ class TestDispatcherFailFastAndPendingTracking:
         ]
         dispatcher = asyncio.create_task(worker._recovery.dispatch_provider_bucket("ark", tasks))
 
+        # Wait for VideoResumeRunner.run to enter the gap (during await pre_try_gate.wait())
         await asyncio.wait_for(acquired_event.wait(), timeout=1.0)
 
+        # The task is now acquired=True (promoted to INFLIGHT), but the inside has not yet taken over the terminal state
         _active_task_named(worker._slots, "resume-video-orphan-pre-try").cancel()
 
+        # Open the gate (CancelledError is already on the way)
         pre_try_gate.set()
         await dispatcher
 
+        # Must land a terminal state, must not stay running
         assert queue.interrupted == ["orphan-pre-try"]
 
 

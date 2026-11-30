@@ -1,21 +1,24 @@
-"""参考生视频路径的三段论渲染：unit 内容 + 资产表 + 能力档 → 发给视频模型的 prompt。
+"""Three-part rendering for the reference-to-video path: unit content + asset table + capability tier → the prompt
+sent to the video model.
 
-第一段（主体绑定 + 声音声明）与第三段（风格块 + 负向约束）在渲染期机械生成，不依赖 LLM 自觉；
-整段提示词由内置模版 ``reference_video/unit`` 渲染，前两段由本模块产出槽位值。渲染是纯函数、
-结果不落盘，存量内容无需迁移即获得新渲染。
+Part one (subject binding + voice declarations) and part three (style block + negative constraints) are
+generated mechanically at render time, not left to the LLM's diligence; the whole prompt is rendered by the
+built-in template ``reference_video/unit``, and this module produces the slot values for the first two parts.
+Rendering is a pure function and the result is not saved, so existing content gets the new rendering without
+migration.
 
-三段分工：
+Division of the three parts:
 
-- **第一段**：``<X>@图片N`` 简式绑定（图片编号 = 随请求发出的参考图顺序）+ 声音声明集中
-  声明区（``<X>的台词音色参考 @音频N，只取音色、语速与情绪，台词以正文为准，声音特征：…``）。听得到声音的 A/B 类均注入声音特征，
-  两条无声路径（模型不产音的 C 类、本集关闭音频）都不注入
-- **第二段**：单元正文 + 角色台词记号（``<X>说 {台词}``）；无归属旁白（裸 ``{台词}``）
-  不下发视频模型，由 TTS / 后期配音承担
-- **第三段**：共享风格块 + ``Avoid`` 行（视频负向提示词，本路径的反向约束全部由它承担）；
-  画面里有两个及以上不同角色时追加分身或双胞胎排除项。带商品参考图时其后再接商品高保真声明
+  i.e. "X's dialogue voice reference @audioN, take only timbre, pace and emotion, dialogue follows the text,
+  voice traits: ..."). Audible classes A/B both get voice traits injected; neither silent path (class C models
+  that produce no audio, audio turned off for this episode) gets them
+- **Part three**: shared style block + ``Avoid`` line (the video negative prompt; all negative constraints on this
+  path are carried by it); when two or more distinct characters appear in the frame, clone or twin exclusions are
+  appended. With product reference images, a product high-fidelity statement follows
 
-所有创作类型的输入均是 unit 正文这一段自由文本，正文只写第二段；主体绑定与参考图顺序都经
-``@[X]`` mention 解析派生（:func:`render_unit_prompt`）。文本不含绝对秒数，时长走请求字段。
+The input for every content mode is the unit text, a single free-text block, and the text only covers part two;
+subject binding and reference image order are both derived by parsing ``@[X]`` mentions
+(:func:`render_unit_prompt`). The text contains no absolute seconds; duration goes through the request field.
 """
 
 from __future__ import annotations
@@ -46,36 +49,40 @@ from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_models import ReferenceResource
 from lib.speech.audio_utils import resolve_audio_ref_path
 
+#: Fixed in-project directory for character reference audio (same convention as upload / TTS sample storage).
 ASSET_AUDIO_SUBDIR = "characters/refs_audio"
 
 
 def _character_bucket(project: dict) -> dict[str, Any]:
-    """项目角色表，key 已归一到资产名比对坐标系；非 dict（外部编辑写坏的 project.json）按空处理。
+    """The project character table, keys already normalized into the asset-name comparison coordinate system; non-dict
+    (project.json broken by external editing) is treated as empty.
 
-    校验器只在该字段本身是 dict 时才校验内部条目（见 ``lib.project.data_validator``），字段整体
-    非 dict 的畸形项目不会被拒绝；本模块多处按名字索引角色表，统一在取值处归一化，
-    避免每个调用点各自补一遍 isinstance 判断。
+    The validator only checks inner entries when the field itself is a dict (see ``lib.project.data_validator``), so a
+    malformed project whose whole field is not a dict is not rejected; this module indexes the character table by name
+    in several places, so it normalizes once where the value is taken, to avoid each call site adding its own
+    isinstance check.
 
-    名字侧的归一同理落在这一处（见 :func:`lib.project.asset_types.normalize_asset_bucket`）：与角色表
-    比对的说话人与 mention 名都出自解析器、已是归一形式，角色表以哪种形式落盘则不可控。
+    Name-side normalization likewise lives here (see :func:`lib.project.asset_types.normalize_asset_bucket`): the
+    speakers and mention names compared against the character table come from the parser and are already normalized,
+    while the form in which the character table is stored is out of our control.
     """
     return normalize_asset_bucket(project.get(BUCKET_KEY["character"]))
 
 
 @dataclass(frozen=True)
 class RenderedUnitPrompt:
-    """一个 unit 的渲染产物。
+    """The rendered output of one unit.
 
-    ``audio_speakers`` 的顺序即 ``@音频N`` 编号，调用方须按同一顺序组装
-    ``VideoGenerationRequest.reference_audio_files``——这是 prompt 文本与请求字段之间唯一的
-    绑定契约（哪个角色对应哪段音频不进请求）。
+    ``VideoGenerationRequest.reference_audio_files`` in the same order -- this is the only binding contract between
+    the prompt text and the request fields (which character maps to which audio is not in the request).
 
-    ``audio_speaker_reference_index`` 与 ``audio_speakers`` 等长同序：第 i 项是该 speaker
-    对应的 ``reference_images`` 下标（0-based），没有参考图（纯画外角色）时为 None。参考音频
-    的顺序（台词 speaker 首现顺序）与参考图的顺序（mention 首现顺序）各自独立派生，backend
-    若要求音频逐段挂在具体参考素材项上（``VideoCapabilities.reference_audio_per_image``），
-    调用方须按本字段组装 ``VideoGenerationRequest.reference_audio_targets``，不能假设两个
-    列表天然同序。
+    ``audio_speaker_reference_index`` has the same length and order as ``audio_speakers``: item i is the
+    ``reference_images`` index (0-based) for that speaker, None when there is no reference image (off-screen-only
+    character). Reference audio order (first appearance of dialogue speakers) and reference image order (first
+    appearance of mentions) are derived independently; if the backend requires each audio clip to be attached to a
+    specific reference item (``VideoCapabilities.reference_audio_per_image``), callers must assemble
+    ``VideoGenerationRequest.reference_audio_targets`` from this field and must not assume the two lists are
+    naturally in the same order.
     """
 
     prompt: str
@@ -119,12 +126,20 @@ def render_unit_prompt(
     mentions = extract_mentions(text)
     utterances, warnings = derive_utterances(text)
 
+    # ``references`` is an input (derived results persisted upstream), and the encoding form its names were stored in
+    # is out of our control; the text side comes from the parser and is already normalized. Only when both sides have the
+    # same form do subject markers and image numbers match -- without normalization that character's binding line would
+    # be missing and the audio could not attach to an image, all without any error.
     references = [ReferenceResource(type=ref.type, name=asset_name_comparison_key(ref.name)) for ref in references]
 
     registered, missing = resolve_references(mentions, project)
     warnings = [_warning_unregistered(name) for name in missing] + warnings
+    # Subject markers are decided by **asset table registration**, decoupled from reference image numbering: a name
+    # trimmed by the capability limit is still a subject in the frame, it just didn't get an image sent this time (same
+    # for off-screen-only characters -- subject, no image). Only unregistered mentions stay as plain text.
     subjects = {ref.name for ref in registered}
 
+    # Audio can only attach to character reference images; filter by type, then build the name → index map.
     character_image_no = {ref.name: i for i, ref in enumerate(references, start=1) if ref.type == "character"}
 
     characters = _character_bucket(project)
@@ -245,20 +260,22 @@ def _render_segment_one(
     settings: VoiceRenderSettings,
     character_forms: dict[str, list[str]],
 ) -> str:
-    """主体绑定 + 声音声明。
+    """Subject binding + voice declarations.
 
-    官方三段论第一段即参考来源声明区（人脸 / 运镜 / 音色参考同位），故音色参考与声音特征
-    集中于此，台词只留统一句式。声明遍历「有台词的已登记角色」而非参考图列表：纯画外角色
-    没有参考图（speaker 位不计入参考图派生），但音色声明照常。
+    Part one of the official three-part structure is the reference source declaration area (face / camera movement /
+    voice references side by side), so voice references and voice traits are concentrated here and dialogue only
+    keeps a uniform sentence pattern. Declarations iterate over "registered characters with dialogue" rather than the
+    reference image list: off-screen-only characters have no reference image (speaker slots don't count toward
+    reference image derivation), but still get a voice declaration.
 
-    ``labels`` 是 mention 派生的主体记号文本，逐项对应随请求发出的参考图。图号按位置
-    直接编号（非名字查表）；空 label 占位不产出绑定行，编号照样前进，以免后续图号与请求
-    顺序错位。
+    ``labels`` are mention-derived subject marker texts, one per reference image sent with the request. Image numbers
+    are assigned directly by position (not by name lookup); an empty label placeholder produces no binding line but
+    the number still advances, so later image numbers don't fall out of step with the request order.
 
-    ``character_forms`` 是 :func:`_character_forms_by_entity` 的分组，用来声明同一角色的
-    多个形态；它按资产条目分组，与按位置编号的 ``labels`` 不同源。
+    ``character_forms`` is the grouping from :func:`_character_forms_by_entity`, used to declare multiple forms of
+    the same character; it is grouped by asset entry and has a different source than the position-numbered ``labels``.
 
-    返回 ``reference_video/unit`` 模版的 ``declarations`` 槽位值。
+    Returns the ``declarations`` slot value of the ``reference_video/unit`` template.
     """
     lines: list[str] = []
     bindings = "、".join(f"<{label}>@图片{i}" for i, label in enumerate(labels, start=1) if label)
@@ -270,14 +287,17 @@ def _render_segment_one(
 
 
 def _character_forms_by_entity(references: list[ReferenceResource], catalog: ReferenceCatalog) -> dict[str, list[str]]:
-    """角色参考图按承载它的资产条目分组：``本体名 → [该条目出现的形态记号]``，顺序随参考图顺序。
+    """Group character reference images by the asset entry carrying them: ``base look name → [form markers of that
+    entry]``, in reference image order.
 
-    衍生与本体是两个引用名、两张参考图，指的却是同一个人（见 ``docs/adr/0072``）。第一段对实际
-    随请求发出的参考图调用本函数，第三段对正文中完整的已登记引用调用；两处都按同一项目目录合并
-    角色身份。未登记的名字自成一条：它指不到任何条目，与别的名字不该合并。
+    A derivative and its base look are two reference names with two reference images, yet refer to the same person
+    (see ``docs/adr/0072``). Part one calls this function on the reference images actually sent with the request, part
+    three on the complete registered references in the text; both merge character identity by the same project
+    catalog. An unregistered name stands alone: it points to no entry and should not be merged with other names.
 
-    只看 ``character`` 类型的引用：跨类型重名的存量项目里，同名场景按名字查角色表会查出条目，
-    把两张毫无关系的图说成同一角色的两套外观。
+    Only ``character`` type references are considered: in legacy projects with names duplicated across types, looking
+    up a same-named scene in the character table would find an entry and describe two unrelated images as two looks of
+    the same character.
     """
     grouped: dict[str, list[str]] = {}
     for reference in references:
@@ -289,11 +309,12 @@ def _character_forms_by_entity(references: list[ReferenceResource], catalog: Ref
 
 
 def _render_form_declarations(character_forms: dict[str, list[str]]) -> list[str]:
-    """同一角色的多个形态同现时，声明它们是同一个人的不同外观。
+    """When multiple forms of the same character appear together, declare that they are different looks of the same person.
 
-    角色的本体与衍生是各自独立的引用名、各带一张资产图（见 ``docs/adr/0072``），同现不设限。
-    不声明时模型只看到两张长相相近的角色参考图，会当成两个人物同框，故在参考来源声明区就把
-    归属讲清楚。只出现一个形态的角色不产出声明。
+    A character's base look and derivatives are separate reference names, each with its own sheet (see
+    ``docs/adr/0072``), and may appear together without limit. Without a declaration the model only sees two similar
+    character reference images and treats them as two people in the frame, so ownership is made clear in the reference
+    source declaration area. Characters appearing in only one form produce no declaration.
     """
     lines: list[str] = []
     for forms in character_forms.values():
@@ -304,6 +325,9 @@ def _render_form_declarations(character_forms: dict[str, list[str]]) -> list[str
     return lines
 
 
+#: Separator punctuation and whitespace (Chinese and English forms) used to decide whether both sides need merging after
+#: a narration marker is dropped. Terminal punctuation is listed separately: at line end it legitimately closes the
+#: sentence, whereas connecting punctuation in the middle of a line would dangle at line end.
 _MARK_JOINERS = "，,、；;：:"
 _MARK_TERMINATORS = "。.！!？?"
 _MARK_SEPARATORS = _MARK_JOINERS + _MARK_TERMINATORS
@@ -357,14 +381,12 @@ def _speaker_subject(mark: SpeechMark, catalog: ReferenceCatalog) -> str:
 
 
 def _join_line_pieces(pieces: list[str | None]) -> str:
-    """拼接一行的渲染片段；``None`` 是被丢弃的旁白记号，其两侧多出的分隔标点与空白在此合并。
+    """Join the rendered pieces of a line; ``None`` is a dropped narration marker, and the extra separator punctuation and
+    whitespace on its two sides are merged here.
 
-    作者把旁白写在两段描述之间时（``推门，{夜风灌进来}，他按住剑``），记号左右各有一个分隔
-    标点，直接拼接会留下「，，」。左侧已有分隔时丢掉右侧的，两侧都只是空白时并成一个。
+    right one; if both sides are only whitespace, merge them into one.
 
-    记号写在行首或行尾时只有一侧有描述，留下的分隔标点没有另一头可接：行首（``{夜风灌进来}，
-    他按住剑``）丢掉记号右侧的分隔与空白，行尾（``推门，{夜风灌进来}``）丢掉左侧悬空的连接
-    标点；行尾的终止标点（``推门。{夜风灌进来}``）是合法收句，保留。
+    When the marker is at line start or end, only one side has description, and the remaining separator has nothing
     """
     rendered = ""
     dropped = False
@@ -379,6 +401,7 @@ def _join_line_pieces(pieces: list[str | None]) -> str:
                 rendered = head
                 piece = piece.lstrip(_MARK_SEPARATORS + _MARK_SPACES)
             elif rendered[-1:].isspace():
+                # Both sides are only whitespace: merge into one; multiple spaces should not remain in the text just because the marker vanished.
                 rendered = head
                 piece = piece.lstrip()
                 if piece and piece[0] not in _MARK_SEPARATORS:
@@ -390,15 +413,16 @@ def _join_line_pieces(pieces: list[str | None]) -> str:
 
 
 def resolve_reference_audio_paths(project: dict, project_path: Path) -> dict[str, Path]:
-    """项目内「参考音频确实可用」的角色 → 绝对路径映射。
+    """Map of characters in the project whose "reference audio is actually usable" → absolute path.
 
-    只收录字段指向 ``characters/refs_audio`` 内且文件确实存在的条目（越界路径由
-    :func:`lib.speech.audio_utils.resolve_audio_ref_path` 挡下——该字段可经资产 PATCH 写成项目内
-    任意字符串）。渲染层据此判定绑定，编号与实际发出的音频段数因此严格等长。
+    Only entries whose field points inside ``characters/refs_audio`` and whose file actually exists are included
+    (out-of-bounds paths are blocked by :func:`lib.speech.audio_utils.resolve_audio_ref_path` -- this field can be set
+    to any in-project string via asset PATCH). The render layer decides binding from this, so the numbering and the
+    number of audio clips actually sent are strictly the same length.
 
-    key 是归一后的角色名（``_character_bucket`` 已归一）：本映射作为 ``audio_ready`` 传给
-    :func:`lib.script.reference_video.script_preview.derive_voice_bindings` 与说话人判等，两侧同形
-    才不会把「音频确实可用」误判成「不可用」而静默不绑。
+    Keys are normalized character names (already normalized by ``_character_bucket``): this map is passed as
+    ``audio_ready`` to :func:`lib.script.reference_video.script_preview.derive_voice_bindings` and compared with
+    speakers; only same-form sides avoid misjudging "audio actually usable" as "unusable" and silently not binding.
     """
     audio_refs_dir = project_path / ASSET_AUDIO_SUBDIR
     resolved: dict[str, Path] = {}

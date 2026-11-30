@@ -1,4 +1,4 @@
-"""随包 ffmpeg 真实把 moov 在后的视频重封装为 faststart。"""
+"""The bundled ffmpeg really remuxes a moov-last video into faststart."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ def _stream_summary(probe: MediaProbe) -> list[tuple[str, str | None, int]]:
 
 
 async def test_moov_last_download_part_is_remuxed_in_place(tmp_path: Path):
-    """下载中的 ``.part`` 没有扩展名：音视频流原样保留，moov 挪到 mdat 之前。"""
+    """A downloading ``.part`` has no extension: audio and video streams are kept as is, moov moved before mdat."""
     source = tmp_path / "clip.mp4"
     make_test_video_with_audio_tail(source)
     partial = source.rename(tmp_path / "clip.mp4.part")

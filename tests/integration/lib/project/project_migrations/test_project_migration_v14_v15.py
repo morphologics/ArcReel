@@ -1,4 +1,7 @@
-"""v14→v15：正式脚本成为唯一内容真相后，存量项目在用户口径上可继续制作，剧本登记不因依据改版翻过期。"""
+"""v14->v15: once the final script is the single source of content truth, existing projects can continue
+production from the user's point of view, and script registrations do not flip to stale due to the basis
+revision.
+"""
 
 from __future__ import annotations
 
@@ -70,7 +73,9 @@ def _script_status(project_dir: Path, key: ArtifactKey) -> str:
 
 
 def _legacy_script_digest(project: dict[str, Any], plan_document: object) -> str:
-    """v2 剧本依据（以脚本规划内容为输入）的摘要：历史事实，按当时的形状写死。"""
+    """Digest of the v2 script basis (with script plan content as input): a historical fact, hard-coded in its shape at
+    the time.
+    """
 
     return ArtifactBasis.build(
         "structured-content/episode-script",
@@ -141,6 +146,7 @@ def _project_activity(project_dir: Path) -> datetime | None:
 def test_materializing_confirmed_episodes_leaves_the_project_activity_unchanged(
     tmp_path: Path, variant: ScriptPlanVariantName
 ) -> None:
+    # The derived final script records when the creator confirmed the script plan, not when the migration ran.
     project_dir = write_legacy_script_plan_project(tmp_path / "projects", variant=variant, schema_version=7)
     stale = datetime(2026, 3, 1, 8, 0, tzinfo=UTC).timestamp()
     for path in project_dir.rglob("*"):
@@ -156,7 +162,9 @@ def test_materializing_confirmed_episodes_leaves_the_project_activity_unchanged(
 
 
 def test_rerunning_the_script_plan_of_a_grandfathered_episode_only_asks_for_confirmation(tmp_path: Path) -> None:
-    """grandfather 集记下确认基线后，重跑脚本规划回到待确认，但正式脚本照常在用、不挡下游。"""
+    """After a grandfathered episode records its confirmation baseline, rerunning the script plan returns it to
+    awaiting confirmation, but the final script stays in use and does not block downstream.
+    """
 
     root = tmp_path / "projects"
     project_dir = write_legacy_script_plan_project(root, variant="narration", schema_version=7)
@@ -233,6 +241,8 @@ def test_unmaterializable_confirmed_episode_stays_out_of_the_migration_report(
         )
     migrate_project_dir(project_dir)
 
+    # Failing to derive a final script is not an unreadable file: the episode returns to awaiting confirmation and is
+    # not listed under "could not be carried over" (ADR 0098).
     report = load_migration_report(project_dir)
     assert report is None or [item for item in report.skipped if item.episode == 2] == []
     assert _read_json(project_dir / "project.json")["schema_version"] == CURRENT_PROJECT_SCHEMA_VERSION
@@ -240,7 +250,7 @@ def test_unmaterializable_confirmed_episode_stays_out_of_the_migration_report(
 
 
 def _bind_episode_1_to_custom(project_dir: Path) -> None:
-    """第 1 集绑到 ``scripts/custom.json``：v15 不认的非规范绑定。"""
+    """Bind episode 1 to ``scripts/custom.json``: a non-canonical binding that v15 does not accept."""
 
     bind_episode_script_to_filename(project_dir, 1, "custom.json")
 
@@ -293,7 +303,9 @@ def test_non_canonical_binding_is_rejected_and_the_project_is_left_verbatim(tmp_
 
 
 def test_non_canonical_binding_is_moved_to_the_canonical_script_through_the_chain(tmp_path: Path) -> None:
-    """旧版 SSE 索引同步写出的非规范绑定：链上规整挪到规范路径并改绑，引用它的记录随之改写。"""
+    """Non-canonical bindings written by the old SSE index sync: normalization on the chain moves them to the canonical
+    path and rebinds, and records referencing them are rewritten accordingly.
+    """
 
     project_dir = _project_at_v14(tmp_path / "projects")
     _bind_episode_1_to_custom(project_dir)
@@ -345,13 +357,14 @@ def test_canonical_bindings_are_left_verbatim(tmp_path: Path) -> None:
     migrate_project_dir(project_dir)
 
     assert [entry["script_file"] for entry in _read_json(project_dir / "project.json")["episodes"]] == before
+    # Episode 2 is a final script derived after confirmation; other scripts are rewritten in place, not renamed.
     assert sorted(path.name for path in (project_dir / "scripts").glob("*.json")) == sorted(
         [*scripts_before, "episode_2.json"]
     )
 
 
 def test_every_reader_resolves_the_same_script_after_the_migration(tmp_path: Path) -> None:
-    """内容确认、提示词编写与 prompt_authoring 已产出判定读的是同一份剧本。"""
+    """Content review, prompt authoring and the prompt_authoring-produced check read the same script."""
 
     project_dir = _project_at_v14(tmp_path / "projects")
     migrate_project_dir(project_dir)
@@ -360,6 +373,7 @@ def test_every_reader_resolves_the_same_script_after_the_migration(tmp_path: Pat
     assert project["episodes"][0]["script_file"] == f"scripts/{confirmed}"
     assert prompt_authoring_generated(project_dir, project, 1) is True
 
+    # Remove an entry from the script resolved by content review, and prompt authoring stops recognizing it.
     asyncio.run(ScriptGenerator(project_dir).build_prompt(1, entry_ids=["E1S02"]))
     script_path = project_dir / "scripts" / confirmed
     script = _read_json(script_path)

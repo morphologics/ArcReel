@@ -62,14 +62,19 @@ from lib.references.reference_admission import SHEET_MISSING_CODE, UNREGISTERED_
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
 
+#: An original image is declared but the file cannot be read. Separate from ``reference_asset_missing``: the fix is
+#: to re-upload the original image or clear the original image field, not to generate the asset sheet.
 ORIGINAL_MISSING_CODE = "asset_original_missing"
 
+#: The shot's image prompt is pending generation: semantics not ready; reuses the same code as the generation entry.
 PROMPT_PENDING_CODE = "script_prompt_pending"
 
 ASSET_DESCRIPTION_REQUIRED_CODE = "asset_description_required"
 
+#: The derivative has no appearance change description yet: the derivative asset sheet's semantics are not ready; reuses the same code as the derivative generation entry.
 DERIVATIVE_DESCRIPTION_REQUIRED_CODE = "derivative_description_required"
 
+#: The derivative's base asset sheet is unusable (not declared, file absent, or not registered in the manifest); reuses the same code as the derivative generation entry.
 DERIVATIVE_OWNER_SHEET_MISSING_CODE = "derivative_owner_sheet_missing"
 
 ASSET_SHEET_CANVAS_RATIO = "16:9"
@@ -77,11 +82,12 @@ ASSET_SHEET_CANVAS_RATIO = "16:9"
 
 @dataclass(frozen=True, slots=True)
 class ObservedFile:
-    """一个在场的项目文件。
+    """A project file that is present.
 
-    ``artifact_path`` 是规范的项目相对路径（登记与 claim 用它），``path`` 是读取当前字节的
-    绝对路径；两者在待提交改名时可以指向不同位置。``content_digest`` 由需要稳定性证据的观测方
-    给出，其余观测方留空、由依据构造时现算。
+    ``artifact_path`` is the canonical project-relative path (used for registration and claims); ``path`` is the
+    absolute path for reading the current bytes; the two may point to different locations while a rename is pending
+    commit. ``content_digest`` is provided by observers that need stability evidence; other observers leave it empty and
+    it is computed when the basis is built.
     """
 
     artifact_path: str
@@ -90,21 +96,21 @@ class ObservedFile:
 
 
 class InputObservation(Protocol):
-    """生成输入读项目现状的唯一 seam。"""
+    """The single seam through which generation inputs read the project's current state."""
 
     def observe(self, artifact_path: str) -> ObservedFile | None:
-        """文件在场且路径安全时返回观测结果，否则返回 ``None``。"""
+        """Return the observation when the file is present and its path is safe, otherwise ``None``."""
         ...
 
     def registered(self, key: ArtifactKey) -> ArtifactManifestEntry | None:
-        """该键在产物清单里的登记条目；未登记返回 ``None``。"""
+        """The registered entry for this key in the artifact manifest; ``None`` when not registered."""
         ...
 
 
 class ManifestInputObservation:
-    """执行器与预览用的观测：按产物清单 adapter 读登记条目、观测文件存在，不算内容摘要。
+    """Observation used by the executor and preview: reads registered entries via the artifact manifest adapter and observes file presence, without computing content digests.
 
-    一个实例服务一次装配。
+    One instance serves one assembly.
     """
 
     def __init__(self, project_dir: Path, manifest: ArtifactManifestAdapter) -> None:
@@ -122,13 +128,14 @@ class ManifestInputObservation:
         )
 
     def registered(self, key: ArtifactKey) -> ArtifactManifestEntry | None:
+        # One assembly reads one manifest snapshot, so availability conclusions for every reference come from the same moment.
         if self._entries is None:
             self._entries = self._manifest.snapshot_entries()
         return self._entries.get(key)
 
 
 def project_input_observation(project_dir: Path) -> ManifestInputObservation:
-    """基于项目目录里产物清单的观测。"""
+    """Observation based on the artifact manifest in the project directory."""
 
     resolved = Path(project_dir).resolve(strict=True)
     return ManifestInputObservation(resolved, ProjectArtifactManifestAdapter(resolved))
@@ -136,7 +143,7 @@ def project_input_observation(project_dir: Path) -> ManifestInputObservation:
 
 @dataclass(frozen=True, slots=True)
 class InputRefused:
-    """该目标的全部缺口：语义缺口在前，引用缺口按装配序，逐项去重。"""
+    """All gaps of this target: semantic gaps first, reference gaps in assembly order, deduplicated per item."""
 
     reasons: tuple[InputGap, ...]
 
@@ -146,17 +153,18 @@ class InputRefused:
 
     @property
     def codes(self) -> tuple[str, ...]:
-        """按首次出现去重的缺口码。"""
+        """Gap codes deduplicated by first occurrence."""
 
         return tuple(dict.fromkeys(gap.code for gap in self.reasons))
 
 
 @dataclass(frozen=True, slots=True)
 class AssembledReference:
-    """装配序里的一张参考图。
+    """One reference image in the assembly order.
 
-    ``visual`` 携带逻辑身份与当前读取路径，``artifact_path`` 是规范相对路径；``claim`` 是
-    判定可用时同时产出的候选 input claim，原图不是登记产物，没有 claim。
+    ``visual`` carries the logical identity and the current read path; ``artifact_path`` is the canonical relative
+    path; ``claim`` is the candidate input claim produced when it is judged usable; original images are not registered
+    artifacts and have no claim.
     """
 
     visual: VisualReference
@@ -166,18 +174,19 @@ class AssembledReference:
 
 @dataclass(frozen=True, slots=True)
 class StoryboardImageSemantics:
-    """分镜图的语义输入。"""
+    """Semantic inputs of a storyboard image."""
 
     resource_id: str
     image_prompt: object
     style: str
     style_description: str
+    #: Projects with schema < 19 keep the basis rule that records asset names (``project_basis_records_asset_names``).
     asset_names: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class AssetSheetSemantics:
-    """资产图的语义输入：描述只取项目里存储的条目。``name`` 在比对坐标系中。"""
+    """Semantic inputs of an asset sheet: the description is taken only from the entry stored in the project. ``name`` is in the comparison coordinate system."""
 
     asset_type: str
     name: str
@@ -188,7 +197,7 @@ class AssetSheetSemantics:
 
 @dataclass(frozen=True, slots=True)
 class DerivativeSheetSemantics:
-    """衍生资产图的语义输入：只有相对本体的外观变化描述，画风由本体资产图承载。"""
+    """Semantic inputs of a derivative asset sheet: only the appearance change description relative to the base look; style is carried by the base asset sheet."""
 
     owner: str
     derivative: str
@@ -206,13 +215,14 @@ class RenderedInput:
     warnings: tuple[dict[str, Any], ...] = ()
 
 
+#: After freezing, rebind candidate claims by content digest: the inputs are the candidate claims and "canonical relative path → frozen byte digest".
 ClaimBinder = Callable[[Sequence[ArtifactInputClaim], Mapping[str, str]], Sequence[ArtifactInputClaim]]
 
 
 class FrozenGenerationInput:
-    """冻结后的生成输入：实发参考图、渲染好的提示词、登记依据与绑定后的 claims。
+    """Frozen generation input: reference images actually sent, the rendered prompt, the registered basis and the bound claims.
 
-    作为上下文管理器使用，退出时清理任务私有的参考图快照。
+    Used as a context manager; on exit it cleans up the task-private reference image snapshot.
     """
 
     __slots__ = ("basis", "claims", "prompt", "references", "warnings")
@@ -227,6 +237,7 @@ class FrozenGenerationInput:
         warnings: tuple[dict[str, Any], ...],
     ) -> None:
         self.prompt = prompt
+        #: The first N reference images sent to the provider with the request (view trimmed to the provider limit).
         self.references = references
         self.basis = basis
         self.claims = claims
@@ -250,9 +261,10 @@ def _refusal(gaps: tuple[InputGap, ...]) -> InputRefused | None:
 
 @dataclass(frozen=True)
 class ImageGenerationInput[S: GenerationSemantics]:
-    """生成输入：语义、画布比例、按装配序排列的完整参考图集，以及全部缺口。
+    """Generation input: semantics, canvas aspect ratio, the complete reference image set in assembly order, and all gaps.
 
-    有缺口时语义里缺的值留空、参考图集不含缺的那几张；它只能投影期望依据，不能渲染与冻结。
+    With gaps, missing semantic values stay empty and the reference set lacks the missing images; it can only project
+    the expected basis, not render or freeze.
     """
 
     semantics: S
@@ -262,12 +274,12 @@ class ImageGenerationInput[S: GenerationSemantics]:
 
     @property
     def refusal(self) -> InputRefused | None:
-        """生成被拒的全部缺口；输入成立时为 ``None``。"""
+        """All gaps that refuse generation; ``None`` when the input is valid."""
 
         return _refusal(self.gaps)
 
     def expected_basis(self) -> ArtifactBasis:
-        """按项目现状投影的期望依据，供目标态规划器判定时效；缺的项记为缺席。"""
+        """Expected basis projected from the project's current state, for the target-state planner's currency checks; missing items are recorded as absences."""
 
         return _visual_basis(
             self.semantics,
@@ -305,15 +317,15 @@ class ImageGenerationInput[S: GenerationSemantics]:
 
 
 class StoryboardImageInput(ImageGenerationInput[StoryboardImageSemantics]):
-    """一张普通分镜图成立的生成输入。"""
+    """Valid generation input for one regular storyboard image."""
 
 
 class AssetSheetInput(ImageGenerationInput[AssetSheetSemantics]):
-    """一张资产图（角色、场景、道具、商品）成立的生成输入。"""
+    """Valid generation input for one asset sheet (character, scene, prop, product)."""
 
 
 class DerivativeSheetInput(ImageGenerationInput[DerivativeSheetSemantics]):
-    """一张衍生资产图成立的生成输入：唯一参考图是本体资产图。"""
+    """Valid generation input for one derivative asset sheet: the only reference image is the base asset sheet."""
 
 
 def storyboard_image_input(
@@ -326,17 +338,19 @@ def storyboard_image_input(
     item_index: int | None = None,
     catalog: ReferenceCatalog | None = None,
 ) -> StoryboardImageInput:
-    """按项目现状为一张分镜图备齐生成输入。
+    """Gather the generation input for one storyboard image from the project's current state.
 
-    装配序：商品（每件先资产图、再原图；没有资产图的商品只用原图）→ 角色、场景、道具资产图
-    （按字段序）→ 上一分镜图（序号大于 0 且不是 ``segment_break`` 时），整条按路径去重、保留
-    首次出现。
+    Assembly order: products (each asset sheet first, then original images; products without an asset sheet use only
+    original images) → character, scene, prop asset sheets (in field order) → previous storyboard image (when the index
+    is greater than 0 and it is not a ``segment_break``); the whole list is deduplicated by path, keeping the first
+    occurrence.
 
-    缺口：引用未登记；角色、场景、道具没有资产图或资产图不可用；商品声明了资产图但不可用；
-    声明了原图但读不到；提示词待生成。略去：上一分镜图不可用。商品既没有资产图也没有原图时
-    只用文字，不算缺口。
+    Gaps: reference not registered; character, scene or prop without an asset sheet or with an unusable one; product
+    declares an asset sheet that is unusable; original image declared but unreadable; prompt pending generation.
+    Omitted: unusable previous storyboard image. A product with neither asset sheet nor original image uses text only
+    and is not a gap.
 
-    条目不存在或字段结构损坏抛 ``ValueError``。
+    Raises ``ValueError`` when the entry does not exist or its field structure is broken.
     """
 
     items, id_field, char_field, scene_field, prop_field = get_storyboard_items(script)
@@ -385,14 +399,14 @@ def storyboard_image_input(
 
 @dataclass(frozen=True, slots=True)
 class GridReferences:
-    """一张宫格的参考图集与缺口。宫格的合成依据由宫格执行器按冻结后的参考图构造。"""
+    """Reference image set and gaps of one grid. The grid's composite basis is built by the grid executor from the frozen reference images."""
 
     references: tuple[AssembledReference, ...]
     gaps: tuple[InputGap, ...] = ()
 
     @property
     def refusal(self) -> InputRefused | None:
-        """生成被拒的全部缺口；参考图集成立时为 ``None``。"""
+        """All gaps that refuse generation; ``None`` when the reference set is valid."""
 
         return _refusal(self.gaps)
 
@@ -404,14 +418,14 @@ def grid_references(
     member_ids: Sequence[str],
     observation: InputObservation,
 ) -> GridReferences:
-    """按项目现状为一张宫格备齐参考图集。
+    """Gather the reference image set for one grid from the project's current state.
 
-    装配序：按 ``member_ids`` 的顺序，逐个成员分镜取角色、场景、道具资产图（按字段序），
-    取并集并按路径去重、保留首次出现；不含商品与上一分镜图。
+    Assembly order: in ``member_ids`` order, take each member shot's character, scene and prop asset sheets (in field
+    order), union them and deduplicate by path, keeping the first occurrence; no products and no previous storyboard image.
 
-    缺口：引用未登记；角色、场景、道具没有资产图或资产图不可用。
+    Gaps: reference not registered; character, scene or prop without an asset sheet or with an unusable one.
 
-    成员不存在或字段结构损坏抛 ``ValueError``。
+    Raises ``ValueError`` when a member does not exist or its field structure is broken.
     """
 
     items, id_field, char_field, scene_field, prop_field = get_storyboard_items(script)
@@ -436,14 +450,15 @@ def asset_sheet_input(
     name: str,
     observation: InputObservation,
 ) -> AssetSheetInput:
-    """按项目现状为一张资产图备齐生成输入。
+    """Gather the generation input for one asset sheet from the project's current state.
 
-    描述只取项目里存储的条目。参考图是作者上传的原图：角色 0 到 1 张，道具 0 到 1 张（reference_image），商品全部，
-    场景没有；原图不是登记产物，没有 claim。
+    The description is taken only from the entry stored in the project. Reference images are the original images
+    uploaded by the author: characters 0 to 1, props 0 to 1 (reference_image), products all, scenes none; original
+    images are not registered artifacts and have no claim.
 
-    缺口：描述为空；声明了原图但读不到。
+    Gaps: empty description; original image declared but unreadable.
 
-    资产不存在或字段结构损坏抛 ``ValueError``。
+    Raises ``ValueError`` when the asset does not exist or its field structure is broken.
     """
 
     spec = ASSET_SPECS[asset_type]
@@ -481,13 +496,14 @@ def derivative_sheet_input(
     derivative: str,
     observation: InputObservation,
 ) -> DerivativeSheetInput:
-    """按项目现状为一张衍生资产图备齐生成输入。
+    """Gather the generation input for one derivative asset sheet from the project's current state.
 
-    本体资产图是唯一参考图（见 ``docs/adr/0072``），可用性与分镜图引用的资产图同一判定。
+    The base asset sheet is the only reference image (see ``docs/adr/0072``); its usability is judged the same way as
+    asset sheets referenced by storyboard images.
 
-    缺口：衍生缺外观变化描述；本体资产图未声明或不可用。
+    Gaps: derivative lacks an appearance change description; base asset sheet not declared or unusable.
 
-    本体或衍生不存在、字段结构损坏抛 ``ValueError``。
+    Raises ``ValueError`` when the base look or derivative does not exist or the field structure is broken.
     """
 
     spec = ASSET_SPECS[DERIVATIVE_ASSET_TYPE]
@@ -511,10 +527,11 @@ def derivative_sheet_input(
 
 
 def _asset_entry(bucket: object, name: str, *, label: str) -> tuple[str, Mapping[str, Any]]:
-    """按资产身份（去两端空白、NFC）在资产表里取条目，返回身份名与条目。
+    """Look up an entry in the asset table by asset identity (stripped of surrounding whitespace, NFC), returning the identity name and the entry.
 
-    与目标态规划器登记资产图的身份同一坐标：存量里两端带空白的键也按去空白后的名字寻址。
-    同一身份的多个键后写入的胜出。不存在或条目不是对象抛 ``ValueError``。
+    Same coordinates as the identity the target-state planner registers asset sheets under: existing keys with
+    surrounding whitespace are also addressed by the stripped name. Among several keys of the same identity, the one
+    written later wins. Raises ``ValueError`` when it does not exist or the entry is not an object.
     """
 
     identity = asset_name_comparison_key(name)
@@ -529,7 +546,7 @@ def _asset_entry(bucket: object, name: str, *, label: str) -> tuple[str, Mapping
 
 
 def _stored_description(asset: Mapping[str, Any]) -> str:
-    """条目里存储的描述，去两端空白；未填写返回空串，类型不对抛 ``ValueError``。"""
+    """Description stored in the entry, stripped of surrounding whitespace; empty string when not filled in, ``ValueError`` when the type is wrong."""
 
     description = asset.get("description")
     if description is None:
@@ -540,7 +557,7 @@ def _stored_description(asset: Mapping[str, Any]) -> str:
 
 
 def _asset_originals(asset: Mapping[str, Any], spec: AssetSpec) -> list[str]:
-    """资产登记的原图路径，按字段声明序；列表字段按 schema 取列表，其余取单值。"""
+    """Original image paths registered on the asset, in field declaration order; list fields are read as lists per the schema, others as single values."""
 
     paths: list[str] = []
     for field in spec.original_image_fields:
@@ -563,7 +580,7 @@ def _reference_names(item: Mapping[str, Any], field: str | None) -> list[str]:
 
 
 class _Assembly:
-    """一次装配的累加器：参考图按路径去重，缺口按内容去重，两者都保序。"""
+    """Accumulator for one assembly: reference images deduplicated by path, gaps by content, both order-preserving."""
 
     def __init__(self, observation: InputObservation) -> None:
         self._observation = observation
@@ -582,7 +599,7 @@ class _Assembly:
         self.references.append(reference)
 
     def _available(self, key: ArtifactKey, declared_path: str) -> tuple[ObservedFile, ArtifactInputClaim] | None:
-        """「可用」的唯一判定：清单登记在该路径且文件在场；成立时同时产出候选 claim。"""
+        """The single definition of "usable": registered at this path in the manifest and the file present; when true, also produces a candidate claim."""
 
         entry = self._observation.registered(key)
         if entry is None:
@@ -640,7 +657,7 @@ class _Assembly:
             self.add_original("product", name, original)
 
     def add_original(self, asset_type: str, name: str, original: str) -> None:
-        """资产图的一张原图：声明了却读不到即缺口。"""
+        """One original image of an asset sheet: declared but unreadable is a gap."""
 
         observed = self._observation.observe(original)
         if observed is None:
@@ -654,7 +671,7 @@ class _Assembly:
         )
 
     def add_owner_sheet(self, spec: AssetSpec, owner: str, asset: Mapping[str, Any]) -> None:
-        """衍生资产图的来源：本体资产图未声明或不可用即缺口。"""
+        """Source of a derivative asset sheet: base asset sheet not declared or unusable is a gap."""
 
         sheet = _declared_path(asset, spec.sheet_field)
         available = self._available(ArtifactKey.asset_sheet(spec.asset_type, owner), sheet) if sheet else None
@@ -677,7 +694,7 @@ class _Assembly:
         )
 
     def add_previous_storyboard(self, previous_item: object, *, id_field: str, episode: int) -> None:
-        """上一分镜图是系统推导的可选输入：不可用只是略去，不产生缺口。"""
+        """The previous storyboard image is an optional input derived by the system: when unusable it is just omitted, no gap."""
 
         if not isinstance(previous_item, Mapping):
             return
@@ -704,7 +721,7 @@ class _Assembly:
 
 
 def _declared_path(container: object, field: str) -> str | None:
-    """条目里声明的路径；未声明（缺字段、``None``、空串）返回 ``None``，类型不对抛 ``ValueError``。"""
+    """Path declared in the entry; ``None`` when not declared (missing field, ``None``, empty string), ``ValueError`` when the type is wrong."""
 
     if not isinstance(container, Mapping):
         return None
@@ -752,9 +769,10 @@ def _visual_basis(
     *,
     absent: Sequence[InputGap] = (),
 ) -> ArtifactBasis:
-    """期望依据与登记依据共用的构造器，按语义类型分派到对应的视觉依据构造器。
+    """Constructor shared by the expected basis and the registered basis, dispatching by semantic type to the matching visual basis constructor.
 
-    ``absent`` 只来自期望依据：登记依据出自冻结，冻结只接受没有缺口的生成输入。
+    ``absent`` comes only from the expected basis: the registered basis comes from freezing, and freezing only accepts
+    generation inputs without gaps.
     """
 
     match semantics:

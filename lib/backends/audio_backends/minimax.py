@@ -1,9 +1,10 @@
-"""MiniMaxAudioBackend — MiniMax 同步语音合成后端（``POST {host}/v1/t2a_v2``）。
+"""MiniMaxAudioBackend — MiniMax synchronous speech synthesis backend (``POST {host}/v1/t2a_v2``).
 
-非流式请求以 ``output_format=hex`` 取回音频：响应 ``data.audio`` 是按 ``audio_setting.format``
-编码后的音频字节的 hex 串，解码即可落盘，无需二段下载。业务错误以 HTTP 200 +
-``base_resp.status_code`` 非零承载。schema 依据 docs/api-docs/endpoints/minimax-tts.md
-所列官方文档。内置 ``minimax`` 供应商与自定义供应商的 ``minimax-tts`` 端点共用本通道。
+Non-streaming requests fetch audio with ``output_format=hex``: the response's ``data.audio`` is a hex string of the audio
+bytes encoded per ``audio_setting.format``, which can be decoded and written to disk without a second download step.
+Business errors are carried as HTTP 200 + non-zero ``base_resp.status_code``. The schema follows the official docs listed
+in docs/api-docs/endpoints/minimax-tts.md. The built-in ``minimax`` provider and custom providers' ``minimax-tts``
+endpoint share this backend.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "speech-2.8-hd"
 
+# Subset of output formats usable with non-streaming t2a_v2, chosen by the on-disk extension so file content matches the extension (resource paths use .wav by convention).
 _SUPPORTED_FORMATS = frozenset({"mp3", "wav", "flac", "pcm"})
 _FALLBACK_FORMAT = "wav"
 
@@ -40,7 +42,7 @@ def _format_for(output_path: Path) -> str:
 
 
 def _decode_audio(payload: object) -> bytes:
-    """取出 ``data.audio`` 并按 hex 解码；``base_resp`` 非零或音频缺失时抛 RuntimeError。"""
+    """Take ``data.audio`` and hex-decode it; raises RuntimeError when ``base_resp`` is non-zero or audio is missing."""
     body = payload if isinstance(payload, dict) else {}
     base = body.get("base_resp")
     base = base if isinstance(base, dict) else {}
@@ -59,7 +61,7 @@ def _decode_audio(payload: object) -> bytes:
 
 
 class MiniMaxAudioBackend:
-    """MiniMax 同步语音合成后端（``t2a_v2``）。"""
+    """MiniMax synchronous speech synthesis backend (``t2a_v2``)."""
 
     def __init__(
         self,
@@ -72,6 +74,7 @@ class MiniMaxAudioBackend:
         transport_layer: TransportLayer | None = None,
     ) -> None:
         self._api_key = resolve_minimax_api_key(api_key)
+        # Shares the {host}/v1 normalization with text: tolerates the user entering a host or one with a /v1 suffix
         self._base_url = minimax_text_base_url(base_url)
         self._model = model or DEFAULT_MODEL
         self._provider_name = provider_name
@@ -95,7 +98,10 @@ class MiniMaxAudioBackend:
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
         endpoint_profile("minimax-tts", self._model).validate(request.voice, request.speed)
+        # language_type is a DashScope-specific field; t2a_v2 detects the language from the text automatically, so it isn't sent.
+        # The billed call is separate from writing to disk: retries only wrap the API call, and a disk write failure never reruns the synthesis request that would bill again.
         audio = await self._request_speech(request)
+        # The provider has billed and returned; the disk write must not be interrupted by cancellation, and the result becomes an artifact as usual
         await run_noninterruptible_sync(request.output_path.write_bytes, audio)
         logger.info("MiniMax speech synthesis complete: %s", request.output_path)
         return AudioSynthesisResult(
@@ -127,6 +133,7 @@ class MiniMaxAudioBackend:
             len(request.text),
         )
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
+            # Synthesis is a billed POST: submit_post turns ambiguous transport errors into terminal failures to avoid double billing; >=400 is routed by status code
             resp = await submit_post(
                 lambda: client.post(
                     f"{self._base_url}/t2a_v2",
@@ -136,4 +143,5 @@ class MiniMaxAudioBackend:
                 provider=self._provider_name,
                 include_provider_reason=False,
             )
+        # The provider has billed and returned: parsing and decoding the whole hex string runs in a thread and can't be interrupted by cancellation
         return await run_noninterruptible_sync(lambda: _decode_audio(resp.json()))

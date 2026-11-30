@@ -107,6 +107,7 @@ def test_blank_start_discards_the_unconfirmed_plan_and_leaves_legacy_invalid_fil
     assert legacy_invalid.read_bytes() == legacy_bytes
     project = pm.load_project("demo")
     assert script_review.review_status(project_path, project, 1) == "no_script_plan"
+    # The plan and the draft each get their own deletion record
     trashed = sorted(path for record in project_trash.list_records(project_path) for path in record.files)
     assert trashed == [plan.relative_to(project_path).as_posix()]
 

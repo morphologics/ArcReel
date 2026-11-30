@@ -357,13 +357,17 @@ class WorkflowPlanner:
         queue: GenerationQueue,
         config_resolver: ConfigResolver | None,
     ) -> dict[str, Any] | None:
-        """预告这一批真提交时的准入结论；正在生成的单元与 Web 批量入口一样不算目标，不作为在途冲突报出。"""
+        """Preview the admission verdict this batch would get if actually submitted; units being generated are not
+        targets, same as the Web batch entry point, and are not reported as in-flight conflicts.
+        """
 
         if status.project.generation_mode == "reference_video":
             units = facts.script.get("video_units")
             if isinstance(units, list):
                 units = [unit for unit in units if not (isinstance(unit, dict) and unit.get("unit_id") in in_flight)]
             screened, malformed = screen_script_entries(units, requested_ids=None)
+            # Reading the artifact manifest (including waiting on the manifest lock) and content digests is read-only
+            # and goes into a worker thread.
             targets, selection, _states = await asyncio.to_thread(
                 resolve_reference_batch_targets,
                 units=screened,
@@ -394,6 +398,13 @@ class WorkflowPlanner:
             )
             return admission.to_payload()
 
+        # What the plan previews is "what verdict this batch would get on actual submission", so it goes through the
+        # same seam as the submission side: the spec is built by build_storyboard_video_specs (utterance admission,
+        # input availability, prompt assembly and per-ID rejection tickets are all in it), and admission is given by
+        # admit_storyboard_video_request (the audio gate and projection gaps are folded into the same batch of
+        # tickets). Picking targets on our own and leaving the visual prompt empty would make the plan judge whether
+        # paid artifacts can be reused by a different visual baseline, diverging from the verdict of the real
+        # submission.
         requested = set(status.next_action.requested_ids) - in_flight
         if not requested:
             return None

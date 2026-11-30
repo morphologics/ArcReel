@@ -1,4 +1,4 @@
-"""DashScopeVideoBackend 单元测试（mock httpx，异步两步式）。"""
+"""DashScopeVideoBackend unit tests (mock httpx, async two-step)."""
 
 from __future__ import annotations
 
@@ -37,6 +37,8 @@ def _resp(json_body: dict, status_code: int = 200) -> MagicMock:
     resp = MagicMock()
     resp.status_code = status_code
     resp.json.return_value = json_body
+    # Same as httpx: text is the raw response body. Both the >=400 log and the rejection-reason summary read it; leaving it a MagicMock
+    # would make the stand-in diverge from a real response on the real code path.
     resp.text = json.dumps(json_body, ensure_ascii=False)
     resp.raise_for_status = MagicMock()
     return resp
@@ -49,10 +51,10 @@ def _http_error(status_code: int, message: str) -> httpx.HTTPStatusError:
 
 
 def _http_error_503_in_message(status_code: int) -> httpx.HTTPStatusError:
-    """生成 str() 含 "503" 子串、但状态码为 status_code 的真实 HTTPStatusError。
+    """Produce a real HTTPStatusError whose str() contains "503" but whose status code is status_code.
 
-    raise_for_status 的消息包含请求 URL（这里 task_id 带 "503"），旧字符串兜底会据此误判重试；
-    状态码谓词只读 response.status_code，不受 URL/消息中瞬态子串影响。
+    The raise_for_status message contains the request URL (here task_id carries "503"); the old string fallback would misjudge it as
+    retryable; the status-code predicate reads only response.status_code and is unaffected by transient substrings in the URL/message.
     """
     request = httpx.Request("POST", "https://x/api/v1/tasks/job-503-xyz")
     response = httpx.Response(status_code, request=request)
@@ -75,10 +77,10 @@ def _succeeded(url: str = "https://x/o.mp4", duration: int = 5) -> dict:
 
 
 class _RecordingClient:
-    """httpx.AsyncClient 替身：记录每次 post/get 的 url 与参数，响应由传入的替身产出。
+    """httpx.AsyncClient stand-in: records the url and params of each post/get; responses come from the stand-ins passed in.
 
-    提交体、端点、鉴权头这些契约都是「发出去的请求长什么样」，断言落在 ``posts`` / ``gets``
-    里的请求内容上，而不是替身的调用对象。
+    Contracts such as the submit body, endpoint and auth headers are about "what the outgoing request looks like", so assertions
+    target the request contents captured in ``posts`` / ``gets``, not the stand-in's call objects.
     """
 
     def __init__(self, *, post: AsyncMock | None = None, get: AsyncMock | None = None) -> None:
@@ -239,14 +241,14 @@ class TestCapabilities:
         assert caps.audio_track == "always_on"
 
     def test_wan27_declares_prompt_char_limit(self):
-        """wan2.7 全家族 prompt ≤ 5000 字符；超限官方静默截断并照常计费，故须付费前拦。"""
+        """The whole wan2.7 family has prompt <= 5000 characters; over the limit the official API silently truncates and still bills, so it must be blocked before paying."""
         from lib.backends.video_backends.dashscope import DashScopeVideoBackend
 
         for model in ("wan2.7-t2v", "wan2.7-i2v", "wan2.7-r2v"):
             assert DashScopeVideoBackend.video_capabilities_for_model(model).max_prompt_chars == 5000
 
     def test_models_without_verified_limit_declare_none(self):
-        """未取证到上限的 model 不声明——未声明 ≠ 上限 0，凭空声明会误拒合法请求。"""
+        """Models whose limit has not been verified declare none -- undeclared != a limit of 0; declaring one out of thin air would wrongly reject valid requests."""
         from lib.backends.video_backends.dashscope import DashScopeVideoBackend
 
         for model in ("happyhorse-1.0-t2v", "happyhorse-1.0-i2v", "happyhorse-1.0-r2v", "happyhorse"):
@@ -306,7 +308,7 @@ class TestReferenceToVideo:
         assert len(client.posts[-1]["json"]["input"]["media"]) == 9
 
     async def test_r2v_refs_over_limit_rejected_before_submit(self, tmp_path: Path):
-        """超出型号上限的参考图不截断，提交前拒绝。"""
+        """Reference images beyond the model limit are not truncated; rejected before submit."""
         post = AsyncMock(return_value=_resp(_submit()))
         client = _client(post=post, get=AsyncMock())
         refs = [_ref(tmp_path, f"r{i}.png") for i in range(6)]
@@ -341,6 +343,7 @@ class TestReferenceToVideo:
         assert ei.value.code == "video_reference_images_unsupported"
 
     async def test_start_image_rejected_when_model_has_no_first_frame(self, tmp_path: Path):
+        # When the model profile declares first_frame=False, a given first frame is not silently dropped: otherwise it bills as usual and the final video does not use it.
         post = AsyncMock(return_value=_resp(_submit()))
         client = _client(post=post, get=AsyncMock())
         p1, p2, p3 = _patches(client, AsyncMock())
@@ -361,6 +364,7 @@ class TestReferenceToVideo:
         post.assert_not_awaited()
 
     async def test_r2v_all_refs_missing_fail_loud(self, tmp_path: Path):
+        # Missing/unreadable r2v reference images (including declared items still left after filtering empty strings) must fail loudly listing names, no silent degradation.
         post = AsyncMock(return_value=_resp(_submit()))
         client = _client(post=post, get=AsyncMock())
         p1, p2, p3 = _patches(client, AsyncMock())
@@ -380,6 +384,7 @@ class TestReferenceToVideo:
         post.assert_not_called()
 
     async def test_r2v_no_refs_provided_raises(self, tmp_path: Path):
+        # r2v model but the caller gave no reference images at all (None/empty) -> required error; no r2v request without media is submitted.
         post = AsyncMock(return_value=_resp(_submit()))
         client = _client(post=post, get=AsyncMock())
         p1, p2, p3 = _patches(client, AsyncMock())
@@ -391,6 +396,8 @@ class TestReferenceToVideo:
         post.assert_not_called()
 
     async def test_r2v_partial_unreadable_refs_fail_loud(self, tmp_path: Path):
+        # Some reference images raise OSError on read (is_file passes but reading fails) -> fail loudly, abort and list unreadable file names,
+        # rather than silently generating with the readable subset (wrong result, still billed).
         post = AsyncMock(return_value=_resp(_submit("t-r2v")))
         get = AsyncMock(return_value=_resp(_succeeded()))
         client = _client(post=post, get=get)
@@ -418,6 +425,7 @@ class TestReferenceToVideo:
         post.assert_not_called()
 
     async def test_r2v_all_refs_unreadable_oserror_fail_loud(self, tmp_path: Path):
+        # All reference images raise OSError on read -> fail loudly; no r2v request without media is submitted.
         post = AsyncMock(return_value=_resp(_submit()))
         client = _client(post=post, get=AsyncMock())
         ra = _ref(tmp_path, "a.png")
@@ -441,6 +449,7 @@ class TestReferenceToVideo:
 
 class TestFirstFrameAndTextOnly:
     async def test_i2v_start_image_oserror_fail_loud(self, tmp_path: Path):
+        # A first frame is declared but read raises OSError (permission/IO) -> fail loudly and abort, rather than silently ignoring the first frame and producing a video.
         post = AsyncMock(return_value=_resp(_submit()))
         get = AsyncMock(return_value=_resp(_succeeded()))
         client = _client(post=post, get=get)
@@ -472,6 +481,7 @@ class TestFirstFrameAndTextOnly:
         media = client.posts[-1]["json"]["input"]["media"]
         assert media == [{"type": "first_frame", "url": media[0]["url"]}]
         assert media[0]["url"].startswith("data:image/png;base64,")
+        # With a first frame (image-to-video) the aspect ratio follows the first frame: even with a non-empty default aspect_ratio, ratio must not be sent or upstream rejects.
         assert "ratio" not in client.posts[-1]["json"]["parameters"]
 
     async def test_t2v_no_media(self, tmp_path: Path):
@@ -486,7 +496,7 @@ class TestFirstFrameAndTextOnly:
         assert client.posts[-1]["json"]["parameters"]["resolution"] == "1080P"
 
     async def test_happyhorse_11_i2v_payload(self, tmp_path: Path):
-        """1.1 与 1.0 同口径：水印显式关（官方默认开），480P 档位透传为大写。"""
+        """1.1 matches 1.0: watermark explicitly off (official default is on), the 480P tier passed through in uppercase."""
         post = AsyncMock(return_value=_resp(_submit()))
         get = AsyncMock(return_value=_resp(_succeeded()))
         client = _client(post=post, get=get)
@@ -505,7 +515,7 @@ class TestFirstFrameAndTextOnly:
 
 
 class TestUserRelaxedCapabilities:
-    """请求带上执行闸门那份已叠加用户覆盖的能力时，放宽的维度照常发出，不按型号档案拒绝。"""
+    """When the request carries the capabilities from the execution gate with user overrides applied, relaxed dimensions are sent as usual, not rejected by the model profile."""
 
     @staticmethod
     def _build(tmp_path: Path, model: str, **request_fields) -> dict:
@@ -555,6 +565,7 @@ class TestUserRelaxedCapabilities:
             tmp_path, "wan2.7-i2v", reference_images=[_ref(tmp_path, "r.png")], video_capabilities=caps
         )
         assert [m["type"] for m in with_refs["input"]["media"]] == ["reference_image"]
+        # Relaxing the reference-image limit does not turn an i2v model into "reference images required": a request with only a first frame is still sent.
         frame_only = self._build(tmp_path, "wan2.7-i2v", start_image=_ref(tmp_path, "s.png"), video_capabilities=caps)
         assert [m["type"] for m in frame_only["input"]["media"]] == ["first_frame"]
 
@@ -748,15 +759,17 @@ class TestSubmit413:
                         duration_seconds=5,
                     )
                 )
+        # Keep status_code so the choke-point layer recognizes 413; 413 is not retryable -> fail fast, single submit.
         assert ei.value.response.status_code == 413
         assert len(client.posts) == 1
         download.assert_not_called()
 
 
 class TestRetryStatusGating:
-    """提交/轮询按 HTTP status_code 决定重试，消除字符串子串误判。"""
+    """Submit/poll decide retries by HTTP status_code, eliminating substring misjudgments."""
 
     async def test_submit_4xx_with_503_substring_no_retry(self, tmp_path: Path):
+        # A 4xx error message containing "503" (URL/task_id): the old string fallback would retry by mistake; the new predicate fails fast on 400.
         err = _http_error_503_in_message(400)
         assert "503" in str(err)
         bad = _resp({"code": "InvalidParameter"}, status_code=400)
@@ -814,7 +827,7 @@ class TestRetryStatusGating:
 
 
 class TestWan27ReferenceVoice:
-    """wan2.7-r2v 的音色不是独立 media 条目，而是挂在参考素材项上的 reference_voice 字段。"""
+    """wan2.7-r2v voices are not separate media entries but a reference_voice field on the reference material items."""
 
     @staticmethod
     def _backend():
@@ -839,6 +852,7 @@ class TestWan27ReferenceVoice:
     def test_r2v_declares_audio_capability(self):
         caps = _effective("wan2.7-r2v")
         assert caps.reference_audio_mode is ReferenceAudioMode.DIRECT
+        # Audio is attached per reference material item, so the max number of audio segments equals the max number of reference materials.
         assert caps.max_reference_audio_count == 5
         assert caps.reference_audio_per_image is True
 
@@ -861,11 +875,11 @@ class TestWan27ReferenceVoice:
         assert refs[1]["reference_voice"].startswith("data:audio/wav;base64,")
 
     def test_reference_audio_targets_align_by_explicit_index_not_position(self, tmp_path):
-        """参考音频顺序（台词 speaker 首现）与参考图顺序（mention 首现）独立派生，不天然同序。
+        """Reference audio order (first appearance of the dialogue line speaker) and reference image order (first mention) are derived independently and not naturally aligned.
 
-        场景：references = [场景, 张三]（图0=场景，图1=张三），audio_speakers = [张三]（唯一
-        开口的角色）。若按位置对齐会把张三的声音错挂到场景图上；targets=[1] 显式声明张三的
-        声音配图 1，须对齐到正确的 reference_items[1]。
+        Scenario: references = [scene, Zhang San] (image 0 = scene, image 1 = Zhang San), audio_speakers = [Zhang San] (the only
+        character who speaks). Aligning by position would attach Zhang San's voice to the scene image; targets=[1] explicitly declares
+        that Zhang San's voice goes with image 1 and must be aligned to the correct reference_items[1].
         """
         payload = self._backend()._build_payload(
             VideoGenerationRequest(
@@ -896,7 +910,7 @@ class TestWan27ReferenceVoice:
         assert exc.value.code == "video_reference_audio_slots_insufficient"
 
     def test_reference_audio_targets_duplicate_index_raises_instead_of_silently_overwriting(self, tmp_path):
-        """两段音频指向同一个参考素材项时，逐条赋值会静默覆盖前一条绑定——必须硬失败。"""
+        """When two audio segments point at the same reference material item, per-item assignment would silently overwrite the earlier binding -- must fail hard."""
         with pytest.raises(VideoCapabilityError) as exc:
             self._backend()._build_payload(
                 VideoGenerationRequest(
@@ -937,10 +951,11 @@ class TestWan27ReferenceVoice:
         assert all("reference_voice" not in r for r in refs)
 
     def test_more_audios_than_references_raises(self, tmp_path):
-        """挂不上的音频不丢弃：静默丢弃会让某个角色的音色声明无声失效，且照常扣费。
+        """Audio that cannot be attached is not dropped: silently dropping it would make a character's voice declaration silently ineffective while still billing.
 
-        卡点是"可挂载的参考素材不够"，与 gate 的"超出模型能力上限"是两回事，故各用一个
-        code：两者的处置建议相反（补参考图 vs 减角色），共用会给出与实际卡点不符的提示。
+        The blocker is "not enough attachable reference materials", which differs from the gate's "exceeds the model's capability
+        limit", so each has its own code: the suggested fixes are opposite (add reference images vs. remove characters), and sharing
+        one would give a hint that does not match the real blocker.
         """
         with pytest.raises(VideoCapabilityError) as exc:
             self._backend()._build_payload(
@@ -957,11 +972,11 @@ class TestWan27ReferenceVoice:
         assert exc.value.params["count"] == 2
 
     def test_model_without_reference_images_rejects_audio_instead_of_dropping(self, tmp_path):
-        """无参考图能力的 model 收到音频要报错，不静默丢弃。
+        """A model without reference image capability receiving audio must error, not silently drop it.
 
-        可达路径：自定义供应商把 endpoint 级的 reference_audio_mode 覆盖成 direct（该 endpoint
-        的 delegate 确实会下传音频），但具体 model 走 wan2.7-i2v 这类无参考素材的档位——
-        音频无处挂载。丢弃会生成一段音色随机的视频并照常扣费。
+        Reachable path: a custom provider overrides the endpoint-level reference_audio_mode to direct (that endpoint's delegate does
+        send audio), but the specific model uses a tier without reference materials like wan2.7-i2v -- the audio has nowhere to attach.
+        Dropping it would generate a video with a random voice and still bill.
         """
 
         with pytest.raises(VideoCapabilityError) as exc:
@@ -1011,12 +1026,12 @@ class TestWan2Aliases:
 
     @pytest.mark.parametrize("model", ["wan-2.7-r2v", "wan_2.7-r2v", "wan_2.7_r2v"])
     def test_alias_forms_get_wan27_r2v_capabilities(self, model):
-        """discovery 返回的连字符/下划线 wan2.7 别名（endpoints.py 已路由到本后端）须认作
-        wan2.7-r2v，不落回默认档案。
+        """Hyphen/underscore wan2.7 aliases returned by discovery (already routed to this backend by endpoints.py) must be recognized as
+        wan2.7-r2v, not fall back to the default profile.
 
-        与 endpoints.infer_endpoint 共用 WAN2_PATTERN：两处不同宽即会出现"路由到本后端却被当
-        通用型号丢失参考图/首帧参数"的矛盾。"wan_2.7_r2v" 这类版本号与模态后缀之间也用下划线
-        分隔的别名，须额外把该分隔符归一化成连字符才能匹配 _MODEL_PROFILES 的 key。
+        Shares WAN2_PATTERN with endpoints.infer_endpoint: if the two differ in breadth we get the contradiction "routed to this backend
+        but treated as a generic model, losing reference image/first frame params". Aliases like "wan_2.7_r2v" that also use an
+        underscore between the version and the modality suffix need that separator normalized to a hyphen to match the _MODEL_PROFILES keys.
         """
 
         assert _profile_key(model) == "wan2.7-r2v"
@@ -1024,10 +1039,10 @@ class TestWan2Aliases:
 
     @pytest.mark.parametrize("model", ["wan-2.7-image-to-video", "wan_2.7-image2video", "wan_2.7_image_to_video"])
     def test_image_to_video_alias_gets_wan27_i2v_capabilities(self, model):
-        """连字符/下划线形态的 image-to-video 续接别名归一化后仍带该后缀（如
-        "wan2.7-image-to-video"），不与 _MODEL_PROFILES 的 "wan2.7-i2v" 构成子串关系；须先把
-        该后缀折成 "i2v" 再查表，否则静默落默认档、丢失 first_frame，_build_media 据此不下发
-        start_image。
+        """Hyphen/underscore image-to-video continuation aliases still carry that suffix after normalization (e.g.
+        "wan2.7-image-to-video"), which is not a substring match for "wan2.7-i2v" in _MODEL_PROFILES; the suffix must first be folded
+        to "i2v" before lookup, otherwise it silently falls to the default tier, loses first_frame, and _build_media then does not send
+        start_image.
         """
         from lib.backends.video_backends.dashscope import DashScopeVideoBackend
 
@@ -1043,12 +1058,12 @@ class TestWan2Aliases:
 
     @pytest.mark.parametrize("model", ["swan2", "vendorwan2", "wan20", "swan2.7-r2v", "vendorwan2.7-t2v"])
     def test_substring_without_boundary_does_not_get_wan2_capabilities(self, model):
-        """含 "wan2" 子串但两侧非字母数字边界不成立的型号名，不得被误判为万相 2.x 家族。
+        """Model names containing "wan2" but without non-alphanumeric boundaries on both sides must not be misjudged as the Wan 2.x family.
 
-        "swan2.7-r2v" / "vendorwan2.7-t2v" 这类完整别名（左侧紧贴字母、右侧带合法模态后缀）单靠
-        WAN2_PATTERN 的边界锚点无法拦下——命中的是 _profile_for_model 末尾的兜底子串匹配：
-        "swan2.7-r2v" 去掉首字符后与 _MODEL_PROFILES 的 key "wan2.7-r2v" 逐字符相同，该循环须
-        对每个 key 同样做左侧边界校验才不会误判命中。
+        Full aliases like "swan2.7-r2v" / "vendorwan2.7-t2v" (letters glued on the left, a valid modality suffix on the right) cannot be
+        stopped by WAN2_PATTERN's boundary anchors alone -- what hits is the fallback substring match at the end of _profile_for_model:
+        "swan2.7-r2v" minus its first character is character-for-character the _MODEL_PROFILES key "wan2.7-r2v", so that loop must also
+        check the left boundary for each key to avoid a false hit.
         """
         from lib.backends.video_backends.dashscope import DashScopeVideoBackend
 
@@ -1057,9 +1072,9 @@ class TestWan2Aliases:
 
     @pytest.mark.parametrize("model", ["wan-2.1-r2v", "wan_2.2-i2v"])
     def test_non_27_alias_forms_fall_back_to_default_profile(self, model):
-        """WAN2_PATTERN 只认 2.7：连字符/下划线形态的其余 2.x 小版本不落 wan2.7 能力档——
-        本后端固定请求的端点与这些小版本的实际协议不符（见 WAN2_PATTERN 处的说明），
-        endpoints.py 也不会把它们路由到本后端；此处确认能力档解析同样不越界。
+        """WAN2_PATTERN only recognizes 2.7: hyphen/underscore forms of other 2.x minor versions do not land on the wan2.7 capability tier --
+        the endpoint this backend always requests does not match those versions' actual protocol (see the note at WAN2_PATTERN), and
+        endpoints.py does not route them to this backend either; this confirms capability tier resolution does not overreach either.
         """
         from lib.backends.video_backends.dashscope import DashScopeVideoBackend
 
@@ -1068,7 +1083,7 @@ class TestWan2Aliases:
 
 
 class TestWan3:
-    """wan3.0-video：单模型通吃三条路径，首尾帧 + 独立参考音频条目 + 可控音轨。"""
+    """wan3.0-video: one model covers all three paths, first/last frames + separate reference audio entries + a controllable audio track."""
 
     @pytest.mark.parametrize("model", ["ep-opaque", "wan2.7-r2v"])
     def test_bound_model_uses_wan3_request_shape_and_endpoint(self, tmp_path, model):
@@ -1112,14 +1127,15 @@ class TestWan3:
         assert caps.max_reference_audio_count == 5
         assert caps.max_reference_audio_total_seconds == 15.0
         assert caps.max_prompt_chars == 20000
+        # Audio is a separate media entry, not attached to reference material items (the opposite of wan2.7-r2v).
         assert caps.reference_audio_per_image is False
 
     @pytest.mark.parametrize("model", ["wan-3-turbo", "wan3-turbo", "wan_3-turbo", "wan_3_turbo"])
     def test_alias_forms_get_wan3_capabilities(self, model):
-        """discovery 返回的连字符/下划线别名（endpoints.py 已路由到本后端）须认作 wan3.0，不落回默认档案。
+        """Hyphen/underscore aliases returned by discovery (already routed to this backend by endpoints.py) must be recognized as wan3.0, not fall back to the default profile.
 
-        与 endpoints.infer_endpoint / duration_presets 共用 WAN3_PATTERN：三处不同宽即会出现
-        "路由到本后端却被当通用型号丢失参考图/尾帧/音轨参数" 的矛盾。
+        Shares WAN3_PATTERN with endpoints.infer_endpoint / duration_presets: if the three differ in breadth we get the contradiction
+        "routed to this backend but treated as a generic model, losing reference image/end frame/audio track params".
         """
         from lib.backends.video_backends.dashscope import DashScopeVideoBackend
 
@@ -1128,7 +1144,7 @@ class TestWan3:
 
     @pytest.mark.parametrize("model", ["swan3", "vendorwan3", "wan30"])
     def test_wan3_substring_without_boundary_does_not_get_wan3_capabilities(self, model):
-        """含 "wan3" 子串但两侧非字母数字边界不成立的型号名，不得被误判为万相 3.0 家族。"""
+        """Model names containing "wan3" but without non-alphanumeric boundaries on both sides must not be misjudged as the Wan 3.0 family."""
         from lib.backends.video_backends.dashscope import DashScopeVideoBackend
 
         assert _profile_key(model) is None
@@ -1166,7 +1182,7 @@ class TestWan3:
         assert "reference_voice" not in media[0]
 
     def test_reference_images_optional(self, tmp_path):
-        """通吃型号的图生/文生请求没有参考图，不能按 r2v 专用型号那样判 required。"""
+        """Image/text-to-video requests to the all-in-one model have no reference images and must not be judged required like the r2v-only models."""
         payload = self._backend()._build_payload(
             VideoGenerationRequest(
                 prompt="p", output_path=tmp_path / "o.mp4", start_image=self._file(tmp_path, "s.png")
@@ -1183,7 +1199,7 @@ class TestWan3:
 
     @pytest.mark.parametrize("model", ["wan2.7-i2v", "happyhorse-1.1-i2v"])
     def test_audio_switch_not_sent_for_always_on_models(self, tmp_path, model):
-        """恒有声型号收到该参数会被上游当非法参数拒。"""
+        """Always-audio models reject this param upstream as invalid."""
 
         payload = DashScopeAlwaysOnVideoBackend(api_key="sk", model=model)._build_payload(
             VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", generate_audio=True)
@@ -1192,7 +1208,7 @@ class TestWan3:
 
     @pytest.mark.parametrize("model", ["wan2.7-i2v", "happyhorse-1.1-i2v"])
     def test_silent_request_on_always_on_model_rejected(self, tmp_path, model):
-        """恒有声型号发不出静音请求，拒绝而不是照常出有声成片。"""
+        """Always-audio models cannot send a silent request; reject rather than produce a final video with audio as usual."""
 
         with pytest.raises(VideoCapabilityError) as ei:
             DashScopeAlwaysOnVideoBackend(api_key="sk", model=model)._build_payload(
@@ -1216,7 +1232,7 @@ class TestWan3:
 
     @pytest.mark.parametrize("model", ["wan-3-turbo", "wan3-turbo", "wan_3-turbo", "wan_3_turbo"])
     def test_audio_switch_is_sent_for_alias_forms(self, tmp_path, model):
-        """别名同样按可控音轨型号分派，不落回恒有声默认档案。"""
+        """Aliases are likewise dispatched as controllable-audio models, not falling back to the always-audio default profile."""
 
         payload = DashScopeWan3VideoBackend(api_key="sk", model=model)._build_payload(
             VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", generate_audio=False)
@@ -1224,7 +1240,7 @@ class TestWan3:
         assert payload["parameters"]["audio"] is False
 
     def test_prompt_over_limit_rejected_before_submit(self, tmp_path):
-        """超限对端静默截断且照常计费，故由 gate 在付费前拒。"""
+        """Over the limit the remote end silently truncates and still bills, so the gate rejects before paying."""
         from lib.backends.video_backends.dashscope import DashScopeVideoBackend
         from lib.backends.video_frame_slots import gate_video_request
 
@@ -1240,7 +1256,9 @@ class TestWan3:
 
     async def test_dedicated_base_url_used_for_submit_and_poll(self):
         b = self._backend(wan3_base_url="https://maas-cn-hangzhou.example.com/ws-123/api/v1/")
+        # Trailing slash normalized; submit and poll use the same domain (a task id can only be queried on the endpoint that created it).
         assert b._request_base_url == "https://maas-cn-hangzhou.example.com/ws-123/api/v1"
+        # Assert the POST/GET URLs actually sent, not just read-only properties -- if both places reverted to a fixed base_url, property assertions would stay green.
         post = AsyncMock(return_value=_resp(_submit("t-wan3")))
         get = AsyncMock(return_value=_resp(_succeeded()))
         client = _client(post=post, get=get)
@@ -1264,7 +1282,7 @@ class TestWan3:
         assert b._request_base_url == b._base_url
 
     async def test_submit_persists_actual_base_url(self, tmp_path: Path):
-        """提交时把实际使用的域名与 job_id 一并落库——续跑要靠它回放。"""
+        """On submit, the domain actually used is stored with job_id -- resume relies on it for replay."""
         post = AsyncMock(return_value=_resp(_submit("t-wan3")))
         get = AsyncMock(return_value=_resp(_succeeded()))
         client = _client(post=post, get=get)
@@ -1280,7 +1298,7 @@ class TestWan3:
         assert [(r["base_url"], r["endpoint"]) for r in persisted] == [("https://maas-a.example.com/ws-1/api/v1", None)]
 
     async def test_resume_polls_submitted_base_url_after_config_change(self, tmp_path: Path):
-        """在途改 wan3_base_url 后续跑：轮询仍打提交时的域名，而非当下配置解析出的域名。"""
+        """Resume after changing wan3_base_url mid-flight: polling still hits the domain used at submit, not the one resolved from the current config."""
         get = AsyncMock(return_value=_resp(_succeeded()))
         client = _client(post=AsyncMock(), get=get)
         p1, p2, p3 = _patches(client, AsyncMock())
@@ -1375,7 +1393,7 @@ class TestGenericEndpointAudio:
 
 
 class TestCustomProviderBaseUrlReplay:
-    """自定义供应商委托 dashscope 协议：协议标识与提交域名分列落地，续跑按提交域名回放。"""
+    """A custom provider delegating to the dashscope protocol: the protocol flag and the submit domain are stored separately; resume replays with the submit domain."""
 
     @staticmethod
     def _wrapped(base_url: str):
@@ -1390,7 +1408,7 @@ class TestCustomProviderBaseUrlReplay:
         )
 
     async def test_submit_persists_protocol_id_and_domain(self, tmp_path: Path):
-        """穿过包装层的提交：endpoint 位落协议标识供比对，域名落 base_url 位供回放。"""
+        """A submit through the wrapper layer: the endpoint slot stores the protocol flag for comparison, the base_url slot stores the domain for replay."""
         post = AsyncMock(return_value=_resp(_submit("job-c1")))
         get = AsyncMock(return_value=_resp(_succeeded()))
         client = _client(post=post, get=get)
@@ -1408,7 +1426,7 @@ class TestCustomProviderBaseUrlReplay:
         ]
 
     async def test_resume_polls_submitted_domain_after_base_url_change(self, tmp_path: Path):
-        """在途改自定义供应商的 base_url 后续跑：轮询打提交时的域名，job 仍在该域名上。"""
+        """Resume after changing a custom provider's base_url mid-flight: polling hits the domain used at submit, where the job still lives."""
         get = AsyncMock(return_value=_resp(_succeeded()))
         client = _client(post=AsyncMock(), get=get)
         p1, p2, p3 = _patches(client, AsyncMock())
@@ -1431,6 +1449,8 @@ class TestPollErrorRedaction:
     async def test_poll_4xx_message_drops_query_credentials(self):
         from lib.backends.video_backends.dashscope import DashScopeVideoBackend
 
+        # The exception message of a polling 4xx lands in task.error_message and logs via str(exc); credentials passed in the query
+        # are rendered in the URL that raise_for_status writes into the message, so they must be redacted before raising.
         backend = DashScopeVideoBackend(api_key="k")
         base_url = "https://dashscope.example/api/v1"
         with capture_http() as router:

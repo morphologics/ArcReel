@@ -1,7 +1,8 @@
-"""ViduImageBackend — Vidu 参考生图 / 文生图后端。
+"""ViduImageBackend — Vidu reference-to-image / text-to-image backend.
 
-Vidu 图片 API 仅有一个端点 ``/reference2image``：images 为空时为 T2I，提供 1-7 张参考图时为 I2I /
-图片编辑。调用通道两者都实现；各型号接不接受文生图（如 ``viduq1`` 只接受图生图）是模型事实，记在模型条目上。
+The Vidu image API has only one endpoint ``/reference2image``: T2I when images is empty, I2I / image editing when 1-7
+reference images are given. The channel implements both; whether a given model accepts text-to-image (e.g.
+``viduq1`` only accepts image-to-image) is a model fact recorded on the model entry.
 """
 
 from __future__ import annotations
@@ -59,7 +60,7 @@ _ASPECT_RATIO_WHITELIST: dict[str, list[str]] = {
 
 
 class ViduImageBackend:
-    """Vidu 图片生成后端。"""
+    """Vidu image generation backend."""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = _MAX_REFERENCE_IMAGES
@@ -128,6 +129,7 @@ class ViduImageBackend:
                     ar_allowed,
                 )
 
+        # resolution follows the model catalog entry and is passed through as is; out-of-range tiers are rejected upstream (docs/adr/0104)
         resolution = request.image_size or None
         if resolution is not None:
             body["resolution"] = resolution
@@ -153,6 +155,7 @@ class ViduImageBackend:
                 ),
             )
             url = extract_vidu_url(final)
+            # credits may also be inside creations (fall back to the top level); credits=0 is valid, so check for None explicitly.
             final_credits = final.get("credits")
             actual_credits = final_credits if final_credits is not None else credits
 
@@ -178,6 +181,9 @@ class ViduImageBackend:
         logger.info("Calling Vidu image API kwargs=%s", format_kwargs_for_log(safe_body_for_log(body)))
         resp = await client.post("/reference2image", json=body)
         if resp.status_code >= 400:
+            # redacted_status_error surfaces httpx.HTTPStatusError, keeping .response.status_code so the choke-point layer can
+            # recognize 413 and retry with a lower tier; 4xx also carries a redacted, truncated rejection summary for the task
+            # failure envelope. The body is redacted before logging, keeping it diagnosable.
             logger.warning(
                 "Vidu image endpoint /reference2image returned %s: %s",
                 resp.status_code,

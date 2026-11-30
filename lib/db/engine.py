@@ -17,6 +17,11 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+# Suppress noisy pool/connection errors caused by SSE task cancellation.
+# When an SSE client disconnects, Starlette cancels the response task.
+# aiosqlite connections that are being returned to the pool at that moment
+# fail with CancelledError or "no active connection" during rollback.
+# These are harmless — the connection was going to be discarded anyway.
 logging.getLogger("sqlalchemy.pool.impl").setLevel(logging.CRITICAL)
 
 
@@ -27,10 +32,11 @@ _LEGACY_SQLITE_DB_NAME = ".arcreel.db"
 
 
 def _adopt_legacy_sqlite_db(db_path: Path, legacy: Path) -> None:
-    """数据根里只有旧名默认库 ``legacy`` 时，连同 ``-wal`` / ``-shm`` 改名为 ``db_path``。
+    """When the data root only has the old-name default DB ``legacy``, rename it together with ``-wal`` / ``-shm`` to ``db_path``.
 
-    ``-wal`` / ``-shm`` 先改、主文件最后改：旧主文件还在就说明没搬完，中途崩溃后下次
-    解析时接着搬，WAL 不会留在旧文件名下。新旧主文件都在时不动，只记告警。
+    ``-wal`` / ``-shm`` are renamed first and the main file last: if the old main file is still there the move is not
+    finished, and after a crash midway the next resolution continues the move, so the WAL is never left under the old
+    name. When both old and new main files exist, nothing is touched; only a warning is logged.
     """
     if not legacy.exists():
         return
@@ -68,9 +74,9 @@ def is_sqlite_backend() -> bool:
 
 
 def register_sqlite_functions(dbapi_conn) -> None:
-    """SQLite 内置 lower 只折叠 ASCII；搜索普通 Unicode 字母与 PostgreSQL 一致。
+    """SQLite's built-in lower only folds ASCII; search over ordinary Unicode letters matches PostgreSQL.
 
-    不模拟 PostgreSQL locale 的特殊折叠（如希腊尾 sigma、土耳其 İ）。
+    Special folding of PostgreSQL locales (e.g. Greek final sigma, Turkish İ) is not emulated.
     """
     dbapi_conn.create_function(
         "lower", 1, lambda value: str(value).lower() if value is not None else None, deterministic=True

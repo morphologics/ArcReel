@@ -1,4 +1,4 @@
-"""DashScopeImageBackend 单元测试（respx 捕获出站请求，同步端点）。"""
+"""DashScopeImageBackend unit tests (respx captures outbound requests; synchronous endpoint)."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ def _generate_route(
     *,
     host: str = _DEFAULT_HOST,
 ) -> Generator[respx.Route]:
-    """拦截建图 POST 并挡住产物下载，产出该路由供断言真实请求。"""
+    """Intercept the image-creation POST and block the artifact download; yields the route for asserting the real request."""
     with (
         capture_http() as router,
         patch("lib.backends.image_backends.dashscope.download_image_to_path", download),
@@ -84,6 +84,7 @@ class TestTextToImage:
         body = request_json(request)
         content = body["input"]["messages"][0]["content"]
         assert content == [{"text": "a fox"}]
+        # The qwen fusion series computes the exact ratio from the default aspect_ratio=9:16, clamped by the 2048^2 budget.
         assert body["parameters"]["size"] == "1440*2560"
         assert body["parameters"]["n"] == 1
         assert body["parameters"]["watermark"] is False
@@ -101,6 +102,7 @@ class TestTextToImage:
             from lib.backends.image_backends.dashscope import DashScopeWanImageBackend
 
             b = DashScopeWanImageBackend(api_key="sk", model="wan2.7-image")
+            # Default aspect_ratio=9:16; wan method-2 pixel values computed exactly by ratio (default 2K tier, short edge 1440).
             await b.generate(ImageGenerationRequest(prompt="x", output_path=tmp_path / "o.png"))
 
         assert _sent_size(route) == "1440*2560"
@@ -111,6 +113,7 @@ class TestTextToImage:
             from lib.backends.image_backends.dashscope import DashScopeWanImageBackend
 
             b = DashScopeWanImageBackend(api_key="sk", model="wan2.7-image")
+            # The tier word "2K" (short edge 1440) is converted to exact pixels by ratio and never sent as is (otherwise wan text-to-image is forced square).
             await b.generate(
                 ImageGenerationRequest(prompt="x", output_path=tmp_path / "o.png", aspect_ratio="9:16", image_size="2K")
             )
@@ -123,12 +126,14 @@ class TestTextToImage:
             from lib.backends.image_backends.dashscope import DashScopeWanImageBackend
 
             b = DashScopeWanImageBackend(api_key="sk", model="wan2.7-image")
+            # A custom pixel value (1920*1080, 16:9) only contributes min as the short edge; the ratio is still set by the project aspect_ratio=9:16.
             await b.generate(
                 ImageGenerationRequest(
                     prompt="x", output_path=tmp_path / "o.png", aspect_ratio="9:16", image_size="1920*1080"
                 )
             )
 
+        # min(1920,1080)=1080 -> exact 9:16 (t=8) -> 1152*2048, not the input 16:9.
         size = _sent_size(route)
         w, h = (int(x) for x in size.split("*"))
         assert w * 16 == h * 9
@@ -163,6 +168,8 @@ class TestTextToImage:
             from lib.backends.image_backends.dashscope import DashScopeImageBackend
 
             b = DashScopeImageBackend(api_key="sk", model="qwen-image-2.0")
+            # The registry's qwen resolutions are pixel values with a ratio (e.g. 2688*1536 for 16:9); with a 9:16 project
+            # take min=1536 as the short edge and keep 9:16 as the ratio, fixing "resolution pixel value overrides the project ratio".
             await b.generate(
                 ImageGenerationRequest(
                     prompt="x", output_path=tmp_path / "o.png", aspect_ratio="9:16", image_size="2688*1536"
@@ -248,6 +255,7 @@ class TestCapabilityGating:
             from lib.backends.image_backends.dashscope import DashScopeWanImageBackend
 
             b = DashScopeWanImageBackend(api_key="sk", model="wan2.7-image-pro")
+            # 4K is allowed for pro text-to-image, computed exactly by ratio (4K short edge 2160, budget 4096^2); the "4K" tier word is not sent.
             await b.generate(
                 ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png", aspect_ratio="16:9", image_size="4K")
             )
@@ -265,12 +273,14 @@ class TestCapabilityGating:
                     reference_images=[ReferenceImage(path=str(tmp_path / "nope.png"))],
                 )
             )
+        # The model supports i2i, only the reference image is unreadable -> use the precise code rather than "model does not support i2i".
         assert ei.value.code == "image_reference_images_unreadable"
         assert ei.value.params["model"] == "qwen-image-2.0"
 
     async def test_empty_ref_path_treated_as_missing(self, tmp_path: Path):
         from lib.backends.image_backends.dashscope import DashScopeImageBackend
 
+        # For an empty-string path, Path("").exists() wrongly returns True; is_file catches it, avoiding a crash reading a directory.
         b = DashScopeImageBackend(api_key="sk", model="qwen-image-2.0")
         with pytest.raises(ImageCapabilityError) as ei:
             await b.generate(
@@ -279,6 +289,7 @@ class TestCapabilityGating:
                 )
             )
         assert ei.value.code == "image_reference_images_unreadable"
+        # An empty path has no file name: use the locale-neutral index #N, and do not leak a Chinese placeholder into en/vi errors.
         assert ei.value.params["names"] == "#1"
         assert "空路径" not in ei.value.params["names"]
 
@@ -294,6 +305,7 @@ class TestCapabilityGating:
     async def test_all_refs_unreadable_oserror_raises(self, tmp_path: Path):
         from lib.backends.image_backends.dashscope import DashScopeImageBackend
 
+        # The file exists but read raises OSError (permission/IO) -> all skipped and the precise code reported, not a 500.
         ref = _make_ref(tmp_path, "ref.png")
         b = DashScopeImageBackend(api_key="sk", model="qwen-image-2.0")
         with (
@@ -319,6 +331,7 @@ class TestCapabilityGating:
             from lib.backends.image_backends.dashscope import DashScopeImageBackend
 
             b = DashScopeImageBackend(api_key="sk", model="qwen-image-2.0")
+            # Fail loudly: if a.png is unreadable, abort rather than silently generating with the subset b.png; the error lists unreadable file names.
             with pytest.raises(ImageCapabilityError) as ei:
                 await b.generate(
                     ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png", reference_images=[r1, r2])
@@ -330,6 +343,7 @@ class TestCapabilityGating:
     async def test_unreadable_names_locale_neutral_separator(self, tmp_path: Path):
         from lib.backends.image_backends.dashscope import DashScopeImageBackend
 
+        # names go into en/vi error templates; the multi-file separator must be locale-neutral (", "), not the Chinese enumeration comma.
         b = DashScopeImageBackend(api_key="sk", model="qwen-image-2.0")
         missing = [ReferenceImage(path=str(tmp_path / "a.png")), ReferenceImage(path=str(tmp_path / "b.png"))]
         with pytest.raises(ImageCapabilityError) as ei:
@@ -355,6 +369,9 @@ class TestErrorResponse:
         download.assert_not_called()
 
     async def test_submit_4xx_with_transient_substring_no_retry(self, tmp_path: Path):
+        # A 4xx whose raise_for_status message carries the request URL, which happens to contain "503": the transient check reads only
+        # response.status_code, not the exception string, and fails fast on 400 -- the billed image-creation POST is sent once and no
+        # download follows.
         download = AsyncMock()
         host = "https://dashscope-503.example.com"
         with (
@@ -366,6 +383,7 @@ class TestErrorResponse:
             b = DashScopeImageBackend(api_key="sk", model="qwen-image-2.0", base_url=host)
             with pytest.raises(httpx.HTTPStatusError) as ei:
                 await b.generate(ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png"))
+        # The exception string does contain the transient substring, but the transient check only trusts the status code, so it still fails fast once.
         assert "503" in str(ei.value)
         assert ei.value.response.status_code == 400
         assert route.call_count == 1
@@ -379,12 +397,13 @@ class TestErrorResponse:
             b = DashScopeImageBackend(api_key="sk", model="qwen-image-2.0")
             with pytest.raises(httpx.HTTPStatusError) as ei:
                 await b.generate(ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png"))
+        # Keep status_code so the choke-point layer recognizes 413 and downgrades; 413 is not a retryable pattern -> fail fast once.
         assert ei.value.response.status_code == 413
         assert route.call_count == 1
         download.assert_not_called()
 
     async def test_rejection_body_becomes_a_redacted_provider_reason(self, tmp_path: Path):
-        """图像后端 4xx 与视频侧同路：拒因摘要脱敏截断后挂在异常上。"""
+        """Image backend 4xx follows the video path: the redacted, truncated rejection-reason summary is attached to the exception."""
         download = AsyncMock()
         rejection = httpx.Response(
             400, json={"code": "DataInspectionFailed", "message": "input data may contain inappropriate content"}

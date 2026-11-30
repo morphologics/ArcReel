@@ -1,4 +1,4 @@
-"""GrokImageBackend 单元测试。"""
+"""GrokImageBackend unit tests."""
 
 from __future__ import annotations
 
@@ -21,14 +21,14 @@ from tests.http_capture import capture_http
 
 @contextmanager
 def _image_download(url: str, content: bytes) -> Generator[respx.Route]:
-    """成图下载的出站流：base 层用真实 httpx 取字节，走 respx 在 transport 层拦截。"""
+    """Outbound flow of the result-image download: the base layer fetches bytes with real httpx, intercepted by respx at the transport layer."""
     with capture_http() as router:
         yield router.get(url).mock(return_value=httpx.Response(200, content=content))
 
 
 @pytest.fixture
 def patch_xai_sdk():
-    """Patch create_grok_client 以免依赖真实 SDK。"""
+    """Patch create_grok_client to avoid depending on the real SDK."""
     mock_client_instance = MagicMock()
     with patch("lib.backends.image_backends.grok.create_grok_client", return_value=mock_client_instance):
         yield mock_client_instance
@@ -89,7 +89,7 @@ class TestInit:
 
 class TestGenerateT2I:
     async def test_t2i_calls_image_sample(self, grok_backend, tmp_path):
-        """T2I 调用 client.image.sample 并下载结果。"""
+        """T2I calls client.image.sample and downloads the result."""
         output = tmp_path / "output.png"
         mock_response = MagicMock()
         mock_response.respect_moderation = True
@@ -107,6 +107,7 @@ class TestGenerateT2I:
             )
             result = await grok_backend.generate(request)
 
+        # SDK call parameters: the resolution goes lowercased ("2k"), as xai_sdk expects
         grok_backend._client.image.sample.assert_awaited_once_with(
             prompt="A beautiful sunset",
             model="grok-imagine-image",
@@ -122,7 +123,7 @@ class TestGenerateT2I:
 
 class TestGenerateI2I:
     async def test_i2i_sends_image_urls(self, grok_backend, tmp_path):
-        """I2I 将参考图转为 data URI 列表传给 image_urls。"""
+        """I2I converts reference images to a list of data URIs passed to image_urls."""
         ref_image = tmp_path / "ref.png"
         ref_image.write_bytes(image_bytes())
 
@@ -150,7 +151,7 @@ class TestGenerateI2I:
         assert result.provider == "grok"
 
     async def test_i2i_multiple_refs(self, grok_backend, tmp_path):
-        """多张参考图全部通过 image_urls 传递。"""
+        """All reference images are passed via image_urls."""
         ref1 = tmp_path / "ref1.png"
         ref1.write_bytes(image_bytes())
         ref2 = tmp_path / "ref2.jpg"
@@ -209,7 +210,7 @@ class TestGenerateI2I:
         assert len(call_kwargs["image_urls"]) == 7
 
     async def test_i2i_reference_encoding_keeps_event_loop_running(self, grok_backend, tmp_path, monkeypatch):
-        """参考图 base64 编码要读整张图，必须卸载到线程，否则事件循环被读堵住。"""
+        """Base64-encoding a reference image reads the whole image, so it must be offloaded to a thread or the event loop blocks on the read."""
         ref_image = tmp_path / "ref.png"
         ref_image.write_bytes(image_bytes())
 
@@ -253,7 +254,7 @@ class TestGenerateI2I:
 
 class TestModeration:
     async def test_moderation_failure_raises(self, grok_backend, tmp_path):
-        """respect_moderation=False 时抛出 RuntimeError。"""
+        """RuntimeError is raised when respect_moderation=False."""
         output = tmp_path / "output.png"
         mock_response = MagicMock()
         mock_response.respect_moderation = False

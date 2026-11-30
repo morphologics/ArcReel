@@ -1,20 +1,27 @@
 """
-项目的最近活动时间（读时计算）。
+Most recent activity time of a project (computed at read time).
 
-项目大厅按它把最近在做的项目排在前面。根据项目账本与可识别内容计算最近修改的时刻，取以下来源中最晚的一个：
+The project lobby uses it to put recently worked-on projects first. The most recent modification moment is computed
+from the project ledger and recognizable content, taking the latest of these sources:
 
-1. 账本里的业务时间戳：`project.json` 与各集剧本的 `metadata.updated_at`。业务写入会刷新它们，
-   项目结构迁移改写这些 JSON 时保留原值，所以不用这些 JSON 文件的修改时间。
-2. 项目活动账本（`lib.project.project_activity`）：草稿、脚本规划、剪辑时间线等其余 JSON 的业务写入，
-   以及删除记忆、删除剪辑时间线这类删除，由写入出口记下时刻。缺失时只看另外两类来源。
-3. 其余内容文件的修改时间：原文、生成的图片与视频、项目记忆等。
+1. Business timestamps in the ledger: `metadata.updated_at` of `project.json` and of each episode script. Business
+   writes refresh them, and project structure migrations keep the original values when rewriting these JSON files,
+   so the modification times of these JSON files are not used.
+2. The project activity ledger (`lib.project.project_activity`): business writes of other JSON such as drafts,
+   script plans and edit timelines, as well as deletions such as deleting memory or deleting an edit timeline, with
+   the moment recorded by the write exit. When missing, only the other two kinds of sources are used.
+3. Modification times of the other content files: source, generated images and videos, project memory, etc.
 
-不计入的文件不代表创作者的活动，却会在启动或后台流程中被统一改写，计入会让所有项目同时「刚刚更新」：
+Excluded files do not represent the creator's activity but are rewritten wholesale during startup or background
+flows; counting them would make every project "just updated" at the same time:
 
-- 名字以 `.` 开头的文件与目录：锁、产物清单、迁移报告、Agent 配置副本等。项目记忆单独计入，活动账本取第 2 类。
-- 所有 `.json` 文件：项目与剧本取第 1 类业务时间，其余 JSON 的业务写入取第 2 类；它们的修改时间无法区分业务写入与迁移改写，不计入。
-- 迁移备份（文件名含 `.bak`）与锁文件（`.lock` 结尾）。
-- 项目根目录的 `CLAUDE.md`：内嵌 Agent 的配置由启动时的配置同步改写。
+- Files and directories whose names start with `.`: locks, artifact manifests, migration reports, Agent config
+  copies, etc. Project memory is counted separately, and the activity ledger is taken as source 2.
+- All `.json` files: project and scripts take the business time of source 1, and business writes of other JSON take
+  source 2; their modification times cannot distinguish business writes from migration rewrites, so they are not
+  counted.
+- Migration backups (file name contains `.bak`) and lock files (ending in `.lock`).
+- `CLAUDE.md` in the project root: the embedded Agent's config is rewritten by the config sync at startup.
 """
 
 from __future__ import annotations
@@ -41,7 +48,7 @@ def project_last_activity_at(
     project: Mapping[str, Any],
     scripts: Iterable[Mapping[str, Any]],
 ) -> datetime | None:
-    """项目内容最近一次修改的时刻（UTC）；没有任何可用的时间时为 None。"""
+    """The moment (UTC) the project content was last modified; None when there is no usable time."""
     candidates = [stamp for stamp in (_metadata_updated_at(doc) for doc in (project, *scripts)) if stamp is not None]
     recorded = recorded_project_activity(project_dir)
     if recorded is not None:

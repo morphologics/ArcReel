@@ -1,8 +1,9 @@
-"""剧本编辑核心（纯函数）测试。
+"""Tests for the script editing core (pure functions).
 
-只断言外部行为：喂入纯 dict + 操作，断言返回 dict 的数组/id/资产结果，或非法操作抛
-`ScriptEditError`。逐条覆盖三种模式的 patch/insert/remove/split 与模式 dispatch，不 patch
-私有方法。fixture 形态与 `tests/test_script_structure_validator.py` 一致。
+Only external behavior is asserted: feed a plain dict + an operation, and assert the array/id/asset
+results of the returned dict, or that an invalid operation raises `ScriptEditError`. Covers
+patch/insert/remove/split for all three modes and the mode dispatch, without patching private methods.
+Fixture shapes match `tests/test_script_structure_validator.py`.
 """
 
 from __future__ import annotations
@@ -113,10 +114,13 @@ class TestResolveItems:
         assert items == []
 
     def test_non_list_items_fail_loud(self):
+        # Key present but not a list (corrupted data) -> fail loudly rather than silently degrading to []
         with pytest.raises(ScriptEditError):
             resolve_items({"content_mode": "narration", "segments": "oops"})
 
     def test_present_but_null_fails_loud(self):
+        # Key present but null (corrupted data) -> fail loudly, not conflated with "key missing" as an empty
+        # draft
         with pytest.raises(ScriptEditError):
             resolve_items({"content_mode": "narration", "segments": None})
 
@@ -139,10 +143,22 @@ class TestPatchField:
         assert script["video_units"][1]["note"] == "备注"
 
     def test_patch_unknown_leaf_field_succeeds_at_set_nested_layer(self):
+        # At the unit level _set_nested allows leaf writes; dict operations do not check the schema.
+        # But what is written here is video_prompt.note (VideoPrompt actually has no note field),
+        # a hallucinated field; it really is written into the dict at the _set_nested layer, but via
+        # _write_script_unlocked's _guard_no_worse it is refused by Pydantic extra="forbid",
+        # and the real tool chain does not allow writing it to disk (see
+        # test_patch_unknown_leaf_blocked_at_write_throat).
         script = patch_field(_narration(), "E1S01", "video_prompt.note", "新增备注")
         assert script["segments"][0]["video_prompt"]["note"] == "新增备注"
 
     def test_patch_optional_leaf_present_in_schema_succeeds(self):
+        # A valid "fill in an optional field the LLM left out": NarrationSegment.note is a schema
+        # SkipJsonSchema[str | None] field that may be filled via patch; this path both writes successfully
+        # in _set_nested and passes _guard_no_worse validation (the field is a valid schema field).
+        # But the _narration() fixture carries note=None by default, so it would have to be stripped first to
+        # test "fill in";
+        # as a fallback, test "write a valid schema field" itself instead.
         script = _narration()
         for seg in script["segments"]:
             seg.pop("note", None)
@@ -159,19 +175,31 @@ class TestPatchField:
 
     @pytest.mark.parametrize("id_field", ["segment_id", "scene_id", "unit_id"])
     def test_patch_id_field_rejected(self, id_field):
+        # None of the three id fields (segment/scene/unit) can be changed directly: ids are derived by
+        # insert/split, and an agent changing an id
+        # would make other helpers that locate by id write back to the wrong shot, or create duplicate-id
+        # ambiguity.
         with pytest.raises(ScriptEditError, match="cannot change the shot id field"):
             patch_field(_narration(), "E1S01", id_field, "X")
 
     def test_patch_end_frame_image_rejected(self):
+        # The end-frame field is only written by the end-frame set/clear endpoints: letting patch through
+        # would let the agent write any string as-is,
+        # bypassing the snapshot copy and reintroducing dangling references and out-of-bounds paths.
         with pytest.raises(ScriptEditError, match="cannot change end_frame_image"):
             patch_field(_narration(), "E1S01", "end_frame_image", "../../../etc/passwd")
 
     def test_patch_pending_authoring_rejected(self):
+        # Pending authoring is only set by new entries and cleared by prompt authoring; letting patch through
+        # would let the Agent hand-edit this statement.
         with pytest.raises(ScriptEditError, match="cannot change pending_authoring"):
             patch_field(_narration(), "E1S01", "pending_authoring", False)
 
     @pytest.mark.parametrize("field", ["image_prompt", "video_prompt"])
     def test_patch_cannot_clear_a_prompt_to_none(self, field):
+        # None is the prompt's "to be generated" state and is only written by the script plan's mechanical
+        # conversion; once the script model accepts None,
+        # patch is the only way to clear an existing prompt, so it must be refused here.
         with pytest.raises(ScriptEditError, match="to null"):
             patch_field(_narration(), "E1S01", field, None)
         with pytest.raises(ScriptEditError, match="to null"):
@@ -201,6 +229,8 @@ class TestInsertSegment:
         assert script["segments"][1]["generated_assets"] == {}
 
     def test_insert_drops_end_frame_image(self):
+        # There is no snapshot under the new id yet; a value the agent brings would only point at the anchor's
+        # snapshot or a nonexistent path.
         new_item = _segment("X") | {"end_frame_image": "end_frames/scene_E1S01.png"}
         script = insert_segment(_narration(), "E1S01", new_item)
         assert script["segments"][1].get("end_frame_image") is None
@@ -242,16 +272,29 @@ class TestSplitSegment:
         assert ids == ["E1S01", "E1S03", "E1S04", "E1S02"]
 
     def test_split_issues_numbers_after_the_floor(self):
+        # floor is the largest number used in this episode (including deleted numbers); new shots split off
+        # take numbers after it
         script = split_segment(_narration(), "E1S01", [_segment("a"), _segment("b")], floor=7)
         assert [s["segment_id"] for s in script["segments"]] == ["E1S01", "E1S08", "E1S02"]
 
     def test_split_keeps_anchor_assets_clears_new_parts(self):
+        # The anchor's (parts[0], keeps the original id) generated_assets are untouched, aligned with
+        # insert_segment's "anchor assets
+        # untouched" semantics; the other parts (newly derived ids) clear generated_assets and go back to
+        # pending for regeneration.
+        # Even if the agent brings generated_assets in parts[0], the original shot's actual value wins, so
+        # the agent cannot
+        # write asset paths out of nothing.
         anchor_assets = _narration()["segments"][0]["generated_assets"]
         script = split_segment(_narration(), "E1S01", [_segment("a"), _segment("b")])
         assert script["segments"][0]["generated_assets"] == anchor_assets
         assert script["segments"][1]["generated_assets"] == {}
 
     def test_split_keeps_anchor_end_frame_clears_new_parts(self):
+        # End-frame snapshots are named by shot id: the anchor keeps the original id, so the snapshot still
+        # belongs to it; newly derived ids have no snapshot,
+        # and the original shot's actual value wins, so the agent cannot rewrite the snapshot path out of
+        # nothing in parts[0].
         script_in = _narration()
         script_in["segments"][0]["end_frame_image"] = "end_frames/scene_E1S01.png"
         parts = [_segment("a") | {"end_frame_image": "end_frames/forged.png"}, _segment("b")]
@@ -277,13 +320,16 @@ class TestSplitSegment:
         script = split_segment(_reference(), "E1U1", [_unit("a"), _unit("b")])
         ids = [u["unit_id"] for u in script["video_units"]]
         assert ids == ["E1U1", "E1U3", "E1U2"]
+        # The anchor video_unit keeps its original generated_assets; newly derived units are cleared
         assert script["video_units"][0]["generated_assets"] == anchor_assets
         assert script["video_units"][1]["generated_assets"] == {}
 
     def test_split_warns_when_anchor_assets_dirty_non_dict(self, caplog):
-        """锚点 generated_assets 形态异常(非 dict 的脏数据)时退化为空 dict,
-        但必须 warning——符合 ADR-0003 增补「禁止零信号成功」原则。anchor_assets is None
-        视为合法初始态不 warn,只对 list / str / int 等真正脏数据 warn。"""
+        """When the anchor's generated_assets has an abnormal shape (non-dict dirty data) it degrades to an
+        empty dict, but must warn, per the ADR-0003 addendum's "no zero-signal success" principle.
+        anchor_assets is None counts as a valid initial state and does not warn; only real dirty data
+        such as list / str / int warns.
+        """
         import logging
 
         script_dirty = _narration([_segment("E1S01"), _segment("E1S02")])
@@ -296,7 +342,9 @@ class TestSplitSegment:
         assert any("E1S01" in m and "list" in m for m in warnings), warnings
 
     def test_split_no_warn_when_anchor_assets_none(self, caplog):
-        """anchor generated_assets is None / 缺失是合法初始态(未生成),不应 warning。"""
+        """anchor generated_assets is None / missing is a valid initial state (not generated) and should not
+        warn.
+        """
         import logging
 
         script_clean = _narration([_segment("E1S01"), _segment("E1S02")])

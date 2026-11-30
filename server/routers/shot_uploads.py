@@ -1,13 +1,14 @@
-"""分镜级分镜图/视频自主上传路由。
+"""Routes for user uploads of storyboard images/videos per shot.
 
-与通用资产上传（files.py）分离，不是 UPLOAD_SPECS 的表项：本路由按 script_file + shot_id
-定位剧本条目、纳入版本管理（VersionManager）、经 finalize_shot_* 回写剧本元数据，并返回
-asset_fingerprints 供上传方即时 cache-bust（SSE 兜底其他客户端）——UploadSpec 的
-subdir + naming 路径模型与 MetadataSetter 签名不覆盖这条管线。扩展名与大小校验共用
-upload_finalize.validate_upload。
+Separate from generic asset upload (files.py), not an entry of UPLOAD_SPECS: this route locates the script entry by
+script_file + shot_id, brings it under version management (VersionManager), writes back script metadata via
+finalize_shot_*, and returns asset_fingerprints so the uploader can cache-bust immediately (SSE covers other
+clients) -- the subdir + naming path model of UploadSpec and the MetadataSetter signature do not cover this
+pipeline. Extension and size validation share upload_finalize.validate_upload.
 
-宫格切分后的单元格图 canonical 路径与分镜图生视频相同（storyboards/scene_{id}.png），
-按分镜上传即覆盖该单元格，宫格记录不动；联合图整图上传走 grids.py 的独立端点。
+After a grid split, the canonical path of a cell image is the same as in storyboard mode
+(storyboards/scene_{id}.png), so uploading per shot overwrites that cell and the grid record is untouched; uploading
+the whole grid composite goes through the separate endpoint in grids.py.
 """
 
 from __future__ import annotations
@@ -68,14 +69,20 @@ async def upload_shot_media(
         relative_path = resource_relative_path(resource_type, shot_id)
 
         def _validate_shot() -> tuple[Path, VersionManager]:
+            # A missing project is mapped separately: falling into the outer except FileNotFoundError would misreport
+            # "script does not exist"
             try:
                 project_path = get_project_manager().get_project_path(project_name)
             except FileNotFoundError as exc:
                 raise NotFoundError("project_not_found", name=project_name) from exc
             script = get_project_manager().load_script(project_name, script_file)
+            # A reference_video script returns an empty list -> 404; video upload in that mode goes through the
+            # reference-videos route
             items, id_field, _, _, _ = get_storyboard_items(script)
             if find_storyboard_item(items, id_field, shot_id) is None:
                 raise HTTPException(status_code=404, detail=_t("segment_not_found", id=shot_id))
+            # Path traversal guard: the absolute path built from shot_id must not escape the project directory
+            # (aligned with versions.py)
             try:
                 safe_join(project_path, relative_path)
             except PathTraversalError as exc:
@@ -87,6 +94,7 @@ async def upload_shot_media(
 
         with project_change_source("webui"):
             if kind == "storyboard":
+                # Limit the bytes read into memory: no OOM when Content-Length is missing/bypassed
                 content = await file.read(max_bytes + 1)
                 if len(content) > max_bytes:
                     raise UploadTooLargeError(max_bytes)
@@ -94,6 +102,9 @@ async def upload_shot_media(
                     png_bytes = await asyncio.to_thread(normalize_storyboard_upload, content)
                 except ValueError as exc:
                     raise HTTPException(status_code=400, detail=_t("invalid_image_file")) from exc
+                # Register the staging file as soon as it is on disk: if cancelled while staging, the return value is
+                # discarded and it is reclaimed via the registration; after staging succeeds it is reclaimed by the
+                # finally of commit_manual_storyboard_upload.
                 staged_images: list[Path] = []
 
                 def _stage() -> None:
@@ -129,6 +140,9 @@ async def upload_shot_media(
                     original_filename=file.filename,
                 )
 
+            # emit reads the script internally to resolve the episode and compute fingerprints, so run it in the
+            # thread pool to avoid blocking the event loop; the returned fingerprints are reused directly in the
+            # response body, avoiding a second computation
             fingerprints = await run_sync_transaction(
                 emit_generation_success_batch,
                 task_type=kind,
@@ -155,5 +169,7 @@ async def upload_shot_media(
     except (HTTPException, ApiError):
         raise
     except Exception as e:
+        # Do not return str(e): the message of an unexpected exception may contain internal details such as server
+        # paths; the stack trace goes to the log
         logger.exception("Request handling failed")
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from e

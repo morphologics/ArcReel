@@ -1,4 +1,4 @@
-"""目录查询：按供应商取模型、列模型、取默认模型与价格的读契约。"""
+"""Catalog queries: the read contract for getting models by provider, listing models, and getting the default model and prices."""
 
 import pytest
 
@@ -138,6 +138,7 @@ def test_min_app_version_unmet_keeps_model_out_of_listing_and_default(monkeypatc
     )
     install_catalog(monkeypatch, parse_catalog(raw))
 
+    # Below the minimum app version: not shown and not resolvable; if designated as default, treated as having no default
     assert catalog.get_model("acme", "next") is None
     assert "next" not in catalog.list_models("acme")
     assert "next" not in {view.model_id for view in catalog.provider_models("acme")}

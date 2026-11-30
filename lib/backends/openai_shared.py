@@ -1,14 +1,14 @@
 """
-OpenAI 共享工具模块
+OpenAI shared utility module
 
-供 text_backends / image_backends / video_backends / providers 复用。
+Reused by text_backends / image_backends / video_backends / providers.
 
-包含：
-- OPENAI_RETRYABLE_ERRORS — 可重试错误类型
-- create_openai_client — AsyncOpenAI 客户端工厂
-- OPENAI_IMAGE_QUALITY_MAP — image_size 档位 → quality 映射，供 image_backends.openai 消费。
-  尺寸不再用静态 (image_size, aspect_ratio) → "WxH" 表，改由 arcreel_market_core.aspect_size 按比例精确计算
-  （比例优先、清晰度其次），见 docs/adr/0011。
+Contains:
+- OPENAI_RETRYABLE_ERRORS — retryable error types
+- create_openai_client — AsyncOpenAI client factory
+- OPENAI_IMAGE_QUALITY_MAP — image_size tier → quality mapping, consumed by image_backends.openai.
+  Size no longer uses a static (image_size, aspect_ratio) → "WxH" table; it is computed precisely from the ratio by
+  arcreel_market_core.aspect_size (ratio first, resolution second), see docs/adr/0011.
 """
 
 from __future__ import annotations
@@ -58,11 +58,12 @@ def create_openai_client(
     timeout: httpx.Timeout | None = None,
     transport_layer: TransportLayer | None = None,
 ) -> AsyncOpenAI:
-    """创建 AsyncOpenAI 客户端，统一处理 api_key 和 base_url。
+    """Create an AsyncOpenAI client, handling api_key and base_url uniformly.
 
-    base_url 为空（None/空白）时显式回填官方端点：AsyncOpenAI 对空 base_url
-    会回落读取 OPENAI_BASE_URL 环境变量，环境残留将静默覆盖 DB 配置。base_url
-    的唯一来源是 DB，此处兜死显式值断掉该回落路径。``transport_layer`` 叠在 SDK 默认客户端之上。
+    When base_url is empty (None/blank) the official endpoint is filled in explicitly: AsyncOpenAI falls back to reading
+    the OPENAI_BASE_URL env var for an empty base_url, and leftover environment would silently override the DB config.
+    The only source of base_url is the DB; pinning an explicit value here cuts off that fallback path. ``transport_layer``
+    is layered on top of the SDK's default client.
     """
     kwargs: dict = {"base_url": (base_url or "").strip() or OFFICIAL_OPENAI_BASE_URL}
     if api_key:

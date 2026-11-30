@@ -386,6 +386,8 @@ async def finalize_selected_video_result(
         return await finalize()
     except BaseException as failure:
         try:
+            # Compensation rewrites the final file and the version record: put it in a worker thread, and only keep
+            # propagating the original exception after the thread has settled.
             await run_noninterruptible_sync(_require_video_selection_compensation, committer)
         except BaseException as compensation_failure:
             failure.add_note(f"video selection compensation also failed: {compensation_failure}")
@@ -472,6 +474,11 @@ async def complete_video_artifact_commit(
     """Finish normal and resumed video generation through one selection seam."""
 
     async def _notify_completed() -> None:
+        # The completion callback (emits the project change event) reads the script and computes the artifact
+        # fingerprint, so it goes into a worker thread. The artifact is final and the callback must not be
+        # interrupted: if cancellation interrupted the wait while the event is being emitted, compensation would race
+        # with the thread still emitting, and the client might receive a success event for a video that was rolled
+        # back.
         if on_completed is not None:
             await run_noninterruptible_sync(on_completed)
 

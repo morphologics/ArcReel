@@ -23,6 +23,9 @@ _INT32_MAX = 2_147_483_647
 
 
 def upgrade() -> None:
+    # int4 cannot hold the wall-clock milliseconds when a row that stayed pending for a long time is
+    # settled (overflow beyond about 24.8 days). SQLite integers are 64-bit anyway; this just aligns the
+    # declared type across the two dialects.
     with preserve_sqlite_indexes("api_calls"), op.batch_alter_table("api_calls") as batch_op:
         batch_op.alter_column(
             "duration_ms",
@@ -33,6 +36,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # A duration beyond int4 cannot be backfilled into the narrow column: such values come from
+    # settlement after a long hang, or negative values produced when the wall clock was set far back at
+    # settlement, so the duration is untrustworthy; set it to NULL and then narrow the column.
     op.execute(
         sa.text(f"UPDATE api_calls SET duration_ms = NULL WHERE duration_ms NOT BETWEEN {_INT32_MIN} AND {_INT32_MAX}")
     )

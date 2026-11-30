@@ -74,6 +74,7 @@ MESSAGES = {
     "val_id_format": "{prefix}: {field} 格式错误 '{value}'，应为 E{{n}}S{{nn}}",
     "val_missing_duration_default": "{prefix}: 缺少 duration_seconds，将使用默认值 {default}",
     "val_duration_invalid": "{prefix}: duration_seconds 值无效 '{value}'，必须为正整数",
+    # ---- drama utterances ----
     "val_utterance_must_be_object": "{prefix} 必须是对象",
     "val_utterance_kind_invalid": "{prefix} kind 必须是 dialogue 或 voiceover",
     "val_utterance_text_invalid": "{prefix} text 必须是非空字符串",

@@ -1,19 +1,27 @@
-"""整本源文改动时，切出集原文范围的重映射（ADR 0097）。
+"""Remapping of cut episodes' source ranges when the whole source changes (ADR 0097).
 
-整本源文的一个文件被编辑或替换、删除、插入或调序时，只有原文范围触及这个文件的切出集受影响：
+When a file of the whole source is edited or replaced, deleted, inserted or reordered, only cut episodes whose
+source range touches that file are affected:
 
-- **编辑、替换**（:func:`remap_for_edit`）：对改动前后的规范化文本做对齐，逐集映射原文范围的边界。范围内文字
-  没变的集只平移；范围内文字有变化的集取映射后的范围，``text_changed``。恰好插在两集分界上的新文字归前一集；
-  落在任何切出集之外的新文字（第一个切出集之前、最后一个之后、切出集之间的空段里）是未切分的原文。
-- **删除**（:func:`remap_for_delete`）：等同于删掉这个文件的全部文字。跨进这个文件的集保留其余部分。
-- **插入**（:func:`remap_for_insert`）：插入处落在一个跨文件的集内部时，新文件归这一集；否则不动任何集。
-- **调序**（:func:`remap_for_move`）：原文范围不变。跨过被移动文件边界的集只保留起点所在文件里、调序后仍相连
-  的部分。
+- **Edit, replace** (:func:`remap_for_edit`): align the normalized text before and after the change and map each
+  episode's source range boundaries. Episodes whose text within the range is unchanged only shift; episodes whose
+  text within the range changed take the mapped range, ``text_changed``. New text inserted exactly on the boundary
+  between two episodes belongs to the earlier one; new text outside any cut episode (before the first cut episode,
+  after the last, or in gaps between cut episodes) is unsplit source.
+- **Delete** (:func:`remap_for_delete`): equivalent to deleting all text of this file. Episodes extending into this
+  file keep their remaining parts.
+- **Insert** (:func:`remap_for_insert`): when the insertion point falls inside an episode spanning files, the new
+  file belongs to that episode; otherwise no episode is touched.
+- **Reorder** (:func:`remap_for_move`): source ranges are unchanged. Episodes crossing the moved file's boundary keep
+  only the part in the file where they start that is still contiguous after the reorder.
 
-映射后范围里没有非空白文字的集，``after`` 为 None：整段被删，由调用方按移除切分处理。
+For an episode with no non-whitespace text in its mapped range, ``after`` is None: the whole range was deleted, and
+the caller handles it as a removed cut.
 
-原文范围的偏移是各自文件内的下标，落在 ``normalize_source_text`` 的坐标系里；文件顺序以传入的 ``docs`` 为准。
-服务之外的改动以快照为旧文本、以盘上文件为新文本，走同一套映射。本模块是纯函数，不读写磁盘与账本。
+Source range offsets are indices within each file, in the coordinate system of ``normalize_source_text``; file order
+follows the ``docs`` passed in.
+Changes outside the service use the snapshot as the old text and the file on disk as the new text, through the same
+mapping. This module is pure functions and does not read or write disk or the ledger.
 """
 
 from __future__ import annotations
@@ -24,6 +32,7 @@ from dataclasses import dataclass
 
 from lib.episode.episode_ledger import SourceDoc, SourceSpan
 
+#: Per-side character limit for character-level alignment. After line-level alignment, a replace block is refined character by character when both sides are within it; larger blocks are handled as a whole replacement.
 _CHAR_ALIGN_LIMIT = 8000
 
 Opcode = tuple[str, int, int, int, int]
@@ -31,17 +40,17 @@ Opcode = tuple[str, int, int, int, int]
 
 @dataclass(frozen=True)
 class TextAlignment:
-    """改动前后两段文本的对齐：``difflib`` 风格的操作序列，依次覆盖旧文本与新文本的全部位置。"""
+    """Alignment of two texts before and after a change: a ``difflib``-style sequence of operations that covers all positions of the old and new text in order."""
 
     opcodes: tuple[Opcode, ...]
     old_length: int
     new_length: int
 
     def map_position(self, position: int, *, after_insertions: bool) -> int:
-        """旧文本位置在新文本里的对应位置。
+        """The position in the new text corresponding to a position in the old text.
 
-        恰好在这个位置插入了新文字时，``after_insertions`` 决定落在插入文字之后还是之前。落在被替换的文字里时
-        按比例换算，落在被删除的文字里时取删除处。
+        When new text was inserted exactly at this position, ``after_insertions`` decides whether it lands after or before
+        the inserted text. Within replaced text it is scaled proportionally; within deleted text it takes the deletion point.
         """
         for tag, i1, _i2, j1, j2 in self.opcodes:
             if tag == "insert" and i1 == position:
@@ -56,9 +65,10 @@ class TextAlignment:
         return self.new_length if position >= self.old_length else position
 
     def changed_between(self, start: int, end: int, *, insertions_at_start: bool, insertions_at_end: bool) -> bool:
-        """旧文本 ``[start, end)`` 里的文字是否有变化：其中有字被删改，或其中插入了新文字。
+        """Whether the text in ``[start, end)`` of the old text changed: some characters in it were deleted or changed, or new text was inserted in it.
 
-        恰好插在 ``start`` / ``end`` 上的新文字是否算在这段里，由两个参数决定。
+        Whether new text inserted exactly at ``start`` / ``end`` counts as part of this range is decided by the two
+        parameters.
         """
         for tag, i1, i2, _j1, _j2 in self.opcodes:
             if tag == "equal":
@@ -87,7 +97,7 @@ def _align_chars(old: str, new: str, old_base: int, new_base: int) -> list[Opcod
 
 
 def _align_middle(old: str, new: str, old_base: int, new_base: int) -> list[Opcode]:
-    """先按行对齐，替换块不大时再逐字细化。"""
+    """Align by line first, then refine character by character when the replace block is small."""
     if not old or not new:
         if not old and not new:
             return []
@@ -109,7 +119,7 @@ def _align_middle(old: str, new: str, old_base: int, new_base: int) -> list[Opco
 
 
 def align_texts(old: str, new: str) -> TextAlignment:
-    """对齐改动前后的规范化文本。先去掉相同的开头与结尾，只对齐中间改动过的部分。"""
+    """Align the normalized text before and after the change. First strip the common start and end, and only align the changed middle part."""
     limit = min(len(old), len(new))
     prefix = 0
     while prefix < limit and old[prefix] == new[prefix]:
@@ -117,6 +127,8 @@ def align_texts(old: str, new: str) -> TextAlignment:
     suffix = 0
     while suffix < limit - prefix and old[len(old) - 1 - suffix] == new[len(new) - 1 - suffix]:
         suffix += 1
+    # Back the common start and end off to whole lines: otherwise a deleted whole line and the same leading characters of the next line would be seen as not deleted, and the change would land in the wrong episode.
+    # Do not back off when a line is too long, to avoid a long text without line breaks backing off into full-text alignment
     line_start = old.rfind("\n", 0, prefix) + 1
     if prefix - line_start <= _CHAR_ALIGN_LIMIT:
         prefix = line_start
@@ -138,16 +150,17 @@ def align_texts(old: str, new: str) -> TextAlignment:
 
 @dataclass(frozen=True)
 class RangeRemap:
-    """一个切出集原文范围的重映射结果。"""
+    """Remap result of one cut episode's source range."""
 
     episode: int
     before: SourceSpan
+    #: The source range after the change; None when there is no non-whitespace text in the range (the whole range was deleted).
     after: SourceSpan | None
     text_changed: bool
 
 
 class _Files:
-    """一组按顺序排列的文件：路径、长度与全局偏移。"""
+    """A set of files in order: path, length and global offset."""
 
     def __init__(self, docs: Sequence[SourceDoc]):
         self.docs = list(docs)
@@ -174,7 +187,7 @@ class _Files:
         return "".join(parts)
 
     def normalized(self, span: SourceSpan) -> SourceSpan:
-        """把落在文件交界上的起止点挪到范围以内：起点在文件末尾时挪到下一个文件开头，终点在文件开头时挪到上一个文件末尾。"""
+        """Move start and end points lying on file boundaries inside the range: a start at the end of a file moves to the start of the next file, an end at the start of a file moves to the end of the previous file."""
         first, start = self.index(span.source_file), span.start
         last, end = self.index(span.end_file), span.end
         while first < last and start >= len(self.docs[first].text):
@@ -201,7 +214,7 @@ def _unchanged(episode: int, span: SourceSpan) -> RangeRemap:
 def remap_for_edit(
     docs: Sequence[SourceDoc], spans: Mapping[int, SourceSpan], *, rel: str, new_text: str
 ) -> list[RangeRemap]:
-    """文件 ``rel`` 的规范化全文改为 ``new_text`` 后各集的原文范围。``docs`` 是改动前的整本源文。"""
+    """Each episode's source range after the normalized full text of file ``rel`` is changed to ``new_text``. ``docs`` is the whole source before the change."""
     old = _Files(docs)
     target = old.index(rel)
     old_text = old.docs[target].text
@@ -217,6 +230,7 @@ def remap_for_edit(
         starts_here, ends_here = first == target, last == target
         low = span.start if starts_here else 0
         high = span.end if ends_here else len(old_text)
+        # When the end meets the next episode's start, new text inserted on the boundary belongs to this episode; not when unsplit source follows the end
         shared_end = old.global_end(span) in starts
         include_end = not ends_here or shared_end
         changed = alignment.changed_between(
@@ -235,7 +249,7 @@ def remap_for_edit(
 
 
 def remap_for_delete(docs: Sequence[SourceDoc], spans: Mapping[int, SourceSpan], *, rel: str) -> list[RangeRemap]:
-    """删除文件 ``rel`` 后各集的原文范围：等同于删掉这个文件的全部文字。"""
+    """Each episode's source range after deleting file ``rel``: equivalent to deleting all text of this file."""
     old = _Files(docs)
     target = old.index(rel)
     new = _Files([doc for doc in docs if doc.rel_path != rel])
@@ -260,9 +274,10 @@ def remap_for_delete(docs: Sequence[SourceDoc], spans: Mapping[int, SourceSpan],
 
 
 def remap_for_insert(docs: Sequence[SourceDoc], spans: Mapping[int, SourceSpan], *, index: int) -> list[RangeRemap]:
-    """在 ``docs`` 的第 ``index`` 个文件之前插入新文件后各集的原文范围。
+    """Each episode's source range after inserting a new file before file number ``index`` of ``docs``.
 
-    插入处落在一个跨文件的集内部时，新文件归这一集，``text_changed``；原文范围的记录不用改。
+    When the insertion point falls inside an episode spanning files, the new file belongs to that episode,
+    ``text_changed``; the source range record does not need to change.
     """
     old = _Files(docs)
     boundary = old.bases[min(index, len(docs))]
@@ -276,9 +291,10 @@ def remap_for_insert(docs: Sequence[SourceDoc], spans: Mapping[int, SourceSpan],
 def remap_for_move(
     docs: Sequence[SourceDoc], spans: Mapping[int, SourceSpan], *, rel: str, new_index: int
 ) -> list[RangeRemap]:
-    """把文件 ``rel`` 移到第 ``new_index`` 位后各集的原文范围。
+    """Each episode's source range after moving file ``rel`` to position ``new_index``.
 
-    原文范围不变；跨过被移动文件边界的集只保留起点所在文件里、调序后仍相连的部分。
+    Source ranges are unchanged; episodes crossing the moved file's boundary keep only the part in the file where they
+    start that is still contiguous after the reorder.
     """
     old = _Files(docs)
     order = [doc for doc in docs if doc.rel_path != rel]

@@ -1,9 +1,11 @@
-"""市场 API：市场源的登记、排序与刷新，以及条目的浏览。
+"""Market API: registering, ordering and refreshing market sources, and browsing entries.
 
-只服务前端、走现有会话鉴权。添加即抓取一次，抓取失败或索引无效即 422 不落库；官方市场源
-可禁用、可排序、可改名，删除返回 409。刷新失败不算请求失败：结果落在源的 ``status`` 与
-``last_error`` 上。条目列表与详情只读缓存快照；定义原文与 icon 按需经抓取边界取回，上游取不回
-或内容不可用时返回 502。
+Serves only the frontend and uses the existing session auth. Adding a source fetches it once; if the fetch fails or
+the index is invalid it returns 422 and nothing is stored; the official market source can be disabled, reordered and
+renamed, and deleting it returns 409. A failed refresh is not a failed request: the result lands on the source's
+``status`` and ``last_error``. Entry lists and details only read the cached snapshot; the raw definition and icon
+are fetched on demand through the fetch boundary, returning 502 when the upstream cannot be reached or the content
+is unusable.
 """
 
 from __future__ import annotations
@@ -64,7 +66,11 @@ EntryService = Annotated[MarketEntryService, Depends(get_market_entry_service)]
 AppVersionReader = Annotated[Callable[[], str], Depends(get_app_version_reader)]
 OfficialService = Annotated[OfficialServiceGateway, Depends(get_official_service_gateway)]
 
+#: The frontend adds the entry version as a query parameter to the icon URL; when the version changes the URL changes,
+#: so the browser can cache it for longer.
 ICON_CACHE_CONTROL = "private, max-age=86400"
+#: SVG can embed scripts: even when the icon URL is opened directly, it is not allowed to execute or load external
+#: resources.
 ICON_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 
 _MISSING_KEYS = {
@@ -120,8 +126,12 @@ class MarketEntryResponse(BaseModel):
     media_type: str
     description: str | None
     homepage: str | None
+    #: Relative icon path in the index; when non-null the image is fetched via
+    #: ``/market/sources/{id}/entries/{slug}/icon``.
     icon: str | None
     min_app_version: str | None
+    #: The current app version satisfies ``min_app_version``; true when there is no requirement or the app version
+    #: cannot be read.
     min_app_version_satisfied: bool
     installation: EntryInstallationResponse | None = None
 
@@ -167,6 +177,8 @@ class MarketEntryDetailResponse(BaseModel):
 class MarketEntryDefinitionResponse(BaseModel):
     definition: Any
     entry_matches_definition: bool
+    #: Digest of the definition when it is a JSON object; must be sent back unchanged at install time to prove the
+    #: confirmed definition is this one.
     definition_digest: str | None
 
 
@@ -268,7 +280,9 @@ def _entry_api_error(
 
 
 def _iso_utc(value: datetime | None) -> str | None:
-    """SQLite 读回的时间不带时区，库内一律按 UTC 存，序列化时补上。"""
+    """Times read back from SQLite have no time zone; everything in the DB is stored as UTC, so add it when
+    serializing.
+    """
     if value is None:
         return None
     return (value if value.tzinfo is not None else value.replace(tzinfo=UTC)).isoformat()
@@ -463,7 +477,10 @@ class _CheckedDefinition:
 async def _checked_definition(
     service: MarketEntryService, session: AsyncSession, source_id: int, slug: str
 ) -> _CheckedDefinition:
-    """抓定义后再读当前快照做规则 ④⑤；抓取期间源已刷新、条目或索引地址变了即 409，不拿旧地址的内容对新条目校验。"""
+    """After fetching the definition, read the current snapshot to apply rules 4 and 5; if the source was refreshed
+    during the fetch and the entry or index address changed, return 409, rather than validating the new entry
+    against content from the old address.
+    """
     try:
         fetched = await service.fetch_definition(source_id, slug)
     except (MarketEntryNotFoundError, MarketSourceDisabledError, MarketAssetFetchError, MarketAssetInvalidError) as exc:
@@ -512,6 +529,8 @@ async def get_entry_icon(source_id: int, slug: str, service: EntryService) -> Re
 
 
 class InstallMarketEntryRequest(BaseModel):
+    #: Definition digest shown on the confirmation page. At install time it is fetched again, and installation is
+    #: refused if the content differs from what the user checked.
     definition_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     overwrite_endpoint_id: int | None = Field(default=None, gt=0)
 

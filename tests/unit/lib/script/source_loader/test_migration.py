@@ -37,6 +37,8 @@ def test_migration_skips_already_utf8(tmp_path: Path):
 def test_migration_records_failures_without_raising(tmp_path: Path):
     project = _make_project(tmp_path, "p3")
     bad = project / "source" / "garbage.txt"
+    # Use pseudo-random bytes with a fixed seed so the gb18030 fallback produces >5% �, triggering
+    # SourceDecodeError
     rng = random.Random(42)
     original_bytes = bytes(rng.randint(0, 255) for _ in range(4000))
     bad.write_bytes(original_bytes)

@@ -12,6 +12,8 @@ USE_TTS = "use_tts"
 NarrationDelivery = Literal["post_production", "use_tts"]
 
 NARRATION_DELIVERY_FIELD = "narration_delivery"
+#: The three project.json fields of the TTS snapshot. ``audio_backend`` must be a full ``provider/model``;
+#: a missing ``narration_speed`` means no speed is sent to the provider.
 TTS_BACKEND_FIELD = "audio_backend"
 TTS_VOICE_FIELD = "narration_voice"
 TTS_SPEED_FIELD = "narration_speed"
@@ -40,7 +42,7 @@ class TtsSynthesisSettings:
 
 
 class NarrationConfigError(ValueError):
-    """项目旁白配置不满足约束；``code`` 是 errors 目录的 key。"""
+    """The project's narration config violates a constraint; ``code`` is a key of the errors catalog."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -48,7 +50,7 @@ class NarrationConfigError(ValueError):
 
 
 def parse_tts_backend(raw: object) -> tuple[str, str] | None:
-    """``"provider/model"`` → (provider, model)；裸供应商或缺一段的值不是完整快照。"""
+    """``"provider/model"`` → (provider, model); a bare provider or a value missing a part is not a complete snapshot."""
 
     if not isinstance(raw, str) or "/" not in raw:
         return None
@@ -59,7 +61,7 @@ def parse_tts_backend(raw: object) -> tuple[str, str] | None:
 
 
 def parse_tts_speed(raw: object) -> float | None:
-    """正的有限数值（数字或数字字符串）→ float，其余返回 None。"""
+    """A positive finite number (number or numeric string) → float; anything else returns None."""
 
     if isinstance(raw, bool):
         return None
@@ -78,7 +80,7 @@ def parse_tts_speed(raw: object) -> float | None:
 
 
 def project_narration_delivery(project: Mapping[str, object]) -> NarrationDelivery:
-    """项目的旁白交付方式；缺失或取值不认识时按后期配音处理。"""
+    """The project's narration delivery mode; missing or unknown values are treated as post-production voiceover."""
 
     return USE_TTS if project.get(NARRATION_DELIVERY_FIELD) == USE_TTS else POST_PRODUCTION
 
@@ -124,7 +126,7 @@ def validate_project_narration_config(project: Mapping[str, object]) -> None:
 
 
 def require_project_tts_generation(project: Mapping[str, object]) -> TtsSynthesisSettings:
-    """生成旁白配音的前提：项目选了 TTS 配音且快照完整。返回这份快照。"""
+    """Precondition for generating narration audio: the project chose TTS voiceover and the snapshot is complete. Returns that snapshot."""
 
     if project_narration_delivery(project) != USE_TTS:
         raise NarrationConfigError("narration_delivery_post_production")

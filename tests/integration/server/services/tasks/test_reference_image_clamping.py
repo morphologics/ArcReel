@@ -37,6 +37,8 @@ from tests.integration.server.services.tasks.generation_tasks_support import (
 
 ITEM_ID = "E1S02"
 STORYBOARD_PAYLOAD = {"script_file": "episode_1.json", "prompt": "queued prompt"}
+#: backend_model of fake_resolve_ctx's default image lane; the clipping warning reports it, not the provider
+#: name in the registry.
 FAKE_BACKEND_MODEL = "gpt-image-2"
 
 
@@ -46,7 +48,7 @@ def _patch_execution(monkeypatch, pm: _FakePM, generator: FakeGenerator, *, limi
 
 
 async def _run_storyboard(generator: FakeGenerator) -> tuple[dict, dict]:
-    """返回 ``(任务结果, 供应商收到的调用)``。"""
+    """Return ``(task result, calls received by the provider)``."""
     result = await generation_tasks.execute_storyboard_task("demo", ITEM_ID, STORYBOARD_PAYLOAD)
     return result, generator.image_calls[0]
 
@@ -73,6 +75,8 @@ class TestStoryboardReferenceLimit:
 
         await _run_storyboard(generator)
 
+        # The double PM does not write the storyboard pointer back to the script on disk: persist in the post-commit
+        # shape so the planner has entries to rebuild
         pm.script["segments"][1]["generated_assets"] = {"storyboard_image": f"storyboards/scene_{ITEM_ID}.png"}
         persist_active_fake_project(pm, register_script=False)
         resolver = active_artifact_currency_resolver(project_path, pm.load_project("demo"))
@@ -93,6 +97,8 @@ class TestStoryboardReferenceLimit:
         assert len(call["reference_images"]) == 8
         assert "图7为场景参考图；图8为道具参考图。" in call["prompt"]
         assert "图1握着图8立在图7门口" in call["prompt"]
+        # No image dropped means no warning: the result lacks that key, so the task list does not show users an empty
+        # hint
         assert "warnings" not in result
 
     async def test_backend_without_a_declared_limit_never_clamps(self, tmp_path, monkeypatch):
@@ -145,7 +151,9 @@ class TestStoryboardReferenceLimit:
 
 
 class TestLimitComesFromTheResolvedBackend:
-    """不替换 image lane：真实 resolve_generation_context 构造真实 Vidu backend，上限由它声明。"""
+    """The image lane is not replaced: the real resolve_generation_context constructs a real Vidu backend, which
+    declares the limit.
+    """
 
     @pytest.fixture
     async def vidu_lane(self, db_factory, monkeypatch):
@@ -275,4 +283,6 @@ class TestOpenRouterCatalogLimit:
                 await generation_tasks.execute_storyboard_task("demo", ITEM_ID, STORYBOARD_PAYLOAD)
             assert caught.value.params["limit"] == 3
             assert not route.called
+            # Channel resolution and generation use the same instance and the catalog is queried only once: both steps
+            # read the same limit, so the backend will not refuse the submission as over the limit
             assert models.call_count == 1

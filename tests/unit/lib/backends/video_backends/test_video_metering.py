@@ -1,4 +1,4 @@
-"""视频调用通道按用量契约上报的计量（docs/adr/0100）：计量项、选择维度与方舟视频 token 估算。"""
+"""Metering reported by video call channels under the usage contract (docs/adr/0100): metered items, selection dimensions and Ark video token estimates."""
 
 from __future__ import annotations
 
@@ -158,7 +158,7 @@ class TestArkVideoTokens:
 
 
 class TestSeedanceSelectableResolutions:
-    """方舟《创建视频生成任务 API》：Seedance 2.0 可选 480p/720p/1080p/4k，2.5 可选 480p/720p/1080p。"""
+    """Ark "Create video generation task API": Seedance 2.0 offers 480p/720p/1080p/4k, 2.5 offers 480p/720p/1080p."""
 
     @pytest.mark.parametrize(
         ("provider", "model", "resolutions"),
@@ -202,7 +202,7 @@ class TestKlingMetering:
         assert usage.dimensions["resolution"] == dimension
 
     def test_estimate_follows_user_relaxed_audio_track(self) -> None:
-        """用户添加的型号把音轨放宽为可控：预估与执行同一份叠加覆盖后的能力，按有声计。"""
+        """A user-added model relaxes the audio track to controllable: estimate and execution use the same capabilities with overrides applied, billed as with audio."""
         catalog.install_user_added_models(
             [
                 catalog.UserAddedModel(

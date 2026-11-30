@@ -1,8 +1,10 @@
-"""视频调用通道的契约：能力声明、请求与结果、供应商任务状态与通道协议。
+"""Contract for the video invocation channel: capability declarations, requests and results, provider task states, and the channel protocol.
 
-本模块只依赖标准库，任何模块都可以无代价地导入。它随端点定义校验器进入本包：声明式定义的保存期
-校验与取值要用供应商任务状态、参考音频模式与音频能力判定。提交与轮询、重试判定、下载落盘、供应商
-任务 id 落库等运行支持在 ArcReel 应用侧的 ``lib.backends.backend_runtime``。
+This module depends only on the standard library, so any module can import it at no cost. It ships in this
+package with the endpoint-definition validator: save-time validation and value resolution for declarative
+definitions need the provider task states, the reference audio mode, and the audio capability checks. Runtime
+support (submit and poll, retry decisions, download and persist, persisting the provider task id) lives on the
+ArcReel application side in `lib.backends.backend_runtime`.
 """
 
 from __future__ import annotations
@@ -13,16 +15,17 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+# Default for ``VideoGenerationRequest.poll_timeout_seconds``, and also the default for the app-side user-configurable polling timeout.
 DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS = 3600
 
 ProviderResponseStage = Literal["submit", "poll", "result"]
 
 
 class ResumeExpiredError(RuntimeError):
-    """Provider 端 job 已过期或未找到——重启自愈无法接续，须走 mark_failed。
+    """The provider-side job has expired or was not found. Restart self-healing cannot resume it, so it must go through mark_failed.
 
-    Worker finally 据 ``isinstance(exc, ResumeExpiredError)`` 给 error_message
-    加 ``[resume_expired]`` 前缀（agent-facing，i18n 豁免），运维分析可见。
+    The worker `finally` block checks ``isinstance(exc, ResumeExpiredError)`` and prefixes error_message
+    with ``[resume_expired]`` (agent-facing, exempt from i18n) so ops analysis can see it.
     """
 
     def __init__(self, *, job_id: str, provider: str, message: str = "") -> None:
@@ -32,12 +35,14 @@ class ResumeExpiredError(RuntimeError):
 
 
 class ResumeEndpointChangedError(RuntimeError):
-    """提交本 job 时的 endpoint 与模型行当下的 endpoint 不同——续跑必须显式失败。
+    """The endpoint at submit time differs from the model row's current endpoint, so resuming must fail explicitly.
 
-    endpoint 决定协议，换 endpoint 等于换 backend；拿新协议 backend 轮旧协议下创建的 job
-    会误读响应，把仍在跑仍在计费的远端 job 标成失败。ADR 0054「换身份续跑必须显式报错」在
-    endpoint 维度的落点：只拦已提交、持有 job_id 的续跑，排队未提交的任务照常按新 endpoint
-    提交。仅自定义供应商有该维度。
+    The endpoint determines the protocol, so changing it amounts to changing the backend. Polling a job created under
+    the old protocol with a backend for the new one would misread the response and mark a remote job that is still
+    running (and still billed) as failed. This is where ADR 0054 ("resuming under a changed identity must raise an
+    explicit error") lands on the endpoint dimension: it only blocks resumes that were already submitted and hold a
+    job_id; queued tasks that were never submitted are submitted to the new endpoint as usual. Only custom providers
+    have this dimension.
     """
 
     def __init__(self, *, job_id: str, provider: str, submitted_endpoint: str, current_endpoint: str) -> None:
@@ -61,12 +66,13 @@ IMAGE_MIME_TYPES: dict[str, str] = {
 
 
 class ProviderJobStatus(StrEnum):
-    """供应商异步任务状态的 canonical 分档。
+    """Canonical buckets for provider async task states.
 
-    ``EXPIRED`` 独立于 ``FAILED``：OpenAI / NewAPI 两条链路据其按 generate / resume 上下文
-    分流抛 ``RuntimeError`` / ``ResumeExpiredError``，后者驱动 worker 的 ``[resume_expired]``
-    前缀与「不再尝试重启自愈」判定。折进 failed 会静默吃掉这条分流。没有过期语义的端点
-    （如流派 C ``/v2/video/generations``）在本分档之上自行折叠。
+    ``EXPIRED`` is separate from ``FAILED``: the OpenAI / NewAPI paths use it to branch on the generate / resume
+    context and raise ``RuntimeError`` / ``ResumeExpiredError``; the latter drives the worker's ``[resume_expired]``
+    prefix and the "do not attempt restart self-healing again" decision. Folding it into failed would silently
+    swallow that branch. Endpoints without expiry semantics (such as genre C ``/v2/video/generations``) fold it
+    themselves on top of these buckets.
     """
 
     QUEUED = "queued"
@@ -80,6 +86,10 @@ TERMINAL_PROVIDER_STATUSES: frozenset[ProviderJobStatus] = frozenset(
     {ProviderJobStatus.SUCCEEDED, ProviderJobStatus.FAILED, ProviderJobStatus.EXPIRED}
 )
 
+# Cross-vendor status synonym table (looked up after lowercase + strip). When an OpenAI-compatible proxy gateway forwards
+# a non-native model, it passes the underlying vendor's status string through unchanged. If a backend only recognizes the
+# literals in its own vendor's docs, a task that is already ready is treated as "still running" and polled all the way to
+# max_wait: the user sees a timeout failure, while the provider has already produced and billed the result.
 _PROVIDER_STATUS_SYNONYMS: dict[str, ProviderJobStatus] = {
     "completed": ProviderJobStatus.SUCCEEDED,
     "succeeded": ProviderJobStatus.SUCCEEDED,
@@ -105,10 +115,11 @@ _PROVIDER_STATUS_SYNONYMS: dict[str, ProviderJobStatus] = {
 
 
 def normalize_provider_status(raw: object) -> ProviderJobStatus:
-    """任意供应商状态值 → canonical 分档（大小写与首尾空白无关）。
+    """Maps any provider status value to a canonical bucket (case and leading/trailing whitespace are ignored).
 
-    未登记的状态串一律当 ``RUNNING`` 继续轮询：把未知串判成终态，会让返回非标进行中状态
-    （如 ``NOT_START``）的网关触发"下载未就绪任务"。非字符串（缺字段 / None）同理。
+    An unregistered status string is always treated as ``RUNNING`` so polling continues: treating an unknown string
+    as terminal would make a gateway that returns a non-standard in-progress status (such as ``NOT_START``)
+    trigger "download of a task that is not ready". The same applies to non-strings (missing field / None).
     """
     if not isinstance(raw, str):
         return ProviderJobStatus.RUNNING
@@ -116,11 +127,11 @@ def normalize_provider_status(raw: object) -> ProviderJobStatus:
 
 
 class VideoCapabilityError(RuntimeError):
-    """视频后端能力不匹配（如 duration ↔ supported_durations）。
+    """Video backend capability mismatch (e.g. duration vs supported_durations).
 
-    与 ImageCapabilityError 对称：不携带本地化字符串，只带稳定 code + 上下文 params；
-    路由层直接 _t(code, **params) 渲染，Worker 则按 code + params 落 task.error_message，
-    文案留到读侧按 Accept-Language 渲染。
+    Symmetric with ImageCapabilityError: it carries no localized string, only a stable code plus context params.
+    The routing layer renders it directly with _t(code, **params), while the worker stores code + params in
+    task.error_message, and the text is rendered on the read side per Accept-Language.
     """
 
     def __init__(self, code: str, **params) -> None:
@@ -130,12 +141,12 @@ class VideoCapabilityError(RuntimeError):
 
 
 class ReferenceAudioMode(StrEnum):
-    """后端接受参考音频的运输形态。
+    """Transport form in which a backend accepts reference audio.
 
-    ``DIRECT`` 表示随生成请求直传音频文件，模型据其复刻音色（Seedance 2.0 的
-    ``role: reference_audio`` content 条目、Wan2.7 r2v 挂在参考素材项上的
-    ``reference_voice``）。``NONE`` 表示该后端没有音色输入通道——带音频的请求在
-    ``gate_video_request`` 处硬失败，不静默丢弃。
+    ``DIRECT`` means the audio file is sent directly with the generation request and the model clones the voice from
+    it (Seedance 2.0's ``role: reference_audio`` content entry, Wan2.7 r2v's ``reference_voice`` attached to a
+    reference material item). ``NONE`` means the backend has no voice input channel; a request with audio hard-fails
+    at ``gate_video_request`` instead of being silently dropped.
     """
 
     NONE = "none"
@@ -214,6 +225,10 @@ def audio_capability_pair_is_coherent(*, mode: object, count: int | None) -> boo
     return mode in {ReferenceAudioMode.NONE, ReferenceAudioMode.NONE.value} or count is None or count > 0
 
 
+# Video execution path (task type bucket): ``i2v`` covers text-to-video and first-frame image-to-video, ``r2v`` is reference-to-video.
+# Same vocabulary as ``lib.config.resolver.VideoGenerationType``, declared once per layer because of the layered contract (config is the
+# lowest layer and backends must not import it in reverse); the guard in
+# ``tests/unit/lib/backends/video_backends/test_video_backend_capabilities.py`` locks the values to be identical.
 VideoRoute = Literal["i2v", "r2v"]
 
 
@@ -299,10 +314,10 @@ class VideoCapabilities:
     reference_route_audio_track: VideoAudioMode | None = None
 
     def audio_track_for_route(self, route: VideoRoute) -> VideoAudioMode:
-        """该执行路径上成片音轨的实际形态。
+        """Actual shape of the final-cut audio track on this execution path.
 
-        参考生视频路径未单独声明时跟随 ``audio_track``——两条路径同形是常态，逐 backend 重复
-        声明只会多出一份可漂移的副本。
+        When the reference-to-video path is not declared separately it follows ``audio_track``. Two paths having the same
+        shape is the norm, and repeating the declaration per backend would only add a copy that can drift.
         """
         if route == "r2v" and self.reference_route_audio_track is not None:
             return self.reference_route_audio_track
@@ -311,7 +326,7 @@ class VideoCapabilities:
 
 @dataclass
 class VideoGenerationRequest:
-    """通用视频生成请求。各 Backend 忽略不支持的字段。"""
+    """Generic video generation request. Each backend ignores fields it does not support."""
 
     prompt: str
     output_path: Path
@@ -319,26 +334,50 @@ class VideoGenerationRequest:
     duration_seconds: int = 5
     resolution: str | None = None
     start_image: Path | None = None
-    end_image: Path | None = None
-    reference_images: list[Path] | None = None
+    end_image: Path | None = None  # For first_last mode
+    reference_images: list[Path] | None = None  # For multi-reference mode
     reference_image_asset_uris: list[str | None] | None = None
+    # Reference audio (voice cloning). List order is the contract for referring to "audio N" in the prompt: the orchestration layer builds the
+    # reference text in this order and the backend sends in the same order, so neither side may reorder or skip. Which character
+    # maps to which audio segment is not part of the request; the binding is expressed in the prompt text, since no provider API has a structured "character-audio" field.
     reference_audio_files: list[Path] | None = None
+    # Read only by backends whose ``VideoCapabilities.reference_audio_per_image`` is True (such as wan2.7-r2v):
+    # same length and order as ``reference_audio_files``; item i is the (0-based) index into
+    # ``reference_images`` that this audio segment belongs to. When None, such backends fall back to positional alignment, used only for
+    # callers that were not filled in by the orchestration layer (such as hand-written tests). Reference audio and reference images derive their order
+    # independently, so positional alignment is not a contract, and the orchestration layer (the reference_video render pipeline) must provide it explicitly.
     reference_audio_targets: list[int] | None = None
     generate_audio: bool = True
     poll_timeout_seconds: int = DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS
 
     project_name: str | None = None
 
+    # Passed in from task["task_id"] on the worker path, so that after submit the backend persists the job_id via
+    # `ProviderJobIdPersistenceMixin._persist_provider_job_id`.
+    # On non-worker paths (grid / direct generation / tests) it stays None, and the common point skips persistence accordingly.
     task_id: str | None = None
 
+    # MediaGenerator uses this one-way signal to close its compression-retry window. Resumable backends signal
+    # after the provider job handle is durable; an opaque submit-and-wait backend must signal before entering a
+    # call whose failure cannot prove that the provider rejected the request before accepting a paid job.
     on_provider_resubmit_unsafe: Callable[[], None] | None = None
 
+    # Carries a stage-tagged diagnostic trace when a provider JSON response is received. Stays None for non-ledger calls.
     on_provider_response: Callable[[ProviderResponseStage, object], Awaitable[None]] | None = None
 
+    # Protocol identifier injected by the custom provider wrapper (`CustomVideoBackend`) before forwarding to the protocol backend; it is persisted
+    # together with the job_id in `tasks.provider_endpoint`, recording which protocol this provider task belongs to. Built-in providers have no such dimension
+    # and keep None. Resume compares protocols using the checkpoint's endpoint_guard, not this column.
     execution_endpoint: str | None = None
 
+    # Resume path only: the request domain actually used when this job was submitted, replayed by resume_executor from `tasks.submitted_base_url`.
+    # When polling, the backend prefers it over the domain resolved from the current config: the domain is a connection dimension, not a protocol dimension,
+    # and if the user changes the config in flight, polling an old job on the new domain returns not found (404) and is misjudged as expired. Always None on the submit path.
     submitted_base_url: str | None = None
 
+    # The capabilities the execution gate used for its decision (tier-aware base with user capability overrides already applied), filled in by the caller that runs the execution gate (MediaGenerator, connection test).
+    # Backends that decide which inputs may be sent from the model profile read this instead of their own profile, so dimensions the user relaxed are actually sent and the upstream makes the call;
+    # when None (callers that construct the request directly) it falls back to the backend's own profile.
     video_capabilities: VideoCapabilities | None = None
 
     service_tier: str = "default"
@@ -348,7 +387,7 @@ class VideoGenerationRequest:
 
 @dataclass
 class VideoGenerationResult:
-    """通用视频生成结果。"""
+    """Generic video generation result."""
 
     video_path: Path
     provider: str
@@ -361,13 +400,19 @@ class VideoGenerationResult:
     task_id: str | None = None
     generate_audio: bool | None = None
 
+    # Facts that are only determined by this generation and must be archived with the final cut (such as the workflow fingerprint ComfyUI actually sent). The caller
+    # merges them into the artifact version metadata: the request-side metadata is finalized before submit and cannot hold values known only after one execution.
+    # Key names are chosen by each backend; the content must be JSON-serializable, since it is written into the version record as is.
     provenance: Mapping[str, Any] | None = None
 
+    # Non-blocking notices produced at execution time, with the same shape as the task ``result.warnings`` (``{"key", "params"}``): this
+    # generation succeeded, but there is something the user should know (e.g. ComfyUI produced several files in one run and only the first was taken). The caller
+    # merges them into the task result and the read endpoint renders them in the current language; ``key`` must have an entry in every language table of ``lib/i18n``.
     warnings: tuple[Mapping[str, Any], ...] = ()
 
 
 class VideoBackend(Protocol):
-    """视频生成后端协议。"""
+    """Video generation backend protocol."""
 
     @property
     def name(self) -> str: ...
@@ -381,10 +426,10 @@ class VideoBackend(Protocol):
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult: ...
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """接续 provider 上已发起的 job：轮询 + 下载，不重新 submit（ADR 0007）。
+        """Resume a job already submitted on the provider: poll and download, without submitting again (ADR 0007).
 
-        未实现的 backend 抛 ``NotImplementedError``；orphan handler 据此走
-        ``[resume_unsupported]``。provider 端 job 过期/未找到抛 ``ResumeExpiredError``
-        走 ``[resume_expired]``。
+        A backend that does not implement it raises ``NotImplementedError``, and the orphan handler takes the
+        ``[resume_unsupported]`` path based on that. A provider-side job that has expired or was not found raises
+        ``ResumeExpiredError``, taking the ``[resume_expired]`` path.
         """
         raise NotImplementedError

@@ -1,4 +1,4 @@
-"""渲染产物验收与登记失败时的可观察状态。"""
+"""Observable state when rendered artifact acceptance and registration fail."""
 
 import asyncio
 from pathlib import Path
@@ -72,6 +72,7 @@ async def test_failed_replacement_never_claims_new_content_as_current(
 
     formal = tmp_path / path
     manifest = ArtifactManifest(ProjectArtifactManifestAdapter(tmp_path))
+    # If the formal file was not replaced, the old registration is kept; if writing the record fails after replacement, the registration is withdrawn so new content is not paired with an old basis.
     assert manifest.compare(key, artifact_path=path, basis=original).status is (
         ArtifactStatus.MISSING if failure == "record" else ArtifactStatus.CURRENT
     )

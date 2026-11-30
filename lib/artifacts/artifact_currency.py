@@ -1,7 +1,7 @@
-"""产物时新性判定。
+"""Artifact currency checks.
 
-在不写盘的前提下回答「磁盘上这份产物是否仍等于规范状态应有的那份」，
-以及由此派生的剧集身份解析与可用性分类。
+Answers, without writing to disk, "is this artifact on disk still the one the canonical state calls for",
+plus the derived episode identity resolution and availability classification.
 """
 
 from __future__ import annotations
@@ -94,19 +94,20 @@ def decode_script_content_snapshot(content: bytes, artifact_path: str) -> dict[s
 
 
 class ArtifactComparer(Protocol):
-    """一件产物的可用性判定入口：完整时新性比对与只看登记的轻量判定共用。"""
+    """Availability check entry point for one artifact: shared by the full currency comparison and the lightweight registration-only check."""
 
     def compare(self, key: ArtifactKey, *, artifact_path: str) -> ArtifactComparison: ...
 
 
 class RegisteredArtifactResolver:
-    """只按「清单已登记且文件在场」判定产物，不重建规范状态。
+    """Judges artifacts only by "registered in the manifest and file present", without rebuilding canonical state.
 
-    与 ``ArtifactCurrencyResolver`` 的差别是不回答「是否比当前内容旧」：清单一次读入
-    内存，每件产物只做一次路径准入检查（在场探针只读一个字节），不哈希产物内容、
-    不构造目标态规划。
-    因此它只会返回 current / missing / blocked，登记在案的过期产物一律按 current 报告。
-    适用于项目列表这类只需要「有几件可用」的广度视图；工作台的决策仍走完整比对。
+    Unlike ``ArtifactCurrencyResolver`` it does not answer "is it older than the current content": the manifest is read
+    into memory once, each artifact gets a single path admission check (the presence probe reads one byte), artifact
+    content is not hashed and no target-state plan is built.
+    So it only returns current / missing / blocked; registered stale artifacts are all reported as current.
+    Meant for breadth views such as the project list that only need "how many are usable"; workbench decisions still
+    use the full comparison.
     """
 
     def __init__(self, project_dir: Path, project: Mapping[str, Any]) -> None:
@@ -278,6 +279,14 @@ class ArtifactCurrencyResolver:
         planner = self._planner_for(key)
         if self._registered_script(key, artifact_path):
             self.script_snapshot(artifact_path)
+        # Admission precedes basis reconstruction.  An unclaimed or unsafe
+        # formal path is not an input to the planner, so malformed orphan files
+        # cannot block the workflow that is responsible for replacing them.
+        #
+        # A formal file is opened once per request: admission, the final
+        # comparison and the planners' media proof share one observation.  A
+        # proof that has to reread the file replaces it with what it saw, so the
+        # final comparison does not trust the admission-time observation.
         entries = self.manifest_snapshot.entries
         admission = self._manifest.compare_observed_entry(
             key, observation=planner.observe(artifact_path), expected=None, entries=entries

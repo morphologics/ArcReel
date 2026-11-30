@@ -1,4 +1,4 @@
-"""供应商凭证管理 API 测试。"""
+"""Provider credential management API tests."""
 
 from __future__ import annotations
 
@@ -158,6 +158,7 @@ class TestKlingTwoSecretCredential:
             )
         assert resp.status_code == 201
         kwargs = mock_repo.create.await_args.kwargs
+        # Pasted keys often carry leading/trailing whitespace or newlines; strip them uniformly at the boundary to avoid silent auth failures
         assert kwargs["name"] == "可灵账号"
         assert kwargs["access_key"] == "AK-new"
         assert kwargs["secret_key"] == "SK-new"
@@ -204,15 +205,16 @@ class TestKlingTwoSecretCredential:
             )
         assert resp.status_code == 204
         kwargs = mock_repo.update.await_args.kwargs
+        # Provided keys get leading/trailing whitespace stripped; fields not provided do not go into kwargs (existing values kept)
         assert kwargs["secret_key"] == "SK-rotated"
         assert "access_key" not in kwargs
 
 
 class TestCredentialGroupSwitch:
-    """凭证切组自动清空：完整覆盖某组即视为切组，自动清空其它组字段。"""
+    """Credential group switch auto-clear: fully covering a group counts as a group switch, and the fields of the other groups are cleared automatically."""
 
     def test_update_switch_to_dual_secret_clears_api_key(self):
-        """先存 api_key，再完整提交 access_key+secret_key → api_key 被清空。"""
+        """Store api_key first, then fully submit access_key+secret_key → api_key is cleared."""
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=_fake_cred(provider="kling", api_key="AK-old"))
@@ -229,7 +231,7 @@ class TestCredentialGroupSwitch:
         assert kwargs["api_key"] is None
 
     def test_update_switch_to_api_key_clears_dual_secret(self):
-        """反向切换：完整提交 api_key → access_key/secret_key 被清空。"""
+        """Reverse switch: fully submitting api_key → access_key/secret_key are cleared."""
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=_fake_kling_cred())
@@ -246,7 +248,7 @@ class TestCredentialGroupSwitch:
         assert kwargs["secret_key"] is None
 
     def test_update_both_groups_submitted_rejected(self):
-        """一次提交同时完整覆盖两组：拒绝，凭证行不变。"""
+        """One submission fully covering both groups at once: rejected, the credential row is unchanged."""
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=_fake_kling_cred())
@@ -260,7 +262,7 @@ class TestCredentialGroupSwitch:
         mock_repo.update.assert_not_awaited()
 
     def test_update_partial_submission_does_not_clear(self):
-        """未完整覆盖任何组（仅轮换 secret_key）：不触发清空，其余字段保持原值。"""
+        """No group fully covered (only rotating secret_key): no clearing is triggered and the other fields keep their values."""
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=_fake_kling_cred())
@@ -277,7 +279,7 @@ class TestCredentialGroupSwitch:
         assert "access_key" not in kwargs
 
     def test_update_name_only_does_not_clear(self):
-        """存量两组并存的凭证行：仅改名/改 base_url 不触发清空，两组字段都不动。"""
+        """Existing credential row with both groups present: only renaming / changing base_url does not trigger clearing, and neither group's fields change."""
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=_fake_kling_cred())
@@ -292,7 +294,7 @@ class TestCredentialGroupSwitch:
         assert kwargs == {"name": "改名"}
 
     def test_create_both_groups_submitted_rejected(self):
-        """创建端点同样拒绝一次提交同时完整覆盖两组，且不落盘。"""
+        """The create endpoint likewise rejects one submission fully covering both groups, and nothing is persisted."""
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.create = AsyncMock(return_value=_fake_kling_cred())
@@ -305,7 +307,7 @@ class TestCredentialGroupSwitch:
         mock_repo.create.assert_not_awaited()
 
     def test_provider_without_credential_groups_unaffected(self):
-        """未声明 credential_groups 的 provider（回归）：更新 api_key 不触发任何清空逻辑。"""
+        """A provider without declared credential_groups (regression): updating api_key triggers no clearing logic."""
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=_fake_cred(provider="gemini-aistudio"))
@@ -320,9 +322,10 @@ class TestCredentialGroupSwitch:
         assert kwargs == {"api_key": "AIza-new"}
 
     def test_update_rotate_active_group_on_coexistence_row_preserves_other(self):
-        """存量共存行（两组凭证并存）上例行轮换 api_key：不视为切组，另一组休眠凭证不被清空。"""
+        """Routine api_key rotation on an existing coexistence row (both groups present): not treated as a group switch, and the other group's dormant credential is not cleared."""
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
+        # A coexistence row that could be created before this feature shipped: api_key and access_key/secret_key both kept
         mock_repo.get_by_id = AsyncMock(
             return_value=_fake_kling_cred(api_key="AK-old", access_key="AK-legacy", secret_key="SK-legacy")
         )
@@ -339,7 +342,7 @@ class TestCredentialGroupSwitch:
         assert "secret_key" not in kwargs
 
     def test_update_mixed_group_fields_rejected(self):
-        """一次提交横跨两组（api_key + secret_key）：拒绝，不静默丢弃已填字段，凭证行不变。"""
+        """One submission spanning both groups (api_key + secret_key): rejected, the filled fields are not silently dropped, and the credential row is unchanged."""
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=_fake_kling_cred())
@@ -353,7 +356,7 @@ class TestCredentialGroupSwitch:
         mock_repo.update.assert_not_awaited()
 
     def test_create_mixed_group_fields_rejected(self):
-        """创建端点同样拒绝横跨多组的提交（api_key + access_key），且不落盘。"""
+        """The create endpoint likewise rejects a submission spanning several groups (api_key + access_key), and nothing is persisted."""
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.create = AsyncMock(return_value=_fake_kling_cred())
@@ -366,7 +369,7 @@ class TestCredentialGroupSwitch:
         mock_repo.create.assert_not_awaited()
 
     def test_update_nonexistent_credential_returns_404_before_ambiguity(self):
-        """凭证不存在时优先返回 404，而非切组歧义的 422。"""
+        """A missing credential returns 404 first, not the 422 for an ambiguous group switch."""
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=None)

@@ -59,6 +59,8 @@ async def export_jianying_draft(
     caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[JianyingDraftToolValue]:
+    # The JianYing draft service depends on pyJianYingDraft and the presentation model read side, so it is imported
+    # only when called.
     from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
 
     value = request.value

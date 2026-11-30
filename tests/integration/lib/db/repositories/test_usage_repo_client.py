@@ -131,7 +131,6 @@ async def test_record_filters_by_task_batch_episode_and_client(async_session):
 
     assert await _segments(repo, UsageFilters(task_ids=("t-e2", "t-sheet"))) == {"e2", "sheet"}
     # Pending rows with a task stay hidden from the list (the task represents them), as for every other filter.
-    # 有任务的 pending 行照旧不出现在列表里（由任务代表），与其余筛选一致。
     assert await _segments(repo, UsageFilters(batch_id="b-1")) == {"e1-paid", "e1-unpriced"}
     assert await _segments(repo, UsageFilters(episode=2)) == {"e2"}
     assert await _segments(repo, UsageFilters(clients=("director",))) == {"e1-paid", "e1-unpriced"}

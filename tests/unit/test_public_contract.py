@@ -1,4 +1,4 @@
-"""公开契约行为测试：Agent 安装指引、OpenAPI 可写字段与枚举语义。"""
+"""Public contract behaviour tests: Agent installation guide, OpenAPI writable fields and enum semantics."""
 
 import pytest
 from fastapi import FastAPI
@@ -11,7 +11,7 @@ from lib.episode.source_kinds import SourceKind
 
 
 class TestAgentInstallationGuide:
-    """验证公开指引只承载外部 Agent 的安装与接线步骤。"""
+    """Check that the public guide only carries installation and wiring steps for an external Agent."""
 
     @pytest.fixture(autouse=True)
     def _load_template(self):
@@ -33,7 +33,7 @@ class TestAgentInstallationGuide:
 
 
 def _installation_guide_app() -> FastAPI:
-    """把真实的安装指引处理函数挂到 mini app 上，避免测试复制实现。"""
+    """Mount the real installation guide handler on a mini app, so the test does not copy the implementation."""
     from server.app import serve_agent_installation_guide
 
     app = FastAPI()
@@ -42,7 +42,7 @@ def _installation_guide_app() -> FastAPI:
 
 
 class TestAgentInstallationGuideEndpoint:
-    """验证安装指引端点的响应语义。"""
+    """Check the response semantics of the installation guide endpoint."""
 
     def test_returns_text_not_json(self):
         client = TestClient(_installation_guide_app())
@@ -71,7 +71,7 @@ class TestAgentInstallationGuideEndpoint:
 
 
 class TestUpdateProjectWritableFields:
-    """验证 UpdateProjectRequest 不暴露服务端必然拒绝的字段。"""
+    """Check that UpdateProjectRequest does not expose fields the server would always reject."""
 
     def test_content_mode_not_in_update_model(self):
         from server.routers.projects import UpdateProjectRequest
@@ -90,7 +90,7 @@ class TestUpdateProjectWritableFields:
 
 
 class TestEnumSemantics:
-    """验证枚举类型的取值集合与 GLOSSARY.md 一致。"""
+    """Check that the value sets of the enum types match GLOSSARY.md."""
 
     def test_content_mode_values(self):
         from typing import get_args

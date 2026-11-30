@@ -1,8 +1,11 @@
-"""资产级联重命名端到端测试：真实 ProjectManager 走 扫描 → 校验 → 落盘 全路径。
+"""End-to-end tests for cascading asset renames: a real ProjectManager runs the full scan -> validate ->
+write path.
 
-覆盖四类资产、各 content_mode 骨架的引用改写（引用数组 / speaker / mention）、script_plan 草稿、
-关联文件与版本历史迁移、NFC/NFD 冲突拒绝与 dry-run 预览一致性，以及复用同一套扫描的删除前引用预览。speaker 与 mention 不在
-DataValidator 引用扫描范围内，须直接断言改写结果，不能只看校验无新增 error。
+Covers the four asset types, reference rewrites for each content_mode skeleton (reference arrays /
+speaker / mention), script_plan drafts, migration of related files and version history, NFC/NFD conflict
+refusal and dry-run preview consistency, and the pre-deletion reference preview that reuses the same
+scan. speaker and mention are outside the DataValidator reference scan, so the rewrite results must be
+asserted directly rather than only checking that validation adds no error.
 """
 
 from __future__ import annotations
@@ -63,7 +66,9 @@ class TestRewritePayloadReferences:
         assert shot["video_prompt"]["dialogue"][0]["speaker"] == "新角色"
 
     def test_new_asset_targets_follow_the_type_they_point_at(self) -> None:
-        """并入项的 target 指向同类资产、衍生项的指向本体角色；衍生改名不碰只写本体名的 target。"""
+        """The target of a merged item points at an asset of the same type, a derivative item's points at
+        the base character; a derivative rename does not touch targets that only name the base.
+        """
         payload = {
             "new_assets": [
                 {"type": "character", "name": "小A", "decision": "merge", "target": "角色A"},
@@ -87,7 +92,7 @@ class TestRewritePayloadReferences:
         dialogue = payload["segments"][0]["video_prompt"]["dialogue"]
         assert dialogue[0]["speaker"] == "新角色"
         assert dialogue[1]["speaker"] == "路人"
-        assert count == 2
+        assert count == 2  # characters_in_segment + dialogue speaker
 
     def test_ad_reference_unit_mention(self) -> None:
         payload = ad_script()
@@ -100,7 +105,7 @@ class TestRewritePayloadReferences:
         ]
         count = rewrite_payload_references(payload, "product", "商品A", "新商品")
         assert payload["video_units"][0]["text"] == "@[新商品] 特写"
-        assert count == 2
+        assert count == 2  # products_in_shot + mention
 
     def test_reference_units_and_mentions(self) -> None:
         payload = make_reference_script()
@@ -109,7 +114,9 @@ class TestRewritePayloadReferences:
         assert count == 1
 
     def test_storyboard_scene_mentions(self) -> None:
-        """分镜画面描述里的 ``@[名称]`` 指认引用字段里的资产，改名后须仍指向同一资产。"""
+        """``@[name]`` in a storyboard description identifies an asset in the reference field, and after a
+        rename it must still point at the same asset.
+        """
         payload = drama_script()
         payload["scenes"][0]["image_prompt"]["scene"] = "@[角色A] 站在 @[场景A] 门口"
         text_form = narration_script()
@@ -129,7 +136,9 @@ class TestRewritePayloadReferences:
         assert payload["segments"][0]["characters_in_segment"] == ["咖啡师"]
 
     def test_legacy_embedded_equivalent_keys_collapsed(self) -> None:
-        """内嵌镜像里 NFC / NFD 并存时一并收编，留一条会顶着旧名带失效 sheet 路径残留。"""
+        """When NFC / NFD coexist in the embedded mirror they are folded together; keeping one would leave a
+        residue under the old name with a stale sheet path.
+        """
         nfd = unicodedata.normalize("NFD", "café")
         payload = narration_script(
             characters={
@@ -142,7 +151,9 @@ class TestRewritePayloadReferences:
         assert payload["characters"]["咖啡师"]["character_sheet"] == "characters/咖啡师.png"
 
     def test_legacy_embedded_encoding_only_rename_collapses(self) -> None:
-        """纯改编码形式的改名：胜出 key 已等于新名，另一条等价 key 仍须一并收编。"""
+        """A rename that only changes the encoding form: the winning key already equals the new name, and
+        the other equivalent key must still be folded in.
+        """
         nfd = unicodedata.normalize("NFD", "café")
         payload = narration_script(
             characters={
@@ -162,7 +173,9 @@ class TestRewritePayloadReferences:
 
 
 class TestRenameAgnosticErrors:
-    """错误指纹折叠的边界：折回新名只认确定形态，不做任意子串替换。"""
+    """Boundary of error-fingerprint folding: folding back to the new name only accepts definite shapes and
+    does no arbitrary substring replacement.
+    """
 
     @staticmethod
     def _fingerprints(*messages: ValidationMessage) -> set[Any]:
@@ -180,14 +193,18 @@ class TestRenameAgnosticErrors:
         assert self._fingerprints(renamed) == self._fingerprints(original)
 
     def test_keeps_unrelated_value_merely_containing_the_new_name(self) -> None:
-        """新名只是无关文本的子串时不得折叠，否则改写后真正新增的错误会被静默吞掉。"""
+        """When the new name is merely a substring of unrelated text it must not be folded, otherwise errors
+        truly added by the rewrite would be silently swallowed.
+        """
         renamed = ValidationMessage("val_invalid_path", {"field": "assets/甲板/图.png"})
         original = ValidationMessage("val_invalid_path", {"field": "assets/角色A板/图.png"})
         assert self._fingerprints(renamed) != self._fingerprints(original)
 
 
 def test_path_field_outside_migrated_dirs_is_left_alone() -> None:
-    """迁移范围外的路径不改写：那里的文件不会被搬，改了字段就把一条有效引用指成空。"""
+    """Paths outside the migration scope are not rewritten: files there are not moved, and changing the
+    field would point a valid reference at nothing.
+    """
     spec = ASSET_SPECS["product"]
     entry = {
         "product_sheet": "thumbnails/商品A.png",
@@ -196,6 +213,8 @@ def test_path_field_outside_migrated_dirs_is_left_alone() -> None:
 
     assert rewrite_entry_paths(entry, spec, "商品A", "新品甲") == 1
     assert entry["product_sheet"] == "thumbnails/商品A.png"
+    # The sequence-number form only migrates with files in the refs subdirectory; same-shaped files at the
+    # directory's own level are not moved, and the field must not change either
     assert entry["reference_images"] == [
         "thumbnails/商品A_1.png",
         "products/商品A_1.png",
@@ -213,11 +232,13 @@ class TestRenamedFileStem:
         assert renamed_file_stem("商品A_x", "商品A", "爆款", allow_sequence=True) is None
 
     def test_sequence_mode_rejects_stem_equal_to_name(self) -> None:
-        """序号目录里的文件都是 ``名_<n>``，stem 恰好等于资产名的文件属于别人。"""
+        """Files in the sequence directory are all ``name_<n>``; a file whose stem equals the asset name
+        exactly belongs to someone else.
+        """
         assert renamed_file_stem("商品A", "商品A", "爆款", allow_sequence=True) is None
 
     def test_name_ending_in_digits_does_not_claim_sibling_sequence_file(self) -> None:
-        """Cup_1 与 Cup 并存：Cup 的第 1 张原图 Cup_1 不是商品 Cup_1 的文件。"""
+        """Cup_1 and Cup coexist: Cup's first original image Cup_1 is not a file of the product Cup_1."""
         assert renamed_file_stem("Cup_1", "Cup_1", "X", allow_sequence=True) is None
         assert renamed_file_stem("Cup_1_1", "Cup_1", "X", allow_sequence=True) == "X_1"
         assert renamed_file_stem("Cup_1", "Cup", "X", allow_sequence=True) == "X_1"
@@ -229,7 +250,9 @@ class TestRenamedFileStem:
 
 
 def test_entry_paths_and_files_for_name_ending_in_digits(tmp_path: Path) -> None:
-    """资产名以 ``_数字`` 结尾时，路径字段改写与文件扫描都不认兄弟资产的序号文件。"""
+    """When an asset name ends in ``_digits``, neither path field rewriting nor file scanning claims a
+    sibling asset's sequence files.
+    """
     from lib.project.asset_rename import asset_files_named, plan_asset_file_renames
 
     spec = ASSET_SPECS["product"]

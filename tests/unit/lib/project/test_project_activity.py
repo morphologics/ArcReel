@@ -1,4 +1,6 @@
-"""项目活动账本：写入出口记下的时刻能原样读回，坏账本按没有账本处理。"""
+"""Project activity ledger: the moment recorded by a write exit reads back as-is, and a broken ledger is
+treated as no ledger.
+"""
 
 from __future__ import annotations
 

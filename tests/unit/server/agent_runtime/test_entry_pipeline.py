@@ -1,4 +1,4 @@
-"""Live 写入点管道：draft 累积、log_entry/log_delta 广播、精确替换。"""
+"""Live write-point pipeline: draft accumulation, log_entry/log_delta broadcast, exact replacement."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from server.agent_runtime.event_log import REPLAYED_USER_ECHO_ENTRY_UUID_KEY, RE
 
 
 class _RecordingStore:
-    """记录 append 调用并模拟 seq 分配的假事件日志存储。"""
+    """Fake event log store that records append calls and simulates seq allocation."""
 
     def __init__(self):
         self.entries: list[dict[str, Any]] = []
@@ -130,7 +130,7 @@ class TestDraftAccumulator:
         assert snapshot["content"][0]["input"] == {"command": "ls"}
 
     def test_snapshot_carries_accumulated_tool_json(self):
-        """快照携带原始 partial JSON，重连客户端以此为前缀续拼后续 delta。"""
+        """The snapshot carries the raw partial JSON; a reconnecting client uses it as the prefix to keep concatenating later deltas."""
         draft = DraftAccumulator()
         draft.apply_stream_event(_message_start())
         draft.apply_stream_event(
@@ -147,7 +147,7 @@ class TestDraftAccumulator:
         assert snapshot["tool_json"] == {0: '{"file": "a'}
 
     def test_cross_parent_delta_filtered(self):
-        """并行 subagent 流交错：非当前 parent 的增量被丢弃，不污染单槽草稿。"""
+        """Interleaved parallel subagent streams: deltas from a parent other than the current one are dropped and do not pollute the single-slot draft."""
         draft = DraftAccumulator()
         draft.apply_stream_event(_stream_event({"type": "message_start", "message": {"id": "msg_b"}}, parent="tu-b"))
         draft.apply_stream_event(
@@ -156,6 +156,7 @@ class TestDraftAccumulator:
                 parent="tu-b",
             )
         )
+        # Deltas from another parallel stream (different parent) must not be concatenated into the current draft
         stolen = draft.apply_stream_event(
             _stream_event(
                 {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "A文本"}},
@@ -239,6 +240,7 @@ class TestSessionEntryPipeline:
         assert store.entries[0]["type"] == "system"
         assert store.entries[0]["subtype"] == "agent_turn_failure"
         assert pipeline.draft.snapshot() is None
+        # Turn-end marker: the entry stream yields the terminal state on this, ensuring the last log_entry arrives first
         assert broadcasts[-1] == {"type": "log_turn_complete", "session_id": "s1"}
 
     async def test_tool_result_user_message_becomes_independent_entries(self):
@@ -285,7 +287,7 @@ class TestSessionEntryPipeline:
         assert broadcasts[0]["type"] == "log_entry"
 
     async def test_adjacent_interrupt_echo_race_produces_single_entry(self):
-        """SDK 回显与终态路径的合成中断（竞态双写）在写入点尾检去重。"""
+        """The SDK echo and the synthesized interrupt from the terminal path (racing double write) are deduplicated by a tail check at the write point."""
         pipeline, store, _broadcasts = _make_pipeline()
         await pipeline.handle_message({"type": "user", "content": "[Request interrupted by user]", "uuid": "i-1"})
         appended = await pipeline.append_interrupt()
@@ -300,8 +302,9 @@ class TestSessionEntryPipeline:
         assert store2.entries[0]["subtype"] == "interrupt"
 
     async def test_interrupted_result_without_echo_appends_typed_entry_before_turn_complete(self):
-        """回显缺席的中断：result(session_status=interrupted) 兜底产出 typed 条目，
-        且先于 log_turn_complete 广播——entry 流终态不丢中断条目。"""
+        """Interrupt with no echo: result(session_status=interrupted) produces a typed entry as a fallback,
+        broadcast before log_turn_complete, so the entry stream's terminal state does not lose the interrupt entry.
+        """
         pipeline, store, broadcasts = _make_pipeline()
         await pipeline.handle_message(
             {"type": "result", "subtype": "error_during_execution", "session_status": "interrupted"}
@@ -343,7 +346,7 @@ class TestSessionEntryPipeline:
         assert [e["type"] for e in store.entries] == ["assistant", "system"]
 
     async def test_question_answer_typed_across_messages(self):
-        """管道持有跨消息定型上下文：提问注册后，答复 tool_result 定型为答复条目。"""
+        """The pipeline holds cross-message typing context: after a question is registered, the answer tool_result is typed as an answer entry."""
         pipeline, store, _broadcasts = _make_pipeline()
         await pipeline.handle_message(
             {
@@ -365,7 +368,7 @@ class TestSessionEntryPipeline:
         assert store.entries[1]["answers"] == {"继续吗?": "继续"}
 
     async def test_transient_store_failure_retried(self):
-        """瞬时落库失败（SQLite busy 等）有界重试，避免时间线永久空洞。"""
+        """Transient persistence failures (SQLite busy, etc.) are retried a bounded number of times, avoiding permanent holes in the timeline."""
 
         class _FlakyStore(_RecordingStore):
             def __init__(self):
@@ -392,7 +395,7 @@ class TestSessionEntryPipeline:
 
 
 class TestReplayedUserEchoLink:
-    """回放副本落映射：外部行为不变（不产生条目、不广播），只多一行身份映射。"""
+    """Replayed copies record a mapping: external behavior is unchanged (no entry produced, no broadcast), just one extra identity mapping row."""
 
     def _echo(self, **extra: Any) -> dict[str, Any]:
         msg: dict[str, Any] = {
@@ -414,7 +417,7 @@ class TestReplayedUserEchoLink:
         assert broadcasts == []
 
     async def test_echo_without_sdk_uuid_is_skipped(self):
-        """SDK 未在回放副本上带 uuid：无从定位 transcript，跳过映射而非写半条。"""
+        """The SDK did not put a uuid on the replayed copy: there is no way to locate the transcript, so the mapping is skipped rather than half-written."""
         pipeline, store, _ = _make_pipeline()
 
         await pipeline.handle_message(

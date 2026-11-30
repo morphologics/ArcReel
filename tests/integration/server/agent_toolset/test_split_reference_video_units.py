@@ -35,7 +35,9 @@ def derived_reference_names(fake_ctx: ToolHarness, text: str) -> list[str]:
 
 
 def rv_character_sheet(fake_ctx: ToolHarness, name: str, *, claimed: bool) -> None:
-    """给已登记角色落一张资产图；``claimed`` 时经产物激活让清单认领它，单元据此才按 r2v 定桶。"""
+    """Put an asset sheet on a registered character; with ``claimed``, artifact activation makes the manifest claim it, and
+    only then is the unit bucketed as r2v.
+    """
     from lib.artifacts.artifact_activation import activate_artifact_target_state
 
     sheet = fake_ctx.project_path / "characters" / f"{name}.png"
@@ -50,12 +52,14 @@ def rv_character_sheet(fake_ctx: ToolHarness, name: str, *, claimed: bool) -> No
 
 
 def _reference_facts(generation_type: str, **overrides: Any):
-    """参考生视频路线某一桶的视频请求事实；字段按需覆盖。"""
+    """Video request facts for one bucket of the reference-to-video route; fields overridden as needed."""
     return make_video_request_facts(route="reference_video", generation_type=generation_type, **overrides)
 
 
 def _veo_720p_facts(set_video_request_facts) -> None:
-    """Veo 在 720p 下「带参考图仅 8 秒」：r2v 桶收窄到 [8]，i2v 桶仍是 [4, 6, 8]，两套逐 unit 档位分叉。"""
+    """Veo at 720p 'with reference images, 8 seconds only': the r2v bucket narrows to [8], the i2v bucket is still
+    [4, 6, 8]; the two per-unit tier sets diverge.
+    """
     set_video_request_facts(
         {
             "r2v": _reference_facts("r2v", supported_durations=(4, 6, 8), allowed_durations=(8,)),
@@ -65,7 +69,9 @@ def _veo_720p_facts(set_video_request_facts) -> None:
 
 
 async def test_fetch_reference_split_caps_returns_declared_slots(set_video_request_facts) -> None:
-    """unit 时长就是发给供应商的那个值，档位原样取自两桶事实（不与任何静态区间求交）。"""
+    """The unit duration is exactly the value sent to the provider; tiers are taken verbatim from the facts of both buckets
+    (not intersected with any static range).
+    """
     from server import text_generation as mod
 
     set_video_request_facts(
@@ -86,9 +92,11 @@ async def test_fetch_reference_split_caps_returns_declared_slots(set_video_reque
 
 
 async def test_fetch_reference_split_caps_splits_tiers_by_bucket(set_video_request_facts) -> None:
-    """「参考图↔时长」约束逐 unit 生效：Veo 720p 下带引用只剩 8 秒，无引用仍有 4/6/8。
+    """The 'reference image <-> duration' constraint applies per unit: under Veo 720p units with references only have 8 seconds,
+    units without still have 4/6/8.
 
-    枚举与 prompt 候选取并集——一律按带图收窄会把无引用 unit 本可申请的短档也收掉。
+    Enum and prompt candidates take the union -- always narrowing as if images were attached would also remove the short
+    tiers that unreferenced units could ask for.
     """
     from server import text_generation as mod
 
@@ -104,9 +112,10 @@ async def test_fetch_reference_split_caps_splits_tiers_by_bucket(set_video_reque
 
 
 async def test_fetch_reference_split_caps_narrows_unit_duration_cap(set_video_request_facts) -> None:
-    """上限随收窄后的档位走：海螺在 1080p 下只接受 6 秒，全集是 [6, 10]。
+    """The cap follows the narrowed tiers: Hailuo at 1080p only accepts 6 seconds, the full set is [6, 10].
 
-    不收窄的话 script_plan 会按 10 秒拆出 unit，prompt_authoring 的枚举 schema 再把它判非法。
+    Without narrowing, script_plan would split units at 10 seconds and prompt_authoring's enum schema would then judge them
+    invalid.
     """
     from server import text_generation as mod
 
@@ -118,7 +127,9 @@ async def test_fetch_reference_split_caps_narrows_unit_duration_cap(set_video_re
 
 
 async def test_fetch_reference_split_caps_drops_out_of_range_default(set_video_request_facts) -> None:
-    """收窄后落在并集外的已保存 default_duration 归 None，避免 prompt 自相矛盾。"""
+    """A saved default_duration that falls outside the union after narrowing becomes None, avoiding a self-contradictory
+    prompt.
+    """
     from server import text_generation as mod
 
     set_video_request_facts(_reference_facts("r2v", supported_durations=(4, 6, 8), allowed_durations=(8,)))
@@ -128,7 +139,9 @@ async def test_fetch_reference_split_caps_drops_out_of_range_default(set_video_r
 
 
 async def test_fetch_reference_split_caps_reports_unavailable_i2v_as_text_problem(set_video_request_facts) -> None:
-    """i2v 桶解析不出时无图档位为空、失败原样带出，带图档位照常；不用 r2v 档位顶替无图 unit。"""
+    """When the i2v bucket cannot be resolved, the no-image tiers are empty and the failure is carried through verbatim;
+    image tiers work as usual; r2v tiers do not stand in for no-image units.
+    """
     from server import text_generation as mod
 
     set_video_request_facts(
@@ -149,7 +162,9 @@ async def test_fetch_reference_split_caps_reports_unavailable_i2v_as_text_proble
 
 
 async def test_fetch_reference_split_caps_raises_typed_code_when_r2v_facts_fail(set_video_request_facts) -> None:
-    """r2v 是本路线的主桶：它解析不出即按问题码抛错，不回退到任何档位集合。"""
+    """r2v is this route's main bucket: if it cannot be resolved, raise with the problem code, without falling back to any
+    tier set.
+    """
     from server import text_generation as mod
 
     set_video_request_facts(
@@ -167,7 +182,9 @@ async def test_fetch_reference_split_caps_raises_typed_code_when_r2v_facts_fail(
 
 
 async def test_fetch_reference_split_caps_takes_voice_settings_from_r2v_facts(set_video_request_facts) -> None:
-    """声音输入档与档位同源于 r2v 桶的这一次求值，本集的无声意图随事实走、不回退成有声。"""
+    """Voice input tiers come from the same evaluation of the r2v bucket as the duration tiers; the episode's silent intent
+    follows the facts and does not fall back to voiced.
+    """
     from server import text_generation as mod
 
     set_video_request_facts(
@@ -191,8 +208,10 @@ async def test_fetch_reference_split_caps_takes_voice_settings_from_r2v_facts(se
 
 
 async def test_reference_split_planning_reports_empty_intersection_as_incompatible(monkeypatch, db_factory) -> None:
-    """带图约束与分辨率约束交集为空时 r2v 桶按「不相容」失败码抛出。型号数据替换成自相矛盾的声明，
-    收窄仍走真实规则。"""
+    """When the intersection of image constraints and resolution constraints is empty, the r2v bucket raises with the
+    'incompatible' failure code. The model data is replaced with self-contradictory declarations; narrowing still uses the
+    real rules.
+    """
     from arcreel_catalog_core import DurationConstraints
     from lib.catalog.query import factory_snapshot
     from lib.config.resolver import ConfigResolver
@@ -219,7 +238,9 @@ async def test_reference_split_planning_reports_empty_intersection_as_incompatib
 
 
 async def test_reference_split_planning_reports_unavailable_i2v_instead_of_r2v_fallback(db_factory) -> None:
-    """只配了 r2v 模型的项目：无图 unit 执行期落 i2v 桶，规划侧不用 r2v 档位顶替，原样报 i2v 不可用。"""
+    """A project configured only with an r2v model: no-image units fall into the i2v bucket at execution; planning does not
+    substitute r2v tiers and reports i2v unavailable as is.
+    """
     from lib.config.resolver import ConfigResolver
     from server.text_generation import fetch_reference_split_caps
 
@@ -236,8 +257,10 @@ async def test_reference_split_planning_reports_unavailable_i2v_instead_of_r2v_f
 
 
 async def test_reference_split_planning_accepts_five_seconds_from_i2v_facts(db_factory) -> None:
-    """不带图档位按 i2v 桶模型求值：无引用 unit 执行期落 i2v 桶，创作侧放行的秒数须与该桶模型的
-    声明一致，否则会放行 r2v 独有档位、漏掉 i2v 独有档位。"""
+    """No-image tiers are evaluated with the i2v bucket's model: unreferenced units fall into the i2v bucket at execution, so
+    the seconds the authoring side allows must match that bucket model's declaration, otherwise r2v-only tiers would be
+    allowed and i2v-only tiers missed.
+    """
     from lib.config.resolver import ConfigResolver
     from server.text_generation import fetch_reference_split_caps
 
@@ -258,7 +281,9 @@ async def test_reference_split_planning_accepts_five_seconds_from_i2v_facts(db_f
 async def test_reference_split_planning_borrows_planning_tiers_for_endpoint_fixed_buckets(
     db_factory, fixed_buckets: tuple[str, ...]
 ) -> None:
-    """端点固定的桶没有档位可借，拆分仍按共享的规划档位出篇幅；另一桶照常按自己的事实收窄。"""
+    """A bucket with a fixed endpoint has no tiers to borrow; the split still sizes by the shared planning tiers; the other
+    bucket narrows by its own facts as usual.
+    """
     from lib.config.resolver import ConfigResolver
     from lib.generation.video_request_facts import ENDPOINT_FIXED_PLANNING_DURATIONS
     from server.text_generation import fetch_reference_split_caps
@@ -288,8 +313,10 @@ async def test_split_reference_video_units_dry_run(fake_ctx: ToolHarness, video_
     assert out.problem is None, out
     prompt_text = said(out)
     assert "DRY RUN" in prompt_text
+    # Episode number, asset candidates and capability constraints go into the prompt; the writing syntax spec is injected with them
     assert "第 1 集" in prompt_text
     assert "张三" in prompt_text
+    # The cap is the maximum of the union of the two per-unit tier sets, derived from capability resolution
     assert "8 秒" in prompt_text
     assert "紧跟它所对应的那句动作" in prompt_text
 
@@ -297,7 +324,9 @@ async def test_split_reference_video_units_dry_run(fake_ctx: ToolHarness, video_
 async def test_split_reference_video_units_happy_derives_structure(
     fake_ctx: ToolHarness, monkeypatch, video_request_facts
 ) -> None:
-    """happy path：LLM 只写扁平正文，正文逐字落盘，只有 unit_id 由工具机械派生。"""
+    """happy path: the LLM only writes flat text, the text is persisted verbatim, only unit_id is mechanically derived by
+    the tool.
+    """
     from server import text_generation as mod
 
     rv_source(fake_ctx)
@@ -314,8 +343,10 @@ async def test_split_reference_video_units_happy_derives_structure(
 
     saved = json.loads(rv_script_plan_path(fake_ctx).read_text(encoding="utf-8"))
     unit = saved["units"][0]
+    # The fixture script already used E1S01: numbers in this episode are only allocated, never reused; units start at 2
     assert unit["unit_id"] == "E1U2"
     assert unit["text"] == text
+    # Reference images are not persisted: the read side always derives them from @[name] in the text
     assert "references" not in unit
     assert derived_reference_names(fake_ctx, unit["text"]) == ["张三", "村口"]
     assert unit["source_text"] == _RV_NOVEL
@@ -341,7 +372,9 @@ async def test_reference_plan_normalizes_model_braces_before_validating_and_savi
 async def test_split_reference_video_units_issues_unit_ids_after_the_highest_used_number(
     fake_ctx: ToolHarness, monkeypatch, video_request_facts
 ) -> None:
-    """unit_id 由服务端按数组顺序发号，取本集用过的最大号之后：LLM 不写 id，也就不存在重复 / 错集号 / 复用可写。"""
+    """unit_id is issued by the server in array order, after the highest number used in this episode: the LLM writes no id,
+    so duplicates / wrong episode numbers / reuse are impossible.
+    """
     rv_source(fake_ctx)
     fake_ctx.pm.mirror_to_disk()
     units = [rv_unit("@[张三] 起身"), rv_unit("@[张三] 出门")]
@@ -356,7 +389,9 @@ async def test_split_reference_video_units_issues_unit_ids_after_the_highest_use
 async def test_split_reference_video_units_derives_dialogue_without_reference_image(
     fake_ctx: ToolHarness, monkeypatch, video_request_facts
 ) -> None:
-    """台词记号的说话人位不进参考图（画外说话的角色附参考图会诱导入画）。"""
+    """The speaker slot of dialogue markup does not go into reference images (attaching a reference image for an off-screen
+    speaker would lure them into the frame).
+    """
     rv_source(fake_ctx)
     units = [rv_unit("门开了\n@[张三]：{我来了。}")]
     out = await run_rv_split(fake_ctx, monkeypatch, units)
@@ -414,7 +449,9 @@ async def test_split_reference_video_units_reports_duration_off_reference_tier(
 async def test_split_reference_video_units_locates_the_unit_when_its_i2v_tiers_are_unknown(
     fake_ctx: ToolHarness, monkeypatch, set_video_request_facts
 ) -> None:
-    """无图 unit 的 i2v 事实解析不出时，违约带该 unit 的定位，而不是落到集级聚合区。"""
+    """When a no-image unit's i2v facts cannot be resolved, the violation carries that unit's location instead of landing in
+    the episode-level aggregate.
+    """
     rv_source(fake_ctx)
     set_video_request_facts(
         {
@@ -433,8 +470,9 @@ async def test_split_reference_video_units_locates_the_unit_when_its_i2v_tiers_a
 async def test_split_reference_video_units_buckets_a_reference_without_usable_image_as_i2v(
     fake_ctx: ToolHarness, monkeypatch, set_video_request_facts, sheet: str
 ) -> None:
-    """`@` 引用的角色没有可用参考图（未生成资产图，或图在盘上但产物清单未认领）时，单元与内容确认
-    面板、执行一样落 i2v：4 秒在 i2v 档位内合法，不按带图档位 [8] 判越档。
+    """When the character referenced with `@` has no usable reference image (no asset sheet generated, or the image is on
+    disk but not claimed by the artifact manifest), the unit falls into i2v like the content review panel and execution:
+    4 seconds is valid in the i2v tiers and is not judged off-tier against the image tiers [8].
     """
     rv_source(fake_ctx)
     _veo_720p_facts(set_video_request_facts)
@@ -454,7 +492,9 @@ async def test_split_reference_video_units_buckets_a_reference_without_usable_im
 async def test_split_reference_video_units_accepts_wide_tier_without_references(
     fake_ctx: ToolHarness, monkeypatch, set_video_request_facts
 ) -> None:
-    """无 `@` 引用的 unit 不受「参考图↔时长」约束，仍可取更短的档位。"""
+    """Units without `@` references are not subject to the 'reference image <-> duration' constraint and can still take
+    shorter tiers.
+    """
     rv_source(fake_ctx)
     _veo_720p_facts(set_video_request_facts)
     out = await run_rv_split(fake_ctx, monkeypatch, [rv_unit("门被风吹开", duration=4)])
@@ -467,7 +507,7 @@ async def test_split_reference_video_units_accepts_wide_tier_without_references(
 async def test_split_reference_video_units_rejects_out_of_enum_duration(
     fake_ctx: ToolHarness, monkeypatch, video_request_facts
 ) -> None:
-    """本地校验复用动态 schema：超出 supported_durations 的 unit 时长被拦截，不落盘。"""
+    """Local validation reuses the dynamic schema: unit durations outside supported_durations are blocked, not persisted."""
     rv_source(fake_ctx)
     out = await run_rv_split(fake_ctx, monkeypatch, [rv_unit("@[张三] 起身", duration=5)])
     assert out.problem is not None
@@ -496,7 +536,7 @@ async def test_split_reference_video_units_reports_non_verbatim_source_text(
 async def test_split_reference_video_units_accepts_source_text_substring(
     fake_ctx: ToolHarness, monkeypatch, video_request_facts
 ) -> None:
-    """锚只需是源文子串：unit 是画面单元，不必覆盖整段原文。"""
+    """The anchor only needs to be a substring of the source: a unit is a visual unit and need not cover the whole passage."""
     rv_source(fake_ctx)
     units = [rv_unit("@[张三] 起身", source_text="张三在村口")]
     out = await run_rv_split(fake_ctx, monkeypatch, units)
@@ -547,7 +587,9 @@ async def test_split_reference_video_units_injects_instructions(fake_ctx: ToolHa
 async def test_split_reference_video_units_surfaces_tolerated_voice_warnings(
     fake_ctx: ToolHarness, monkeypatch, set_video_request_facts
 ) -> None:
-    """三类声音降级 warning 不阻断落盘，但随产物呈现——否则直到生成后才听得出声音打了折。"""
+    """Three classes of voice degradation warning do not block persisting but are shown with the artifact -- otherwise the
+    voice degradation would only be audible after generation.
+    """
     rv_source(fake_ctx)
     set_video_request_facts(
         _reference_facts("r2v", voice_consistency="native", max_reference_audio_count=2, model_id="m")
@@ -564,7 +606,9 @@ async def test_split_reference_video_units_surfaces_tolerated_voice_warnings(
 async def test_split_reference_video_units_names_units_without_scene_reference(
     fake_ctx: ToolHarness, monkeypatch, video_request_facts
 ) -> None:
-    """未引用场景的 unit 逐条指名：地点由模型自由决定，室内外交替的相邻 unit 会对不上。"""
+    """Units not referencing a scene are named one by one: the location is left to the model, and adjacent units alternating
+    indoor/outdoor would not match.
+    """
     rv_source(fake_ctx)
     fake_ctx.pm.project_payload["scenes"] = {"酒馆": {"description": "木质吧台"}}
     fake_ctx.pm.mirror_to_disk()
@@ -584,7 +628,9 @@ async def test_split_reference_video_units_names_units_without_scene_reference(
 async def test_split_reference_video_units_counts_this_episodes_new_scenes_as_scene_references(
     fake_ctx: ToolHarness, monkeypatch, video_request_facts
 ) -> None:
-    """只引用本集新增场景的 unit 不算未引用场景：与内容确认页把新增项叠加在资产表上的结论一致。"""
+    """Units that only reference scenes newly added in this episode do not count as unreferenced: consistent with the
+    content review page overlaying new items on the asset table.
+    """
     rv_source(fake_ctx)
     fake_ctx.pm.project_payload["scenes"] = {"酒馆": {"description": "木质吧台"}}
     fake_ctx.pm.mirror_to_disk()

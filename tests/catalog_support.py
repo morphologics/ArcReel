@@ -45,7 +45,9 @@ def set_catalog_today(monkeypatch: pytest.MonkeyPatch, day: date) -> None:
 
 
 def with_entry_changes(data: CatalogData, provider_id: str, api_model_name: str, **changes: Any) -> CatalogData:
-    """把供应商模型引用的条目按 ``dataclasses.replace`` 改写；改的是条目，引用它的其他供应商模型一并受影响。"""
+    """Rewrite the entry referenced by a provider model via ``dataclasses.replace``; it is the entry that changes, so other
+    provider models referencing it are affected too.
+    """
     listing = data.builtin_providers[provider_id]
     model = next(m for m in listing.models if m.api_model_name == api_model_name)
     target = data.entry_of(model)
@@ -78,7 +80,7 @@ def with_recommendation(
 
 
 def with_entry_facts(data: CatalogData, provider_id: str, api_model_name: str, **changes: Any) -> CatalogData:
-    """改写供应商模型所引用条目的模型事实（``facts`` 上的字段）。"""
+    """Rewrite the model facts (fields on ``facts``) of the entry referenced by a provider model."""
     listing = data.builtin_providers[provider_id]
     model = next(m for m in listing.models if m.api_model_name == api_model_name)
     target = data.entry_of(model)
@@ -91,7 +93,9 @@ def catalog_of(
     providers: Mapping[str, tuple[str, ...]],
     defaults: Mapping[str, dict[str, str]] | None = None,
 ) -> CatalogData:
-    """由条目与「供应商 → 条目引用」构造一份目录数据；供应商模型的 API 模型名取条目的官方模型名。"""
+    """Build catalog data from entries and "provider -> entry references"; a provider model's API model name is the entry's
+    official model name.
+    """
     listings = {
         provider_id: BuiltinProviderListing(
             models=tuple(BuiltinProviderModel(api_model_name=ref.partition("/")[2], entry=ref) for ref in refs),
@@ -109,7 +113,9 @@ def builtin_price(
     quantities: Mapping[str, float],
     dimensions: Mapping[str, object] | None = None,
 ) -> tuple[float, str]:
-    """内置供应商一次单请求调用在倍率 1 下的参考费用 ``(金额, 币种)``；算不出时断言失败。"""
+    """Reference cost ``(amount, currency)`` of one single-request call of a built-in provider at multiplier 1; fails an
+    assertion when it cannot be computed.
+    """
     cost = price_builtin_call(
         provider=provider_id,
         model=model,

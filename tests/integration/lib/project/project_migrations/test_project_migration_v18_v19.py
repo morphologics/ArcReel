@@ -1,4 +1,7 @@
-"""v18→v19 迁移：每集记下条目编号用过的最大号，此后的新增不再取回删掉的编号；分镜图与宫格的依据平移到不记资产名的口径，时效不变。"""
+"""v18->v19 migration: each episode records the highest entry number used, so later additions no longer reuse
+deleted numbers; storyboard image and grid bases move to a rule that does not record asset names, currency
+unchanged.
+"""
 
 from __future__ import annotations
 
@@ -54,6 +57,7 @@ async def test_schema_18_project_records_the_highest_number_without_renaming_any
 
     assert _read_json(project_dir / "project.json") == {
         **legacy,
+        # Script up to E1S2, version history up to E1S5, deletion records up to E1S7, edit timeline clips up to E1S9
         "episodes": [{**entry, "item_id_high_water": 9} for entry in legacy["episodes"]],
         "schema_version": CURRENT_SCHEMA_VERSION,
     }
@@ -61,6 +65,8 @@ async def test_schema_18_project_records_the_highest_number_without_renaming_any
     assert read_version_history(project_dir) == history_before
 
     pm = ProjectManager(tmp_path)
+    # The sample script fails self-check under the current model and batch editing would refuse; append one entry
+    # directly with the same numbering rule (batch editing's numbering is covered by its own tests)
     with pm.locked_script(project_dir.name, "episode_1.json", validate=False) as script:
         floor = pm.item_id_floor(pm.load_project(project_dir.name), script, 1)
         added = {**script["segments"][-1], "segment_id": new_item_id(script, floor=floor), "generated_assets": {}}
@@ -98,7 +104,9 @@ def _status(project_dir: Path, key: ArtifactKey) -> str:
 
 
 def _is_current_before_migration(project_dir: Path, key: ArtifactKey) -> bool:
-    """迁移前的时新性判定。读模型只服务当前 schema 的项目，此处直接比对登记与目标态。"""
+    """Currency check before migration. The read model only serves projects at the current schema, so registrations are
+    compared to the target state directly here.
+    """
     return _entries(project_dir).get(key) == TargetStatePlanner(project_dir).plan().entries.get(key)
 
 
@@ -134,6 +142,8 @@ def test_storyboards_and_grids_keep_their_currency_across_the_upgrade(tmp_path: 
         assert _status(project_dir, key) == "current"
     summary = WorkflowStateService(ProjectManager(tmp_path)).get_project_summary(project_dir.name)
     assert (summary.episodes[0].storyboards.available, summary.episodes[0].storyboards.stale) == (3, 0)
+    # The player and version restore read the frozen basis: both selected and unselected versions are rewritten to the
+    # new rule and no longer contain asset names.
     frozen = _frozen_bases(project_dir)
     assert "阿离" not in json.dumps(list(frozen.values()), ensure_ascii=False)
     for bucket, resource_id, key in (("grids", "grid_123456789abc", _GRID), ("storyboards", "E1S03", _STORYBOARD)):

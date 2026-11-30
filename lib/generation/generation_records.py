@@ -47,7 +47,6 @@ from lib.generation.request_snapshot import (
 )
 
 #: Payload keys carried into a reduced (``schema`` 0) request for tasks without a snapshot.
-#: 没有快照的任务拼简化请求（``schema`` 0）时带上的载荷键。
 _LEGACY_OPTION_KEYS = ("seed", "duration_seconds", "aspect_ratio", "resolution", "generate_audio", "service_tier")
 
 #: Width of the result thumbnail URL for images (``GET /files/…?w=``). / 图片结果缩略图 URL 的宽度。
@@ -180,7 +179,6 @@ class GenerationResult(BaseModel):
     thumbnail_url: str | None = None
     created_at: str | None = None
     #: The version record names this task (exact link); false = taken from the task result only.
-    #: 版本记录点名了本任务（精确关联）；false 表示只来自任务结果。
     linked: bool = False
 
 

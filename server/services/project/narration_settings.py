@@ -36,7 +36,9 @@ class NarrationSettingsInput:
 
 
 def validate_tts_backend(value: str) -> str:
-    """TTS 模型必须是完整的 ``provider/model``，供应商已知，且注册表登记的模型是音频模型。"""
+    """The TTS model must be a full ``provider/model``, the provider must be known, and the model registered in the
+    registry must be an audio model.
+    """
 
     pair = parse_tts_backend(value)
     if pair is None:

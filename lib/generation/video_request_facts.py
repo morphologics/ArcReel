@@ -29,6 +29,7 @@ from lib.config.resolver import (
 from lib.episode.episode_target_duration import project_episode_target_duration
 from lib.speech.character_voice import character_voice_binding
 
+#: Video routes: storyboard (first-frame driven) and reference-to-video. Problem codes are grouped by route; recorded codes are never renamed.
 VideoRoute = Literal["storyboard", "reference_video"]
 
 
@@ -52,8 +53,23 @@ def plan_capability_inputs(project: Mapping[str, object]) -> tuple[object, ...]:
 
 CONFIGURE_VIDEO_MODEL_ACTION = "configure_video_model"
 
+#: Duration options borrowed in script planning for model rows whose duration dimension is fixed by the endpoint.
+#:
+#: This is not "how many seconds this model supports" -- ArcReel does not drive that dimension, the final cut length
+#: follows the workflow. It is only the length basis script planning needs for "roughly how long one shot is": without
+#: it, shots cannot be split. Borrowing happens only inside planning (:func:`planning_durations`); UI and Agent payloads
+#: still get the empty set plus the endpoint-fixed flag. The value equals
+#: ``lib.custom_provider.duration_presets.DEFAULT_FALLBACK`` (``[4, 8]``) but the meaning differs (that one is the
+#: conservative default of the custom provider write layer), so it is not imported from there.
+#:
 ENDPOINT_FIXED_PLANNING_DURATIONS: list[int] = [4, 8]
 
+#: Planning baseline when a unit has no duration and the project has no default duration: the longest of the duration options borrowed for script planning.
+#:
+#: It does not represent any model's selectable options. It shares its source with
+#: :data:`ENDPOINT_FIXED_PLANNING_DURATIONS`, so endpoint-fixed units are planned at the same length on both the storyboard
+#: and reference routes, and on both the TTS and non-TTS paths.
+#:
 DEFAULT_PLANNED_DURATION_SECONDS = max(ENDPOINT_FIXED_PLANNING_DURATIONS)
 
 _FailureKind = Literal["missing", "invalid", "incompatible", "unavailable"]
@@ -80,9 +96,10 @@ def route_failure_code(route: VideoRoute, kind: _FailureKind) -> str:
 
 @dataclass(frozen=True)
 class ResolutionOverride:
-    """预览尚未保存的分辨率：取代项目已保存的档位（``None`` = 表单选了「自动」，按项目未存档位解析）。
+    """Preview of an unsaved resolution: replaces the project's saved option (``None`` = the form chose "auto", resolve as if the project saved no option).
 
-    只供设置页与创建向导预览编辑中的配置；执行侧与其他读侧不传，求值按已保存配置进行。
+    Only for the settings page and the creation wizard to preview a config being edited; the execution side and other
+    read sides do not pass it, evaluation uses the saved config.
     """
 
     resolution: str | None
@@ -132,11 +149,12 @@ class VideoRequestFacts:
 
 @dataclass(frozen=True, slots=True)
 class VideoRequestCostFacts:
-    """报价共用的供应商请求坐标：一份视频请求事实，加上这次申请的秒数与请求形态。
+    """Provider request coordinates shared by quotes: one set of video request facts, plus the requested seconds and request shape.
 
-    ``aspect_ratio`` 是项目的视频宽高比；``has_first_frame`` 表示请求带首帧（分镜图生视频），
-    ``reference_image_count`` 是发出的参考图张数（参考生视频）。三者与执行时构造的请求同源，提交前预估据此
-    还原一份设想的供应商请求（:meth:`provider_request`），交给调用通道按用量契约给出计量。
+    ``aspect_ratio`` is the project's video aspect ratio; ``has_first_frame`` means the request carries a first frame
+    (storyboard mode), ``reference_image_count`` is the number of reference images sent (reference-to-video). All three
+    share their source with the request built at execution; the pre-submit estimate uses them to reconstruct an imagined
+    provider request (:meth:`provider_request`) and hands it to the call channel to meter per the usage contract.
     """
 
     request_facts: VideoRequestFacts
@@ -146,10 +164,13 @@ class VideoRequestCostFacts:
     reference_image_count: int = 0
 
     def provider_request(self) -> VideoGenerationRequest:
-        """执行时会发给调用通道的请求的设想形态：图片只占位，不读文件，只用于求计量。
+        """Imagined shape of the request that would be sent to the call channel at execution: images are placeholders, no files are read; only used for metering.
 
-        分镜图生视频的首帧是按项目宽高比生成的分镜图；要求首帧时宽高比交给上游自适应的通道
-        （``first_frame_ratio_adaptive_only``），成片宽高比即分镜图的宽高比，这里因此直接写项目宽高比。
+        The first frame in storyboard mode is the storyboard image generated at the project aspect ratio; when a first frame is
+        required, aspect ratio is left to channels that adapt upstream (``first_frame_ratio_adaptive_only``), and the output
+        aspect ratio is the storyboard image's, so the project aspect ratio is written here directly. When the output has an
+        audio track and the switch is not controllable, upstream always outputs video with sound, so the audio switch is
+        written as on.
         """
         facts = self.request_facts
         return VideoGenerationRequest(
@@ -188,7 +209,7 @@ class VideoRequestCostFacts:
 
 @dataclass(frozen=True)
 class VideoRequestFactsFailure:
-    """求值失败：问题码、渲染参数与修复指引。参数键名属持久化契约，只增不改。"""
+    """Evaluation failure: problem code, render params and fix hint. Param key names are a persistence contract, only added, never changed."""
 
     code: str
     params: tuple[tuple[str, object], ...] = ()
@@ -204,12 +225,12 @@ class VideoRequestFactsFailure:
         return f"{self.code}（{params}）" if params else self.code
 
     def problem_payload(self) -> dict[str, object]:
-        """读侧问题信封：问题码、渲染参数与修复指引，Web 与 Agent 载荷同形。"""
+        """Read-side problem envelope: problem code, render params and fix hint; same shape for Web and Agent payloads."""
         return {"code": self.code, "params": self.parameters(), "action": self.action}
 
 
 class VideoRequestFactsError(ValueError):
-    """消费方在需要成功事实的阶段拿到失败时抛出；``code`` / ``params`` 可直接进结构化错误与失败编码。"""
+    """Raised when a consumer gets a failure at a stage that needs successful facts; ``code`` / ``params`` can go straight into structured errors and failure codes."""
 
     def __init__(self, failure: VideoRequestFactsFailure) -> None:
         self.failure = failure
@@ -225,7 +246,7 @@ class VideoRequestFactsError(ValueError):
 
 
 def require_video_request_facts(result: VideoRequestFacts | VideoRequestFactsFailure) -> VideoRequestFacts:
-    """取出成功事实；失败即抛 :class:`VideoRequestFactsError`。"""
+    """Take the successful facts; a failure raises :class:`VideoRequestFactsError`."""
 
     if isinstance(result, VideoRequestFactsFailure):
         raise VideoRequestFactsError(result)
@@ -233,11 +254,13 @@ def require_video_request_facts(result: VideoRequestFacts | VideoRequestFactsFai
 
 
 def planning_durations(facts: VideoRequestFacts) -> list[int]:
-    """剧本规划可选的时长档位：收窄后的档位；时长由端点固定时借 :data:`ENDPOINT_FIXED_PLANNING_DURATIONS`。
+    """Duration options selectable in script planning: the narrowed options; when the duration is fixed by the endpoint, borrow :data:`ENDPOINT_FIXED_PLANNING_DURATIONS`.
 
-    成功事实的 ``allowed_durations`` 只在端点固定时为空（收成空集是失败），本函数因此对成功事实
-    恒返回非空档位。分镜路线的剧本规划、参考路线的拆分与提示词编写都读这一处，与预检、执行同一份
-    收窄结果；借用只发生在规划内部，界面与 Agent 载荷仍拿空集加端点固定标志。
+    ``allowed_durations`` of successful facts is empty only when endpoint-fixed (narrowing to the empty set is a failure),
+    so this function always returns non-empty options for successful facts. Storyboard-route script planning,
+    reference-route splitting and prompt authoring all read this one place, the same narrowing result as preflight and
+    execution; borrowing only happens inside planning, UI and Agent payloads still get the empty set plus the
+    endpoint-fixed flag.
     """
 
     if facts.allowed_durations:
@@ -251,9 +274,10 @@ def reference_migration_durations(
     with_references: VideoRequestFacts | VideoRequestFactsFailure,
     without_references: VideoRequestFacts | VideoRequestFactsFailure,
 ) -> list[int] | None:
-    """参考路线草稿结构收编用的时长全集：r2v 与 i2v 两桶声明全集的并集；任一桶解析不出时为 None。
+    """Full duration set for absorbing reference-route draft structure: the union of the full sets declared by the r2v and i2v buckets; None when either bucket fails to resolve.
 
-    内容确认转换与 web 内容确认两个在线入口共用这一处，谁先迁移落盘都得到同一组档位成员。
+    The content review conversion and the web content review, the two online entry points, share this one place, so
+    whichever migrates and persists first, both get the same option members.
     """
 
     if isinstance(with_references, VideoRequestFacts) and isinstance(without_references, VideoRequestFacts):
@@ -262,7 +286,7 @@ def reference_migration_durations(
 
 
 def audio_switch_conflict(facts: VideoRequestFacts) -> VideoRequestFactsFailure | None:
-    """用户关闭音频但该桶的模型成片恒有声时，返回共同的问题码。"""
+    """When the user turned audio off but this bucket's model always outputs sound, return the shared problem code."""
 
     if not facts.requested_generate_audio and facts.has_audio_track and not facts.audio_switch_controllable:
         return VideoRequestFactsFailure(
@@ -531,6 +555,7 @@ def _request_durations(
             uses_end_frame=uses_end_frame,
         )
     )
+    # When both constraints exclude the same seconds, report reference images: changing resolution cannot save it.
     reference_allowed = (
         apply_duration_constraints(list(supported), constraints, uses_reference_images=True)
         if uses_reference_images

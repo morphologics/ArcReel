@@ -1,6 +1,7 @@
-"""分享提交的 HTTP 契约：本地预检、代理创建提交、状态查询与错误码落地。
+"""HTTP contract for share submissions: local pre-check, proxied submission creation, status query and error code
+mapping.
 
-官方服务出站由 respx 在 transport 层拦截。
+Outbound calls to the official service are intercepted by respx at the transport layer.
 """
 
 import asyncio
@@ -33,7 +34,7 @@ ClientFactory = Callable[..., AbstractAsyncContextManager[httpx.AsyncClient]]
 
 
 def _client_factory(session_factory: async_sessionmaker[AsyncSession]) -> ClientFactory:
-    """``base_url`` 为官方服务地址，空串即关闭。"""
+    """``base_url`` is the official service address; empty string means off."""
 
     async def session_override():
         async with session_factory() as session:
@@ -63,7 +64,7 @@ async def client_factory(session_factory: async_sessionmaker[AsyncSession]) -> C
 
 @pytest.fixture
 async def concurrent_client_factory(concurrent_session_factory: async_sessionmaker[AsyncSession]) -> ClientFactory:
-    """请求各用独立连接，用于并发写入。"""
+    """Each request uses its own connection, for concurrent writes."""
     return _client_factory(concurrent_session_factory)
 
 
@@ -204,7 +205,6 @@ async def test_submission_error_code_lands_in_local_response(
     assert response.status_code == status
     body = response.json()
     # YouReel (G4): the local i18n key is the machine code; the remote code is in params
-    # YouReel（G4）：本地 i18n key 即机器码；远端码在 params 里
     assert body.pop("code").startswith("official_service_error")
     assert body.pop("params")["code"] == code
     assert body == {"detail": detail, "diagnostic": {"official_service": {"code": code, "params": params}}}
@@ -258,6 +258,7 @@ async def test_status_refresh_lands_in_local_response(client_factory: ClientFact
             status = remote.get(f"{SUBMISSIONS_URL}/{TOKEN}").respond(200, json=_status_body("merged"))
             merged = await client.get("/market/submissions")
             assert status.call_count == 1
+        # Adopted is a terminal state; later page visits no longer query.
         after = await _list_without_outbound(client)
     assert [(s["endpoint_id"], s["status"], s["pr_url"], s["stale"]) for s in merged.json()["submissions"]] == [
         (endpoint_id, "merged", PR_URL, False)
@@ -294,6 +295,8 @@ async def test_status_for_another_submission_is_not_recorded(client_factory: Cli
             other = {**_status_body("merged", slug="other"), "token": "c" * 32}
             remote.get(f"{SUBMISSIONS_URL}/{TOKEN}").respond(200, json=other)
             response = await client.get("/market/submissions")
+        # The returned submission is not the one queried: keep the local record and mark it as not refreshed; later queries
+        # still use the original token.
         with respx.mock(assert_all_called=True) as remote:
             again = remote.get(f"{SUBMISSIONS_URL}/{TOKEN}").respond(200, json=_status_body())
             await client.get("/market/submissions")
@@ -340,7 +343,9 @@ async def test_literal_credentials_block_sharing_without_outbound(client_factory
 
 
 async def _checked_credential_paths(client_factory: ClientFactory, definition: dict[str, Any]) -> list[str]:
-    """保存定义后预检并提交，确认两者都不出站、提交被拒；返回凭证诊断的定位路径。"""
+    """Save the definition, then pre-check and submit, confirming neither goes outbound and the submission is rejected;
+    return the locating paths of the credential diagnostics.
+    """
     async with client_factory() as client:
         saved = await client.post("/custom-endpoints", json=definition)
         assert saved.status_code == 201, saved.text
@@ -358,9 +363,15 @@ async def _checked_credential_paths(client_factory: ClientFactory, definition: d
 async def test_credential_in_comfyui_workflow_blocks_sharing_without_outbound(client_factory: ClientFactory):
     definition = comfyui_endpoint_definition()
     inputs = definition["workflow"]["6"]["inputs"]
+    # The workflow is embedded as is, without template rendering: secrets a node needs can only be written in as
+    # literals, and sharing would make them public with the definition.
     inputs["api_key"] = "sk-live-abcdef"
+    # Credentials at any depth of structured input are intercepted too: dict inside list inside dict.
     inputs["config"] = {"providers": [{"name": "main", "authToken": "tok-123"}], "client_secret": "s3cret"}
+    # Lists under a credential name are intercepted item by item.
     inputs["api_keys"] = ["sk-a", ""]
+    # Only tokenized fragments of key names are checked: input names like tokenizer and long model file names do not
+    # match.
     inputs["tokenizer"] = "flux1-dev-fp8-e4m3fn-2024"
     assert await _checked_credential_paths(client_factory, definition) == [
         "workflow.6.inputs.api_key",
@@ -372,6 +383,8 @@ async def test_credential_in_comfyui_workflow_blocks_sharing_without_outbound(cl
 
 async def test_credential_in_declarative_request_body_blocks_sharing(client_factory: ClientFactory):
     definition = custom_endpoint_definition()
+    # The request body template becomes public with the definition; values referenced by placeholders are not
+    # credentials.
     definition["submit"]["body"]["options"] = {"auth": [{"token": "tok-live-123"}], "session_token": "{{ model }}"}
     assert await _checked_credential_paths(client_factory, definition) == ["submit.body.options.auth[0].token"]
 
@@ -398,6 +411,8 @@ async def test_authorization_headers_block_sharing(client_factory: ClientFactory
 
 async def test_credential_shaped_header_values_block_sharing(client_factory: ClientFactory):
     definition = custom_endpoint_definition()
+    # Header values are judged separately by literal credential shape: key-like values under custom header names match,
+    # ordinary values do not.
     definition["poll"]["headers"] = {
         "X-Goog-Key": "AIzaSyD1234567890abcdefgh",
         "Content-Type": "application/json",
@@ -420,6 +435,8 @@ async def test_credential_in_declarative_result_request_blocks_sharing(client_fa
 
 async def test_credential_in_declarative_url_query_blocks_sharing(client_factory: ClientFactory):
     definition = custom_endpoint_definition()
+    # Query strings are judged by parameter name: literal values of credential-named parameters match, placeholder
+    # values and ordinary parameters do not.
     definition["submit"]["url"] = "{{ base_url }}/v1/video/create?model={{ model }}&access_token=tok-live-123"
     definition["poll"]["url"] = "{{ base_url }}/v1/video/fetch/{{ task_id }}?session_token={{ model }}&lang=zh"
     assert await _checked_credential_paths(client_factory, definition) == ["submit.url"]
@@ -427,6 +444,8 @@ async def test_credential_in_declarative_url_query_blocks_sharing(client_factory
 
 async def test_response_extract_paths_are_not_credentials(client_factory: ClientFactory):
     definition = custom_endpoint_definition()
+    # extract keys are value names and values are JSONPaths, not part of the request: value names like output_tokens are
+    # not false positives.
     definition["poll"]["extract"]["usage"] = {"output_tokens": ["$.usage.output_tokens"]}
     async with client_factory() as client:
         saved = await client.post("/custom-endpoints", json=definition)
@@ -441,6 +460,7 @@ async def test_concurrent_submissions_for_one_endpoint_both_succeed(concurrent_c
     both_arrived = asyncio.Barrier(2)
 
     async def accept(request: httpx.Request) -> httpx.Response:
+        # Both requests persist only after each gets the official service's result; neither local record existed before.
         await both_arrived.wait()
         return httpx.Response(201, json=_status_body())
 
@@ -466,6 +486,7 @@ async def test_status_refresh_does_not_overwrite_a_newer_submission(concurrent_c
     resubmitted = asyncio.Event()
 
     async def old_status(request: httpx.Request) -> httpx.Response:
+        # While a status query with the old token is in flight, the same endpoint completed a new submission.
         refreshing.set()
         await resubmitted.wait()
         return httpx.Response(200, json=_status_body("closed"))
@@ -489,6 +510,8 @@ async def test_status_refresh_does_not_overwrite_a_newer_submission(concurrent_c
                     resubmitted.set()
                 await listing
         assert created.status_code == 200
+        # When the official service is unreachable the list shows locally saved values: these should be the new
+        # submission's token and status, not the old token's query result.
         with respx.mock(assert_all_called=True) as remote:
             latest = remote.get(f"{SUBMISSIONS_URL}/{new_token}").mock(side_effect=httpx.ConnectError("down"))
             response = await client.get("/market/submissions")
@@ -499,7 +522,7 @@ async def test_status_refresh_does_not_overwrite_a_newer_submission(concurrent_c
 
 
 async def _list_without_outbound_after_merge(client: httpx.AsyncClient) -> list[dict[str, Any]]:
-    """把唯一的开放中提交刷新为已采纳，再确认之后的列表不再出站。"""
+    """Refresh the only open submission to adopted, then confirm later lists no longer go outbound."""
     with respx.mock(assert_all_called=True) as remote:
         remote.get(f"{SUBMISSIONS_URL}/{TOKEN}").respond(200, json=_status_body("merged"))
         await client.get("/market/submissions")

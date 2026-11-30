@@ -1,18 +1,23 @@
-"""分集规划的有效每集目标体量：显式 ``episode_target_units`` 优先，否则按单集目标时长折算。
+"""Effective per-episode target size for episode planning: an explicit ``episode_target_units`` takes precedence, otherwise converted from the per-episode target duration.
 
-分集规划决定「每集塞多少原文」，脚本规划决定「已切好的一集拆多少个单元」。本模块把两个阶段
-使用的项目设置收敛成一个「有效目标体量」：
+Episode planning decides "how much source goes into each episode", the script plan decides "how many units an
+already-cut episode is split into". This module unifies the project settings used by the two stages into one
+"effective target size":
 
-- ``episode_target_units`` 显式设置时优先——它是用户直接给的体量，不需要也不应该再折算；
-- 否则 ``episode_target_duration`` 非 ``None`` 时按口播语速折算出阅读单位数，语速取自
-  :mod:`lib.speech.speech_rate`，与脚本规划口播时长估算共用同一真相源（含项目级覆盖），两个阶段
-  不会各按一套语速走；
-- 两者都没有时返回 ``None``，调用方维持「按短视频节奏自行把握」的现状。
+- When ``episode_target_units`` is set explicitly it takes precedence: it is a size given directly by the user and
+  need not and should not be converted again;
+- Otherwise, when ``episode_target_duration`` is not ``None``, it is converted into reading units at the spoken
+  speech rate, taken from :mod:`lib.speech.speech_rate`, the same source of truth (including project-level
+  overrides) as the script plan's spoken duration estimate, so the two stages do not each use their own rate;
+- When neither is set it returns ``None``, and callers keep the status quo of "judge it yourself at short-video pace".
 
-折算值始终带 ``source`` 标明来源，供 prompt 与工具返回的核对材料写明「这是按时长折算的」：
-折算与显式设置的可信度不同（前者叠了一层语速估算），主 Agent 核对体量偏差时需要能区分，
-否则会把折算值当成用户给的硬指标。drama 的原文不逐字口播（原文含叙述、成片只播台词），
-同一公式对它只是粗略换算，因此措辞一律写成软目标、允许浮动，不写成精确对应。
+The converted value always carries ``source`` stating where it came from, so the check material returned by prompts
+and tools can say "this was converted from duration": converted and explicit values have different reliability (the
+former adds a layer of speech-rate estimation), and the main Agent must be able to tell them apart when checking
+size deviations, otherwise it would treat the converted value as a hard target given by the user. Drama source is
+not read aloud word for word (the source contains narrative, the final cut only plays dialogue lines), so the same
+formula is only a rough conversion for it; the wording is therefore always a soft target that allows variation,
+never an exact correspondence.
 """
 
 from __future__ import annotations
@@ -25,15 +30,19 @@ from lib.episode.episode_target_duration import project_episode_target_duration
 from lib.infra.text_metrics import reading_unit_noun
 from lib.speech.speech_rate import project_speech_rate_override, speech_rate_units_per_second
 
+#: Top-level ``project.json`` field name of the per-episode target size (reading units, interpreted per ``source_language``).
+#: The field name is also hard-coded in the ``patch_project`` allowlist description of the ``manage-project`` skill (a machine contract),
+#: kept from drifting by a mirror test.
 EPISODE_TARGET_UNITS_FIELD: str = "episode_target_units"
 
 
 def project_episode_target_units(project: Mapping[str, Any] | None) -> int | None:
-    """从 project.json 解析显式每集目标体量，未填 / 脏值 / 小于 1 一律返回 ``None``。
+    """Parse the explicit per-episode target size from project.json; unset / dirty / less than 1 all return ``None``.
 
-    只接受 ``int``：阅读单位是可数量纲。``bool`` 是 ``int`` 子类，显式排除，避免 JSON 里的
-    ``true`` 被当成「每集 1 个字」。写入侧（``patch_project`` 的正整数设置白名单）已按同一
-    把尺拒绝非法值，这里的守卫是对手改 project.json 与历史脏数据的读时兜底。
+    Only ``int`` is accepted: reading units are a countable quantity. ``bool`` is a subclass of ``int`` and is explicitly
+    excluded, so a JSON ``true`` is not taken as "1 character per episode". The write side (the positive-integer
+    settings allowlist of ``patch_project``) already rejects invalid values by the same yardstick; this guard is a
+    read-time fallback against hand-edited project.json and historical dirty data.
     """
     if not isinstance(project, Mapping):
         return None
@@ -45,11 +54,12 @@ def project_episode_target_units(project: Mapping[str, Any] | None) -> int | Non
 
 @dataclass(frozen=True)
 class EpisodeTargetVolume:
-    """分集规划的有效每集目标体量及其来源。
+    """Effective per-episode target size for episode planning and where it came from.
 
-    ``source`` 为 ``"units"`` 时来自用户显式设置的 ``episode_target_units``，``seconds`` 与
-    ``units_per_second`` 均为 ``None``；为 ``"duration"`` 时 ``units`` 是折算结果，两个字段
-    分别记下折算所用的目标时长与语速，供措辞里写明换算过程。
+    When ``source`` is ``"units"`` it comes from the user's explicit ``episode_target_units``, and ``seconds`` and
+    ``units_per_second`` are both ``None``; when it is ``"duration"``, ``units`` is the converted result and the two
+    fields record the target duration and speech rate used for the conversion, so the wording can spell out the
+    conversion.
     """
 
     units: int
@@ -64,12 +74,13 @@ def resolve_episode_target_volume(
     *,
     language: str | None,
 ) -> EpisodeTargetVolume | None:
-    """解析分集规划的有效每集目标体量：显式 > 时长折算 > ``None``。
+    """Resolve the effective per-episode target size for episode planning: explicit > converted from duration > ``None``.
 
-    ``language`` 是项目 ``source_language``，决定阅读单位的量词与折算语速（未登记 / 缺失
-    语言按 :mod:`lib.speech.speech_rate` 的默认回退）。折算口径为「目标秒数 × 语速」并四舍五入；
-    合法区间下界（10 秒 × 0.001 单位 / 秒）会舍到 0，故取 1 作下限——目标体量为 0 对规划
-    没有可用语义。
+    ``language`` is the project's ``source_language``, which determines the reading unit's measure word and the
+    conversion speech rate (unregistered / missing languages use the default fallback of
+    :mod:`lib.speech.speech_rate`). The conversion is "target seconds × speech rate", rounded; the lower bound of the
+    valid range (10 seconds × 0.001 units / second) would round to 0, so 1 is used as the floor: a target size of 0 has
+    no usable meaning for planning.
     """
     unit_noun = reading_unit_noun(language)
     explicit = project_episode_target_units(project)

@@ -1,9 +1,9 @@
-"""ledger 直驱缝测试：直接驱动记账括号 / resume / Agent 轮次 / union 分发。
+"""Ledger direct-drive seam tests: drive the accounting bracket / resume / Agent turns / union dispatch directly.
 
-特征化矩阵（tests/test_accounting_characterization.py）从生成器公开方法端到端锁落库行为；
-本文件补齐矩阵覆盖不到的 CM 契约语义：块内 call_id 可用、漏调成功声明抛 RuntimeError、
-Exception 翻 failed（可识别的失败类别另落 error_code + error_params）后重抛、记账失败不吞原异常、
-CancelledError 结算 cancelled 后重抛。
+The characterization matrix (tests/test_accounting_characterization.py) pins the persisted behaviour end to end from the generator's public methods;
+this file fills in the CM contract semantics the matrix cannot reach: call_id usable inside the block, a missing success declaration raises RuntimeError,
+Exception flips to failed (recognizable failure kinds also record error_code + error_params) and re-raises, an accounting failure does not swallow the original exception,
+CancelledError settles as cancelled and re-raises.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ _HTTP_REQUEST = httpx.Request("POST", "https://provider.example/v1/videos")
 
 
 def _download_error_from_status(status: int) -> ArtifactDownloadError:
-    """产物下载失败：状态码在它包裹的下载异常上，分类沿 ``__cause__`` 取。"""
+    """Artifact download failure: the status code is on the download exception it wraps; classification follows ``__cause__``."""
     exc = ArtifactDownloadError(detail=f"{status} response")
     exc.__cause__ = httpx.HTTPStatusError(
         f"{status} response",
@@ -93,6 +93,7 @@ class TestSettlementDispatch:
         assert s.usage_tokens == 8
 
     def test_audio_reports_raw_text_and_records_character_count(self) -> None:
+        # Semantic transcription ①: the raw text goes to the calculator to count characters; usage_tokens records the raw character count
         s = _settlement_from_result("audio", _AudioResult(text="念" * 25_000))
         assert s.usage_tokens == 25_000
         assert [usage.text for usage in s.usage] == ["念" * 25_000]
@@ -118,6 +119,7 @@ class TestSettlementDispatch:
         assert price_usage(table, usage, multiplier=1.0) == Priced(pytest.approx(0.0021), "CNY")
 
     def test_video_transcribes_duration_to_billed(self) -> None:
+        # Semantic transcription ②: the backend's actual billed duration → billed_duration_seconds (overrides the requested duration)
         s = _settlement_from_result("video", _VideoResult(duration_seconds=15, generate_audio=False))
         assert s.billed_duration_seconds == 15
         assert s.generate_audio is False
@@ -132,6 +134,7 @@ class TestSettlementDispatch:
         ]
 
     def test_text_fallback_reports_one_usage_per_billed_request(self) -> None:
+        # Requests dropped along the fallback chain were billed too: each request produces its own usage, and billing lands the context tier per request
         kept = _text_result(input_tokens=100, output_tokens=50)
         merge_billed_usage(kept, _text_result(input_tokens=70, output_tokens=10, cache_read_tokens=30))
 
@@ -169,6 +172,7 @@ class TestRecordBracket:
             async with ledger.record(project_name="demo", call_type="text", model="m", provider="anthropic"):
                 pass
 
+        # Success not declared → not finished, the row stays pending (not flipped to success/failed)
         row = await _only_row(db_factory)
         assert row.status == "pending"
 
@@ -194,6 +198,7 @@ class TestRecordBracket:
 
         assert caught, "expected CancelledError to propagate"
 
+        # Cancel settlement: zero cost flipped to cancelled, no pending left and not counted as a failure
         row = await _only_row(db_factory)
         assert row.status == "cancelled"
         assert row.cost_amount == 0.0
@@ -203,7 +208,7 @@ class TestRecordBracket:
     async def test_cancel_during_success_settlement_lands_the_write_then_reraises(
         self, db_factory: async_sessionmaker, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """取消打在成功结算的写入上：写入照常落地（真实费用），取消随后传播，行不留 pending。"""
+        """Cancellation hits the success settlement write: the write still lands (real cost), then the cancellation propagates and the row does not stay pending."""
         ledger = Ledger(session_factory=db_factory)
         outer = asyncio.current_task()
         assert outer is not None
@@ -214,6 +219,7 @@ class TestRecordBracket:
             nonlocal write_done
             if kwargs.get("status") is CallStatus.SUCCESS:
                 outer.cancel()
+                # Deliver the cancellation to the outer layer first, then delay the write by one tick: if the outer layer re-raises without waiting for the write, the assertions below run before the write completes.
                 await asyncio.sleep(0.05)
             await real_finish_call(repo, *args, **kwargs)
             write_done = True
@@ -234,7 +240,7 @@ class TestRecordBracket:
     async def test_cancel_during_open_write_settles_cancelled_then_reraises(
         self, db_factory: async_sessionmaker, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """取消打在开账写入上（pending 行已提交、id 尚未返回）：等写入落地后按 cancelled 结算再传播取消。"""
+        """Cancellation hits the open-entry write (pending row committed, id not yet returned): wait for the write to land, settle as cancelled, then propagate the cancellation."""
         publisher = _RecordingPublisher()
         ledger = Ledger(session_factory=db_factory, publish_change=publisher)
         real_start_call = UsageRepository.start_call
@@ -274,7 +280,7 @@ class TestRecordBracket:
     async def test_cancellation_settlement_failure_still_reraises_cancellation(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """取消分支记账写入自身抛异常时，取消必须照常冒泡（行留 pending 交兜底处理）。"""
+        """When the accounting write in the cancel branch itself raises, the cancellation must still bubble up (the row stays pending for the fallback sweep)."""
 
         class _BoomOnCancelRepo:
             def __init__(self, _session: Any) -> None:
@@ -323,7 +329,7 @@ class TestRecordBracket:
     async def test_generate_audio_stays_null_unless_the_caller_declares_it(
         self, db_factory: async_sessionmaker
     ) -> None:
-        """``generate_audio`` 只对视频有意义：调用方不声明就留空，不给非视频行填一个默认值。"""
+        """``generate_audio`` only means something for video: left empty unless the caller declares it, no default filled in for non-video rows."""
         ledger = Ledger(session_factory=db_factory)
         async with ledger.record(project_name="demo", call_type="image", model="m", provider="gemini-aistudio") as call:
             call.success(_ImgResult())
@@ -398,7 +404,7 @@ class TestRecordBracket:
     async def test_accounting_failure_does_not_swallow_original_exception(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """失败分支记账写入自身抛异常时，必须让原异常照常冒泡（不被记账错误遮蔽）。"""
+        """When the accounting write in the failure branch itself raises, the original exception must still bubble up (not masked by the accounting error)."""
 
         class _BoomOnFailRepo:
             def __init__(self, _session: Any) -> None:
@@ -419,12 +425,13 @@ class TestRecordBracket:
 
         ledger = Ledger(session_factory=lambda: _dummy_session())
 
+        # The original exception is ValueError; the accounting failure branch's RuntimeError is swallowed (only logged) and the ValueError bubbles up
         with pytest.raises(ValueError, match="original"):
             async with ledger.record(project_name="demo", call_type="text", model="m", provider="anthropic"):
                 raise ValueError("original")
 
     async def test_success_write_failure_flips_failed_and_reraises(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """call.success() 已声明，但成功结算写入本身抛异常时，须尝试翻 failed 而非永久留 pending。"""
+        """call.success() was declared but the success settlement write itself raises: it must try to flip to failed instead of staying pending forever."""
 
         statuses: list[str] = []
 
@@ -495,7 +502,7 @@ class TestResumeAndAgentTurn:
     async def test_resume_failed_lands_the_raw_message_of_the_expired_exception(
         self, db_factory: async_sessionmaker
     ) -> None:
-        """续跑过期的失败原文只有调用方手上有；不传就只剩一个裸「失败」。"""
+        """Only the caller holds the raw failure text of an expired resume; if it is not passed, only a bare "failed" remains."""
         call_id = await self._seed_pending_video(db_factory)
         ledger = Ledger(session_factory=db_factory)
         expired = ResumeExpiredError(job_id="job-1", provider="ark")
@@ -506,10 +513,11 @@ class TestResumeAndAgentTurn:
         row = await _only_row(db_factory)
         assert row.status == "failed"
         assert row.error_message == str(expired)
+        # The expired exception carries neither an HTTP status nor an upstream error code, so classification finds nothing; the read side shows the raw text.
         assert (row.error_code, row.error_params) == (None, None)
 
     async def test_resume_failed_classifies_the_exception_it_is_given(self, db_factory: async_sessionmaker) -> None:
-        """认得出类别的异常在 resume 路径也落码，与记账括号同一口径。"""
+        """Exceptions with a recognizable kind also record a code on the resume path, the same measure as the accounting bracket."""
         call_id = await self._seed_pending_video(db_factory)
         ledger = Ledger(session_factory=db_factory)
         exc = httpx.HTTPStatusError(
@@ -526,7 +534,7 @@ class TestResumeAndAgentTurn:
         assert row.error_message == str(exc)
 
     async def test_resume_failed_takes_a_plain_failure_text(self, db_factory: async_sessionmaker) -> None:
-        """派发前判死的出口手上没有异常，只有一段原文——照落，无码。"""
+        """The exit judged dead before dispatch has no exception, only a piece of raw text: stored as is, with no code."""
         call_id = await self._seed_pending_video(db_factory)
         ledger = Ledger(session_factory=db_factory)
 
@@ -563,13 +571,14 @@ class TestResumeAndAgentTurn:
         ledger = Ledger(session_factory=db_factory)
         await ledger.resume_success(call_id=call_id, result=_VideoResult())
 
+        # The second finalize matches 0 rows (WHERE status='pending' idempotency guard) and does not raise
         affected = await ledger.resume_success(call_id=call_id, result=_VideoResult())
         assert affected == 0
 
     async def test_cancel_during_agent_turn_write_still_lands_the_rows(
         self, db_factory: async_sessionmaker, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """取消打在 Agent 轮次的写入上：等这一轮的行落库、事件发出后再传播取消，已产生的费用不丢。"""
+        """Cancellation hits the Agent turn write: wait for this turn's rows to land and the event to be emitted before propagating the cancellation, so costs already incurred are not lost."""
         publisher = _RecordingPublisher()
         ledger = Ledger(session_factory=db_factory, publish_change=publisher)
         real_record = UsageRepository.record_agent_turn
@@ -613,7 +622,7 @@ class TestResumeAndAgentTurn:
 
 
 def _agent_call(model: str) -> AgentModelCall:
-    """一个模型一轮一次请求、100 万未缓存输入 token。"""
+    """One model, one turn, one request, 1 million uncached input tokens."""
     return AgentModelCall(
         model=model,
         requests=(Usage(quantities=token_usage(input_tokens=1_000_000, output_tokens=0)),),
@@ -626,7 +635,7 @@ def _agent_call(model: str) -> AgentModelCall:
 
 
 class _RecordingPublisher:
-    """记下发上项目变更总线的 (project_name, changes)。"""
+    """Records the (project_name, changes) published on the project change bus."""
 
     def __init__(self) -> None:
         self.batches: list[tuple[str, list[dict[str, Any]]]] = []
@@ -640,7 +649,7 @@ class _RecordingPublisher:
 
 
 class TestSettlementEvents:
-    """结算即项目事件：usage_record / recorded 随三种终态发出，pending 与无项目名不发。"""
+    """Settlement is a project event: usage_record / recorded is emitted with the three terminal states; pending and calls without a project name emit nothing."""
 
     async def test_success_emits_recorded_change_with_project(self, db_factory: async_sessionmaker) -> None:
         publisher = _RecordingPublisher()
@@ -704,7 +713,7 @@ class TestSettlementEvents:
         assert publisher.batches == []
 
     async def test_call_without_project_name_emits_nothing(self, db_factory: async_sessionmaker) -> None:
-        """端点试跑没有项目归属，事件无处可送。"""
+        """An endpoint trial run has no owning project, so the event has nowhere to go."""
         publisher = _RecordingPublisher()
         ledger = Ledger(session_factory=db_factory, publish_change=publisher)
 
@@ -740,7 +749,7 @@ class TestSettlementEvents:
         ]
 
     async def test_publisher_failure_does_not_break_settlement(self, db_factory: async_sessionmaker) -> None:
-        """事件只是实时性优化：发布炸了，账照样落，调用方看不见异常。"""
+        """Events are only a real-time optimization: if publishing blows up, the books still land and the caller sees no exception."""
 
         def _boom(_project_name: str, _changes: Any) -> None:
             raise RuntimeError("bus down")
@@ -753,7 +762,7 @@ class TestSettlementEvents:
 
 
 class TestSettleInterruptedCalls:
-    """启动收口：翻掉无存活任务的 pending 行，并按项目分组发结算事件。"""
+    """Startup cleanup: flip pending rows with no live task, and emit settlement events grouped by project."""
 
     async def _seed_pending(self, db_factory: async_sessionmaker, *, project_name: str) -> int:
         from lib.db.repositories.usage_repo import UsageRepository

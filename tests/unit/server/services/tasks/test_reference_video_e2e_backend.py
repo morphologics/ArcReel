@@ -1,7 +1,7 @@
-"""参考生视频调用通道端到端：路由 → queue → executor（mock 调用通道）。
+"""Reference-to-video call channel end to end: router -> queue -> executor (mocked call channel).
 
-本测试把路由 `POST .../generate` → GenerationQueue enqueue → 手动 claim →
-`execute_generation_task` dispatch 到 `execute_reference_video_task` 串起来。
+This test chains the route `POST .../generate` -> GenerationQueue enqueue -> manual claim ->
+`execute_generation_task` dispatch to `execute_reference_video_task`.
 """
 
 from __future__ import annotations
@@ -86,6 +86,7 @@ def seeded_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Test
         encoding="utf-8",
     )
 
+    # The script's evidence chain (episode source -> script_plan) is complete, so backfill can register the script as an artifact.
     (proj_dir / "source").mkdir()
     (proj_dir / "source" / "episode_1.txt").write_text("原文", encoding="utf-8")
     (proj_dir / "drafts" / "episode_1").mkdir(parents=True)
@@ -102,6 +103,7 @@ def seeded_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Test
 
     custom_pm = ProjectManager(tmp_path)
     use_project_manager(monkeypatch, custom_pm)
+    # Keep the real asset hydration, bucketing and duration projection; only isolate the DB capability queries this case does not care about.
     use_reference_projection(monkeypatch, fake_reference_request_projector(durations=(4,)))
 
     app = FastAPI()
@@ -123,6 +125,7 @@ async def test_end_to_end_generate_unit_to_executor(
     assert resp.status_code == 201, resp.text
     uid = resp.json()["unit"]["unit_id"]
 
+    # 2) Patch GenerationQueue.enqueue_task to return the task dict directly (skipping the DB)
     captured_payload: dict = {}
 
     async def _fake_enqueue(**kwargs):

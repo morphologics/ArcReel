@@ -38,7 +38,9 @@ from tests.integration.server.agent_tool_support import ToolHarness, run_declare
 
 
 class _ControlledReader:
-    """read_state seam 的测试 adapter：委托真实只读加载；设了 ``hook`` 后每次读盘经它放行。"""
+    """Test adapter for the read_state seam: delegates to the real read-only load; once ``hook`` is set, every disk
+    read is let through by it.
+    """
 
     def __init__(self, pm: ProjectManager):
         self._pm = pm
@@ -61,7 +63,7 @@ def _pending_assets() -> dict:
 
 
 def _terminal_task_change(task_id: str) -> dict:
-    """任务终态事件：触发显式重建，且不描述任何文件侧实体变更。"""
+    """Task terminal-state event: triggers an explicit rebuild and describes no file-side entity change."""
     return {
         "entity_type": "task",
         "action": "task_succeeded",
@@ -140,6 +142,7 @@ async def test_timeline_creation_refreshes_project_events_and_completes_workflow
     try:
         async with service.stream_events("demo") as stream:
             assert (await anext(stream))[0] == "snapshot"
+            # The Web entry's source is marked by the route itself; test cases do not wrap it for it.
             with project_change_source("worker") if entry == "agent" else contextlib.nullcontext():
                 if entry == "agent":
                     created = await run_declared_tool(
@@ -235,11 +238,13 @@ class TestProjectEventService:
 
     @pytest.mark.asyncio
     async def test_stale_rebuild_does_not_broadcast_reverse_diff(self, tmp_path):
-        """两次显式重建读盘耗时不同而乱序结算时，先读到旧盘的一方不广播反向变更。
+        """When two explicit rebuilds with different disk-read times settle out of order, the one that read the older
+        disk does not broadcast a reverse change.
 
-        补扫对基线做 diff，故陈旧快照被写回基线会把实际存在的实体 diff 成 ``deleted``。
-        重建锁把「读盘 → 结算基线 → 广播」串成一段读-改-写，后发起的一方等到前一方
-        结算完才读盘，读到的必然更新。
+        The follow-up sweep diffs against the baseline, so writing a stale snapshot back to the baseline would diff
+        entities that actually exist into ``deleted``. The rebuild lock chains "read disk -> settle baseline ->
+        broadcast" into one read-modify-write; the later one waits until the earlier one has settled before
+        reading the disk, so what it reads is necessarily newer.
         """
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
@@ -267,6 +272,7 @@ class TestProjectEventService:
                     index = calls
                     result = read()
                     if index == 1:
+                        # First disk read done but not yet settled: yield control and wait for the orchestration to release it
                         loop.call_soon_threadsafe(first_read_done.set)
                         asyncio.run_coroutine_threadsafe(release_first.wait(), loop).result(timeout=5)
                     else:
@@ -278,19 +284,24 @@ class TestProjectEventService:
                 emit_project_change_batch("demo", [_terminal_task_change("task-1")], source="worker")
                 await asyncio.wait_for(first_read_done.wait(), timeout=5.0)
 
+                # After the first disk read, write a new character to disk: rewrite project.json directly, no hint
                 project_json = pm.get_project_path("demo") / "project.json"
                 data = json.loads(project_json.read_text(encoding="utf-8"))
                 data.setdefault("characters", {})["新角色"] = {"name": "新角色", "description": "d"}
                 project_json.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
-                # 第二次重建：无锁时它能在此期间读到新盘并抢先结算，等它的读盘完成信号，
-                # 不用固定 sleep（调度慢于 sleep 时第二次重建还没开始，摘掉锁也测不出回归）。
-                # 有锁时它被挡在锁外、信号必然等不到，这时超时本身就是锁生效的证据。
+                # Second rebuild: without the lock it could read the new disk meanwhile and settle first; wait for its
+                # read-done signal instead of a fixed sleep (if scheduling is slower than the sleep the second rebuild has not
+                # started yet, and removing the lock would not reveal a regression).
+                # With the lock it is held outside, so the signal can never arrive; the timeout itself is then the evidence
+                # the lock works.
                 emit_project_change_batch("demo", [_terminal_task_change("task-2")], source="worker")
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(second_read_done.wait(), timeout=1.0)
                 release_first.set()
 
+                # Collect both rebuilds' batch broadcasts and any sweep broadcasts before looking at the full picture of the
+                # character change
                 broadcast_changes = []
                 for _ in range(2):
                     event_name, payload = await _next_event(stream, timeout=5.0)
@@ -307,24 +318,92 @@ class TestProjectEventService:
                 character_changes = [change for change in broadcast_changes if change["entity_type"] == "character"]
                 assert [change["action"] for change in character_changes] == ["created"]
         finally:
-            # 断言或 _next_event 提前失败时，被刻意挂起的重建线程仍卡在 release_first 上，
-            # 放行后 shutdown 才收得掉 watch task 与 project_change_hints 的全局监听注册。
+            # If an assertion or _next_event fails early, the deliberately suspended rebuild thread is still stuck on
+            # release_first; only after releasing it can shutdown reap the watch task and the global listener
+            # registration of project_change_hints.
             release_first.set()
             await service.shutdown()
 
     @pytest.mark.asyncio
     async def test_emitted_batch_broadcasts_concurrent_change_swept_into_rebuild(self, tmp_path):
-        """显式重建读盘捎带了不属于本批的文件变更时，该变更由紧随其后的补扫广播发出。
+        """When an explicit rebuild's disk read picks up a file change not belonging to this batch, that change is
+        broadcast by the follow-up sweep right after.
 
-        显式重建把新快照写回基线。若某个变更落盘于读盘之前却不在本批 changes 里，
-        它会被并入基线而从未广播——后续轮询扫描与基线已无差异，再没有任何机制
-        为它补发。这里用「与该变更无关的终态事件」触发重建来覆盖这条路径。
+        An explicit rebuild writes the new snapshot back to the baseline. If a change landed on disk before the read
+        but is not among this batch's changes, it is merged into the baseline without ever being broadcast - later
+        poll scans see no difference from the baseline, and no mechanism will send it again. Here a terminal event
+        unrelated to that change triggers the rebuild to cover this path.
 
-        补扫走独立 payload：source 是 payload 级字段，捎带进来的变更来源与本批未必
-        相同，并入本批会让前端的 webui 抑制判断落到错误的一侧。
+        The sweep uses its own payload: source is a payload-level field, and the piggybacked change's source may
+        differ from this batch's; merging it into this batch would put the frontend's webui suppression decision on
+        the wrong side.
 
-        并发变更取「原地改写已索引的剧本文件」：这类变更不触发剧集索引同步，
-        因而不会顺带发出 hint 唤醒轮询扫描，丢失是终局的。
+        The concurrent change is "rewrite an already indexed script file in place": such a change does not trigger
+        the episode index sync, so no hint is sent to wake the poll scan, and the loss is final.
+        """
+        pm = ProjectManager(tmp_path / "projects")
+        pm.create_project("demo")
+        pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+
+        script = {
+            "episode": 1,
+            "title": "第一集",
+            "content_mode": "narration",
+            "segments": [
+                {
+                    "segment_id": "E1S01",
+                    "narration_text": "开场",
+                    "image_prompt": "p",
+                    "video_prompt": "v",
+                    "characters_in_scene": [],
+                    "scenes": [],
+                    "props": [],
+                    "generated_assets": _pending_assets(),
+                }
+            ],
+        }
+        with project_change_source("filesystem"):
+            pm.save_script("demo", script, "episode_1.json", validate=False)
+
+        # poll_interval far exceeds the test duration: isolate the explicit rebuild path and rule out a poll scan
+        # broadcasting the change first
+        service = ProjectEventService(tmp_path, poll_interval=30.0)
+        await service.start()
+
+        try:
+            async with service.stream_events("demo", idle_timeout=0.1) as stream:
+                event_name, _snapshot = await anext(stream)
+                assert event_name == "snapshot"
+
+                # Write to disk directly, no hint: simulates the change reaching disk before this rebuild's read
+                script["segments"][0]["generated_assets"]["storyboard_image"] = "storyboards/E1S01.png"
+                script_path = pm.get_project_path("demo") / "scripts" / "episode_1.json"
+                script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
+
+                emit_project_change_batch("demo", [_terminal_task_change("task-1")], source="worker")
+
+                # This batch's own terminal event has a payload to itself (timing and structure of the normal path are
+                # unaffected by the sweep)
+                event_name, payload = await _next_event(stream, timeout=2.0)
+                assert event_name == "changes"
+                assert [change["action"] for change in payload["changes"]] == ["task_succeeded"]
+                assert payload["source"] == "worker"
+
+                # The piggybacked change is then broadcast separately, its source resolved from its own hint marker
+                event_name, swept = await _next_event(stream, timeout=2.0)
+                assert event_name == "changes"
+                assert any(
+                    change["action"] == "storyboard_ready" and change["entity_id"] == "E1S01"
+                    for change in swept["changes"]
+                )
+                assert swept["source"] == "filesystem"
+        finally:
+            await service.shutdown()
+
+    @pytest.mark.asyncio
+    async def test_emitted_batch_does_not_duplicate_change_it_already_describes(self, tmp_path):
+        """When the asset is written to disk before this batch's event is sent (the real order of the worker success
+        path), the sweep does not broadcast the same change twice.
         """
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
@@ -358,62 +437,7 @@ class TestProjectEventService:
                 event_name, _snapshot = await anext(stream)
                 assert event_name == "snapshot"
 
-                script["segments"][0]["generated_assets"]["storyboard_image"] = "storyboards/E1S01.png"
-                script_path = pm.get_project_path("demo") / "scripts" / "episode_1.json"
-                script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
-
-                emit_project_change_batch("demo", [_terminal_task_change("task-1")], source="worker")
-
-                event_name, payload = await _next_event(stream, timeout=2.0)
-                assert event_name == "changes"
-                assert [change["action"] for change in payload["changes"]] == ["task_succeeded"]
-                assert payload["source"] == "worker"
-
-                event_name, swept = await _next_event(stream, timeout=2.0)
-                assert event_name == "changes"
-                assert any(
-                    change["action"] == "storyboard_ready" and change["entity_id"] == "E1S01"
-                    for change in swept["changes"]
-                )
-                assert swept["source"] == "filesystem"
-        finally:
-            await service.shutdown()
-
-    @pytest.mark.asyncio
-    async def test_emitted_batch_does_not_duplicate_change_it_already_describes(self, tmp_path):
-        """资产已落盘再发本批事件（worker 成功路径的真实次序）时，补扫不重复广播同一条变更。"""
-        pm = ProjectManager(tmp_path / "projects")
-        pm.create_project("demo")
-        pm.create_project_metadata("demo", "Demo", "Anime", "narration")
-
-        script = {
-            "episode": 1,
-            "title": "第一集",
-            "content_mode": "narration",
-            "segments": [
-                {
-                    "segment_id": "E1S01",
-                    "narration_text": "开场",
-                    "image_prompt": "p",
-                    "video_prompt": "v",
-                    "characters_in_scene": [],
-                    "scenes": [],
-                    "props": [],
-                    "generated_assets": _pending_assets(),
-                }
-            ],
-        }
-        with project_change_source("filesystem"):
-            pm.save_script("demo", script, "episode_1.json", validate=False)
-
-        service = ProjectEventService(tmp_path, poll_interval=30.0)
-        await service.start()
-
-        try:
-            async with service.stream_events("demo", idle_timeout=0.1) as stream:
-                event_name, _snapshot = await anext(stream)
-                assert event_name == "snapshot"
-
+                # Worker order: write the asset to disk first, then send the matching completion event
                 script["segments"][0]["generated_assets"]["storyboard_image"] = "storyboards/E1S01.png"
                 script_path = pm.get_project_path("demo") / "scripts" / "episode_1.json"
                 script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
@@ -435,6 +459,8 @@ class TestProjectEventService:
                     source="worker",
                 )
 
+                # Drain all payloads before counting: the sweep uses its own payload, so on a dedup regression the duplicate
+                # lands in the next payload; looking only at the first would make the guard meaningless
                 broadcast_changes = []
                 event_name, payload = await _next_event(stream, timeout=2.0)
                 assert event_name == "changes"
@@ -458,8 +484,9 @@ class TestProjectEventService:
 
     @pytest.mark.asyncio
     async def test_reference_video_completion_is_broadcast_once(self, tmp_path):
-        """参考生视频完成在发布方叫 ``reference_video_ready``、在快照差分里是 ``video_ready``，
-        补扫按同一件事让给本批，只广播一次。"""
+        """Reference-to-video completion is called ``reference_video_ready`` by the publisher and ``video_ready`` in the
+        snapshot diff; the sweep yields to this batch as the same event, broadcasting only once.
+        """
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo", "Anime", "narration", extras={"generation_mode": "reference_video"})
@@ -519,7 +546,9 @@ class TestProjectEventService:
 
     @pytest.mark.asyncio
     async def test_project_manager_writes_outside_the_old_snapshot_fields_are_broadcast(self, tmp_path):
-        """经项目管理器新增商品、改台词，订阅者都收到对应的项目事件。"""
+        """Adding a product or changing a dialogue line via the project manager: subscribers all receive the
+        corresponding project events.
+        """
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo", "Anime", "drama")
@@ -560,7 +589,9 @@ class TestProjectEventService:
 
     @pytest.mark.asyncio
     async def test_data_root_kwarg_overrides_default_subdir(self, tmp_path):
-        """显式传 data_root 时（生产入口传配置的数据根），事件流读的是该数据根下的项目。"""
+        """When data_root is passed explicitly (production entries pass the configured data root), the event stream
+        reads projects under that data root.
+        """
         custom_projects = tmp_path / "external-data"
         pm = ProjectManager(custom_projects)
         pm.create_project("demo")
@@ -579,10 +610,13 @@ class TestProjectEventService:
 
     @pytest.mark.asyncio
     async def test_sweep_leaves_change_described_by_another_inflight_batch(self, tmp_path):
-        """另一批次的产物被本次重建读盘捎带时，补扫让给该批次广播，同一件事只发一次。
+        """When another batch's artifact is picked up by this rebuild's disk read, the sweep leaves it to that batch to
+        broadcast; the same event is sent only once.
 
-        两个生成任务几乎同时完成时，先取得重建锁的一方会读到对方已落盘的产物。补扫若把它
-        一并广播，对方自己排队的批次仍会无条件再发一次，前端不跨批去重，用户看到两次完成。
+        When two generation tasks complete almost simultaneously, whoever takes the rebuild lock first reads the
+        other's already written artifact. If the sweep broadcast it too, the other's own queued batch would still
+        send it again unconditionally; the frontend does not dedupe across batches, so the user would see two
+        completions.
         """
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
@@ -628,15 +662,19 @@ class TestProjectEventService:
                     calls += 1
                     index = calls
                     if index == 1:
+                        # Pause once before reading the disk: let the orchestration write B's artifact and send B's batch first,
+                        # so this disk read necessarily picks up B's artifact
                         loop.call_soon_threadsafe(first_read_done.set)
                         asyncio.run_coroutine_threadsafe(release_first.wait(), loop).result(timeout=5)
                     return read()
 
                 reader.hook = _read_holding_first
 
+                # Batch A: a terminal event unrelated to shots, only to trigger the rebuild
                 emit_project_change_batch("demo", [_terminal_task_change("task-a")], source="worker")
                 await asyncio.wait_for(first_read_done.wait(), timeout=5.0)
 
+                # Batch B's artifact is written first, then B's own batch is sent (the real order of the worker success path)
                 script["segments"][0]["generated_assets"]["storyboard_image"] = "storyboards/E1S01.png"
                 script_path = pm.get_project_path("demo") / "scripts" / "episode_1.json"
                 script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
@@ -673,6 +711,8 @@ class TestProjectEventService:
                     if change["action"] == "storyboard_ready" and change["entity_id"] == "E1S01"
                 ]
                 assert len(ready) == 1
+                # It is broadcast by B's own batch: batch B explicitly passes focus=None; the sweep copy's focus is built from
+                # the diff
                 assert ready[0]["focus"] is None
         finally:
             release_first.set()
@@ -680,10 +720,13 @@ class TestProjectEventService:
 
     @pytest.mark.asyncio
     async def test_hint_of_a_write_the_scan_read_missed_settles_the_next_scan(self, tmp_path):
-        """多步 Web 写入的后一步落在扫描读盘之后、hint 在这轮结算前送达：下一轮扫描读到它，仍按 webui 广播。
+        """The later step of a multi-step Web write lands after the scan's disk read, and its hint arrives before this
+        round settles: the next scan reads it and still broadcasts it as webui.
 
-        前一步的 hint 唤醒扫描；扫描读完盘、尚未结算时，后一步写盘并发出 hint。这轮扫描没读到后一步，
-        它的来源标记要留给下一轮，不能随这轮结算一并清掉，否则下一轮读到的变更会被标成 filesystem。
+        The earlier step's hint wakes the scan; after the scan has read the disk but before it settles, the later
+        step writes and sends a hint. This scan did not read the later step, so its source marker must be kept for
+        the next round and not cleared with this round's settling, otherwise the change read next round would be
+        marked filesystem.
         """
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
@@ -709,7 +752,8 @@ class TestProjectEventService:
 
                 emit_project_change_hint("demo", source="webui")
                 await asyncio.wait_for(read_done.wait(), timeout=5)
-                # 写盘线程返回前已把 hint 投给事件循环，等它返回即保证 hint 先于这轮结算送达
+                # The write thread posts the hint to the event loop before returning, so waiting for it to return guarantees
+                # the hint arrives before this round settles
                 with project_change_source("webui"):
                     await asyncio.to_thread(pm.update_project, "demo", lambda project: project.update(style="水彩"))
                 release.set()
@@ -724,7 +768,9 @@ class TestProjectEventService:
 
     @pytest.mark.asyncio
     async def test_hint_arriving_during_a_rebuild_read_settles_the_change_it_swept(self, tmp_path):
-        """显式重建读盘期间落盘的写入被这次读盘读到、它的 hint 也在结算前送达：补扫按该 hint 的来源广播。"""
+        """A write landing during an explicit rebuild's disk read is read by that read and its hint arrives before
+        settling: the sweep broadcasts it with that hint's source.
+        """
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo", "Anime", "narration")
@@ -765,11 +811,13 @@ class TestProjectEventService:
 
     @pytest.mark.asyncio
     async def test_hint_source_repeated_during_rebuild_read_is_not_dropped(self, tmp_path):
-        """重建读盘期间重复到达的来源标记不被写回时清掉，下一轮扫描仍据它解析来源。
+        """Source markers arriving again during the rebuild's disk read are not cleared on write-back; the next scan
+        still resolves the source from them.
 
-        读盘前在册的标记整体换出而非事后减去：同一来源在窗口内再次 hint 时，集合语义下
-        「减去旧集合」会把新标记一并抹掉，那条变更会在下一轮扫描被误标成 filesystem，
-        绕过前端对 WebUI 自身编辑的通知抑制。
+        Markers registered before the read are swapped out as a whole rather than subtracted afterwards: when the
+        same source hints again within the window, with set semantics "subtract the old set" would wipe the new
+        marker too, and that change would be mismarked as filesystem in the next scan, bypassing the frontend's
+        notification suppression for WebUI's own edits.
         """
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
@@ -788,6 +836,7 @@ class TestProjectEventService:
 
                 channel = service._channels["demo"]
                 assert channel.pending_sources == set()
+                # Markers already registered before the rebuild starts
                 channel.pending_sources.add("webui")
 
                 read_started = asyncio.Event()
@@ -803,12 +852,14 @@ class TestProjectEventService:
                 emit_project_change_batch("demo", [_terminal_task_change("task-1")], source="worker")
                 await asyncio.wait_for(read_started.wait(), timeout=5.0)
 
+                # The same source hints again within the disk-read window
                 channel.pending_sources.add("webui")
                 release_read.set()
 
                 event_name, _payload = await _next_event(stream, timeout=5.0)
                 assert event_name == "changes"
 
+                # Markers within the window are kept; the next scan resolves webui from them rather than filesystem
                 assert channel.pending_sources == {"webui"}
                 assert service._resolve_batch_source(channel.pending_sources) == "webui"
         finally:
@@ -817,9 +868,11 @@ class TestProjectEventService:
 
     @pytest.mark.asyncio
     async def test_change_landing_after_rebuild_read_is_still_broadcast(self, tmp_path):
-        """变更落盘于「重建读盘完成之后、状态写回之前」时，仍能广播到订阅者。
+        """A change landing on disk "after the rebuild's disk read completes but before the state write-back" is still
+        broadcast to subscribers.
 
-        注入点是读盘 seam：真实读盘返回后再落盘，精确构造该时序窗口。
+        The injection point is the disk-read seam: write to disk after the real read returns, to construct that
+        timing window precisely.
         """
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
@@ -852,6 +905,8 @@ class TestProjectEventService:
 
                 emit_project_change_batch("demo", [_terminal_task_change("task-1")], source="worker")
 
+                # A change written within the window must still be broadcast eventually (this rebuild did not cover it; the
+                # fallback scan must make up for it)
                 deadline = 3.0
                 for _ in range(10):
                     event_name, payload = await _next_event(stream, timeout=deadline)
@@ -869,7 +924,9 @@ class TestProjectEventService:
 
     @pytest.mark.parametrize("edited_input", ["project_json", "existing_script", "new_script"])
     async def test_polling_pushes_change_to_any_input_file(self, tmp_path, edited_input):
-        """首轮快照之后，任一输入文件在盘上变化（绕过 hint，只靠轮询比对输入标识发现）：照常推送。"""
+        """After the first snapshot, any input file changing on disk (bypassing hints, found only by poll comparison of
+        input identities): pushed as usual.
+        """
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo", "Anime", "drama")
@@ -926,7 +983,7 @@ class TestProjectEventService:
 
     @pytest.mark.asyncio
     async def test_subscribe_cancellation_cleans_up_subscriber(self, tmp_path, monkeypatch):
-        """客户端在首次扫描期间断开 → _subscribe 被取消 → 订阅者与 watch task 不泄漏。"""
+        """Client disconnects during the first scan -> _subscribe is cancelled -> no subscriber or watch task leaks."""
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
 
@@ -935,6 +992,7 @@ class TestProjectEventService:
 
         watch_started = asyncio.Event()
 
+        # Simulate the first scan getting stuck: the watch task never sets ready_event, _subscribe parks in wait().
         async def _never_ready(project_name, channel):
             watch_started.set()
             await asyncio.Future()
@@ -957,6 +1015,7 @@ class TestProjectEventService:
             with pytest.raises(asyncio.CancelledError):
                 await task
 
+            # After cancellation: the subscriber is cleaned up, the channel popped, the watch task cancelled (no leak).
             assert "demo" not in service._channels
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(watch_task, timeout=5)
@@ -967,8 +1026,10 @@ class TestProjectEventService:
 
     @pytest.mark.asyncio
     async def test_new_subscriber_entering_during_stop_watch_stays_registered(self, tmp_path, monkeypatch):
-        """末订阅者收尾挂起在 watch task 收尾等待点时，并发进入的新订阅者归属注册表现行通道，
-        收得到经注册表路由的 hint 广播，且旧 watch task 退役、无脱离注册表的 task。"""
+        """While the last subscriber's teardown is suspended at the watch task teardown wait point, a concurrently
+        entering new subscriber belongs to the registry's current channel, receives hint broadcasts routed via the
+        registry, and the old watch task is retired with no task detached from the registry.
+        """
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo", "Anime", "narration")
@@ -983,6 +1044,8 @@ class TestProjectEventService:
         try:
 
             async def _controlled_watch(project_name, channel):
+                # Release _subscribe's ready wait immediately; when cancelled it stops at the teardown point, widening the
+                # race window.
                 channel.ready_event.set()
                 try:
                     await asyncio.sleep(3600)
@@ -993,21 +1056,28 @@ class TestProjectEventService:
 
             monkeypatch.setattr(service, "_watch_project", _controlled_watch)
 
+            # Subscriber A brings up the old channel and old watch task.
             _sse_a, queue_a, _snap_a = await service._subscribe("demo")
             old_channel = service._channels["demo"]
             old_watch_task = old_channel.task
 
+            # A unsubscribing triggers the last-subscriber hook; the hook stops at the teardown point waiting for the
+            # cancelled watch task to exit.
             stop_task = asyncio.create_task(service._unsubscribe("demo", queue_a))
             await asyncio.wait_for(entered_cancel.wait(), timeout=1.0)
 
+            # New subscriber B enters within the window.
             _sse_b, queue_b, _snap_b = await service._subscribe("demo")
 
+            # Release the old watch task and let the last-subscriber hook finish teardown.
             allow_exit.set()
             await asyncio.wait_for(stop_task, timeout=1.0)
 
+            # B belongs to the current channel in the registry; the old channel is retired.
             assert "demo" in service._channels
             assert service._channels["demo"] is not old_channel
 
+            # The hint broadcast routed via the registry reaches B.
             service._apply_emitted_batch(
                 "demo",
                 "worker",
@@ -1026,10 +1096,11 @@ class TestProjectEventService:
             event_name, _payload = queue_b.get_nowait()
             assert event_name == "changes"
 
+            # The old watch task is retired and does not keep running detached from the registry.
             assert old_watch_task.done()
         finally:
-            # 断言或 wait_for 提前失败时，被刻意挂起的 watch/stop task 仍需释放，
-            # 否则会跨用例泄漏后台任务与 project_change_hints 的全局监听注册。
+            # If an assertion or wait_for fails early, the deliberately suspended watch/stop task must still be released,
+            # otherwise background tasks and the global listener registration of project_change_hints leak across tests.
             allow_exit.set()
             if stop_task is not None and not stop_task.done():
                 await asyncio.gather(stop_task, return_exceptions=True)
@@ -1037,8 +1108,10 @@ class TestProjectEventService:
 
     @pytest.mark.asyncio
     async def test_watch_terminates_stream_when_project_directory_deleted(self, tmp_path, caplog):
-        """订阅存续期间删除项目目录：一个轮询周期内扫描终止——广播终止事件、
-        流正常结束、通道从注册表移除，仅记一条 INFO 日志，无 ERROR/traceback。"""
+        """Deleting the project directory while a subscription lives: the scan terminates within one poll cycle -
+        broadcasts a termination event, the stream ends normally, the channel is removed from the registry, only one
+        INFO log line, no ERROR/traceback.
+        """
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo", "Anime", "narration")
@@ -1057,6 +1130,7 @@ class TestProjectEventService:
                 assert event_name == PROJECT_DELETED_EVENT
                 assert payload == {"project_name": "demo"}
 
+                # After the termination event the stream ends normally (not because the consumer disconnected).
                 with pytest.raises(StopAsyncIteration):
                     await anext(stream)
 
@@ -1071,8 +1145,9 @@ class TestProjectEventService:
 
     @pytest.mark.asyncio
     async def test_watch_keeps_error_logging_when_only_project_json_missing(self, tmp_path, caplog):
-        """项目目录仍存在、仅 project.json 缺失——不属于本次修复范围：维持现状，
-        按通用异常兜底记 ERROR，通道不终止、继续轮询重试。"""
+        """Project directory still exists and only project.json is missing - outside this fix's scope: keep the status
+        quo, log ERROR via the generic exception fallback, channel not terminated, keeps polling and retrying.
+        """
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo", "Anime", "narration")
@@ -1083,6 +1158,7 @@ class TestProjectEventService:
         with caplog.at_level(logging.INFO, logger="server.services.project.project_events"):
             async with service.stream_events("demo", idle_timeout=0.1):
                 (pm.get_project_path("demo") / ProjectManager.PROJECT_FILE).unlink()
+                # Wait at least one poll cycle so the scan hits the missing project.json.
                 await asyncio.sleep(0.3)
                 assert "demo" in service._channels
 
@@ -1093,11 +1169,15 @@ class TestProjectEventService:
 
     @pytest.mark.asyncio
     async def test_hint_rebuild_terminates_channel_without_error_when_project_deleted(self, tmp_path, caplog):
-        """hint 触发的显式重建路径对已删除项目同样走终止处理，不产生 ERROR 日志。"""
+        """The hint-triggered explicit rebuild path also does termination handling for a deleted project, with no
+        ERROR log.
+        """
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo", "Anime", "narration")
 
+        # Increase the poll interval so that what we observe is the hint path, not the background poll detecting the
+        # deletion first.
         service = ProjectEventService(tmp_path, poll_interval=5.0)
         await service.start()
 
@@ -1134,7 +1214,9 @@ class TestProjectEventService:
 
     @pytest.mark.asyncio
     async def test_new_subscriber_after_project_recreated_gets_fresh_channel(self, tmp_path):
-        """项目删除后原通道终止；同名项目重建后新订阅走全新通道，行为与现在一致。"""
+        """After project deletion the old channel terminates; after a project with the same name is recreated, new
+        subscriptions get a fresh channel, behaving as now.
+        """
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo", "Anime", "narration")
@@ -1153,6 +1235,8 @@ class TestProjectEventService:
 
         assert "demo" not in service._channels
 
+        # Project with the same name recreated: a new subscription should get a fresh channel and receive the snapshot
+        # and later changes normally (not reuse the dying channel).
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo Reborn", "Anime", "narration")
 

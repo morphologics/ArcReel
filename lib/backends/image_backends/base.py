@@ -1,4 +1,4 @@
-"""图片生成服务层核心接口定义。"""
+"""Core interface definitions of the image generation service layer."""
 
 from __future__ import annotations
 
@@ -22,29 +22,33 @@ if TYPE_CHECKING:
 
 
 def image_to_base64_data_uri(image_path: Path) -> str:
-    """将本地图片转为 base64 data URI。"""
+    """Convert a local image to a base64 data URI."""
     return _image_to_data_uri(image_path, IMAGE_MIME_TYPES)
 
 
+# passed to httpx as the I/O timeout config, not an async cancellation deadline
 async def download_image_to_path(url: str, output_path: Path, *, timeout: int = 60) -> None:  # noqa: ASYNC109 -- 转交 httpx 的 I/O 超时配置，非 async 取消 deadline
-    """从 URL 异步流式下载图片到本地文件；目的地与体积受产物下载入口约束。"""
+    """Asynchronously stream an image from a URL into a local file; destination and size are constrained by the artifact download entry."""
     async with artifact_http_client() as client:
         await stream_to_file(client, url, output_path, max_bytes=IMAGE_ARTIFACT_MAX_BYTES, timeout=timeout)
 
 
 async def save_image_from_response_item(item, output_path: Path) -> None:
-    """从 OpenAI 兼容 SDK 的 ``response.data[i]`` 提取图片并写入本地路径。
+    """Extract the image from an OpenAI-compatible SDK's ``response.data[i]`` and write it to a local path.
 
-    优先 ``b64_json``；为空降级到 ``url`` 下载；两者皆空抛 ``ValueError``。
+    Prefer ``b64_json``; if empty degrade to downloading ``url``; raise ``ValueError`` if both are empty.
 
-    供应商响应已到手，解码与写盘属 docs/standards/backend.md「供应商返回之后的落账段不可中断」：
-    取消落在写盘期间时线程照常写完，取消随之消失，调用方后续的转码与产物提交照常执行。
-    复用本助手即满足该规则。URL 路径的网络取件仍可中断，最终改名不可中断，见规范中的说明。
+    The provider response is in hand, so decoding and writing fall under docs/standards/backend.md "the post-provider-return
+    accounting section is non-interruptible": if cancellation lands while writing, the thread finishes writing and the
+    cancellation is dropped, and the caller's subsequent transcoding and artifact commit proceed as usual. Reusing this
+    helper satisfies that rule. The network fetch of the URL path is still interruptible, the final rename isn't; see the
+    note in the standard.
     """
     b64 = getattr(item, "b64_json", None)
     if b64:
 
         def _decode_and_save() -> None:
+            # Decoding + writing are offloaded to a thread together, to avoid CPU-heavy base64 decoding in the event loop
             image_bytes = base64.b64decode(b64)
             output_path.parent.mkdir(parents=True, exist_ok=True)
             output_path.write_bytes(image_bytes)
@@ -65,6 +69,9 @@ class ImageCapability(StrEnum):
     IMAGE_TO_IMAGE = "image_to_image"
 
 
+#: Backend facts of a backend implementing both text-to-image and image-to-image. Built-in backends declare what they implement in the class attribute
+#: ``CHANNEL_CAPABILITIES`` (readable without constructing an instance, see ``registry.channel_capabilities``); whether the model accepts it is stated by the
+#: model entry, and the effective capabilities are the part satisfied by both (see ``lib.backends.image_capabilities``).
 BOTH_IMAGE_CAPABILITIES: frozenset[ImageCapability] = frozenset(
     {ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE}
 )
@@ -72,14 +79,14 @@ BOTH_IMAGE_CAPABILITIES: frozenset[ImageCapability] = frozenset(
 
 @dataclass
 class ReferenceImage:
-    """参考图片。参考图在 prompt 里按数组序位以「图N」指认，传输链只携带路径。"""
+    """Reference image. Reference images are referred to in the prompt as "image N" by array position; the transport chain only carries paths."""
 
     path: str
 
 
 @dataclass
 class ImageGenerationRequest:
-    """通用图片生成请求。各 Backend 忽略不支持的字段。"""
+    """Generic image generation request. Each Backend ignores fields it doesn't support."""
 
     prompt: str
     output_path: Path
@@ -92,8 +99,8 @@ class ImageGenerationRequest:
     #: The only sizes the model accepts ((width, height), …), for fixed-size models; the backend sends the one
     #: closest to the size derived from ``aspect_ratio`` and ``image_size``. ``None`` = any size.
     sizes: tuple[tuple[int, int], ...] | None = None
-    #: 供应商响应的诊断回调，与 ``VideoGenerationRequest`` 同形。只有需要逐阶段留痕的调用方
-    #: （端点测试）会给它；生产的出图路径不收集留痕，保持 ``None``。
+    #: Diagnostic callback for provider responses, same shape as in ``VideoGenerationRequest``. Only callers needing per-stage recording
+    #: (endpoint tests) provide it; the production image path doesn't collect recordings and keeps it ``None``.
     on_provider_response: Callable[[ProviderResponseStage, object], Awaitable[None]] | None = None
 
 
@@ -115,15 +122,17 @@ class ImageRequestFacts:
     quality: str | None = None
 
 
+#: A built-in backend's estimation function: derives the request fields to be sent and the usage from request facts, with the same transforms ``generate`` uses to build the request.
 ImageUsageEstimator = Callable[[ImageRequestFacts], Usage]
 
 
 @dataclass
 class ImageGenerationResult:
-    """通用图片生成结果。
+    """Generic image generation result.
 
-    ``usage`` 是调用通道按用量契约上报的这次请求的计量项与选择维度（docs/adr/0100）：选择维度取自真正发给供应商
-    的请求字段，计量项只报实际发生的。内置调用通道都上报；自定义供应商的包装层在被包装的通道不报时按通用口径补上（见 :mod:`lib.custom_provider.metering`）。
+    ``usage`` is this request's meters and selection dimensions reported by the backend per the usage contract
+    (docs/adr/0100): selection dimensions come from the request fields actually sent to the provider, and only meters that
+    actually occurred are reported. All built-in backends report it; the custom provider wrapper fills it in by the generic rules when the wrapped backend doesn't (see :mod:`lib.custom_provider.metering`).
     """
 
     image_path: Path
@@ -132,6 +141,7 @@ class ImageGenerationResult:
     image_uri: str | None = None
     seed: int | None = None
     usage_tokens: int | None = None
+    # Token usage breakdown for the OpenAI GPT Image series (None by default for other backends)
     image_input_tokens: int | None = None
     image_output_tokens: int | None = None
     text_input_tokens: int | None = None
@@ -148,9 +158,9 @@ def per_image_usage(
     input_images: int | None,
     dimensions: dict[str, object] | None = None,
 ) -> Usage:
-    """按张计价的调用通道上报的用量：输出张数、参考图张数与选择维度。
+    """Usage reported by per-image-priced backends: output image count, reference image count and selection dimensions.
 
-    参考图张数为 0 也照报：预估时缺一项用量就无从估算。``None`` 表示不知道几张（只出现在预估中），不报。
+    A reference image count of 0 is reported too: an estimate can't be made if any usage item is missing. ``None`` means the count is unknown (only in estimates) and isn't reported.
     """
     quantities: dict[str, float] = {}
     if output_images is not None:
@@ -161,7 +171,7 @@ def per_image_usage(
 
 
 class ImageBackend(Protocol):
-    """图片生成后端协议。"""
+    """Image generation backend protocol."""
 
     @property
     def name(self) -> str: ...
@@ -169,7 +179,7 @@ class ImageBackend(Protocol):
     def model(self) -> str: ...
     @property
     def capabilities(self) -> set[ImageCapability]:
-        """这条调用通道实现了文生图还是图生图（通道事实，不含模型事实）。"""
+        """Whether this backend implements text-to-image or image-to-image (backend facts, excluding model facts)."""
         ...
 
     async def reference_image_limit(self) -> int | None:
@@ -186,9 +196,9 @@ class ImageBackend(Protocol):
 
 
 class ImageOutputMissingError(RuntimeError):
-    """供应商成功响应却没有带回图片（常见于内容安全过滤命中或上游异常）。
+    """The provider returned a successful response without an image (common with content safety filter hits or upstream anomalies).
 
-    与 :class:`ImageCapabilityError` 一样只带稳定 code 与 params，文案由读侧按语言渲染。
+    Like :class:`ImageCapabilityError` it only carries a stable code and params; copy is rendered by the read side per language.
     """
 
     code = "image_output_missing"
@@ -199,7 +209,7 @@ class ImageOutputMissingError(RuntimeError):
 
 
 class ImageOutputFormatError(RuntimeError):
-    """供应商返回的图片格式无法作为位图产物使用（如矢量 SVG），携带稳定 code 与 params。"""
+    """The image format returned by the provider can't be used as a bitmap artifact (e.g. vector SVG); carries a stable code and params."""
 
     code = "image_output_format_unsupported"
 

@@ -1,13 +1,18 @@
-"""「分集」视图的只读投影：整本源文按集分段，外加每集的体量、首尾句与 ``source/`` 里没有登记的文件。
+"""Read-only projection for the "Episodes" view: the whole source segmented by episode, plus each episode's size, first
+and last sentence, and files in ``source/`` that are not registered.
 
-- 整本源文按清单顺序逐个文件给出规范化全文，切成「集」与「未切分的原文」两类段。段的偏移与
-  ``source_range`` 同一坐标系（规范化文本的字符下标）。只含空白的未切分段不单独成段。
-- 未切分段排在按源文位置最后一个切出集之前的，是夹在切出集之间的空段（``gap``）；其余是尚未分集的原文。
-- 原文范围落不到清单文件里（没有范围、文件不在清单里、越界或与前一集重叠）的切出集不进左栏，
-  体量按它的集文件计。
-- 体量按项目的 ``source_language`` 数阅读单位，朗读时长按项目生效语速折算。
+- The whole source gives the normalized full text file by file in manifest order, split into two kinds of segment:
+  "episode" and "unsplit source". Segment offsets use the same coordinate system as ``source_range`` (character
+  indices into the normalized text). Unsplit segments containing only whitespace are not separate segments.
+- Unsplit segments placed before the last cut episode by source position are gaps between cut episodes (``gap``);
+  the rest is source not yet split into episodes.
+- Cut episodes whose source range does not fall into the manifest files (no range, file not in the manifest, out of
+  bounds, or overlapping the previous episode) do not go into the left column; their size is counted from their
+  episode file.
+- Size is counted in reading units of the project's ``source_language``; read-aloud duration is converted at the
+  project's effective speech rate.
 
-本模块只读，不取锁；读到的是调用瞬间的快照。
+This module is read-only and takes no lock; what it reads is a snapshot at the moment of the call.
 """
 
 from __future__ import annotations
@@ -47,25 +52,29 @@ ReadingUnit = Literal["chars", "words"]
 
 @dataclass(frozen=True)
 class LayoutSegment:
-    """整本源文一个文件里的一段：一集的原文，或未切分的原文。"""
+    """One segment in one file of the whole source: one episode's source, or unsplit source."""
 
     kind: SegmentKind
     start: int
     end: int
     text: str
     episode: int | None = None
+    #: The unsplit segment lies before the last cut episode by source position (between cut episodes, or before the first cut episode).
     gap: bool = False
     units: int = 0
+    #: The episode segment continues the same episode from the previous file (this episode spans files; its start is in an earlier file).
     continued: bool = False
+    #: The episode segment continues in the next file (this episode spans files; its end is in a later file).
     continues: bool = False
 
 
 @dataclass(frozen=True)
 class LayoutFile:
-    """整本源文清单中的一个文件。"""
+    """One file in the whole-source manifest."""
 
     source_file: str
     name: str
+    #: Original file name at upload; None when the uploaded content is byte-identical to the normalized text and no original backup was kept.
     original_filename: str | None
     missing: bool
     length: int
@@ -73,12 +82,13 @@ class LayoutFile:
     cut_units: int
     segments: list[LayoutSegment] = field(default_factory=list)
     source_kind: SourceKind | None = None
+    #: The file was changed outside the service and the episode ledger has not been updated yet (the recorded source fingerprint or snapshot does not match the current text).
     changed_outside: bool = False
 
 
 @dataclass(frozen=True)
 class LayoutEpisode:
-    """一集的原文体量与首尾句。"""
+    """An episode's source size and first/last sentence."""
 
     episode: int
     origin: SourceOrigin
@@ -88,16 +98,19 @@ class LayoutEpisode:
     spoken_seconds: float | None
     first_sentence: str
     last_sentence: str
+    #: Source kind: taken from the entry record for an episode with its own source, from the file where the range starts for a cut episode; None for episodes without source and non-drama projects.
     source_kind: SourceKind | None = None
+    #: The whole-source file where the source range ends (``placed`` only); same as ``source_file`` when it does not span files.
     end_file: str | None = None
 
 
 @dataclass(frozen=True)
 class UnregisteredFile:
-    """直接位于 ``source/`` 下、既不在整本源文清单里、也不是账本里任何一集的集文件的文本文件。"""
+    """A text file directly under ``source/`` that is neither in the whole-source manifest nor the episode file of any episode in the ledger."""
 
     name: str
     size: int
+    #: The file name can be registered directly as whole source (no underscore prefix, and not ``episode_N.txt``).
     can_join_whole_source: bool
 
 
@@ -122,7 +135,7 @@ def _entries(project: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 
 
 def _raw_backup_names(project_dir: Path) -> dict[str, str]:
-    """``source/raw/`` 里的原件备份，按文件名主干索引；同主干多份时取字典序最后一份。"""
+    """Original backups in ``source/raw/``, indexed by file name stem; with several for the same stem, the lexicographically last one is taken."""
     raw_dir = project_dir / "source" / "raw"
     if raw_dir.is_symlink() or not raw_dir.is_dir():
         return {}
@@ -137,7 +150,7 @@ def _file_segments(
     gap_until: int,
     language: str | None,
 ) -> list[LayoutSegment]:
-    """一个文件切成的段。``gap_until`` 是最后一个切出集在本文件里的结尾：在它之前的未切分段是空段。"""
+    """The segments a file is split into. ``gap_until`` is the end of the last cut episode in this file: unsplit segments before it are gaps."""
     segments: list[LayoutSegment] = []
 
     def unsplit(start: int, end: int) -> None:
@@ -216,7 +229,7 @@ def _unregistered_files(project_dir: Path, project: Mapping[str, Any]) -> list[U
 
 
 def build_episode_layout(project_dir: Path, project: Mapping[str, Any]) -> EpisodeLayout:
-    """由 ``project.json`` 的内存形态与磁盘上的源文拼出「分集」视图的数据。"""
+    """Build the "Episodes" view data from the in-memory form of ``project.json`` and the source on disk."""
     language = _language(project)
     rate_override = project_speech_rate_override(project)
     docs = discover_sources(project_dir, project)

@@ -89,7 +89,7 @@ ALLOWED_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 
 
 def _validate_asset_name(name: str, _t: Translator) -> str:
-    """HTTP 边界包装：路径不安全的名字（分隔符 / 空字节 / ..）返回 400。"""
+    """HTTP boundary wrapper: names with unsafe paths (separators / null bytes / ..) return 400."""
     try:
         return validate_asset_name(name)
     except ValueError as exc:
@@ -97,10 +97,11 @@ def _validate_asset_name(name: str, _t: Translator) -> str:
 
 
 def _serialize(asset, derivatives: Sequence[AssetDerivative] = ()) -> dict:
-    """把一条资产（连同它的衍生子表）序列化成 API 形状。
+    """Serialize one asset (together with its derivative sub-table) into the API shape.
 
-    衍生随本体整套进出，消费方只需要落到项目角色条目里的三样：名、变化描述、图片路径。
-    未开启衍生能力的类型、以及刚建出来还没有衍生的资产，走缺省的空序列。
+    Derivatives go in and out together with the base look as a set; consumers only need the three things that land
+    in the project's character entry: name, change description, and image path. Types without the derivative
+    capability, and assets just created that have no derivatives yet, use the default empty sequence.
     """
     return {
         "id": asset.id,
@@ -119,12 +120,14 @@ def _serialize(asset, derivatives: Sequence[AssetDerivative] = ()) -> dict:
 
 
 async def _serialize_one(repo: AssetRepository, asset) -> dict:
-    """读出一条资产的衍生并连同本体序列化。"""
+    """Read an asset's derivatives and serialize them together with the base look."""
     return _serialize(asset, await repo.list_derivatives(asset.id))
 
 
 async def _copy_into_global_pool(source: Path, asset_type: str, default_ext: str) -> str:
-    """把一个文件拷进全局资产库的 ``{type}/`` 下，返回相对数据根的登记路径。"""
+    """Copy a file into ``{type}/`` of the global asset library and return the registered path relative to the data
+    root.
+    """
     ext = source.suffix.lower() or default_ext
     pm = get_project_manager()
 
@@ -138,7 +141,9 @@ async def _copy_into_global_pool(source: Path, asset_type: str, default_ext: str
 
 
 def _project_file_if_present(project_dir: Path, rel_path: str) -> Path | None:
-    """把项目内相对路径解析成存在的文件；越界、缺失或不是文件一律按「没有」处理。"""
+    """Resolve a project-relative path to an existing file; out-of-bounds, missing or not-a-file are all treated as
+    "none".
+    """
     if not rel_path:
         return None
     try:
@@ -210,13 +215,16 @@ def _delete_global_asset_file(rel_path: str) -> None:
     try:
         path.unlink()  # hard-delete: out-of-scope -- 全局资产库文件，不属于项目
     except FileNotFoundError:
+        # A file that no longer exists (concurrent delete or create rollback) counts as success; just ignore it
         return
     except OSError:
         logger.warning("delete global asset file failed: %s", rel_path)
 
 
 async def _delete_global_asset_files(rel_paths: Iterable[str]) -> None:
-    """在线程里依次删除库存储文件；单个失败只记日志，与 ``_delete_global_asset_file`` 同口径。"""
+    """Delete library storage files one by one in a thread; a single failure is only logged, same rule as
+    ``_delete_global_asset_file``.
+    """
     paths = list(rel_paths)
     if not paths:
         return
@@ -293,6 +301,7 @@ async def create_asset(
     holder = library_holder(asset_id)
     data_root = get_project_manager().data_root
     async with global_image_commit(data_root, holder, saves_images=upload is not None) as writer:
+        # 2) The actual create; every failure path must clean up the file already on disk, keeping DB/disk consistent
         try:
             saved = await run_sync_transaction(writer.save_bytes, upload[0], type, upload[1]) if upload else None
             await writer.hold()
@@ -367,6 +376,8 @@ async def delete_asset(asset_id: str, _t: Translator):
             await repo.delete(asset_id)
             await s.commit()
             await _release_after_delete(holder)
+            # File deletion comes after the commit: it cannot be rolled back, and deleting early would leave rows
+            # pointing to missing files if the transaction fails.
             await _delete_global_asset_files(stored_files)
     return
 
@@ -444,6 +455,7 @@ async def _export_locked(req: FromProjectRequest, _t: Translator):
 
     bucket_key = BUCKET_KEY[req.resource_type]
     bucket = project.get(bucket_key) or {}
+    # The stored key and the requested name may be either NFC or NFD; resolve via the coordinate system
     resource_key = resolve_asset_key(bucket, req.resource_id)
     resource = bucket.get(resource_key) if resource_key is not None else None
     if resource_key is None or resource is None:
@@ -777,7 +789,9 @@ async def _discard_copied_links(link_ids: list[int]) -> None:
 
 
 def _applied_sheet_version(resource_type: str, resource_id: str, sheet_file: Path) -> InstalledVersionCommit:
-    """从资产库带入项目的一张图：作为选中的手动上传版本记入历史。"""
+    """An image brought into the project from the asset library: recorded in history as the selected manual-upload
+    version.
+    """
     return InstalledVersionCommit(
         resource_type=resource_type,
         resource_id=resource_id,
@@ -790,7 +804,7 @@ def _applied_sheet_version(resource_type: str, resource_id: str, sheet_file: Pat
 class ApplyToProjectRequest(BaseModel):
     asset_ids: list[str]
     target_project: str
-    conflict_policy: str = "skip"
+    conflict_policy: str = "skip"  # 'skip' | 'overwrite' | 'rename'
 
 
 def _rejected_by_existing_name(project: dict, asset: Asset, conflict_policy: str) -> bool:
@@ -849,7 +863,11 @@ async def apply_to_project(
             holds.enter_context(hold_work_file(data_root / image.path))
             await ensure_global_image(data_root, image.path)
 
+        # 4) First compute in memory each asset's target name + whether files need copying, then do the file copies and
+        #    the project.json write-back in one go
         def _probe_planning_inputs() -> tuple[Path, set[str]]:
+            # Planning only needs to know which files still exist in library storage; directory resolution and the
+            # per-file stat go into a thread in one go.
             target_dir = project_manager.get_project_path(req.target_project)
             stored = {
                 path
@@ -864,6 +882,10 @@ async def apply_to_project(
             return target_dir, {path for path in stored if (project_manager.data_root / path).is_file()}
 
         project_dir, present_files = await asyncio.to_thread(_probe_planning_inputs)
+        # Name occupancy tables for the four asset kinds, shaped like the project's asset tables; duplicate checking and
+        # in-lock application both use find_project_asset_name: differing only in case counts as occupied; is_entry tells
+        # whether the hit is the same entry that can be overwritten, or a conflict that cannot be overwritten (across
+        # types, or another asset of the same type differing only in case).
         occupied: dict[str, dict[str, None]] = {}
         for spec in ASSET_SPECS.values():
             bucket = project.get(spec.bucket_key)
@@ -924,6 +946,8 @@ async def apply_to_project(
                     failed.append({"id": a.id, "reason": "image_missing"})
                     continue
 
+            # Plan the reference audio copy: same rule as images (missing means the whole entry fails, without
+            # interrupting the batch); only meaningful for character
             target_audio: str | None = None
             copy_audio_src: Path | None = None
             copy_audio_dst: Path | None = None
@@ -949,6 +973,10 @@ async def apply_to_project(
                     failed.append({"id": a.id, "reason": "audio_missing"})
                     continue
 
+            # Derivatives land together with the base look as a set: name and description are always written into the
+            # entry, and the image is copied only if that file still exists in the library. Derivative names are not in
+            # the project namespace (only unique within the base-look entry), so they do not take part in the occupied
+            # reconciliation.
             derivative_plans: list[dict] = []
             if ASSET_SPECS[a.type].supports_derivatives:
                 for derivative in derivatives_by_asset.get(a.id, ()):
@@ -994,6 +1022,9 @@ async def apply_to_project(
                 }
             )
 
+        # 5) A single transaction writes back all file replacements and bucket changes at once. Planning outside the lock
+        #    is only for failing fast; inside the lock the policy must be reapplied from requested_name, covering
+        #    same-type occupancy that appeared after the snapshot.
         file_copies: list[tuple[Path, Path]] = []
         bridge = EventLoopBridge.capture()
         overwrite = req.conflict_policy == "overwrite"
@@ -1063,19 +1094,32 @@ async def apply_to_project(
                     payload["voice_style"] = a_.voice_style or ""
                     if ta:
                         payload["reference_audio"] = ta
+                        # The asset is the switch: importing is equivalent to "set this voice", and the legacy transition
+                        # banner count must be able to see it
                         payload["voice_updated_at"] = datetime.now(UTC).isoformat()
                 if ts:
                     payload[sk] = ts
                 if bk not in data or not isinstance(data.get(bk), dict):
                     data[bk] = {}
+                # The overwrite policy must land on the real stored key (possibly NFD), otherwise two visually same-named
+                # entries would coexist
                 key = existing.name if existing is not None and existing.asset_type == a_.type else name_
                 if ts:
                     plan["installed_sheets"].append(_applied_sheet_version(bk, key, project_dir / ts))
                     plan["link_targets"].append((bk, key, plan["image"]))
+                # Before replacing the whole entry, take over the stored entry's derivative table, then let derivatives
+                # brought from the library overwrite by name: stored derivatives not in the library are thus kept (an
+                # overwrite import does not wipe derivatives the user registered), and same-named derivatives from the
+                # library take the library version. A new entry starts from an empty table, same rule as the create path
+                # and migration.
                 if ASSET_SPECS[a_.type].supports_derivatives:
                     previous = data[bk].get(key)
                     inherited = previous.get(DERIVATIVES_FIELD) if isinstance(previous, dict) else None
                     table = dict(inherited) if isinstance(inherited, dict) else {}
+                    # First resolve library derivatives into on-disk names: a stored key may be an NFD-equivalent form or
+                    # differ only in case (derivative images are saved by name, so both would land on the same file); on a
+                    # hit, merge into the existing entry and keep its name, to avoid two coexisting. When the library
+                    # itself brings two that differ only in case, they also go under one name, with the later one winning.
                     incoming: dict[str, dict] = {}
                     for derivative in plan["derivatives"]:
                         derivative_name = derivative["name"]
@@ -1092,6 +1136,9 @@ async def apply_to_project(
                             try:
                                 ProjectManager._safe_subpath(project_dir, relative)
                             except ValueError:
+                                # Both name parts have passed validate_asset_name; reaching here means the combined path
+                                # still escapes: give up this image instead of failing the whole batch, and the
+                                # derivative's name and description land as usual.
                                 logger.warning(
                                     "apply_to_project: unsafe derivative sheet path %r, importing without image",
                                     relative,
@@ -1181,6 +1228,9 @@ async def apply_to_project(
                 _register_imported_sheet_claims()
 
             def _select_imported_sheets(_project_file: Path) -> None:
+                # Sheets and derivative sheets brought from the library are finished images: in the same commit each
+                # selects one manual-upload version, and the planner projects the basis from the image itself before
+                # registering, without relying on description or art style.
                 commits = [commit for plan in plans for commit in plan["installed_sheets"]]
                 if not commits:
                     _register_imported_sheet_claims()

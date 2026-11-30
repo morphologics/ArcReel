@@ -1,6 +1,6 @@
-"""自定义供应商 Backend 包装类。
+"""Custom provider Backend wrapper classes.
 
-将已有后端（OpenAI/Gemini 等）包装为自定义供应商，覆盖 name 和 model 属性。
+Wrap existing backends (OpenAI/Gemini, etc.) as custom providers, overriding the name and model attributes.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ from lib.custom_provider.path_overrides import NO_PATH_OVERRIDES, PathOverrides,
 
 
 class CustomTextBackend:
-    """自定义供应商文本生成后端包装类。"""
+    """Custom provider text generation backend wrapper."""
 
     def __init__(self, *, provider_id: str, delegate: TextBackend, model: str) -> None:
         self._provider_id = provider_id
@@ -159,13 +159,14 @@ class CustomImageBackend:
 
     @property
     def effective_capabilities(self) -> frozenset[ImageCapability]:
-        """调用通道实现了、且模型事实一侧允许的文生图 / 图生图。"""
+        """Text-to-image"""
         if self._snapshot is not None:
             return frozenset(cap for cap in ImageCapability if self._snapshot.effective.get(cap.value) is True)
         implemented = frozenset(self.capabilities)
         return implemented if self._model_capabilities is None else implemented & self._model_capabilities
 
     async def reference_image_limit(self) -> int | None:
+        # For custom providers, reference image truncation happens inside the wrapped backend; the limit is the one it declares.
         return await self._delegate.reference_image_limit()
 
     async def remote_reference_image_limit(self) -> int | None:
@@ -179,11 +180,13 @@ class CustomImageBackend:
         if getattr(self, "_sizes", None) and request.sizes is None:
             request = replace(request, sizes=self._sizes)
         result = await self._delegate.generate(request)
+        # Channels that declare no metering (ComfyUI, declarative image, OpenAI Chat image output) report the image count the generic way;
+        # metering that built-in call channels carry is kept as is with the image count added, pricing left to the matching entry's price list (docs/adr/0100).
         return replace(result, usage=with_image_counts(result.usage, len(request.reference_images)))
 
 
 class CustomAudioBackend:
-    """自定义供应商语音合成后端包装类。"""
+    """Custom provider speech synthesis backend wrapper."""
 
     def __init__(self, *, provider_id: str, delegate: AudioBackend, model: str) -> None:
         self._provider_id = provider_id
@@ -242,19 +245,20 @@ class CustomVideoBackend:
 
     @property
     def endpoint(self) -> str | None:
-        """构造本 backend 所用的 endpoint（ENDPOINT_REGISTRY 键），由工厂注入。
+        """The endpoint (ENDPOINT_REGISTRY key) used to build this backend, injected by the factory.
 
-        endpoint 决定协议，是 backend 构造的真正输入粒度；模型行的 endpoint 可在同媒体类型内
-        被改写，故已提交任务的续跑须比对它而非只比对 provider/model（``docs/adr/0054``）。
-        绕过工厂直接构造时为 None，此时续跑不比对、行为与未持久化 endpoint 的存量任务一致。
+        The endpoint decides the protocol and is the real input granularity of backend construction; a model row's endpoint can be
+        rewritten within the same media type, so resuming an already submitted task must compare it, not just provider/model
+        (``docs/adr/0054``). None when built directly bypassing the factory; resume then does no comparison, behaving like existing
+        tasks that never persisted an endpoint.
         """
         return self._endpoint
 
     @property
     def endpoint_guard(self) -> str | None:
-        """冻结进执行检查点的协议标识：endpoint 连同构造所用的路径覆盖（``docs/adr/0101``）。
+        """Protocol identity frozen into the execution checkpoint: the endpoint plus the path overrides used to build it (``docs/adr/0101``).
 
-        续跑时覆盖已被修改，与「调用端点已更换」一样按协议漂移失败（``docs/adr/0007``）。
+        If the overrides were modified by resume time, it fails as protocol drift, the same as "call endpoint changed" (``docs/adr/0007``).
         """
         return None if self._endpoint is None else endpoint_guard(self._endpoint, self._path_overrides)
 
@@ -296,7 +300,7 @@ class CustomVideoBackend:
         )
 
     def with_endpoint(self, endpoint: str, *, path_overrides: PathOverrides = NO_PATH_OVERRIDES) -> CustomVideoBackend:
-        """返回记住构造 endpoint 与路径覆盖的新实例（不就地改写，包装器保持构造后不可变）。"""
+        """Return a new instance remembering the construction endpoint and path overrides (no in-place rewrite; the wrapper stays immutable after construction)."""
         return CustomVideoBackend(
             provider_id=self._provider_id,
             delegate=self._delegate,
@@ -383,6 +387,9 @@ class CustomVideoBackend:
         return base
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
+        # Inject the endpoint actually executed, so the downstream protocol backend persists it together with job_id after submit;
+        # resume uses it to decide whether the protocol has been swapped out. replace rather than in-place rewrite: the request is
+        # held by the caller, and the wrapper layer should leave no side effects.
         if self._endpoint is not None:
             request = replace(request, execution_endpoint=self._endpoint)
         result = await self._delegate.generate(request)
@@ -414,6 +421,8 @@ class CustomVideoBackend:
         return custom_video_usage(getattr(self._delegate, "metered_usage", None), model, request, result, entry=entry)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
+        # Passed through to the downstream backend; if the downstream does not support resume it raises NotImplementedError,
+        # and the orphan handler marks [resume_unsupported]. Replay the base from submit time so path overrides recognize the resumed request by it.
         with replaying_base_url(request.submitted_base_url):
             result = await self._delegate.resume_video(job_id, request)
         if request.video_capabilities is None:

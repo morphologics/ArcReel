@@ -1,10 +1,13 @@
-"""执行中任务对项目的认领。
+"""Claims on projects by running tasks.
 
-任务按项目名定位项目目录。执行中的任务不可取消，删除项目时照常跑完；执行期间项目若被删除或被
-覆盖导入替换，同一个名字之后可能指向另一个项目。删除或覆盖项目时作废该项目执行中任务的认领，
-任务写产物与写回前经 :func:`ensure_task_project_claim` 复核，认领已作废就放弃落盘。
+Tasks locate the project directory by project name. Running tasks can't be cancelled and finish normally when
+the project is deleted; if the project is deleted or replaced by an overwrite import during execution, the same
+name may afterwards point to a different project. Deleting or overwriting a project revokes the claims of that
+project's running tasks; before writing artifacts and write-backs, tasks re-check via
+:func:`ensure_task_project_claim` and abandon the write if the claim has been revoked.
 
-认领与作废都只在本进程内生效：删除项目的路由、导入项目的路由与生成 worker 运行在同一进程。
+Claims and revocations only take effect within this process: the delete-project route, the import-project route
+and the generation worker run in the same process.
 """
 
 from __future__ import annotations
@@ -17,13 +20,15 @@ from dataclasses import dataclass
 
 
 class ProjectDeletedDuringTaskError(RuntimeError):
-    """任务认领的项目已在任务执行期间删除。"""
+    """The project claimed by the task was deleted while the task was running."""
 
     def __init__(self, project_name: str) -> None:
         super().__init__(f"Project '{project_name}' was deleted while the task was running")
         self.project_name = project_name
 
 
+# Tasks whose claims have been revoked. When a project is deleted, a task may already be claimed but not yet in its
+# execution context, so revocations are stored per task and removed when the task leaves its execution context.
 _revoked_task_ids: set[str] = set()
 _revoked_lock = threading.Lock()
 
@@ -44,9 +49,10 @@ _current_claim: ContextVar[TaskProjectClaim | None] = ContextVar("task_project_c
 
 @contextmanager
 def claim_task_project(task_id: str, project_name: str | None) -> Generator[TaskProjectClaim]:
-    """在执行任务的上下文里认领项目。
+    """Claim the project within the context of a running task.
 
-    认领经 ``contextvars`` 传播，上下文内派生的协程与 ``asyncio.to_thread`` 线程都看得到。
+    The claim propagates via ``contextvars``; coroutines spawned within the context and ``asyncio.to_thread`` threads
+    all see it.
     """
     claim = TaskProjectClaim(task_id, project_name)
     token = _current_claim.set(claim)
@@ -59,24 +65,27 @@ def claim_task_project(task_id: str, project_name: str | None) -> Generator[Task
 
 
 def revoke_task_project_claims(task_ids: Iterable[str]) -> None:
-    """作废这些任务对项目的认领。"""
+    """Revoke these tasks' claims on the project."""
     with _revoked_lock:
         _revoked_task_ids.update(task_ids)
 
 
 def restore_task_project_claims(task_ids: Iterable[str]) -> None:
-    """恢复这些任务对项目的认领：作废它们的那次删除或覆盖没有完成，项目原样保留。
+    """Restore these tasks' claims on the project: the deletion or overwrite that revoked them did not complete, and the
+    project is kept as-is.
 
-    在恢复之前已复核到作废的任务已经放弃落盘，不随之恢复。
+    Tasks that had already seen the revocation on re-check and abandoned their write before the restore are not
+    restored with them.
     """
     with _revoked_lock:
         _revoked_task_ids.difference_update(task_ids)
 
 
 def ensure_task_project_claim(project_name: str) -> None:
-    """当前任务认领的正是 ``project_name`` 且认领已作废时，抛 :class:`ProjectDeletedDuringTaskError`。
+    """Raise :class:`ProjectDeletedDuringTaskError` when the current task's claim is for ``project_name`` and has been
+    revoked.
 
-    不在任务执行上下文里，或操作的是别的项目时不做任何事。
+    Does nothing outside a task execution context, or when operating on a different project.
     """
     claim = _current_claim.get()
     if claim is not None and claim.project_name == project_name and claim.revoked:

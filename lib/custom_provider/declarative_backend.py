@@ -1,9 +1,10 @@
-"""声明式 JSON 提交/轮询调用通道：媒体无关的运行时引擎，以及在其上组装的视频 backend。
+"""Declarative JSON submit/poll call channel: a media-agnostic runtime engine, and the video backend assembled on top of it.
 
-住在 ``lib.custom_provider`` 而非 ``lib.backends.video_backends``：本 backend 的输入是自定义调用端点
-的定义格式，读定义要用模板引擎与响应提取，而分层契约（``pyproject.toml``
-``[tool.importlinter]``）不允许 backend 层反向依赖 ``lib.custom_provider``。方向与
-``endpoints.py`` 装配各家 backend 一致——上层消费下层，下层不知道声明式定义的存在。
+Lives in ``lib.custom_provider`` rather than ``lib.backends.video_backends``: this backend's input is the custom call
+endpoint definition format, and reading definitions needs the template engine and response extraction, while the layering
+contract (``pyproject.toml`` ``[tool.importlinter]``) does not allow the backend layer to depend back on
+``lib.custom_provider``. The direction matches ``endpoints.py`` assembling the vendors' backends: upper layers consume lower
+layers, and lower layers do not know declarative definitions exist.
 """
 
 from __future__ import annotations
@@ -78,10 +79,10 @@ logger = logging.getLogger(__name__)
 
 
 def _url_without_auth_query(rendered: RenderedRequest) -> str:
-    """日志用 URL：``auth.query`` 的凭证是明文参数，写进日志前整段摘掉。
+    """URL for logs: credentials in ``auth.query`` are plaintext parameters, removed entirely before writing to logs.
 
-    ``format_kwargs_for_log`` 按键名遮蔽，URL 是单个字符串遮不到里面的凭证；渲染结果
-    单列了 ``auth_query``，据此把这些参数从查询串里删掉再入日志。
+    ``format_kwargs_for_log`` masks by key name; a URL is a single string, so the credentials inside it cannot be masked. The
+    render result lists ``auth_query`` separately, and these parameters are removed from the query string by it before logging.
     """
     if not rendered.auth_query:
         return rendered.url
@@ -93,13 +94,15 @@ def _url_without_auth_query(rendered: RenderedRequest) -> str:
     return f"{head}?{'&'.join(kept)}" if kept else head
 
 
+#: Strings longer than this and made up entirely of base64 characters are treated as asset digests. Real prompts contain spaces and punctuation and won't match.
 _BASE64_LOG_THRESHOLD = 256
 _BASE64_PATTERN = re.compile(r"[A-Za-z0-9+/=\r\n]+")
 
 
 def _asset_payloads(context: Mapping[str, object]) -> frozenset[str]:
-    """一次渲染编码出的素材值。日志据此按来源摘素材，不靠体积猜——一张 1×1 的 PNG 编出来
-    比任何阈值都短，按长度判会把它整串写进日志。"""
+    """Asset values encoded by one render. Logs use them to strip assets by source rather than guessing by size: a 1×1 PNG
+    encodes shorter than any threshold, and judging by length would write the whole string into the log.
+    """
     inputs = context.get("inputs")
     if not isinstance(inputs, Mapping):
         return frozenset()
@@ -111,15 +114,17 @@ def _asset_payloads(context: Mapping[str, object]) -> frozenset[str]:
 
 
 def _body_for_log(value: object, assets: frozenset[str]) -> object:
-    """日志用请求体：``encoding: "base64"`` 的素材渲染出来是裸 base64 串，通用格式化器认不出
-    （data URI 有前缀可识别，裸串没有），截断后仍会把用户媒体的可还原前缀写进日志。
+    """Request body for logs: assets with ``encoding: "base64"`` render as bare base64 strings, which the generic formatter cannot
+    recognize (data URIs have a recognizable prefix, bare strings don't); even truncated, a recoverable prefix of user media would still be logged.
 
-    首选按来源摘：``assets`` 是同一次渲染编码出的素材值，出现在字符串里就整段换掉，与长度无关，
-    也不要求整串相等——定义允许把素材拼进 ``"prefix{{ inputs.first_frame }}"` 这类混合文本，
-    那种形状既不等值也过不了纯 base64 兜底。长的先换，短值才不会先吃掉长值的一段。
+    Stripping by source comes first: ``assets`` are the asset values encoded by the same render; wherever one appears in a string
+    that whole span is replaced, regardless of length, and the whole string need not be equal: definitions may splice assets into
+    mixed text like ``"prefix{{ inputs.first_frame }}"`, a shape that is neither equal nor passes the pure-base64 fallback.
+    Longer values are replaced first, so shorter values don't eat part of a longer one first.
 
-    形状兜底留给对不上任何素材值的串（如定义在渲染后又拼接过），真实提示词带空格与标点，
-    不会命中。"""
+    The shape fallback is left for strings that match no asset value (e.g. the definition concatenated after rendering); real
+    prompts contain spaces and punctuation and won't match.
+    """
     if isinstance(value, str):
         redacted = value
         for payload in sorted(assets, key=len, reverse=True):
@@ -137,8 +142,9 @@ def _body_for_log(value: object, assets: frozenset[str]) -> object:
 
 
 def _headers_with_auth_masked(headers: Mapping[str, str], auth: Mapping[str, Any] | None) -> dict[str, str]:
-    """日志用 headers：``auth.headers`` 允许任意名字（如 ``Ocp-Apim-Subscription-Key``），
-    ``format_kwargs_for_log`` 按通用敏感词遮不到，按定义声明的键名整体遮掉。"""
+    """Headers for logs: ``auth.headers`` allows any name (e.g. ``Ocp-Apim-Subscription-Key``), which
+    ``format_kwargs_for_log``'s generic sensitive words cannot mask, so the key names declared by the definition are masked entirely.
+    """
     auth_names = {name.lower() for name in (auth or {}).get("headers", {})}
     return {name: "***" if name.lower() in auth_names else value for name, value in headers.items()}
 
@@ -148,10 +154,11 @@ _VERSIONED_BASE_URL = re.compile(r"^\s*\{\{\s*base_url\s*\}\}/v\d")
 
 
 def request_urls(definition: Mapping[str, Any]) -> list[str]:
-    """定义里三节请求各自的 URL 模板，缺席的节跳过。
+    """URL templates of the definition's three request sections; absent sections are skipped.
 
-    与 base_url 有关的判定（是否必需、要不要剥版本段）都按整份定义算：提交写死绝对地址、
-    轮询才引用 base_url 的定义是合法的，只看提交会让判定与真正发出去的 URL 脱节。
+    Checks related to base_url (whether it is required, whether to strip the version segment) are computed over the whole
+    definition: a definition whose submit hard-codes an absolute address while only poll references base_url is valid, and
+    looking only at submit would disconnect the check from the URLs actually sent.
     """
     urls: list[str] = []
     for section in REQUEST_SECTIONS:
@@ -162,16 +169,16 @@ def request_urls(definition: Mapping[str, Any]) -> list[str]:
 
 
 def strips_base_url_version(definition: Mapping[str, Any]) -> bool:
-    """定义里有请求以 ``{{ base_url }}`` 加显式版本段起头时，配置末尾的版本段要剥掉。"""
+    """When a request in the definition starts with ``{{ base_url }}`` plus an explicit version segment, the configured trailing version segment must be stripped."""
     return any(_VERSIONED_BASE_URL.match(url) for url in request_urls(definition))
 
 
 def normalize_declarative_base_url(base_url: str, definition: Mapping[str, Any]) -> str:
-    """补协议 + 去尾斜杠；定义带显式版本路径时剥配置末尾版本段，避免拼成 ``/v1/v2``。
+    """Add a scheme + remove the trailing slash; when the definition has an explicit version path, strip the configured trailing version segment to avoid producing ``/v1/v2``.
 
-    无 scheme 的纯域名（如 ``api.aimlapi.com``）补 ``https://``——httpx 拒收缺协议的相对
-    URL，而存量自定义供应商的 ``base_url`` 是不受约束的字符串。预览与真发共用这一份归一化：
-    分叉会让预览展示的 URL 与实际提交的不一致。
+    A bare domain without a scheme (e.g. ``api.aimlapi.com``) gets ``https://``: httpx rejects relative URLs without a scheme,
+    and existing custom providers' ``base_url`` is an unconstrained string. Preview and real sending share this one
+    normalization: diverging would make the URL shown in preview differ from the one actually submitted.
     """
     stripped = base_url.strip().rstrip("/")
     if stripped and "://" not in stripped:
@@ -181,11 +188,12 @@ def normalize_declarative_base_url(base_url: str, definition: Mapping[str, Any])
     return stripped
 
 
+#: Domain variable that overridden sections reference in the template: the provider's base_url as entered.
 OVERRIDE_BASE_URL = "override_base_url"
 
 
 def apply_path_overrides(definition: Mapping[str, Any], path_overrides: PathOverrides) -> Mapping[str, Any]:
-    """把有覆盖的请求节的 URL 换成「原样 base_url + 覆盖路径」，其余部分原样保留。"""
+    """Replace the URL of overridden request sections with "base_url as entered + override path", keeping everything else as is."""
     if not path_overrides:
         return definition
     rewritten = dict(definition)
@@ -197,7 +205,7 @@ def apply_path_overrides(definition: Mapping[str, Any], path_overrides: PathOver
 
 
 class DeclarativeRuntimeError(RuntimeError):
-    """声明式定义执行失败，携带可持久化、本地化的稳定错误码。"""
+    """Declarative definition execution failed; carries a persistable, localized stable error code."""
 
     def __init__(self, code: str, *, detail: str | ValidationMessage) -> None:
         self.code = code
@@ -211,20 +219,21 @@ class DeclarativeRuntimeError(RuntimeError):
 
 @dataclass(frozen=True)
 class JobState:
-    """一次供应商响应按定义读出的媒体无关部分：状态、错误与二次取件 id。"""
+    """The media-agnostic part read from one provider response per the definition: status, error and second-fetch id."""
 
     body: object
     status: ProviderJobStatus
+    #: Status string as reported by the provider. ``None`` when the status was decided by ``failure`` or given by the caller.
     provider_status: str | None
     error: str | None
     result_id: str | None
 
 
 def _failure_reason(state: JobState) -> str:
-    """供应商判负时给用户看的理由：优先取定义读出的错误信息，没有就报出供应商的原样状态。
+    """Reason shown to the user when the provider reports failure: prefer the error message read by the definition; otherwise report the provider's raw status.
 
-    状态映射会把 ``failed`` / ``cancelled`` 之类折进同一个 ``failed`` 档位，只报「供应商判负」
-    分不清是供应商拒绝还是任务被取消。
+    The status mapping folds ``failed`` / ``cancelled`` and the like into the same ``failed`` level; reporting only "provider
+    reported failure" can't tell whether the provider rejected it or the task was cancelled.
     """
     if state.error:
         return state.error
@@ -235,7 +244,7 @@ def _failure_reason(state: JobState) -> str:
 
 @dataclass(frozen=True)
 class ProviderState(JobState):
-    """视频定义的判读结果：在 :class:`JobState` 之上加产物地址与计费时长。"""
+    """Read result of a video definition: adds the artifact URL and billed duration on top of :class:`JobState`."""
 
     video_url: str | None
     duration_seconds: int | None
@@ -245,7 +254,7 @@ class ProviderState(JobState):
 
 @contextmanager
 def response_extract_guard() -> Generator[None]:
-    """把按 ``extract`` 读响应时的求值失败收成稳定错误码，供各媒体类型的判读函数共用。"""
+    """Turn evaluation failures while reading responses per ``extract`` into stable error codes, shared by the read functions of each media type."""
     try:
         yield
     except JsonPathEvaluationError as exc:
@@ -261,10 +270,10 @@ def extract_job_status(
     status_map: Mapping[str, str] | None = None,
     status: ProviderJobStatus | None = None,
 ) -> tuple[ProviderJobStatus, str | None]:
-    """按 ``extract`` 的 ``status`` / ``failure`` 读任务状态：命中 ``failure`` 一律判失败。
+    """Read task status per ``extract``'s ``status`` / ``failure``: any ``failure`` match is judged failed.
 
-    返回状态档位与供应商原样状态串；原样状态串只在档位由它映射而来时给出。``status`` 给定时
-    （二次取件节只在轮询判成功之后才发得出去）不再读状态路径。
+    Returns the status level and the provider's raw status string; the raw string is given only when the level was mapped from
+    it. When ``status`` is given (the second-fetch section can only be sent after poll judged success), the status path is not read.
     """
     failure = extract_value(extract["failure"], body) if "failure" in extract else None
     if status is not None:
@@ -283,11 +292,11 @@ def extract_provider_state(
     status_map: Mapping[str, str] | None = None,
     status: ProviderJobStatus | None = None,
 ) -> ProviderState:
-    """按视频定义的一节 ``extract`` 读一份响应体。运行时与验证响应共用的唯一判读实现。
+    """Read one response body per one ``extract`` section of a video definition. The single read implementation shared by runtime and response validation.
 
-    验证响应之所以能替代真花钱的调用，全靠它给出的判定与运行时逐字一致；两处各读一遍
-    ``extract``，只要有一处对 ``failure`` 或状态回落的处理稍有出入，验证就会在用户最信任它的
-    场合给出反的结论。
+    Response validation can stand in for a real paid call only because its verdict matches the runtime word for word; if two
+    places each read ``extract`` and either handled ``failure`` or status fallback slightly differently, validation would give
+    the opposite conclusion exactly where the user trusts it most.
     """
     with response_extract_guard():
         job_status, provider_status = extract_job_status(body, extract, status_map=status_map, status=status)
@@ -304,14 +313,14 @@ def extract_provider_state(
 
 
 def text_or_none(value: object | None) -> str | None:
-    """把取到的值收成文案：空白与缺席一律 ``None``。"""
+    """Turn the fetched value into text: blank and absent are both ``None``."""
     if value is None:
         return None
     return str(value).strip() or None
 
 
 def extract_text(spec: object | None, body: object) -> str | None:
-    """按一条提取规则取字符串；无命中或空白一律 ``None``。"""
+    """Fetch a string per one extraction rule; no match or blank is ``None``."""
     if spec is None:
         return None
     return text_or_none(extract_value(spec, body))
@@ -331,7 +340,7 @@ def extract_cost_usd(spec: object | None, body: object) -> float | None:
 
 
 def extract_duration(spec: object | None, body: object) -> int | None:
-    """按 ``usage.duration_seconds`` 取计费时长：half-up 取整后越界即视为未回报。"""
+    """Fetch the billed duration per ``usage.duration_seconds``: out of range after half-up rounding counts as not reported."""
     if spec is None:
         return None
     raw = extract_value(spec, body)
@@ -345,7 +354,7 @@ def extract_duration(spec: object | None, body: object) -> int | None:
 
 
 class StateReader[StateT: JobState](Protocol):
-    """按一节 ``extract`` 读响应体的判读函数，签名同 :func:`extract_provider_state`。"""
+    """Read function that reads a response body per one ``extract`` section; same signature as :func:`extract_provider_state`."""
 
     def __call__(
         self,
@@ -363,7 +372,7 @@ AssetPaths = Path | list[Path] | None
 
 @dataclass(frozen=True)
 class JobCall:
-    """一次生成调用交给引擎的媒体无关部分：轮询预算与响应留痕。"""
+    """The media-agnostic part a generation call hands to the engine: poll budget and response tracing."""
 
     poll_timeout_seconds: float
     on_provider_response: Callable[[ProviderResponseStage, object], Awaitable[None]] | None
@@ -372,10 +381,10 @@ class JobCall:
 
 @dataclass(frozen=True)
 class JobOutcome[StateT: JobState]:
-    """供应商判成功后的读数。
+    """Readings after the provider judged success.
 
-    ``result_state`` 是二次取件节的判读，定义没有 ``result`` 节时为 ``None``；``trusted_origins``
-    是本次调用带凭证访问过的请求源，产物下载据此决定是否附带凭证。
+    ``result_state`` is the read of the second-fetch section, ``None`` when the definition has no ``result`` section;
+    ``trusted_origins`` are the request origins this call visited with credentials, and artifact download uses them to decide whether to attach credentials.
     """
 
     poll_state: StateT
@@ -384,10 +393,10 @@ class JobOutcome[StateT: JobState]:
 
 
 class DeclarativeJobEngine[StateT: JobState]:
-    """声明式定义的提交、轮询、状态映射、二次取件与产物下载，与媒体类型无关。
+    """Submit, poll, status mapping, second fetch and artifact download of declarative definitions, independent of media type.
 
-    媒体专属的部分由组装方给出：模板变量与素材、判读响应的 ``read_state``（产物字段）、产物
-    体积上限与结果对象。错误一律收成 :class:`DeclarativeRuntimeError` 的稳定错误码。
+    Media-specific parts are given by the assembler: template variables and assets, ``read_state`` that reads responses
+    (artifact fields), artifact size limit and result object. Errors are all turned into stable error codes of :class:`DeclarativeRuntimeError`.
     """
 
     def __init__(
@@ -407,6 +416,8 @@ class DeclarativeJobEngine[StateT: JobState]:
         self._base_url = normalize_declarative_base_url(base_url, definition)
         self._source_definition = definition
         self._model = model
+        # Overridden sections are rewritten to addresses relative to the base_url as entered, without normalization (docs/adr/0101);
+        # whether to strip the version segment is still judged by the original definition; sections without overrides behave as before.
         self._definition = apply_path_overrides(definition, path_overrides)
         self._provider = provider
         self._read_state = read_state
@@ -414,7 +425,7 @@ class DeclarativeJobEngine[StateT: JobState]:
 
     @property
     def base_url(self) -> str:
-        """供应商配置的域名（补协议、去尾斜杠，未归一化），提交后随任务落库供续跑回放。"""
+        """Provider-configured domain (scheme added, trailing slash removed, not normalized); stored with the task after submit for resume replay."""
         return self._raw_base_url
 
     def request_context(
@@ -425,11 +436,11 @@ class DeclarativeJobEngine[StateT: JobState]:
         submitted_base_url: str | None = None,
         require_declared_inputs: bool = False,
     ) -> dict[str, object]:
-        """构造模板上下文：凭证、域名与模型之外的变量和素材由组装方按媒体类型给出。
+        """Build the template context: variables and assets other than credentials, domain and model are given by the assembler per media type.
 
-        ``require_declared_inputs`` 只在提交路径为真：素材是提交的输入，续跑的请求本就不带
-        素材（校验器也禁止 poll / result 模板引用 inputs），在续跑上查必需项会把每一笔
-        「必需图输入」端点的已付费任务判死在第一次轮询之前。
+        ``require_declared_inputs`` is true only on the submit path: assets are submit inputs, and resumed requests carry no assets
+        anyway (the validator also forbids poll / result templates from referencing inputs); checking required items on resume would
+        kill every already paid task of "required image input" endpoints before the first poll.
         """
         declarations = self._definition.get("inputs") or {}
         if require_declared_inputs:
@@ -471,6 +482,8 @@ class DeclarativeJobEngine[StateT: JobState]:
                 else:
                     loaded[name] = None
             encoded = encode_inputs(declarations, loaded)
+            # Fail on the spot when an asset declared required is absent: the template would just delete keys whose whole value is a
+            # placeholder, the request would still go out, and the provider would receive an incomplete request, create the task and bill as usual.
             missing = (
                 [name for name, value in encoded.items() if declarations[name].get("required") and not value]
                 if require_declared_inputs
@@ -484,6 +497,7 @@ class DeclarativeJobEngine[StateT: JobState]:
             return build_context(
                 {
                     "api_key": self._api_key,
+                    # Resume replays the domain from submit time (always None on the submit path): the domain is a connection dimension, not a protocol dimension.
                     "base_url": (
                         normalize_declarative_base_url(submitted_base_url, self._source_definition)
                         if submitted_base_url
@@ -523,10 +537,11 @@ class DeclarativeJobEngine[StateT: JobState]:
             raise DeclarativeRuntimeError("declarative_template_render_failed", detail=str(exc)) from exc
 
     def _endpoint_origin(self, section: Mapping[str, Any], context: Mapping[str, object]) -> Origin:
-        """该节渲染出的请求地址的源——凭证实际发往的那个。
+        """Origin of the request URL this section renders: the one credentials are actually sent to.
 
-        取的是渲染结果而不是响应上的 URL：后者是跟随重定向之后的终点，跨源跳转时凭证早已
-        被卸掉，把它当可信源等于把凭证发给一个从没验证过的第三方主机。
+        Uses the render result rather than the URL on the response: the latter is the endpoint after following redirects; on a
+        cross-origin jump credentials were already dropped, and treating it as a trusted origin would mean sending credentials to a
+        third-party host that was never verified.
         """
         return url_origin(self._render(section, context).url)
 
@@ -544,7 +559,7 @@ class DeclarativeJobEngine[StateT: JobState]:
         return response
 
     async def submit(self, client: httpx.AsyncClient, context: Mapping[str, object], call: JobCall) -> str:
-        """发提交请求并取供应商任务 id。"""
+        """Send the submit request and get the provider task id."""
         section = self._definition["submit"]
 
         async def operation() -> httpx.Response:
@@ -568,6 +583,8 @@ class DeclarativeJobEngine[StateT: JobState]:
             raise DeclarativeRuntimeError("declarative_response_extract_failed", detail=exc.message) from exc
         except (TypeError, ValueError) as exc:
             raise DeclarativeRuntimeError("declarative_response_extract_failed", detail=str(exc)) from exc
+        # Definitions with accept="scalar" can match numbers or booleans; the format spec says "stringified for downstream";
+        # here it is taken as str, consistent with how artifact URLs and result_id are taken.
         task_id = str(job_id).strip() if job_id is not None and not isinstance(job_id, (list, dict)) else ""
         if not task_id:
             raise DeclarativeRuntimeError(
@@ -595,6 +612,7 @@ class DeclarativeJobEngine[StateT: JobState]:
                 }
             ),
         )
+        # Submit / poll / second fetch all carry the rendered auth section: redirects must be followed hop by hop by ourselves, dropping credentials across origins.
         return await request_with_scoped_credentials(
             client,
             rendered.method,
@@ -613,12 +631,17 @@ class DeclarativeJobEngine[StateT: JobState]:
         context: Mapping[str, object],
         is_resume: bool,
     ) -> JobOutcome[StateT]:
-        """轮询到供应商判成功，定义有 ``result`` 节时再二次取件。
+        """Poll until the provider judges success, then do a second fetch if the definition has a ``result`` section.
 
-        供应商判失败抛 ``poll_with_retry`` 的终态错误；续跑期轮询端点 404 抛
-        :class:`ResumeExpiredError`。产物字段是否齐全由组装方判定。
+        Provider-judged failure raises ``poll_with_retry``'s terminal error; a 404 from the poll endpoint during resume raises
+        :class:`ResumeExpiredError`. Whether artifact fields are complete is decided by the assembler.
         """
         poll_context = {**context, "task_id": job_id}
+        # A definition can put endpoints on hosts other than base_url, and artifact URLs often come from those hosts. The trust set only
+        # takes request origins actually visited with credentials: the submit origin was visited with credentials before polling (on
+        # resume it is likewise the provider origin hosting the task); poll and second-fetch origins are added after each successful
+        # fetch (see fetch). With all-absolute-URL definitions the configured base_url may never be requested, and trusting it by
+        # config would send credentials to an origin never verified; everything else (object storage / CDN) is requested bare.
         trusted_origins = {
             url_origin(self._render({"method": "GET", "url": self._definition["submit"]["url"]}, context).url)
         }
@@ -630,11 +653,11 @@ class DeclarativeJobEngine[StateT: JobState]:
             stage: ProviderResponseStage,
             expire_on_404: bool,
         ) -> object:
-            """取件一次，失败响应一律留痕。
+            """Fetch once; failed responses are always traced.
 
-            只有轮询端点的 404 意味着「远端任务没了」：那是任务本身的地址。result 端点的
-            404 说的是产物还没就绪，续跑期把它判成过期会永久丢掉一条已经成功的付费任务，
-            它该留给取件预算去重试。
+            Only a 404 from the poll endpoint means "the remote task is gone": that is the task's own address. A 404 from the result
+            endpoint means the artifact is not ready yet; judging it expired during resume would permanently lose a paid task that
+            already succeeded, and it should be left to the fetch budget to retry.
             """
             try:
                 response = await self._send(client, section, section_context)
@@ -648,6 +671,8 @@ class DeclarativeJobEngine[StateT: JobState]:
 
         async def poll_once() -> StateT:
             return self._extract_state(
+                # Default true (404 = task no longer exists, resume judges it expired at once); definitions for providers that may briefly 404
+                # on running tasks set false, retried as a transient error until the budget runs out.
                 await fetch(
                     self._definition["poll"],
                     poll_context,
@@ -660,6 +685,8 @@ class DeclarativeJobEngine[StateT: JobState]:
         final = await poll_with_retry(
             poll_fn=poll_once,
             is_done=lambda state: state.status is ProviderJobStatus.SUCCEEDED,
+            # A terminal failure must give a non-empty reason: returning None would make poll_with_retry think the task is still running,
+            # polling all the way to max_wait before timing out, while the provider already judged failure.
             is_failed=lambda state: _failure_reason(state) if state.status is ProviderJobStatus.FAILED else None,
             max_wait=call.poll_timeout_seconds,
             retry_if=should_retry_poll,
@@ -672,6 +699,10 @@ class DeclarativeJobEngine[StateT: JobState]:
         async def fetch_result() -> object:
             return await fetch(self._definition["result"], result_context, stage="result", expire_on_404=False)
 
+        # Reaching here, the provider task has succeeded and the money is spent; second fetch and artifact download are both
+        # "idempotent fetches after the task was created": they share one budget, so a single 429 / 5xx / not-yet-converged 404
+        # doesn't throw away the finished result. Running out of budget also lands as artifact_download_failed: "retry download" goes
+        # through resume, re-running poll and second fetch; the recovery path is identical to download failure, no resubmit needed.
         try:
             result_body = await with_artifact_retry(
                 fetch_result,
@@ -704,6 +735,8 @@ class DeclarativeJobEngine[StateT: JobState]:
         try:
             body = response.json()
         except ValueError as exc:
+            # 2xx but not JSON (a gateway HTML error page, a truncated response): trace the raw text before raising. If the diagnostic
+            # fields stayed on the previous poll's response, they would mislead exactly when this response is most needed.
             await _notify(call, stage, response.text)
             raise DeclarativeRuntimeError(
                 "declarative_response_extract_failed", detail="provider response was not valid JSON"
@@ -713,7 +746,7 @@ class DeclarativeJobEngine[StateT: JobState]:
 
     @staticmethod
     async def _record_response(response: httpx.Response, call: JobCall, stage: ProviderResponseStage) -> None:
-        """留痕失败响应；非 JSON 体存截断后的原文，不因此让任务多失败一种方式。"""
+        """Trace a failed response; non-JSON bodies store truncated raw text, without adding another way for the task to fail."""
         try:
             body: object = response.json()
         except ValueError:
@@ -731,7 +764,10 @@ class DeclarativeJobEngine[StateT: JobState]:
         max_wait: float,
         trusted_origins: Collection[Origin],
     ) -> None:
-        """把产物地址下载到 ``output_path``，体积超过 ``max_bytes`` 即中止。"""
+        """Download the artifact URL to ``output_path``, aborting once the size exceeds ``max_bytes``."""
+        # Credentials from the auth section are rendered only when same-origin with an origin already visited with credentials; others
+        # (signed URLs of object storage / CDN) are requested bare: attaching credentials breaks signatures and writes query credentials
+        # into third-party access logs. The credential scope is the artifact URL's own origin, carried through redirect following, dropped on origin change.
         credential_origin = url_origin(url)
         rendered = (
             self._render({"method": "GET", "url": url}, context) if credential_origin in trusted_origins else None
@@ -755,9 +791,11 @@ class DeclarativeJobEngine[StateT: JobState]:
                 max_wait=max_wait,
             )
         except NonRetryableError:
+            # Non-compliant destination, size limit exceeded: re-fetching won't change the result, so no retryable download is recorded
             raise
         except Exception as exc:
             raise DeclarativeRuntimeError("artifact_download_failed", detail=str(exc)) from exc
+        # Remuxing happens outside the download budget, so its time doesn't turn an artifact already downloaded successfully into a download timeout
         await faststart_video_artifact(output_path)
 
 
@@ -766,7 +804,7 @@ async def _notify(call: JobCall, stage: ProviderResponseStage, body: object) -> 
 
 
 class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
-    """声明式视频定义的调用通道：在 :class:`DeclarativeJobEngine` 上组装视频的请求与产物语义。"""
+    """Call channel for declarative video definitions: assembles video request and artifact semantics on top of :class:`DeclarativeJobEngine`."""
 
     def __init__(
         self,
@@ -802,6 +840,7 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
 
     @property
     def video_capabilities(self) -> VideoCapabilities:
+        # Lazy import: the capability synthesis module depends back on this module via endpoints.py; a module-level import would form a cycle.
         from lib.custom_provider.capabilities import video_capabilities_from_definition
 
         return video_capabilities_from_definition(self._definition)
@@ -822,6 +861,8 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
         context = await asyncio.to_thread(self._request_context, request, require_declared_inputs=True)
         async with artifact_http_client(timeout=_HTTP_TIMEOUT_SECONDS, follow_redirects=True) as client:
             job_id = await self._engine.submit(client, context, _job_call(request))
+            # Store the submit domain for resume replay: if the user changed the provider base_url meanwhile, polling the old job on the
+            # new domain would find nothing and wrongly judge a paid task expired and discard it.
             await self._persist_provider_job_id(
                 request, job_id, provider=self._provider, endpoint=self._engine.base_url
             )
@@ -906,10 +947,11 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
 def declarative_video_usage(
     definition: Mapping[str, Any], request: VideoGenerationRequest, result: VideoGenerationResult | None = None
 ) -> Usage:
-    """声明式视频定义的一次请求的计量（见 :mod:`lib.backends.video_backends.metering`）。
+    """Metering of one request of a declarative video definition (see :mod:`lib.backends.video_backends.metering`).
 
-    分辨率取请求档位，请求没给时取定义的 ``defaults.resolution``（与模板上下文同一个补缺规则）；是否有声按定义
-    声明的音轨形态判定，开关可控时取请求值。
+    Resolution takes the requested tier, or the definition's ``defaults.resolution`` when the request gives none (same fill rule
+    as the template context); whether there is audio is judged by the audio track form the definition declares, taking the
+    request value when switchable.
     """
     from lib.custom_provider.capabilities import video_capabilities_from_definition
 

@@ -19,9 +19,9 @@ from lib.script.script_models import CameraMotion, ShotType
 
 logger = logging.getLogger(__name__)
 
-# 提示词 YAML 的行宽上限。PyYAML 默认 80 列，超宽的纯量会在 ASCII 空格处折成多行——
-# 英文 / 越南语提示词几乎每个值都超 80 列，折行会把原文塞进换行再喂给供应商。取一个任何
-# 提示词都达不到的值，值内容与作者所写逐字一致。
+# Line width limit for prompt YAML. PyYAML defaults to 80 columns and folds over-wide scalars at ASCII spaces into multiple lines --
+# English / Vietnamese prompts exceed 80 columns in almost every value, and folding would feed the text to the provider with line
+# breaks inserted. Use a value no prompt can reach, so values stay byte-identical to what the author wrote.
 _PROMPT_YAML_WIDTH = 1_000_000
 
 
@@ -36,12 +36,19 @@ def _dump_prompt_yaml(ordered: Mapping[str, Any]) -> str:
     )
 
 
+# Exclusion lines in the prompt body: start with ``Avoid:`` at line start, followed by the line's exclusion wording. Matching is by
+# prefix, not the whole line -- plain text pasted back may carry the full declaration of any historical version (e.g. the old line
+# without Logo), and a whole-line comparison would only recognize the hard-coded version. After the colon only spaces and tabs are
+# consumed; newlines are not part of the prefix.
 _AVOID_LINE = re.compile(r"^Avoid:[ \t]*(.*)$")
 
 _AVOID_SEPARATOR = "，"
 
+# Collapse limit for consecutive blank lines in the body: blank lines left after removing the Avoid line are merged into one, the
+# same basis as the template engine's collapse of the consecutive newlines it produces itself.
 _BLANK_RUN = re.compile(r"\n{3,}")
 
+# Preset options: the source of truth is the Literal vocabulary in lib.script.script_models; derived here to avoid drift from duplicate definitions
 SHOT_TYPES: list[str] = list(get_args(ShotType))
 CAMERA_MOTIONS: list[str] = list(get_args(CameraMotion))
 
@@ -150,6 +157,8 @@ def video_prompt_to_yaml(video_prompt: dict) -> str:
     voice_profiles = video_prompt.get("voice_profiles") or []
 
     ordered: dict[str, Any] = {}
+    # Voice_Profiles is a centralized declaration section and must be at the top: the caller has already derived the list from
+    # dialogue speaker ∩ character assets with non-empty voice_style; here we only inject it in order, no second filtering.
     if voice_profiles:
         ordered["Voice_Profiles"] = voice_profiles
     ordered["Action"] = video_prompt["action"]
@@ -225,6 +234,8 @@ def render_storyboard_video_prompt(
             if isinstance(item, Mapping) and "utterances" in item:
                 prompt = build_drama_video_prompt(prompt, item.get("utterances"), characters=voice_characters)
             else:
+                # Existing scripts from before the utterances migration: load_script reads the raw JSON from disk without pydantic, so they are
+                # not auto-filled by DramaScene._migrate_legacy and the dialogue lines still sit in video_prompt.dialogue.
                 prompt = build_drama_video_prompt_from_legacy_dialogue(prompt, characters=voice_characters)
     elif isinstance(prompt, str) and content_mode == "drama":
         prompt = _attach_drama_speech_text(prompt, item, characters=voice_characters)

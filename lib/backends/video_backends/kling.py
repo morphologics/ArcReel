@@ -68,6 +68,8 @@ _IMAGE2VIDEO = "image2video"
 _MULTI_IMAGE2VIDEO = "multi-image2video"
 _RESUMABLE_SUBPATHS = frozenset({_TEXT2VIDEO, _IMAGE2VIDEO, _MULTI_IMAGE2VIDEO})
 
+# Reference image limit for multi-image subject (R2V), declared separately in the backend caps (read by both orchestration-layer trimming and generation-time defense).
+# Conservative value: the official docs do not state this limit explicitly.
 _R2V_MAX_REFERENCE_IMAGES = 4
 
 
@@ -79,8 +81,22 @@ class KlingVideoEndpoint:
     这里只留随请求档位变化、无档位上下文时求不出来的部分。
     """
 
+    # last_frame=True but only usable on the pro tier (official docs: first and end frames of kling-v2-5-turbo and
+    # kling-v2-6 are both marked "pro only"); an image_tail request body submitted on the std tier
+    # is accepted, but the end-frame constraint does not take effect — video_capabilities_for_tier narrows last_frame on
+    # std/4k tiers by this bit, and _build_payload rejects image_tail accordingly instead of letting through a request the
+    # caller thinks takes effect but is actually ignored; when the user has loosened the end frame, the user wins.
     last_frame_requires_pro: bool
+    # Can produce in-video voices (the "joint audio-video output" column of the official capability map): v2-6 / v3 /
+    # v3-omni ✅. This bit also decides whether the request body carries the audio switch sound — default is off on every
+    # tier officially, and models without the capability do not send the field rather than sending "off" to suppress it.
+    # The external audio track form (VideoCapabilities.audio_track) is projected from this bit by `_audio_track_for`; the
+    # display layer and enqueue precheck read that, not this bit directly.
     generate_audio: bool
+    # Audio only works at 1080P (official v2-6 text: "when generating video with audio, only 1080P is supported"). Kling
+    # request bodies have no resolution field — the output tier is decided by mode alone, so the execution-time criterion
+    # sits on mode (see `_effective_audio`).
+    # The v3 line officially declares no resolution or tier restriction, hence False.
     audio_requires_1080p: bool
 
 
@@ -96,6 +112,7 @@ KLING_AUDIO = KlingVideoEndpoint(False, True, False)
 KLING_SILENT = _UNRECOGNIZED_VIDEO_CAPS
 
 
+# mode → output resolution tier (Kling official: std 720P, pro 1080P, the 4k tier is 4K).
 _MODE_RESOLUTIONS = {"std": "720p", "pro": "1080p", "4k": "4k"}
 
 
@@ -117,31 +134,32 @@ def _has_end_image(request: VideoGenerationRequest) -> bool:
 
 
 def _subpath_for(request: VideoGenerationRequest) -> str:
-    """请求走哪个子路径：有参考图 → 多图主体；有首帧 → 图生视频；都没有 → 文生视频。"""
+    """Which subpath the request takes: reference images → multi-image subject; first frame → image-to-video; neither → text-to-video."""
     if _valid_frames(request.reference_images):
         return _MULTI_IMAGE2VIDEO
     return _IMAGE2VIDEO if _has_start_image(request) else _TEXT2VIDEO
 
 
 def _encode_job_id(subpath: str, task_id: str, *, generate_audio: bool) -> str:
-    """把生成类型子路径 + 有声标志编进持久化 job_id（``subpath:task_id:audio``）。
+    """Encode the generation-type subpath + audio flag into the persisted job_id (``subpath:task_id:audio``).
 
-    可灵查询端点按生成类型分路径（``GET /v1/videos/{text2video|image2video}/{id}``），
-    且重启 resume 时请求已无 ``start_image`` 可推断子路径——必须把子路径随 task_id 一起
-    持久化，否则 image2video 任务 resume 会误查 text2video 端点取不到任务。
+    Kling's query endpoints are split by generation type (``GET /v1/videos/{text2video|image2video}/{id}``), and on a
+    restart resume the request no longer has ``start_image`` to infer the subpath from — the subpath must be persisted
+    with task_id, otherwise resuming an image2video task would query the text2video endpoint and not find the task.
 
-    有声标志（0/1）同理随 task_id 持久化：resume 直接复用 submit 时算定的有声决策，
-    不按 resume 时（config 默认/请求可能已漂移）重算，避免有声/无声计费漂移。
+    The audio flag (0/1) is persisted with task_id for the same reason: resume reuses the audio decision made at submit
+    directly instead of recomputing it at resume time (config defaults / the request may have drifted), avoiding audio /
+    silent billing drift.
     """
     return f"{subpath}:{task_id}:{1 if generate_audio else 0}"
 
 
 def _decode_job_id(job_id: str) -> tuple[str, str, bool | None]:
-    """从持久化 job_id 复原 ``(子路径, task_id, 有声标志)``。
+    """Restore ``(subpath, task_id, audio flag)`` from the persisted job_id.
 
-    ``subpath:task_id:audio``（3 段，audio 为 0/1）带有声标志；``subpath:task_id``
-    （2 段）不带，返回 None——caller 据此按无声处理；无已知前缀回落 text2video、
-    整串作 task_id。
+    ``subpath:task_id:audio`` (3 parts, audio is 0/1) carries the audio flag; ``subpath:task_id`` (2 parts) does not and
+    returns None — the caller treats it as silent; without a known prefix fall back to text2video with the whole string
+    as task_id.
     """
     parts = job_id.split(":")
     if len(parts) == 3 and parts[0] in _RESUMABLE_SUBPATHS and parts[2] in ("0", "1"):
@@ -155,10 +173,11 @@ def _decode_job_id(job_id: str) -> tuple[str, str, bool | None]:
 class KlingVideoBackend(
     VideoEndpointCapabilities, EntryBoundCapabilities, KlingBackendBase, ProviderJobIdPersistenceMixin
 ):
-    """可灵 Kling 视频后端（异步轮询，JWT / Bearer 双模式）。
+    """Kling video backend (async polling, JWT / Bearer dual mode).
 
-    鉴权 / base_url 装配 / submit-poll 骨架由 ``KlingBackendBase`` 共享；``provider_job_id`` 持久化由
-    ``ProviderJobIdPersistenceMixin`` 收口。本类只填视频侧差异：子路径派生、能力位查表、resume 与下载。
+    Auth / base_url assembly / the submit-poll skeleton are shared by ``KlingBackendBase``; ``provider_job_id``
+    persistence is handled by ``ProviderJobIdPersistenceMixin``. This class only fills in the video-side differences:
+    subpath derivation, capability bit lookup, resume and download.
     """
 
     _media_label = "video"
@@ -214,12 +233,13 @@ class KlingVideoBackend(
 
     @classmethod
     def effective_generate_audio_for_model(cls, model: str, entry: CatalogEntry | None = None) -> bool:
-        """无逐请求档位上下文时，返回默认执行档真正生效的音频计价参数。
+        """Without per-request tier context, return the audio pricing parameter that actually takes effect on the default execution tier.
 
-        有声受 1080P 约束的 model（v2-6）无从得知调用方将选哪档质量档，保守返回
-        False；无约束的有声 model（v3 / v3-omni）只要请求要人声就产出，返回 True。执行期仍由
-        ``_effective_audio`` 按请求实际质量档与子路径决定——v3-omni 走多图主体子路径时实际无声，
-        本接口无从得知是否带参考图而返回 True，方向是高估成本（预估偏保守），不会低报。
+        Models whose audio is bound to 1080P (v2-6) cannot know which quality tier the caller will pick, so conservatively
+        return False; unconstrained audio models (v3 / v3-omni) produce voices whenever the request asks, so return True. At
+        execution ``_effective_audio`` still decides by the request's actual quality tier and subpath — v3-omni on the
+        multi-image subject subpath is actually silent, but this interface cannot know whether reference images are present
+        and returns True; the direction is overestimating cost (a conservative estimate), never under-reporting.
         """
         caps = cls.endpoint
         return caps.generate_audio and not caps.audio_requires_1080p
@@ -236,11 +256,12 @@ class KlingVideoBackend(
 
     @staticmethod
     def _resolve_mode_from(resolution: str | None, service_tier: str | None) -> str:
-        """质量档 → mode：resolution=4k 独立成 ``4k`` 档（仅 v3/v3-omni 可达），1080p→``pro``，否则 service_tier→std/pro。
+        """Quality tier → mode: resolution=4k is its own ``4k`` tier (only reachable by v3/v3-omni), 1080p→``pro``, otherwise service_tier→std/pro.
 
-        与 per_second_tiered 定价的档位派生一致（4k 优先于 std/pro），保证请求档与计费档同源。
-        `_resolve_mode` 与 `video_capabilities_for_tier` 共用此同一派生规则，避免两处独立实现
-        对同一请求解出不同 mode（曾因此让 tier-aware 能力查询对 4k+pro 组合误判 last_frame=True）。
+        Consistent with the tier derivation of per_second_tiered pricing (4k takes precedence over std/pro), so the request
+        tier and billing tier share one source. `_resolve_mode` and `video_capabilities_for_tier` share this same derivation
+        rule, to avoid two independent implementations resolving different modes for the same request (this once made the
+        tier-aware capability query wrongly judge last_frame=True for the 4k+pro combination).
         """
         if (resolution or "").lower() == "4k":
             return "4k"
@@ -304,18 +325,26 @@ class KlingVideoBackend(
         if audio_track is VideoAudioMode.ALWAYS_OFF:
             return False
         if audio_track is VideoAudioMode.ALWAYS_ON:
+            # Kling models only declare controllable or always-silent audio tracks, so always-on must be a user override: loosening sends sound="on" as usual and upstream decides,
+            # without applying the 1080P constraint below.
             return True
         if not request.generate_audio:
             return False
         if cls.endpoint.audio_requires_1080p:
+            # The official constraint is on resolution (v2-6: "when generating video with audio, only 1080P is supported"), but
+            # Kling request bodies have no resolution field: the output tier is decided by mode alone, and ``request.resolution``
+            # does not enter the payload except to identify the 4k tier. So the criterion sits on the mode actually sent. Models
+            # declaring this bit (v2-6) only have std / pro tiers, pro being 1080P; the 4k tier is v3-line only and an illegal
+            # request for these models, so it is not let through as meeting 1080P — otherwise it would send sound="on" and bill at
+            # the audio rate, getting back a task that is bound to fail or be silent.
             return KlingVideoBackend._resolve_mode_from(request.resolution, request.service_tier) == "pro"
         return True
 
     def _build_payload(self, request: VideoGenerationRequest) -> tuple[str, dict]:
-        """返回 (子路径, 请求体)。
+        """Return (subpath, request body).
 
-        子路径优先级：有 reference_images → multi-image2video（多图主体 R2V）；
-        有 start_image → image2video（含可选尾帧）；都无 → text2video。
+        Subpath priority: reference_images → multi-image2video (multi-image subject R2V);
+        start_image → image2video (with optional end frame); neither → text2video.
         """
         payload: dict = {
             "model_name": self._model,
@@ -325,15 +354,18 @@ class KlingVideoBackend(
             "aspect_ratio": request.aspect_ratio,
         }
 
+        # Kling request bodies have no reference audio field; even when the user overrides capabilities to loosen it, it cannot be sent, so reject before paying instead of silently dropping it.
         if request.reference_audio_files:
             raise VideoCapabilityError("video_reference_audio_unsupported", provider=self.name, model=self._model)
 
+        # Whether it can be sent is judged by the execution gate's capabilities: dimensions the user loosened are sent as usual and upstream decides; directly constructed requests fall back to the tier-aware declaration.
         caps = request.video_capabilities or self.video_capabilities_for_tier(
             request.service_tier, resolution=request.resolution
         )
         subpath = _subpath_for(request)
         if subpath == _MULTI_IMAGE2VIDEO:
             reference_images = _valid_frames(request.reference_images)
+            # Multi-image subject request bodies have no first/end frame fields; requests with frames are rejected instead of sending only the reference images.
             if _has_start_image(request) or _has_end_image(request):
                 raise VideoCapabilityError("video_reference_images_with_frames_unsupported", model=self._model)
             image_limit = reference_image_limit(caps)
@@ -348,6 +380,7 @@ class KlingVideoBackend(
                     count=len(reference_images),
                     limit=bound,
                 )
+            # Multi-image subject request bodies have no sound field; when the user overrides this path's audio track to on it cannot be sent, so reject before paying instead of silently producing a silent final video.
             route_audio = caps.audio_track_for_route("r2v")
             if route_audio is VideoAudioMode.ALWAYS_ON or (
                 route_audio is VideoAudioMode.CONTROLLABLE and request.generate_audio
@@ -360,8 +393,10 @@ class KlingVideoBackend(
             return _MULTI_IMAGE2VIDEO, payload
 
         if subpath == _TEXT2VIDEO:
+            # No first frame / no references = text-to-video intent; models that do not support t2v (e.g. kling-video-o1) are rejected.
             if not caps.text_to_video:
                 raise VideoCapabilityError("video_capability_missing_t2v", provider=self.name, model=self._model)
+            # An end frame can only go with a first frame as image2video's image_tail; a lone end frame is rejected rather than dropped as text-to-video.
             if _has_end_image(request):
                 raise VideoCapabilityError("video_end_image_requires_start_image", model=self._model)
         else:
@@ -376,15 +411,19 @@ class KlingVideoBackend(
                     raise VideoCapabilityError("video_last_frame_unsupported", provider=self.name, model=self._model)
                 payload["image_tail"] = images[Path(cast(Path, request.end_image))].base64()
 
+        # The audio switch sound (official parameter, "on"/"off", default off on every tier) is only carried on the text2video /
+        # image2video subpaths (the native multi-image2video schema does not have it); when the audio track is always silent
+        # (including user narrowing) the field is not sent, to avoid passing unknown parameters to endpoints that do not
+        # support it; when the user loosens to controllable or always-on it is sent as usual.
         if caps.audio_track is not VideoAudioMode.ALWAYS_OFF:
             payload["sound"] = "on" if self._effective_audio(request, subpath=subpath) else "off"
         return subpath, payload
 
     @staticmethod
     def _safe_log_view(subpath: str, payload: dict) -> dict:
-        """预脱敏标量视图，直接喂 logger（避开 format_kwargs_for_log sink）。
+        """Pre-redacted scalar view, fed directly to the logger (bypassing the format_kwargs_for_log sink).
 
-        base64 帧图 / prompt 一律不展开：仅记是否存在 + prompt 长度。
+        base64 frame images / prompt are never expanded: only record presence + prompt length.
         """
         prompt = payload.get("prompt")
         image_list = payload.get("image_list")
@@ -402,12 +441,17 @@ class KlingVideoBackend(
         }
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
+        # Building the payload reads and encodes first frame / end frame / reference images; run it in a thread to avoid blocking the event loop
         subpath, payload = await asyncio.to_thread(self._build_payload, request)
         generate_audio = self._effective_audio(request, subpath=subpath)
         logger.info("Calling Kling video API payload=%s", self._safe_log_view(subpath, payload))
+        # Task creation, polling and artifact download share the outbound destination gate: base_url is user-configured and likewise treated as an untrusted target.
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
             task_id = await self._submit_task(client, f"videos/{subpath}", payload, request)
             logger.info("Kling video task created: task_id=%s model=%s", task_id, self._model)
+            # Persist "subpath:task_id:audio flag" rather than a bare task_id: resume uses it to restore the query endpoint
+            # and the audio decision made at submit (see _encode_job_id). Also write back the domain actually requested this time:
+            # resume replays it, otherwise a mid-flight base_url change would query the old task on the new domain.
             await self._persist_provider_job_id(
                 request,
                 _encode_job_id(subpath, task_id, generate_audio=generate_audio),
@@ -417,14 +461,16 @@ class KlingVideoBackend(
             return await self._poll_and_build(client, subpath, task_id, request, generate_audio=generate_audio)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """接续已 submit 的 Kling task：仅轮询 + 取 url + 下载，不重新提交（ADR 0007）。
+        """Resume an already submitted Kling task: only poll + get url + download, no resubmit (ADR 0007).
 
-        查询子路径从持久化 job_id 复原（submit 时编入）——可灵查询端点按生成类型分路径，
-        而 resume 请求已无 ``start_image`` 可推断，故不能再从 request 取（见 _encode_job_id）。
+        The query subpath is restored from the persisted job_id (encoded at submit) — Kling's query endpoints are split by
+        generation type, and the resume request no longer has ``start_image`` to infer from, so it cannot come from request
+        (see _encode_job_id).
 
-        有声标志同样优先取持久化值（submit 时算定）：直连有声/无声计费，避免按 resume 时
-        可能已漂移的 config 默认/请求重算。不含该标志的 2 段 job_id 一律判无声：这类 job_id 只
-        由不具备音频能力的实现产出，成片必然无声，按当前能力表重算会让它们按有声价出账。
+        The audio flag likewise prefers the persisted value (decided at submit): direct audio/silent billing, avoiding
+        recomputation from config defaults / the request that may have drifted by resume time. 2-part job_ids without the
+        flag are always judged silent: such job_ids are only produced by implementations without audio capability, their
+        output is necessarily silent, and recomputing from the current capability table would bill them at the audio rate.
         """
         subpath, task_id, persisted_audio = _decode_job_id(job_id)
         generate_audio = persisted_audio if persisted_audio is not None else False
@@ -443,7 +489,9 @@ class KlingVideoBackend(
         generate_audio: bool,
         resume_job_id: str | None = None,
     ) -> VideoGenerationResult:
-        """轮询至终态、取件并组装结果；``resume_job_id`` 非空表示续跑，值为持久化的 job_id。"""
+        """Poll to the terminal state, fetch and assemble the result; a non-empty ``resume_job_id`` means a resume, its value the persisted job_id."""
+        # Resume polling replays the submit-time domain (always None on the submit path): a task id can only be queried on the
+        # endpoint that created it; after the user changes base_url mid-flight, polling the old task on the new domain would 404 and be misjudged as expired by the 404 gate below.
         base_url = request.submitted_base_url or self._base_url
 
         gated_poll = resume_expiry_gate(
@@ -465,6 +513,7 @@ class KlingVideoBackend(
             duration_seconds=request.duration_seconds,
             video_uri=download_url,
             task_id=task_id,
+            # The actual audio flag after audio gating (downstream finish_call uses it to pick the audio/silent price).
             generate_audio=generate_audio,
         )
 

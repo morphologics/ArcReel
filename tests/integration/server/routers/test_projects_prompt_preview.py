@@ -20,7 +20,9 @@ class TestPromptPreviewEndpoint:
         return fake_pm
 
     def test_returns_both_sides_with_unavailable_reason_rendered(self, tmp_path, monkeypatch):
-        """两侧各自作答：可渲染的给文本，不可渲染的给已翻译成品文案，不整体失败。"""
+        """Each side answers on its own: the renderable one gives text, the unrenderable one gives a translated finished
+        message; it does not fail as a whole.
+        """
 
         async def _preview(project_name: str, script_file: str, item_id: str) -> ItemPromptPreview:
             assert (project_name, script_file, item_id) == ("ready", "episode_1.json", "E1S01")
@@ -54,10 +56,14 @@ class TestPromptPreviewEndpoint:
             "text": "Style: Anime\n\n最终提示词",
             "unavailable": None,
             "is_text_form": True,
+            # Hints at render time follow the same rule as unavailable reasons: rendered into finished text in the request
+            # language, not pushing raw keys to the frontend
             "warnings": ["参考图数量 8 超出 Vidu Q2 Image 上限 7，已取前 7 张"],
         }
         assert body["video"]["text"] is None
         assert body["video"]["warnings"] == []
+        # The unavailable reason is finished text rendered by the backend in the request language, not a raw key pushed to
+        # the frontend
         assert body["video"]["unavailable"] == "该分镜还没有填写提示词"
 
     def test_refused_generation_input_renders_its_gaps(self, tmp_path, monkeypatch):

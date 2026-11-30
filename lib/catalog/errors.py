@@ -1,4 +1,4 @@
-"""目录查询相关的错误。"""
+"""Errors related to catalog queries."""
 
 from __future__ import annotations
 

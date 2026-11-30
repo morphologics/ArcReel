@@ -55,12 +55,12 @@ _TYPE_NAMES: Mapping[str, str] = {
 
 
 def model_fact_type_name(key: str) -> str:
-    """模型事实维度期望的值形状，供 422 文案使用。"""
+    """Expected value shape of a model-fact dimension, for 422 messages."""
     return "bool" if key in _BOOL_KEYS else _TYPE_NAMES.get(key, "unknown")
 
 
 def model_fact_overrides(overrides: object | None, media_type: str, *, model_id: str = "") -> dict[str, object]:
-    """取覆盖字典里该媒体类型的模型事实维度，丢弃不合法的值（落 warning，不让一条脏配置拖垮执行）。"""
+    """Take the model-fact dimensions of this media type from the override dict, dropping invalid values (logging a warning, so one dirty config doesn't break execution)."""
     if not isinstance(overrides, Mapping):
         return {}
     keys = MODEL_FACT_OVERRIDE_KEYS.get(media_type, frozenset())
@@ -77,7 +77,7 @@ def model_fact_overrides(overrides: object | None, media_type: str, *, model_id:
 
 @dataclass(frozen=True)
 class TextModelFacts:
-    """``None`` 表示这一维不加约束（对应不上条目且没有覆盖）。"""
+    """``None`` means no constraint on this dimension (no matching entry and no override)."""
 
     image_input: bool | None = None
     structured_output: bool | None = None
@@ -99,7 +99,7 @@ class ImageModelFacts:
 
 @dataclass(frozen=True)
 class VideoModelFacts:
-    """可选时长恒有值（对应不上条目时取按名字推断的预设）；分辨率为 ``None`` 表示不加约束。"""
+    """Selectable durations always have a value (the preset inferred from the name when no entry matches); resolutions ``None`` means no constraint."""
 
     durations: tuple[int, ...] = ()
     resolutions: tuple[str, ...] | None = None
@@ -109,7 +109,7 @@ class VideoModelFacts:
 def model_entry(
     model_id: str, media_type: str, entry_binding: str | None = None, *, pending: CatalogEntry | None = None
 ) -> CatalogEntry | None:
-    """供应商模型对应的条目：先看条目绑定，再按名字现查（docs/adr/0105）。媒体类型取调用端点。"""
+    """The entry a provider model matches: entry binding first, then live lookup by name (docs/adr/0105). The media type comes from the call endpoint."""
     binding = catalog.binding_key(entry_binding, media_type)
     if pending and binding == pending.key:
         return pending
@@ -224,7 +224,7 @@ def text_model_facts(model_id: str, overrides: object | None, *, entry_binding: 
 
 
 def image_model_facts(model_id: str, overrides: object | None, *, entry_binding: str | None = None) -> ImageModelFacts:
-    """图片供应商模型的生效模型事实（未与调用通道取交集，交集见 :mod:`lib.backends.image_capabilities`）。"""
+    """Effective model facts of an image provider model (not intersected with the call channel; for the intersection see :mod:`lib.backends.image_capabilities`)."""
     applied = model_fact_overrides(overrides, "image", model_id=model_id)
     entry = model_entry(model_id, "image", entry_binding)
     facts = entry.facts if entry is not None and isinstance(entry.facts, ImageFacts) else None
@@ -236,9 +236,9 @@ def image_model_facts(model_id: str, overrides: object | None, *, entry_binding:
 
 
 def video_model_facts(model_id: str, overrides: object | None, *, entry_binding: str | None = None) -> VideoModelFacts:
-    """视频供应商模型的生效模型事实。
+    """Effective model facts of a video provider model.
 
-    可选时长：能力覆盖 > 对应条目 > 按名字推断的时长预设（对应不上条目时）。
+    Selectable durations: capability override > matching entry > duration preset inferred from the name (when no entry matches).
     """
     applied = model_fact_overrides(overrides, "video", model_id=model_id)
     entry = model_entry(model_id, "video", entry_binding)
@@ -266,11 +266,14 @@ def video_model_facts(model_id: str, overrides: object | None, *, entry_binding:
     return VideoModelFacts(durations=durations, resolutions=resolutions, duration_constraints=constraints)
 
 
+#: The only override dimension accepted on ComfyUI video endpoints: selectable durations. ComfyUI endpoint capabilities are derived
+#: only from node bindings (docs/adr/0082), but duration tiers are a preference the user adds or removes beyond the workflow's
+#: native duration, not a capability declaration (docs/adr/0104).
 COMFYUI_VIDEO_OVERRIDE_KEYS: frozenset[str] = frozenset({"durations"})
 
 
 def comfyui_duration_override(overrides: object | None, *, model_id: str = "") -> list[int] | None:
-    """ComfyUI 视频模型行上用户设置的可选时长；没有设置或值不合法时为 ``None``（取端点从节点绑定推导的档位）。"""
+    """Selectable durations set by the user on a ComfyUI video model row; ``None`` when unset or invalid (take the tiers the endpoint derives from node bindings)."""
     if not isinstance(overrides, Mapping):
         return None
     value = overrides.get("durations")
@@ -288,7 +291,7 @@ def _bool_fact(applied: Mapping[str, object], key: str, entry_value: bool | None
 
 
 def _constraints_from_override(raw: Mapping[str, object]) -> DurationConstraints:
-    """覆盖里的时长联动约束转成条目同一形状；分辨率键与条目一样按小写比较。"""
+    """Convert the duration-linked constraints in an override to the entry's shape; resolution keys are compared lowercased, as in entries."""
     by_resolution_raw = raw.get("by_resolution")
     by_resolution: dict[str, tuple[int, ...]] = {}
     if isinstance(by_resolution_raw, Mapping):
@@ -306,16 +309,16 @@ def _constraints_from_override(raw: Mapping[str, object]) -> DurationConstraints
 
 
 def matched_entry_summary(model_id: str, media_type: str, entry_binding: str | None = None) -> dict[str, object] | None:
-    """供应商模型对应到的条目摘要，供设置页显示「对应到的模型」或「未定价」；对应不上条目时为 ``None``。
+    """Summary of the entry a provider model matches, for the settings page to show "matched model" or "unpriced"; ``None`` when no entry matches.
 
-    ``priced`` 表示条目有当前代码认得的价目表：为假时这个模型的调用同样记为未定价。
+    ``priced`` means the entry has a price list the current code understands: when false, calls of this model are also recorded as unpriced.
     """
     entry = model_entry(model_id, media_type, entry_binding)
     return entry_summary(entry) if entry is not None else None
 
 
 def entry_summary(entry: CatalogEntry) -> dict[str, object]:
-    """条目摘要：厂商、官方模型名、媒体类型、显示名与是否有价格（见 :func:`matched_entry_summary`）。"""
+    """Entry summary: vendor, official model name, media type, display name and whether it has a price (see :func:`matched_entry_summary`)."""
     return {
         "maker": entry.maker,
         "name": entry.name,

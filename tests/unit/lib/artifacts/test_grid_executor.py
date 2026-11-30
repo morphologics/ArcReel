@@ -24,10 +24,10 @@ def _image_ctx(
     backend_model=None,
     max_reference_images=None,
 ):
-    """把 image lane 解析产物拼成假 GenerationContext，替换 resolve_generation_context 单点。
+    """Assemble the image lane resolution output into a fake GenerationContext, replacing the single point resolve_generation_context.
 
-    backend_model 可与 model 发散，模拟自定义供应商目标 model 被禁用回退时 backend
-    实际身份与解析 model_id 不同的场景。
+    backend_model can diverge from model, simulating the case where a custom provider's target model is disabled and falls back, so the backend's
+    actual identity differs from the resolved model_id.
     """
     ctx = GenerationContext(
         generator=generator,
@@ -47,7 +47,7 @@ def _image_ctx(
 
 
 class _FormalVersions:
-    """VersionManager 的最小替身：提交 staged 版本，在 ``on_commit`` 成功后才选中该版本。"""
+    """Minimal stand-in for VersionManager: commits a staged version and only selects it after ``on_commit`` succeeds."""
 
     def __init__(self, version: int = 1):
         self.version = version
@@ -73,16 +73,16 @@ class _FormalVersions:
 
 
 async def _commit_formal(kwargs: dict, image_path: Path) -> tuple[Path, int]:
-    """与 MediaGenerator 一样经 formal_output 的活化回调提交，返回回调给出的版本号。
+    """Commits through formal_output's activation callback like MediaGenerator does, returning the version number given by the callback.
 
-    提交回调会写正式文件，MediaGenerator 经 run_noninterruptible_sync 在工作线程里调用，替身同样放进线程。
+    The commit callback writes formal files; MediaGenerator calls it in a worker thread via run_noninterruptible_sync, so the stand-in also runs it in a thread.
     """
     version = await asyncio.to_thread(kwargs["commit_formal_output"], image_path, image_path, {})
     return image_path, version
 
 
 def _committing_to(image_path: Path):
-    """``generate_image_async`` 的 AsyncMock side_effect：按生产口径提交到 ``image_path``。"""
+    """AsyncMock side_effect for ``generate_image_async``: commits to ``image_path`` the way production does."""
 
     async def _generate(**kwargs) -> tuple[Path, int]:
         return await _commit_formal(kwargs, image_path)
@@ -144,17 +144,19 @@ def project_with_script(tmp_path):
             }
         )
     )
+    # Production projects are always on the current schema; the script and its provenance chain (episode source → script_plan) are all registered in the artifact manifest
     (p / "source" / "episode_1.txt").write_text("原文", encoding="utf-8")
     (p / "drafts" / "episode_1" / "script_plan_segments.json").write_text(
         json.dumps({"episode": 1, "segments": []}), encoding="utf-8"
     )
     activate_artifact_target_state(p, bump_schema=True)
+    # Manifest activation only lands on the manifest version; later migrations bring the project up to the current schema before the artifact read path admits it
     migrate_project_dir(p)
     return p
 
 
 def _register_sheet(project_path, resource_type, resource_id):
-    """把已落盘的资产图登记进产物清单——未登记的图不被生产准入。"""
+    """Register an asset sheet already written to disk in the artifact manifest; unregistered images are not admitted to production."""
     from lib.artifacts.artifact_activation import register_current_resource_artifact
 
     assert register_current_resource_artifact(
@@ -165,7 +167,7 @@ def _register_sheet(project_path, resource_type, resource_id):
 
 
 def _seed_one_hero_per_scene(project_path, grid_json):
-    """每格一个已登记的角色 sheet（hero1..heroN），格内正文以 @[] 指认该角色；返回项目、剧本与落盘的宫格图路径。"""
+    """One registered character sheet per cell (hero1..heroN), with the cell body pointing at that character via @[]; returns the project, the script and the grid image path written to disk."""
     from PIL import Image
 
     project = json.loads((project_path / "project.json").read_text(encoding="utf-8"))
@@ -193,6 +195,7 @@ class TestGroupBySegmentBreak:
         script = json.loads((project_with_script / "scripts" / "episode_1.json").read_text(encoding="utf-8"))
         items = script["segments"]
         groups = group_scenes_by_segment_break(items, "segment_id")
+        # E1S03 has segment_break=True, so groups: [E1S01,E1S02] and [E1S03,E1S04,E1S05,E1S06]
         assert len(groups) == 2
         assert len(groups[0]) == 2
         assert len(groups[1]) == 4
@@ -216,6 +219,7 @@ class TestGroupBySegmentBreak:
 
         items = [{"id": "a", "segment_break": True}, {"id": "b"}, {"id": "c"}]
         groups = group_scenes_by_segment_break(items, "id")
+        # segment_break on first item: current is empty so no split, all in one group
         assert len(groups) == 1
         assert len(groups[0]) == 3
 
@@ -249,6 +253,7 @@ class TestExecuteGridTask:
 
         grid = grid_json
 
+        # Create a fake 400x400 grid image (2x2, each cell 200x200)
         fake_grid_image = Image.new("RGB", (400, 400), color=(128, 200, 100))
         grid_image_path = project_with_script / "grids" / f"{grid.id}.png"
         fake_grid_image.save(grid_image_path, format="PNG")
@@ -289,6 +294,7 @@ class TestExecuteGridTask:
         assert "grids/" in result["file_path"]
         assert "warnings" not in result
 
+        # Verify grid status was updated
         import json as json_mod
 
         updated_grid_data = json_mod.loads(
@@ -302,7 +308,7 @@ class TestExecuteGridTask:
     async def test_provider_changed_since_claim_restores_the_grid_and_skips_the_provider(
         self, project_with_script, grid_json, status_before_claim
     ):
-        """执行入口解析出的供应商与认领槽不一致：不调供应商，宫格记录回到领取前的状态，等任务回队重领。"""
+        """The provider resolved at the execution entry does not match the claim slot: the provider is not called, the grid record goes back to its pre-claim state and waits for the task to be requeued and reclaimed."""
         from lib.generation.generation_queue import DispatchProviderChanged
         from server.services.tasks.generation_tasks import execute_grid_task
 
@@ -344,7 +350,7 @@ class TestExecuteGridTask:
         assert (restored["status"], restored["error_message"]) == (stored["status"], stored["error_message"])
 
     async def test_reference_snapshots_are_cleaned_when_cancelled_while_freezing(self, project_with_script, grid_json):
-        """取消落在线程里冻结参考图的那一程：冻结完成后照样回收快照目录，不调供应商。"""
+        """Cancellation lands during the leg that freezes reference images in a thread: after freezing completes the snapshot directory is still cleaned up and the provider is not called."""
         import threading
 
         from server.services.tasks.generation_tasks import execute_grid_task
@@ -437,7 +443,7 @@ class TestExecuteGridTask:
     async def test_a_task_enqueued_after_the_grid_completed_does_not_generate_again(
         self, project_with_script, grid_json
     ):
-        """沿用在途宫格时恰好赶上上一任务完成而重复入队：记录已是 completed，不再出图。"""
+        """Reusing an in-flight grid that happened to coincide with the previous task completing, so it was enqueued twice: the record is already completed, so no image is generated again."""
         record = self._complete(project_with_script, grid_json, registered=True)
         before = record.read_bytes()
 
@@ -453,7 +459,7 @@ class TestExecuteGridTask:
     async def test_a_duplicate_task_on_an_unusable_composite_fails_instead_of_reporting_success(
         self, project_with_script, grid_json
     ):
-        """联合图没有登记在案：不报成功，也不重新出图。"""
+        """The grid composite is not registered: do not report success and do not regenerate the image either."""
         record = self._complete(project_with_script, grid_json, registered=False)
         before = record.read_bytes()
 
@@ -509,7 +515,7 @@ class TestExecuteGridTask:
         project_with_script,
         grid_json,
     ):
-        """宫格没有固定张数上限：成员分镜引用的资产图取并集、按路径去重后全部发出与登记。"""
+        """A grid has no fixed image count limit: the asset sheets referenced by member shots are unioned, deduplicated by path, and all sent and registered."""
         from server.services.tasks.generation_tasks import execute_grid_task
 
         project = json.loads((project_with_script / "project.json").read_text(encoding="utf-8"))
@@ -567,12 +573,13 @@ class TestExecuteGridTask:
         ]
 
     async def test_reference_gaps_fail_before_the_provider_is_resolved(self, project_with_script, grid_json):
-        """成员分镜引用的资产未登记或资产图不可用：付费前失败，一次列出全部缺口。"""
+        """An asset referenced by a member shot is unregistered or its asset sheet unusable: fail before paying, listing all gaps at once."""
         from lib.infra.api_errors import BadRequestError
         from server.services.tasks.generation_tasks import execute_grid_task
 
         project = json.loads((project_with_script / "project.json").read_text(encoding="utf-8"))
         script = json.loads((project_with_script / "scripts" / "episode_1.json").read_text(encoding="utf-8"))
+        # hero's asset sheet is on disk but not registered in the manifest; ghost is not a registered character.
         project["characters"]["hero"] = {"description": "hero", "character_sheet": "characters/hero.png"}
         Image.new("RGB", (4, 4)).save(project_with_script / "characters" / "hero.png")
         segments = {item["segment_id"]: item for item in script["segments"]}
@@ -668,7 +675,7 @@ class TestExecuteGridTask:
         project_with_script,
         grid_json,
     ):
-        """剧本已在 episodes 账本里绑定但清单里没有认领 → 在触达供应商之前就拒绝。"""
+        """The script is bound in the episodes ledger but the manifest has no claim → rejected before reaching the provider."""
         from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
         from server.services.tasks.generation_tasks import execute_grid_task
 
@@ -910,8 +917,9 @@ class TestExecuteGridTask:
         assert updated_grid_data["grid_image_path"] is None
 
     async def test_execute_grid_task_does_not_touch_storyboards(self, project_with_script, grid_json):
-        """生成任务只产出联合图：不写任何分镜格文件、不回写剧本、不登记分镜版本——
-        落格由独立的切分操作（apply_grid_split）显式执行。"""
+        """The generation task only produces the grid composite: it writes no storyboard cell files, does not write back to the script and registers no storyboard versions;
+        the split is performed explicitly by a separate split operation (apply_grid_split).
+        """
         from PIL import Image
 
         from server.services.tasks.generation_tasks import execute_grid_task
@@ -988,11 +996,11 @@ class TestTaskExecutorsRegistry:
 
 
 class TestGridMetadataT2II2ISlotSelection:
-    """Bug 2 回归：execute_grid_task 必须按 reference_images 是否非空决定写 T2I 还是 I2I 槽。"""
+    """Bug 2 regression: execute_grid_task must decide between the T2I and I2I slot based on whether reference_images is non-empty."""
 
     @pytest.fixture
     def grid_with_empty_metadata(self, project_with_script):
-        """模拟 route 层修复后的状态：grid 创建时 provider/model 为空，由 task 层回填。"""
+        """Simulate the state after the route layer fix: provider/model are empty when the grid is created and backfilled by the task layer."""
         from lib.script.grid.models import GridGeneration
 
         grid = GridGeneration.create(
@@ -1012,7 +1020,7 @@ class TestGridMetadataT2II2ISlotSelection:
         return grid
 
     async def _run_grid_task(self, project_with_script, grid, payload, resolve_override=None):
-        """Helper：mock 掉 generator 与 project manager，运行 execute_grid_task。"""
+        """Helper: mock out the generator and project manager, then run execute_grid_task."""
         from PIL import Image
 
         from server.services.tasks.generation_tasks import execute_grid_task
@@ -1026,6 +1034,8 @@ class TestGridMetadataT2II2ISlotSelection:
         mock_generator.generate_image_async = AsyncMock(side_effect=_committing_to(grid_image_path))
 
         async def _cap_aware_resolve(project_name, req_payload, *, image, **kwargs):
+            # generation_type-aware: a grid task picks the t2i/i2i slot by whether reference_images is non-empty;
+            # the fake resolution echoes the provider/model of the matching payload slot, pinning the "slot selection → metadata backfill" contract.
             provider, model = req_payload[f"image_provider_{image.generation_type}"].split("/")
             return GenerationContext(
                 generator=mock_generator,
@@ -1058,7 +1068,7 @@ class TestGridMetadataT2II2ISlotSelection:
             await execute_grid_task("test-project", grid.id, payload, user_id="test-user")
 
     async def test_uses_t2i_slot_when_no_reference_images(self, project_with_script, grid_with_empty_metadata):
-        """无 character/scene/prop sheet → reference_images 为空 → 写 T2I 槽配置"""
+        """No character/scene/prop sheet → reference_images empty → write the T2I slot config"""
         grid = grid_with_empty_metadata
         payload = {
             "prompt": "test grid prompt",
@@ -1074,7 +1084,8 @@ class TestGridMetadataT2II2ISlotSelection:
         assert updated["model"] == "gpt-image-t2i"
 
     async def test_uses_i2i_slot_when_reference_images_present(self, project_with_script, grid_with_empty_metadata):
-        """有 character sheet 且 segment 引用了角色 → reference_images 非空 → 写 I2I 槽配置"""
+        """A character sheet exists and the segment references the character → reference_images non-empty → write the I2I slot config"""
+        # Inject a registered character sheet into project + script so the grid's reference image set is non-empty
         project_data = json.loads((project_with_script / "project.json").read_text(encoding="utf-8"))
         project_data["characters"]["hero"] = {"description": "hero", "character_sheet": "characters/hero.png"}
         (project_with_script / "project.json").write_text(json.dumps(project_data))
@@ -1102,8 +1113,9 @@ class TestGridMetadataT2II2ISlotSelection:
     async def test_metadata_records_backend_actual_model_on_divergence(
         self, project_with_script, grid_with_empty_metadata
     ):
-        """自定义供应商目标 model 被禁用回退时，backend 实际身份与解析 model_id 发散：
-        grid 元数据 provider 记 registry 身份、model 记 backend 实际调用的 model。"""
+        """When a custom provider's target model is disabled and falls back, the backend's actual identity diverges from the resolved model_id:
+        the grid metadata provider records the registry identity and model records the model the backend actually called.
+        """
         grid = grid_with_empty_metadata
         payload = {"prompt": "test grid prompt", "script_file": "episode_1.json"}
 

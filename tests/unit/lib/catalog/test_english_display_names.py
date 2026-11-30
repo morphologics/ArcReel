@@ -47,7 +47,6 @@ def test_served_catalog_has_no_chinese_display_names(monkeypatch):
     leftovers = [entry.display_name for entry in catalog.catalog_data().entries if _CJK.search(entry.display_name)]
     assert leftovers == []
     # The official entry offered for "restore official values" is the English one too.
-    # 「恢复官方值」所给的官方条目同样是英文。
     entry = next(entry for entry in catalog.factory_snapshot().entries if entry.display_name == "可灵 v3")
     official = catalog.official_entry(entry.key)
     assert official is not None

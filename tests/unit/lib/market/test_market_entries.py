@@ -1,4 +1,4 @@
-"""市场条目浏览：启用源条目合并与排序、相对路径解析、定义原文抓取、icon 二次把关与进程内缓存。"""
+"""Market entry browsing: merging and sorting entries from enabled sources, relative path resolution, fetching the raw definition, icon double check and in-process cache."""
 
 from __future__ import annotations
 

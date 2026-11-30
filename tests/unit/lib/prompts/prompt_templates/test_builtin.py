@@ -1,4 +1,4 @@
-"""内置目录扫描通过加载接口执行语法、槽位、变体族完整性、判重开启范围与共享片段门槛约束。"""
+"""The built-in catalog scan, through the load interface, enforces syntax, slots, variant family completeness, the scope where dedup is enabled, and the shared partial threshold."""
 
 from collections import defaultdict
 from collections.abc import Iterable
@@ -22,6 +22,7 @@ def test_builtin_directory_has_valid_slots_variants_and_template_syntax():
         body, partials = templates.read_source(entry.id)
         assert body.strip()
         assert not [partial.name for partial in partials if partial.source.startswith("\n")]
+    # Dedup is only enabled for templates that have a plain-text paste-back form; other templates must not swallow repeated references to the same data partial.
     assert {entry.id for entry in metadata if entry.idempotent} == {"storyboard/image", "storyboard/video"}
     asset = next(entry for entry in metadata if entry.id == "asset/sheet")
     assert set(asset.applies_to["asset_type"]) == {"character", "character_derivative", "scene", "prop", "product"}
@@ -45,7 +46,7 @@ def test_builtin_directory_has_valid_slots_variants_and_template_syntax():
 
 
 def test_builtin_applies_to_values_are_real_project_values():
-    """设置页原样展示轴值，项目里不存在的取值会误导用户以为有这种模式。"""
+    """The settings page shows axis values as is; values that do not exist in projects would mislead users into thinking such a mode exists."""
     known = {
         "content_mode": set(VALID_CONTENT_MODES),
         "generation_mode": set(VALID_GENERATION_MODES),
@@ -110,7 +111,7 @@ def _single_parent_shared_partials(partials_directory: Path, template_sources: I
 
 
 def test_builtin_shared_partials_are_not_referenced_by_a_single_partial():
-    """只被一个片段引用的措辞内联回该片段；变体族成员按轴值拆分，不计入。"""
+    """Wording referenced by only one partial is inlined back into that partial; variant family members are split by axis value and do not count."""
     templates = PromptTemplates(BUILTIN_DIRECTORY)
     template_sources = ((entry.id, templates.read_source(entry.id)[0]) for entry in templates.list_templates())
     assert _single_parent_shared_partials(BUILTIN_DIRECTORY / "partials", template_sources) == []

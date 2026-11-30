@@ -1,13 +1,14 @@
-"""记忆索引 ``MEMORY.md`` 的加载口径：行数、字节数、超限判定与截断的单一实现。
+"""Loading rules for the memory index ``MEMORY.md``: single implementation of line count, byte count, over-limit check and truncation.
 
-两级记忆共用这一套口径。会话装配注入用户记忆索引时按它截断，记忆列表接口按它
-报 ``line_count`` / ``byte_size`` / ``over_limit``——同一份索引因此在文件柜里显示的
-``N/200`` 与 Agent 实际读到的内容一致，``over_limit`` 为真等价于「装配时会被截断」。
+Both memory levels share these rules. Session assembly truncates by them when injecting the user memory index, and the
+memory list endpoint reports ``line_count`` / ``byte_size`` / ``over_limit`` by them -- so the ``N/200`` shown for an
+index in the file cabinet matches what the Agent actually reads, and ``over_limit`` being true is equivalent to
+"will be truncated at assembly".
 
-口径取自原生 auto memory（CLI 2.1.259：``MEMORY.md``、200 行、25 000）。行数与字节
-都按 ``strip()`` 之后的正文算：首尾空行不进上下文，也就不该占额度。字节按 UTF-8 实际
-字节，而非原生那处 JS 字符串 ``.length``（UTF-16 码元，中文一字算 1）——中文索引下
-按 UTF-8 算更保守，也与「25 000 字节」的字面一致。
+The rules come from native auto memory (CLI 2.1.259: ``MEMORY.md``, 200 lines, 25 000). Lines and bytes are both counted
+on the body after ``strip()``: leading/trailing blank lines don't enter the context, so they shouldn't use quota. Bytes
+are actual UTF-8 bytes, not the native JS string ``.length`` (UTF-16 code units, one Chinese character counts as 1) --
+counting UTF-8 is more conservative for Chinese indexes and also matches the literal "25 000 bytes".
 """
 
 from __future__ import annotations
@@ -16,9 +17,12 @@ from dataclasses import dataclass
 
 INDEX_FILENAME = "MEMORY.md"
 
+#: Loading limits of the index: assembly truncates by them, the list endpoint marks ``over_limit`` by them, writes are not blocked.
 INDEX_MAX_LINES = 200
 INDEX_MAX_BYTES = 25_000
 
+#: Notice appended after truncation. The Agent can't see the dropped part; only the notice can make it tidy the index
+#: instead of assuming the index is just that long.
 _TRUNCATION_NOTICE = (
     "> 提示：`{filename}` 共 {line_count} 行 / {byte_size} 字节，"
     "超出 {max_lines} 行 / {max_bytes} 字节的加载上限，以上只是被加载的部分。"
@@ -28,7 +32,7 @@ _TRUNCATION_NOTICE = (
 
 @dataclass(frozen=True)
 class MemoryIndexStats:
-    """一份索引正文的规模与超限判定。"""
+    """Size and over-limit check of one index body."""
 
     line_count: int
     byte_size: int
@@ -39,7 +43,7 @@ class MemoryIndexStats:
 
 
 def memory_index_stats(text: str) -> MemoryIndexStats:
-    """索引正文的行数与 UTF-8 字节数；空白内容按零处理。"""
+    """Line count and UTF-8 byte count of the index body; blank content counts as zero."""
     trimmed = text.strip()
     if not trimmed:
         return MemoryIndexStats(line_count=0, byte_size=0)
@@ -47,11 +51,11 @@ def memory_index_stats(text: str) -> MemoryIndexStats:
 
 
 def truncate_memory_index(text: str) -> str:
-    """把索引正文截到加载上限内，超限时追加一行提示。
+    """Truncate the index body to within the loading limits, appending a notice line when over the limit.
 
-    先按行截到 200 行，再按 UTF-8 字节截到 25 000 以内的最后一个换行——两道都做，
-    因为单行可以很长，只截行数护不住上下文。按字节切时 ``errors="ignore"`` 只丢掉
-    被切开的那个码位，不会留下半个字符。
+    First truncate to 200 lines, then by UTF-8 bytes to the last newline within 25 000 -- both are done because a single
+    line can be very long, so truncating lines alone doesn't protect the context. When cutting by bytes,
+    ``errors="ignore"`` only drops the code point that was split, never leaving half a character.
     """
     trimmed = text.strip()
     if not trimmed:

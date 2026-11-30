@@ -1,4 +1,4 @@
-"""GeminiImageBackend — 从 GeminiClient 提取的图片生成逻辑。"""
+"""GeminiImageBackend — image generation logic extracted from GeminiClient."""
 
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ _GEMINI_IMAGE_MIME_TYPES = frozenset({"image/png", "image/jpeg", "image/webp", "
 
 
 class GeminiImageBackend:
-    """Gemini 图片生成后端，支持 AI Studio 和 Vertex AI。"""
+    """Gemini image generation backend, supporting AI Studio and Vertex AI."""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = None
@@ -116,9 +116,9 @@ class GeminiImageBackend:
 
     @staticmethod
     def _usage(image_size: str | None) -> Usage:
-        """上报输出张数，分辨率取请求里的 ``image_size``（没发就不报）。
+        """Report the output image count; resolution comes from the request's ``image_size`` (not reported if not sent).
 
-        参考图按输入 token 计费，不报张数，以免与输入 token 重叠；输入 token 与思考 token 目前不在价目表里，也不报。
+        Reference images are billed as input tokens, so their count isn't reported to avoid overlapping with input tokens; input tokens and thinking tokens aren't in the price table yet and aren't reported either.
         """
         return per_image_usage(
             output_images=1,
@@ -132,7 +132,7 @@ class GeminiImageBackend:
 
     @with_retry_async(max_attempts=5, backoff_seconds=(2, 4, 8, 16, 32))
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
-        """异步生成图片。"""
+        """Generate images asynchronously."""
         if self._rate_limiter:
             await self._rate_limiter.acquire_async(self._image_model)
 
@@ -159,6 +159,8 @@ class GeminiImageBackend:
             model=self._image_model, contents=contents, config=config
         )
 
+        # 5. Parse the response and save
+        # The provider has returned: decoding and writing must not be interrupted by cancellation (docs/standards/backend.md "the post-provider-return accounting section is non-interruptible")
         await run_noninterruptible_sync(self._process_image_response, response, request.output_path, self._image_model)
 
         return ImageGenerationResult(
@@ -180,7 +182,8 @@ class GeminiImageBackend:
 
     @staticmethod
     def _process_image_response(response, output_path: Path, model: str) -> Image.Image:
-        """解析图片生成响应并保存到文件。"""
+        """Parse the image generation response and save to a file."""
+        # When content is blocked (safety review, prohibited content, etc.) the response has no parts and ``response.parts`` is None
         for part in response.parts or []:
             if part.inline_data is not None:
                 image = part.as_image()

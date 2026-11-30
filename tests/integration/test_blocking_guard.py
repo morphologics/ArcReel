@@ -123,6 +123,8 @@ async def acquire_via_vendor(lock: threading.Lock, depth: int) -> None:
     blocking_vendor.acquire_nested(lock, depth)
 """
 
+# A third-party sample placed under a site-packages style directory: it takes the lock; business code is only
+# the caller.
 _VENDOR_RELPATH = Path("vendor/site-packages/blocking_vendor.py")
 _VENDOR = """
 def acquire_nested(lock, depth):
@@ -352,6 +354,8 @@ def test_offloaded_cached_and_exempted_calls_pass(probe_run):
     ],
 )
 def test_blocking_inside_a_test_double_is_charged_to_the_enclosing_business_coroutine(probe_run, test_name, key):
+    # The double reads/writes disk under tests/; swapped for the production dependency, the same spot would also
+    # block the event loop, so it is charged to the lib async function wrapping it.
     assert _outcomes(probe_run.stdout)[test_name] == "FAILED", probe_run.stdout
     section = _failure_section(probe_run.stdout, test_name)
     assert key in section
@@ -365,10 +369,16 @@ def test_blocking_driven_by_the_test_itself_is_not_a_violation(probe_run):
 
 
 def test_postgres_driver_connection_setup_is_not_charged_to_the_caller(probe_run):
+    # When connecting, asyncpg probes ~/.pgpass and certificate files under ~/.postgresql on the event loop, once
+    # per new connection; the attribution falls on whichever caller happens to make the pool open a new connection,
+    # varying with run order.
     assert _outcomes(probe_run.stdout)["test_postgres_connect"] == "PASSED", probe_run.stdout
 
 
 def test_coverage_waiting_for_its_own_data_lock_is_not_charged_to_the_measured_code(probe_run):
+    # coverage's tracer blockingly takes its own data lock every time it enters or resumes a frame under test;
+    # when a worker thread's tracer happens to hold the lock, the main thread waits for it. This lock exists only in
+    # runs with coverage on, and violations would land on arbitrary coroutines under test as threads interleave.
     assert _outcomes(probe_run.stdout)["test_coverage_data_lock"] == "PASSED", probe_run.stdout
 
 
@@ -385,7 +395,7 @@ def test_app_code_behind_sync_testclient_is_checked(probe_run):
 
 
 def _preview_lines(section: str, *patterns: str) -> list[int]:
-    """各模式在栈预览里命中的行号，按模式顺序；未命中时断言失败。"""
+    """Line numbers hit by each pattern in the stack preview, in pattern order; the assertion fails when not hit."""
     lines = section.splitlines()
     positions = []
     for pattern in patterns:
@@ -396,6 +406,8 @@ def _preview_lines(section: str, *patterns: str) -> list[int]:
 
 
 def test_preview_keeps_stdlib_frames_between_the_blocking_call_and_business_code(probe_run):
+    # Business code itself takes no lock; the lock waits inside threading: the preview must show who took it,
+    # with the path relative after the stdlib directory.
     assert _outcomes(probe_run.stdout)["test_lock_in_stdlib_internals"] == "FAILED", probe_run.stdout
     section = _failure_section(probe_run.stdout, "test_lock_in_stdlib_internals")
     assert "lib/blocking_samples.py::wait_on_event  ← lock.acquire" in section
@@ -426,6 +438,8 @@ def test_preview_keeps_third_party_frames_in_call_order(probe_run):
 
 
 def test_preview_caps_third_party_frames_without_dropping_business_frames(probe_run):
+    # When the third-party call chain is deep, keep only the innermost few and note the omission; lib/server/tests
+    # frames are kept as usual so the caller is visible.
     assert _outcomes(probe_run.stdout)["test_lock_deep_in_third_party_code"] == "FAILED", probe_run.stdout
     section = _failure_section(probe_run.stdout, "test_lock_deep_in_third_party_code")
     positions = _preview_lines(
@@ -436,6 +450,7 @@ def test_preview_caps_third_party_frames_without_dropping_business_frames(probe_
         r"tests/test_probe\.py:\d+ in test_lock_deep_in_third_party_code",
     )
     assert positions == sorted(positions), section
+    # 10 non-repo frames (acquire_now and 9 levels of acquire_nested) keep the innermost 4.
     assert section.count("in acquire_nested") == 3, section
 
 

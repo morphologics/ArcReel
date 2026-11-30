@@ -1,4 +1,6 @@
-"""分镜与视频单元编号只分配、不复用：用过的编号从哪里认，新编号从哪里往后取。"""
+"""Shot and video unit numbers are only allocated, never reused: where used numbers are recognized from, and where
+new numbers continue from.
+"""
 
 from __future__ import annotations
 
@@ -117,6 +119,8 @@ def test_landing_issuance_never_hands_out_a_used_number(tmp_path: Path) -> None:
     plan = {
         "episode": 1,
         "content_mode": "narration",
+        # E1S02 is deleted, E1S04 only exists in the edit timeline; E1S08 was never used, E2S01 belongs to another episode,
+        # and E1S08 appears twice
         "segments": [_segment(i) for i in ("E1S02", "E1S08", "E1S04", "E2S01", "E1S08")],
     }
 

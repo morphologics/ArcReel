@@ -1,14 +1,14 @@
-"""AgentStartupError 透传 SDK stderr 的回归覆盖。
+"""Regression coverage for AgentStartupError passing through SDK stderr.
 
-修这条路径的动机：SDK 子进程退出非 0 时 ProcessError.stderr 写死为占位符，
-之前 ArcReel 没传 stderr 回调，前端只看到 "Check stderr output for details"。
-此处覆盖：
-  1. AgentStartupError __str__ 自动拼 message + stderr，所有 except Exception:
-     str(exc) 路径都能透传；
-  2. _build_options 把 stderr 回调透传到 ClaudeAgentOptions；
-  3. send_new_session 在 actor.start 失败时收集 stderr 并包装为
-     AgentStartupError；
-  4. router 把 AgentStartupError 翻译成 502 + 结构化故障观测。
+Motivation for fixing this path: when the SDK subprocess exits non-zero, ProcessError.stderr is hard-coded to a placeholder;
+previously ArcReel passed no stderr callback, so the frontend only saw "Check stderr output for details".
+Covered here:
+  1. AgentStartupError __str__ automatically joins message + stderr, so every except Exception:
+     str(exc) path passes it through;
+  2. _build_options passes the stderr callback through to ClaudeAgentOptions;
+  3. send_new_session collects stderr when actor.start fails and wraps it as
+     AgentStartupError;
+  4. the router translates AgentStartupError into 502 + structured failure observation.
 """
 
 from __future__ import annotations
@@ -28,10 +28,10 @@ from tests.fakes import use_provider_env, use_sdk_client
 
 
 class _RecordingClient:
-    """假 SDK 客户端：只记住这轮装配好的 options。
+    """Fake SDK client: only remembers the options assembled for this turn.
 
-    actor 收到的是闭包着 options 的 ``client_factory``，调用一次即可取出其中的
-    stderr 回调——被测的正是「装配器把回调挂进 options」这一步，不能替换掉它。
+    The actor receives a ``client_factory`` closing over the options; calling it once extracts the
+    stderr callback from them. What is under test is exactly the step "the assembler hooks the callback into options", so it cannot be replaced.
     """
 
     def __init__(self, options: Any) -> None:
@@ -70,7 +70,7 @@ def seeded_session_manager(tmp_path: Path) -> SessionManager:
 async def test_build_options_forwards_stderr_callback(
     seeded_session_manager: SessionManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_build_options 必须把 stderr 回调透传给 ClaudeAgentOptions。"""
+    """_build_options must pass the stderr callback through to ClaudeAgentOptions."""
 
     async def fake_env():
         return {"ANTHROPIC_API_KEY": "sk"}
@@ -95,7 +95,7 @@ async def test_send_new_session_wraps_actor_failure_with_stderr(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """actor.start() 抛错时应收集 stderr 并包装为 AgentStartupError 抛出。"""
+    """When actor.start() raises, stderr should be collected and raised wrapped as AgentStartupError."""
 
     async def fake_env():
         return {"ANTHROPIC_API_KEY": "sk"}
@@ -151,7 +151,7 @@ async def test_send_new_session_wraps_actor_failure_with_stderr(
 async def test_send_new_session_no_stderr_still_wraps(
     seeded_session_manager: SessionManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """即使 SDK 没产生 stderr，actor.start 失败也应包装为 AgentStartupError（保留原因链）。"""
+    """Even if the SDK produced no stderr, an actor.start failure should still be wrapped as AgentStartupError (keeping the cause chain)."""
 
     async def fake_env():
         return {"ANTHROPIC_API_KEY": "sk"}
@@ -182,6 +182,7 @@ async def test_send_new_session_no_stderr_still_wraps(
 async def test_send_new_session_wraps_option_assembly_failure(
     seeded_session_manager: SessionManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # A credential injection failure is the real source of the options assembly failure; the exception must surface unchanged to send_new_session
     use_provider_env(monkeypatch, AsyncMock(side_effect=LookupError("credential missing")))
 
     with pytest.raises(AgentStartupError) as exc_info:
@@ -199,10 +200,10 @@ async def test_send_new_session_wraps_option_assembly_failure(
 async def test_get_or_connect_wraps_actor_failure_with_stderr(
     seeded_session_manager: SessionManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """恢复历史会话路径同样要把 actor.start 失败包装为 AgentStartupError。
+    """The resume-history-session path must also wrap actor.start failures as AgentStartupError.
 
-    ``get_or_connect`` 与 ``send_new_session`` 是两条独立路径，单独覆盖避免
-    其中一条回归没人发现。
+    ``get_or_connect`` and ``send_new_session`` are two independent paths; covering them separately
+    keeps a regression in either from going unnoticed.
     """
     from tests.factories import make_session_meta
 
@@ -244,7 +245,7 @@ async def test_get_or_connect_wraps_actor_failure_with_stderr(
 async def test_startup_stderr_is_not_truncated(
     seeded_session_manager: SessionManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """启动阶段实际收到的 stderr 必须完整进入故障观测，不做行数裁剪。"""
+    """The stderr actually received during startup must go into the failure observation in full, without line-count trimming."""
 
     async def fake_env():
         return {"ANTHROPIC_API_KEY": "sk"}

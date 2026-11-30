@@ -32,7 +32,7 @@ async def test_get_secrets_masked(db_session: AsyncSession):
     await repo.set("gemini-aistudio", "base_url", "https://example.com", is_secret=False)
     masked = await repo.get_all_masked("gemini-aistudio")
     assert masked["api_key"]["is_set"] is True
-    assert "AIzaSyD" not in masked["api_key"]["masked"]
+    assert "AIzaSyD" not in masked["api_key"]["masked"]  # value is masked
     assert masked["base_url"]["is_set"] is True
     assert masked["base_url"]["value"] == "https://example.com"
 
