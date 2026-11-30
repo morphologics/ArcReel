@@ -10,6 +10,7 @@ import { createDeferred } from "@/test/deferred";
 import type { AssetLibraryAccountList, AssetLibraryBindableCredential } from "@/types";
 
 import { AssetLibrarySection } from "./AssetLibrarySection";
+import { BRAND } from "@/branding";
 
 const ACCOUNTS: AssetLibraryAccountList = {
   sites: [
@@ -281,14 +282,14 @@ describe("AssetLibrarySection", () => {
     render(<AssetLibrarySection />);
     await user.click(await screen.findByRole("button", { name: "删除对象存储连接" }));
     const dialog = await screen.findByRole("alertdialog");
-    const cleanup = within(dialog).getByRole("checkbox", { name: "同时删除 ArcReel 写入桶里的待删除文件" });
+    const cleanup = within(dialog).getByRole("checkbox", { name: `同时删除 ${BRAND.name} 写入桶里的待删除文件` });
     expect(cleanup).toBeChecked();
     expect(within(dialog).getByText(/勾选后，无引用的图片/)).toBeInTheDocument();
     expect(within(dialog).queryByText(/未勾选时/)).not.toBeInTheDocument();
     expect(within(dialog).queryByText(/桶里已有的对象不会被删除/)).not.toBeInTheDocument();
-    expect(within(dialog).getByText(/不是 ArcReel 写入的对象不会被删除/)).toBeInTheDocument();
+    expect(within(dialog).getByText(new RegExp(`不是 ${BRAND.name} 写入的对象不会被删除`))).toBeInTheDocument();
     await user.click(cleanup);
-    expect(within(dialog).getByText(/未勾选时，桶里 ArcReel 写入的这些文件不会被删除/)).toBeInTheDocument();
+    expect(within(dialog).getByText(new RegExp(`未勾选时，桶里 ${BRAND.name} 写入的这些文件不会被删除`))).toBeInTheDocument();
     expect(within(dialog).queryByText(/勾选后，无引用的图片/)).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "删除" }));
     expect(await screen.findByText("没有删除权限：2 个文件")).toBeInTheDocument();
