@@ -37,17 +37,18 @@ describe("OptionsSection", () => {
     expect(within(listbox).getAllByRole("option").map((option) => option.textContent)).toEqual(["内置编辑器"]);
   });
 
-  it("offers the editor where it is served and saves the choice for the studio", async () => {
+  it("the editor is the default where it is served; the built-in one can be chosen as the fallback and is saved", async () => {
     serveOpenReel(true);
-    const update = vi.spyOn(API, "updateUserOptions").mockResolvedValue({ default_editor: "openreel" });
+    const update = vi.spyOn(API, "updateUserOptions").mockResolvedValue({ default_editor: "arcreel" });
     const user = userEvent.setup();
     render(<OptionsSection />);
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
 
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "默认编辑器" })).toHaveTextContent(EDITOR_BRAND));
     await user.click(screen.getByRole("combobox", { name: "默认编辑器" }));
-    await user.click(await screen.findByRole("option", { name: EDITOR_BRAND }));
+    await user.click(await screen.findByRole("option", { name: "内置编辑器" }));
 
-    expect(update).toHaveBeenCalledWith({ default_editor: "openreel" });
-    expect(screen.getByRole("combobox", { name: "默认编辑器" })).toHaveTextContent(EDITOR_BRAND);
+    expect(update).toHaveBeenCalledWith({ default_editor: "arcreel" });
+    expect(screen.getByRole("combobox", { name: "默认编辑器" })).toHaveTextContent("内置编辑器");
   });
 });
