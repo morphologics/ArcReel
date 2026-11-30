@@ -29,6 +29,8 @@ function requestErrorMessage(error: ErrorResponse, fallback: string): string {
 
 export async function throwIfNotOk(response: Response, fallbackMsg: string): Promise<void> {
   if (!response.ok) {
+    // YouReel: custom fetches only hand over the answer: the method isn't known here, the path is the answer's
+    noteFailedResponse(null, response.url ? new URL(response.url, globalThis.location.href).pathname : "", response);
     handleUnauthorized(response);
     const error = await response
       .json()
@@ -42,6 +44,56 @@ export async function throwIfNotOk(response: Response, fallbackMsg: string): Pro
     }
     throw new ApiRequestError(requestErrorMessage(error, fallbackMsg), error.diagnostic, response.status);
   }
+}
+
+/** YouReel: a request that failed by the network (`status` null) or with HTTP 5xx. */
+export interface RequestFailure {
+  /** null for custom fetches checked by {@link throwIfNotOk}: only the answer is handed over there */
+  method: string | null;
+  /** The request's path (with the API prefix); may carry a query string (the reporter strips it, the backend again) */
+  path: string;
+  status: number | null;
+  message: string;
+}
+
+let requestFailureObserver: ((failure: RequestFailure) => void) | null = null;
+
+/**
+ * YouReel: who is told about failed requests (src/diagnostics/client-error-reporter.ts records them for Settings →
+ * Options → Diagnostics); null stops it. Only network errors and 5xx: 4xx answers are the backend's own refusals and
+ * already surface as error toasts, which the reporter records on their own. Aborted requests aren't
+ * failures.
+ */
+export function setRequestFailureObserver(observer: ((failure: RequestFailure) => void) | null): void {
+  requestFailureObserver = observer;
+}
+
+function noteRequestFailure(failure: RequestFailure): void {
+  try {
+    requestFailureObserver?.(failure);
+  } catch {
+    // the observer must never change what the caller gets
+  }
+}
+
+function noteFailedResponse(method: string | null, path: string, response: Response): void {
+  if (response.status < 500) return;
+  noteRequestFailure({
+    method,
+    path,
+    status: response.status,
+    message: `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`,
+  });
+}
+
+function noteNetworkError(method: string, path: string, error: unknown, signal?: AbortSignal | null): void {
+  if (signal?.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
+  noteRequestFailure({
+    method,
+    path,
+    status: null,
+    message: error instanceof Error ? error.message : String(error),
+  });
 }
 
 export function handleUnauthorized(response: Response): void {
@@ -66,7 +118,9 @@ export function setApiReadOnly(readOnly: boolean): void {
 
 const RESERVED_PROJECT_ENDPOINTS = new Set(["/projects/import"]);
 
-const READ_ONLY_GATE_EXEMPT_ENDPOINTS = new Set(["/onboarding/seen"]);
+// YouReel: client error reports (src/diagnostics/client-error-reporter.ts) write only the error log, no project data;
+// errors hit during the demo tour are worth keeping too
+const READ_ONLY_GATE_EXEMPT_ENDPOINTS = new Set(["/onboarding/seen", "/diagnostics/client-errors"]);
 
 function extractProjectName(endpoint: string): string | null {
   if (RESERVED_PROJECT_ENDPOINTS.has(endpoint)) return null;
@@ -138,9 +192,18 @@ export async function requestJson<T = unknown>(
     },
   };
 
-  const response = await fetch(url, withAuth(endpoint, { ...defaultOptions, ...options }));
+  const init = withAuth(endpoint, { ...defaultOptions, ...options });
+  let response: Response;
+  try {
+    response = await fetch(url, init);
+  } catch (error) {
+    // YouReel: a network error (or an abort, which isn't reported) — told to the failure observer, then thrown as before
+    noteNetworkError((init.method ?? "GET").toUpperCase(), url, error, options.signal);
+    throw error;
+  }
 
   if (!response.ok) {
+    noteFailedResponse((init.method ?? "GET").toUpperCase(), url, response);
     handleUnauthorized(response);
     const payload = await response
       .json()

@@ -14,6 +14,7 @@ const DOM_TESTS = [
   "src/components/pages/settings/endpoints/use-trial-run.test.ts",
   "src/components/pages/settings/useRowIds.test.ts",
   "src/components/usage/use-task-cancellation.test.ts",
+  "src/diagnostics/client-error-reporter.test.ts",
   "src/onboarding/read-only-mode.test.ts",
   "src/onboarding/tour.test.ts",
   "src/stores/app-store.test.ts",
