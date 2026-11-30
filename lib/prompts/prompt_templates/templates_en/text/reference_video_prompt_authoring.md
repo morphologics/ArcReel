@@ -10,7 +10,7 @@ invoked_by:
 applies_to:
   content_mode: [drama, narration]
   generation_mode: [reference_video]
-output_schema: lib.script.script_models:ReferencePromptAuthoringFlatScript
+output_schema: lib.script.script_models:ReferenceAuthoringResponse
 slots:
   target_language: Output language
   project_overview: Project overview, an object with all keys present {synopsis, genre, theme, world_setting}; pass null for missing values
@@ -21,7 +21,7 @@ slots:
   character_names: List of candidate character reference names (including base/derivative)
   scene_names: List of candidate scene reference names
   prop_names: List of candidate prop reference names
-  units_content: Rendered text of the confirmed video units (projected by code - index + duration + body)
+  units_content: Rendered text of the confirmed video units (projected by code - unit_id + duration + body)
   episode: Current episode number
   max_refs: Reference image limit for a single video unit; pass null when unlimited
   instructions: Additional instruction text; pass null when missing
@@ -35,9 +35,9 @@ The script_plan_units table below gives the content contract the user has alread
 **Output language**: all string values must use {{ target_language }}; JSON key names stay in English.
 **Structural constraints**: fields / required items are enforced by response_schema; this prompt only explains **how to write the body well**.
 
-# Structure-Preservation Requirements (any violation rejects the entire output)
+# Structure-Preservation Requirements
 
-- The `units` array has **the same length and the same order** as script_plan_units: do not merge, do not split, do not add or remove units.
+- The `units` array corresponds one to one with script_plan_units, each item returning its unit's `unit_id` unchanged: do not merge, do not split, do not add or remove units.
 - Each unit's **dialogue and voiceover are kept verbatim**: do not change words, do not add or remove, do not reorder, do not change the speaker.
   When the dialogue doesn't fit the frame you want, write the frame to fit the dialogue — **do not** change the dialogue.
 - Any `@[Name]` newly appearing in the body must be a registered name from the candidate list (assets that script_plan did not reference may also be referenced, but they must be registered).
@@ -90,7 +90,7 @@ The body will directly drive this unit's video generation; organize it in order 
 - Keep scene references in every unit: a scene asset that a unit references in the script_plan body must still be `@`-referenced as usual in the expanded body,
   not omitted just because the previous unit already referenced the same scene; when script_plan referenced no scene but the candidate list has a scene matching that location, add the reference.
 
-For `title`, give this episode a short title. Produce the units one by one in script_plan_units order.
+Produce the units one by one in script_plan_units order.
 {% if instructions %}
 
 {{ partial("shared/additional_instructions") }}

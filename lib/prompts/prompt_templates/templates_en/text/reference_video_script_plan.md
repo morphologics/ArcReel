@@ -31,6 +31,9 @@ slots:
   speech_unit: Measure word for the reading unit (character / word)
   max_duration: Upper duration limit of a single generation (seconds)
   max_reference_images: Upper limit of reference images for a single video unit; pass null when unlimited
+  max_speakers: Upper limit of speakers in a single video unit when both buckets are the same; pass null when unconstrained or the buckets differ
+  reference_max_speakers: Upper limit of speakers in a video unit with usable reference images when the buckets differ; pass null when unconstrained or the buckets are the same
+  text_max_speakers: Upper limit of speakers in a video unit without usable reference images when the buckets differ; pass null when unconstrained or the buckets are the same
   episode_target_duration: Target duration of a single episode in seconds; pass null when not set
   instructions: Body of additional instructions; pass null when missing
 protected: false
@@ -39,7 +42,7 @@ protected: false
 
 {{ variant("text/reference_video_script_plan/task", source_kind) }}
 Each video_unit corresponds to **one video generation call**; its body is one continuous frame description, fully covered by a single generation.
-What this stage settles is the **structure and content contract**: unit boundaries, durations (duration is the billing unit), placement of dialogue, identification of the core assets -- the user will review and confirm this contract unit by unit.
+What this stage settles is the **structure and content contract**: unit boundaries, durations, placement of dialogue, identification of the core assets -- the user will review and confirm this contract unit by unit.
 Visual arrangement (shot size / composition / expansion of camera moves) is generated afterwards by prompt_authoring using your split as the base; it is not written at this stage.
 
 **Output language**: all string values must use {{ target_language }}; JSON key names stay in English.
@@ -96,6 +99,15 @@ Episode {{ episode }} is currently being generated. Cover all of the source plot
   4. Packing efficiency: within 1-3, organize the body content{% if episode_target_duration %}, packing to this episode's target duration -- {{ partial("shared/episode_target_duration_rule") }}; within the target a single unit may be long or short and need not approach the single-generation limit of {{ max_duration }} seconds, and also{% else %} so that unit durations approach {{ max_duration }} seconds;{% endif %} do not default to the shortest / conservative value.
 {% if max_reference_images %}
 - **References limit**: the asset names `@`-referenced **in a unit's frame description** (after de-duplication) are no more than {{ max_reference_images }} (the speaker of a dialogue marker `@[Character]{line}` does not count -- it does not generate a reference image); when exceeded, blend secondary characters into the background description (without an `@` reference); do not compress the main assets.
+{% endif %}
+{% if max_speakers %}
+- **Reference audio limit**: the number of speakers in one video unit (de-duplicated by the character's base; derivatives share the base's voice) is no more than {{ max_speakers }}; when exceeded, split the shots by speaker into different video units. A character without reference audio still counts as a speaker.
+{% endif %}
+{% if reference_max_speakers %}
+- **Reference audio limit**: the number of speakers in a video unit with usable reference images (de-duplicated by the character's base; derivatives share the base's voice) is no more than {{ reference_max_speakers }}; when exceeded, split the shots by speaker into different video units. A character without reference audio still counts as a speaker.
+{% endif %}
+{% if text_max_speakers %}
+- **Reference audio limit**: the number of speakers in a video unit without usable reference images (de-duplicated by the character's base; derivatives share the base's voice) is no more than {{ text_max_speakers }}; when exceeded, split the shots by speaker into different video units. A character without reference audio still counts as a speaker.
 {% endif %}
 
 # Body writing syntax

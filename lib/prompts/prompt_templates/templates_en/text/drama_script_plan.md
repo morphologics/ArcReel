@@ -15,7 +15,7 @@ applies_to:
   source_kind:
   - novel
   - screenplay
-output_schema: lib.script.script_models:DramaNormalizedScript
+output_schema: lib.script.script_models:DramaScriptPlanOutput
 slots:
   source_kind: Source text type
   target_language: Output language, taken from the project's source language
@@ -97,7 +97,6 @@ Split the source text into ordered shots and produce structured shot content for
 
 ## Basic Fields
 
-- **scene_id**: `E{{ episode }}S{two-digit number}` format (e.g. E{{ episode }}S01), incrementing in shot order; a prefix with any other episode number must not be used.
 - **duration_seconds**:
   - Tier: {% if default_duration %}choose from the supported second tiers ({{ durations }}) according to the frame content: default {{ default_duration }} seconds; frames such as fights / large-scale scenes / emotional build-up can take a longer tier, up to {{ max_duration }} seconds; do not default to the shortest tier{% else %}from the supported second tiers ({{ durations }}), match a suitable duration to the complexity of the frame content (at most {{ max_duration }} seconds), with no forced default{% endif %}.
   - Spoken-line lower bound: first estimate roughly how many seconds it takes to read out this shot's utterances (dialogue + voiceover) (speech rate about {{ speech_rate }} {{ speech_unit }}/second), and among the tiers above take the closest tier that is **not lower than** that number of seconds. This is a one-way lower bound; breathing room for frames / emotion can take a longer tier above it; shots with empty utterances have no such lower bound; if the spoken-line estimate already exceeds the longest {{ max_duration }} seconds, just take the longest tier, and do not cut dialogue.

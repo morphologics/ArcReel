@@ -1,1 +1,1 @@
-The character's facial and head features, hair or hairstyle, clothing or body markings, body shape and accessories are completely consistent across all three panels.
+The character's facial and head features, hair or hairstyle, clothing, body shape, accessories and established appearance features are completely consistent across all three panels; do not invent details that have not been set.

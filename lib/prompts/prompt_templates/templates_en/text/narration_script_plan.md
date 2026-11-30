@@ -12,7 +12,7 @@ applies_to:
   - narration
   generation_mode:
   - storyboard
-output_schema: lib.script.script_models:NarrationScriptPlanDraft
+output_schema: lib.script.script_models:NarrationScriptPlanOutput
 slots:
   target_language: Output language
   project_overview: Project overview, an object with all keys present {synopsis, genre, theme, world_setting}; pass null for missing values
@@ -61,7 +61,6 @@ Episode {{ episode }} is currently being generated.
 - **novel_text**: keep the novel source text verbatim; do not adapt / cut / add / change punctuation (it is the source of truth for later voice-over and pass-through);
   dialogue segments contain the complete spoken content and the attribution (such as "he said"). Split at punctuation such as full stops / question marks / exclamation marks / ellipses or at paragraph ends,
   keep the meaning complete, and do not break up a complete unit of meaning.
-- **segment_id**: in the format `E{{ episode }}S{two-digit sequence number}` (e.g. E{{ episode }}S01), increasing in order; no other episode-number prefix may be used.
 - **duration_seconds**: {% if default_duration %}each shot defaults to {{ default_duration }} seconds (estimate, from the reading speed, how many characters can be read within that many seconds); long sentences / emotional build-up / key dialogue etc. may take a longer value from the tiers (up to {{ max_duration }} seconds) -- the preference can be overridden by what the content needs, the hard constraint cannot{% else %}take a value from the tiers ({{ durations }}) following the reading rhythm (at most {{ max_duration }} seconds), with no default value enforced{% endif %}{% if episode_target_duration %}. {{ partial("shared/episode_target_duration_rule") }}{% endif %}. The value must fall within the supported tiers ({{ durations }}).
 - **segment_break**: mark `true` at genuine scene-change points (time jump / change of space / plot turn), and `false` within the same continuous scene; do not overuse it.
 - **characters_in_segment / scenes / props**: list the registered assets that actually appear (narrated or mentioned in dialogue) in that shot's `novel_text`,
