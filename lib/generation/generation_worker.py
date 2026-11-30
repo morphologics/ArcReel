@@ -569,7 +569,7 @@ class GenerationWorker:
                 try:
                     await self._run_cycle()
                 except Exception:
-                    logger.exception("worker 主循环本轮出错，%.1fs 后重试", self.heartbeat_interval)
+                    logger.exception("worker main loop round failed, retrying in %.1fs", self.heartbeat_interval)
                     self._orphan_handled_once = False
                     if not self._stop_event.is_set():
                         await self._wait_for_wake(self.heartbeat_interval)
@@ -802,7 +802,7 @@ class GenerationWorker:
                 affected = rowcount(result)
                 await session.commit()
             if affected == 0:
-                logger.info("任务 %s 不再符合回队条件", task_id)
+                logger.info("task %s no longer qualifies for requeue", task_id)
                 return False
             logger.debug("requeued task %s (provider pool full)", task_id)
             return True
@@ -944,7 +944,7 @@ class GenerationWorker:
                 self._requeue_single_task(task_id, project_name=claim.project_name)
             )
         except Exception:
-            logger.exception("执行 provider 漂移后回队异常 task_id=%s", task_id)
+            logger.exception("requeue after execution provider drift raised an error task_id=%s", task_id)
             requeued = False
         if not requeued:
             if claim.revoked:

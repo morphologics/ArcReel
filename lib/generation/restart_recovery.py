@@ -128,7 +128,7 @@ class RestartRecovery:
         try:
             row = await self._queue.get_task(task_id)
         except Exception:
-            logger.warning("续跑前读取任务失败 task_id=%s", task_id, exc_info=True)
+            logger.warning("failed to read the task before resuming task_id=%s", task_id, exc_info=True)
             self._request_rescan()
             return False
         return row is not None and row["status"] == "running"
@@ -408,7 +408,7 @@ class RestartRecovery:
                         logger.exception("failed to set terminal state after resume dispatch was interrupted task_id=%s", task_id)
                     raise
                 except Exception:
-                    logger.exception("视频任务收尾失败 task_id=%s", task_id)
+                    logger.exception("failed to finish the video task task_id=%s", task_id)
                     self._request_rescan()
                 finally:
                     if acquired:

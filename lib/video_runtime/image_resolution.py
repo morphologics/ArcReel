@@ -166,7 +166,7 @@ async def _custom_image_spec(
     repo = CustomProviderRepository(session)
     provider = await repo.get_provider(db_id)
     if provider is None:
-        raise ValueError(f"自定义供应商 {provider_id} 不存在")
+        raise ValueError(f"Custom provider {provider_id} does not exist")
     endpoint_repo = CustomEndpointRepository(session)
     if selected.model_id:
         row = await repo.get_model_by_ids(db_id, selected.model_id)
@@ -230,6 +230,6 @@ async def automatic_image_spec(session: AsyncSession, bucket: ImageGenerationTyp
         if bucket not in bucket_fit("image", spec.snapshot):
             return spec
     raise NoAvailableProviderError(
-        "没有设置 image 默认模型。请在「全局设置 → 默认模型」中选择，或先在「全局设置 → 供应商」配置供应商。",
+        "No default image model is set. Choose one under Settings → Default models, or configure a provider under Settings → Providers first.",
         media_type="image",
     )

@@ -443,7 +443,7 @@ class MiniMaxH3ImageBackend:
             data = await self._submit_generation({**fields, "disable_prompt_enhanced": True})
 
         image_uri = await self._persist_image(data, request.output_path)
-        logger.info("MiniMax H3 图片生成完成: %s", request.output_path)
+        logger.info("MiniMax H3 image generation complete: %s", request.output_path)
 
         text_in, image_in, image_out = _h3_token_counts(data)
         dimensions = _h3_resolution_dimension(params)
@@ -485,7 +485,7 @@ class MiniMaxH3ImageBackend:
     async def _submit_generation(self, payload: dict) -> dict:
         """文生图 POST（非幂等「出图 + 计费」），返回解析后的响应体。"""
         logger.info(
-            "调用 %s 图片 API (T2I) model=%s body=%s",
+            "Calling %s image API (T2I) model=%s body=%s",
             self.name,
             self._model,
             format_kwargs_for_log(_h3_safe_log_view(payload, 0)),
@@ -508,7 +508,7 @@ class MiniMaxH3ImageBackend:
         只带鉴权头：Content-Type 由 httpx 按 multipart 边界生成，不能沿用 JSON 的固定值。
         """
         logger.info(
-            "调用 %s 图片 API (I2I) model=%s body=%s",
+            "Calling %s image API (I2I) model=%s body=%s",
             self.name,
             self._model,
             format_kwargs_for_log(_h3_safe_log_view(fields, len(files))),
@@ -536,7 +536,7 @@ class MiniMaxH3ImageBackend:
         first = items[0] if isinstance(items, list) and items and isinstance(items[0], dict) else {}
         url = first.get("url")
         if isinstance(url, str) and url:
-            await with_artifact_retry(lambda: download_image_to_path(url, output_path), label="MiniMax H3 图像")
+            await with_artifact_retry(lambda: download_image_to_path(url, output_path), label="MiniMax H3 image")
             return url
         b64 = first.get("b64_json")
         if isinstance(b64, str) and b64:
@@ -545,7 +545,7 @@ class MiniMaxH3ImageBackend:
         error = first.get("error")
         error = error if isinstance(error, dict) else {}
         logger.error(
-            "MiniMax H3 图像响应没有图片: error_code=%s request_id=%s",
+            "MiniMax H3 image response has no image: error_code=%s request_id=%s",
             error.get("code"),
             data.get("request_id"),
         )

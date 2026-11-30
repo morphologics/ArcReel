@@ -436,7 +436,7 @@ def _model_to_response(
             }
             applied = snapshot.override_dict() or None
         except ValueError:
-            logger.warning("无法判定视频能力: endpoint=%r model_id=%r", m.endpoint, m.model_id)
+            logger.warning("Cannot determine video capabilities: endpoint=%r model_id=%r", m.endpoint, m.model_id)
     else:
         applied = _effective_overrides_for_response(
             m.endpoint, m.model_id, m.capability_overrides, endpoint_spec, m.entry_binding

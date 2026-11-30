@@ -120,7 +120,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, required=True)
-    parser.add_argument("--perturb", action="store_true", help="换掉系统时钟、出厂快照与版本号的真实来源")
+    parser.add_argument("--perturb", action="store_true", help="Replace the real sources of the system clock, factory snapshot and version number")
     args = parser.parse_args()
 
     os.environ["ARCREEL_SKIP_LEGACY_LOG_MIGRATION"] = "1"

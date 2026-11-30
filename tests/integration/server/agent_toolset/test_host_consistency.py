@@ -673,7 +673,7 @@ async def test_script_plan_source_contract_in_both_hosts(
     assert _embedded_json(embedded) == remote.structuredContent
     assert embedded.isError is remote.isError is (source == "source/custom.txt")
     if embedded.isError:
-        assert "本集规范集原文路径" in remote.structuredContent["problem"]["detail"]
+        assert "canonical source path of this episode" in remote.structuredContent["problem"]["detail"]
     else:
         assert "第一集原文" in remote.structuredContent["text_generation"]["message"]
 

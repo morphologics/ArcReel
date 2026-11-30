@@ -653,7 +653,7 @@ async def test_split_reference_video_units_keeps_voice_warnings_on_per_image_bac
 
     assert out.problem is None
     text = said(out)
-    assert "说话人数 2 超过模型参考音频段数上限 1" in text
+    assert "has 2 speakers, above the model limit of 1 reference audio clips" in text
     assert "参考音频最多 1 段" in text
 
 
@@ -719,7 +719,7 @@ async def test_planning_reference_audio_limit_from_catalog(
     if blocked:
         violations = out.value.blocking_issues
         assert [v["code"] for v in violations] == ["speakers_over_limit"]
-        assert "请按说话人拆分镜头" in said(out)
+        assert "split the shot by speaker" in said(out)
 
 
 @pytest.mark.parametrize(
@@ -793,4 +793,4 @@ async def test_planning_speaker_limit_follows_unit_bucket(
     if blocked:
         violations = out.value.blocking_issues
         assert [v["code"] for v in violations] == ["speakers_over_limit"]
-        assert "说话人数 2 超过模型参考音频段数上限 1" in said(out)
+        assert "has 2 speakers, above the model limit of 1 reference audio clips" in said(out)

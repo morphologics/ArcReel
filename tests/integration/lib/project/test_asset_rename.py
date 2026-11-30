@@ -707,9 +707,9 @@ class TestRenameAssetCascade:
         assert set(versions_dir.rglob("*")) == before
 
     def test_invalid_new_name_rejected(self, pm_with_assets: ProjectManager) -> None:
-        with pytest.raises(ValueError, match=r"含非法字符"):
+        with pytest.raises(ValueError, match=r"contains illegal characters"):
             pm_with_assets.rename_asset("demo", "characters", "角色A", "坏/名字")
-        with pytest.raises(ValueError, match=r"未知资产表"):
+        with pytest.raises(ValueError, match=r"Unknown asset table"):
             pm_with_assets.rename_asset("demo", "unknown_table", "角色A", "新名")
 
 
@@ -825,7 +825,7 @@ class TestDerivativeReferenceCascade:
     ) -> None:
         self._register(pm_with_assets, "劲装")
 
-        with pytest.raises(ValueError, match="非法字符"):
+        with pytest.raises(ValueError, match="illegal characters"):
             pm_with_assets.rename_asset_derivative("character", "demo", "角色A", "劲装", "夜/行衣")
 
         assert list(pm_with_assets.load_project("demo")["characters"]["角色A"]["derivatives"]) == ["劲装"]

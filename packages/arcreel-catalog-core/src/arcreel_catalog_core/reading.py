@@ -195,7 +195,7 @@ class CatalogReader:
                 return date.fromisoformat(value)
             except ValueError:
                 pass
-        self.reject(_at(path, key), "invalid_date", "应为 YYYY-MM-DD 格式的日期")
+        self.reject(_at(path, key), "invalid_date", "should be a date in YYYY-MM-DD format")
         return None
 
     def positive_int(self, raw: Mapping[str, object], key: str, path: str) -> int | None:
@@ -216,7 +216,7 @@ class CatalogReader:
             return None
         if type(value) is int and value >= 0:
             return value
-        self.reject(_at(path, key), "invalid_nonnegative_int", "应为非负整数")
+        self.reject(_at(path, key), "invalid_nonnegative_int", "should be a non-negative integer")
         return None
 
     def nonnegative_seconds(self, raw: Mapping[str, object], key: str, path: str) -> float | None:
@@ -301,7 +301,7 @@ class CatalogReader:
                 self.reject(
                     _at(path, "dataset_version"),
                     "invalid_dataset_version",
-                    f"应为 UTC 时间戳，格式 {DATASET_VERSION_FORMAT}",
+                    f"should be a UTC timestamp in the format {DATASET_VERSION_FORMAT}",
                 )
         return value
 
@@ -365,7 +365,7 @@ class CatalogReader:
                     self.flag(
                         _at(scaled_path, quality),
                         "output_token_quality_overlap",
-                        "同一质量档不能同时写在普通基数和带系数基数中，旧实例会按普通基数漏乘系数",
+                        "a quality level cannot be in both the plain and the scaled bases; older instances would use the plain base and miss the multiplier",
                     )
                 qualities_path = _at(path, "qualities")
                 qualities = self.texts(data.get("qualities"), qualities_path)
@@ -375,8 +375,8 @@ class CatalogReader:
                             self.flag(
                                 f"{qualities_path}[{index}]",
                                 "quality_without_output_token_rule",
-                                "收录了输出 token 估算规则时，每个画质取值都要在普通基数或带系数基数中有规则，"
-                                "否则选了这个画质无法预估费用",
+                                "when output token estimation rules are present, every quality value needs a rule in the plain "
+                                "or the scaled bases, otherwise the cost for that quality cannot be estimated",
                             )
                 return ImageFacts(
                     text_to_image=self.flag_value(data, "text_to_image", path),
@@ -401,7 +401,7 @@ class CatalogReader:
                     self.flag(
                         _at(path, "max_reference_audio_count"),
                         "reference_audio_without_count",
-                        "接受参考音频时参考音频数量上限不能为 0",
+                        "when reference audio is accepted, the reference audio count limit cannot be 0",
                     )
                 return VideoFacts(
                     durations=durations,
@@ -425,7 +425,7 @@ class CatalogReader:
         result: dict[str, int] = {}
         for quality, base in data.items():
             if not is_valid_dimension_value("quality", quality):
-                self.reject(path, "invalid_text", "质量档应为非空字符串")
+                self.reject(path, "invalid_text", "quality level should be a non-empty string")
             elif type(base) is int and base > 0:
                 result[quality] = base
             else:
@@ -437,7 +437,7 @@ class CatalogReader:
         result: dict[str, ScaledOutputTokenBase] = {}
         for quality, item in data.items():
             if not is_valid_dimension_value("quality", quality):
-                self.reject(path, "invalid_text", "质量档应为非空字符串")
+                self.reject(path, "invalid_text", "quality level should be a non-empty string")
                 continue
             item_path = _at(path, quality)
             rule = self.obj(item, item_path)
@@ -447,7 +447,7 @@ class CatalogReader:
                 self.reject(_at(item_path, "base"), "invalid_positive_int", "should be a positive integer")
             multiplier = _as_float(rule.get("multiplier"))
             if multiplier is None or not math.isfinite(multiplier) or multiplier <= 0:
-                self.reject(_at(item_path, "multiplier"), "invalid_positive_number", "应为正的有限数")
+                self.reject(_at(item_path, "multiplier"), "invalid_positive_number", "should be a positive finite number")
             elif base is not None:
                 result[quality] = ScaledOutputTokenBase(base=base, multiplier=multiplier)
         return result
@@ -581,7 +581,7 @@ class CatalogReader:
                     self.flag(
                         _at(selection_path, "resolution"),
                         "resolution_case_mismatch",
-                        f"分辨率与条目声明的「{declared}」只差大小写",
+                        f"resolution differs only in letter case from the entry's declared \"{declared}\"",
                     )
 
     def check_output_token_rules(self, price: PriceTable, facts: ModelFacts, path: str) -> None:
@@ -592,7 +592,7 @@ class CatalogReader:
             self.flag(
                 path,
                 "missing_output_token_rules",
-                "按输出图片 token 计价时须收录 output_token_bases 或 output_token_scaled_bases，否则无法预估费用",
+                "pricing by output image tokens needs output_token_bases or output_token_scaled_bases, otherwise the cost cannot be estimated",
             )
 
     def check_dimension_values(self, values: Mapping[str, object], dims: tuple[str, ...], path: str) -> None:
@@ -643,7 +643,7 @@ class CatalogReader:
         for index, entry in enumerate(entries):
             path = f"entries[{index}]"
             if entry.key in seen:
-                self.flag(path, "duplicate_entry", f"条目 {entry.key.ref}（{entry.media_type}）重复")
+                self.flag(path, "duplicate_entry", f"entry {entry.key.ref} ({entry.media_type}) is duplicated")
                 continue
             seen.add(entry.key)
             names = [(_at(path, "name"), entry.name)]
@@ -652,7 +652,7 @@ class CatalogReader:
                 slot = (entry.media_type, normalize_model_name(name))
                 owner = owners.setdefault(slot, entry.key)
                 if owner != entry.key:
-                    self.flag(name_path, "name_conflict", f"「{name}」与条目 {owner.ref} 的名字冲突")
+                    self.flag(name_path, "name_conflict", f"\"{name}\" conflicts with the name of entry {owner.ref}")
 
     def check_successors(self, entries: tuple[CatalogEntry, ...]) -> None:
         """后继模型指向已存在、且媒体类型与原条目相同的条目。只查直接后继，不查后继链。"""
@@ -661,9 +661,9 @@ class CatalogReader:
                 continue
             path = f"entries[{index}].successor"
             if matching_entries(entries, entry.successor, None):
-                self.flag(path, "successor_media_type_mismatch", "后继模型的媒体类型与原条目不同")
+                self.flag(path, "successor_media_type_mismatch", "the successor model's media type differs from the original entry")
             else:
-                self.flag(path, "unknown_successor", "后继模型指向的条目不存在")
+                self.flag(path, "unknown_successor", "the successor model points to an entry that does not exist")
 
     def check_listings(self, data: CatalogData) -> None:
         entry_indices = {id(entry): index for index, entry in enumerate(data.entries)}
@@ -705,27 +705,27 @@ class CatalogReader:
                         continue
                     self.flag(default_path, "unknown_default_model", "default model is not in this provider's list for this media type")
                 elif default_entry.discontinued:
-                    self.flag(default_path, "default_model_discontinued", "默认模型已下线")
+                    self.flag(default_path, "default_model_discontinued", "default model has been discontinued")
                 elif default_entry.shutdown_date is not None:
-                    self.flag(default_path, "default_model_retiring", "默认模型带关停日期")
+                    self.flag(default_path, "default_model_retiring", "default model has a shutdown date")
 
     def check_endpoint(self, provider_id: str, model: BuiltinProviderModel, entry: CatalogEntry, path: str) -> None:
         """端点声明在端点清单里，媒体类型与所引用的条目一致，且是该供应商这一媒体类型的可选端点。"""
         path = _at(path, "endpoint")
         if model.endpoint is None:
-            self.flag(path, "missing_endpoint", "发布的供应商模型必须声明调用端点")
+            self.flag(path, "missing_endpoint", "a published provider model must declare an endpoint")
             return
         declared = BUILTIN_ENDPOINTS.get(model.endpoint)
         if declared is None:
-            self.flag(path, "unknown_endpoint", "端点清单里没有这个调用端点")
+            self.flag(path, "unknown_endpoint", "this endpoint is not in the endpoint list")
         elif declared.media_type != entry.media_type:
             self.flag(
-                path, "endpoint_media_type_mismatch", f"这是 {declared.media_type} 端点，条目是 {entry.media_type}"
+                path, "endpoint_media_type_mismatch", f"this is a {declared.media_type} endpoint, the entry is {entry.media_type}"
             )
         else:
             options = provider_endpoint_options(provider_id, entry.media_type)
             if options is None or model.endpoint not in options.endpoints:
-                self.flag(path, "endpoint_not_selectable", "这个调用端点不在该供应商这一媒体类型的可选端点里")
+                self.flag(path, "endpoint_not_selectable", "this endpoint is not among the provider's selectable endpoints for this media type")
 
     def listed_entry(self, data: CatalogData, model: BuiltinProviderModel, path: str) -> CatalogEntry | None:
         if model.media_type is not None and model.media_type not in MEDIA_TYPES:

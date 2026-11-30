@@ -247,7 +247,7 @@ def custom_capability_view(
                 endpoint=endpoint, model_id=model_id, endpoint_spec=spec, entry_binding=entry_binding, overrides=raw
             )
         except ValueError:
-            logger.warning("无法判定图片能力: endpoint=%r model_id=%r", endpoint, model_id)
+            logger.warning("Cannot determine image capabilities: endpoint=%r model_id=%r", endpoint, model_id)
             snapshot = resolve_image_model(Endpoint("image"), None, raw, model_id=model_id)
         return _image_view(snapshot)
     if spec.kind == COMFYUI_KIND:
@@ -325,7 +325,7 @@ def builtin_capability_view(
                 provider_id, model_id, overrides=overrides, official=official, base_model=base_model
             )
         except ValueError:
-            logger.warning("无法读取内置图片能力: provider=%r model_id=%r", provider_id, model_id)
+            logger.warning("Cannot read built-in image capabilities: provider=%r model_id=%r", provider_id, model_id)
             snapshot = resolve_image_model(
                 Endpoint("image"),
                 {
@@ -360,13 +360,13 @@ def user_added_runtime_overrides(media_type: str, raw: object | None, *, model_i
             ):
                 applied[key] = normalized_value(key, value)
             else:
-                logger.warning("忽略 %s 的能力覆盖 %s=%r：值不合法或维度不适用", model_id, key, value)
+                logger.warning("Ignoring the capability override of %s: %s=%r (invalid value or dimension not applicable)", model_id, key, value)
         return applied
     if media_type == "text":
         applied_text = TEXT_ENDPOINT.filter_overrides(raw, {})
         for key, value in raw.items():
             if key not in applied_text:
-                logger.warning("忽略 %s 的能力覆盖 %s=%r：值不合法或维度不适用", model_id, key, value)
+                logger.warning("Ignoring the capability override of %s: %s=%r (invalid value or dimension not applicable)", model_id, key, value)
         return applied_text
     return model_fact_overrides(raw, media_type, model_id=model_id)
 

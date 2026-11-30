@@ -182,11 +182,11 @@ class DashScopeAudioBackend:
             if resp.status_code >= 400:
                 logger.warning("DashScope audio download returned %s: %s", resp.status_code, safe_url)
                 raise httpx.HTTPStatusError(
-                    f"DashScope 音频下载返回 {resp.status_code}: {safe_url}",
+                    f"DashScope audio download returned {resp.status_code}: {safe_url}",
                     request=resp.request,
                     response=await buffered_error_response(resp),
                 )
             content = await read_body_capped(resp, max_bytes=AUDIO_ARTIFACT_MAX_BYTES)
         if not content:
-            raise _EmptyDownloadError(f"DashScope 音频下载返回空内容: {safe_url}")
+            raise _EmptyDownloadError(f"DashScope audio download returned empty content: {safe_url}")
         return content

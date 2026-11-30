@@ -1008,8 +1008,8 @@ async def test_generate_grid_list_only_shows_each_grid_record_and_action(fake_ct
 
     assert isinstance(out.value, GridPlanPreview)
     text = out.value.plan
-    assert f"等待切分落格，本次不重生成；记录 {unsplit.id} 联合图已就绪、未切分" in text
-    assert f"正在生成，本次沿用、不重复提交；记录 {in_flight.id} 生成中" in text
+    assert f"waiting to be split, not regenerated now; record {unsplit.id} combined image ready, not split" in text
+    assert f"already generating, reused and not submitted again; record {in_flight.id} generating" in text
 
 
 async def test_generate_grid_refuses_ad_projects(fake_ctx: ToolHarness) -> None:

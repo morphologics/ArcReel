@@ -677,7 +677,7 @@ async def test_generate_episode_script_unknown_entry_id_is_refused_not_internal(
     assert out.problem is not None
     text = said(out)
     assert "Invalid authoring scope" in text
-    assert "generate_episode_script 失败" not in text
+    assert "generate_episode_script failed" not in text
 
 
 def _narration_formal_script(project_path: Path) -> None:
@@ -747,7 +747,7 @@ async def test_generate_episode_script_unit_rejected_before_the_model_is_an_inpu
         "duration_seconds": 4,
     }
     assert float(problem["params"]["spoken_seconds"]) > 4
-    assert "generate_episode_script 失败" not in said(out)
+    assert "generate_episode_script failed" not in said(out)
     assert model.requests == []
 
 
@@ -1393,7 +1393,7 @@ async def test_normalize_drama_script_treats_a_default_source_symlink_escape_as_
     out = await run_declared_tool("generate_script_plan", fake_ctx, {"episode_id": 1, "dry_run": True})
 
     problem = problem_of(out)
-    assert "无法读取非空原文" in problem.detail
+    assert "no non-empty source text could be read" in problem.detail
     assert "项目外内容" not in problem.detail
     assert "source/episode_1.txt" in problem.detail
 

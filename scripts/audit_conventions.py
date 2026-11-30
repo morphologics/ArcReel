@@ -151,7 +151,7 @@ def check_generated_blocks(root: Path, standards: list[Standard], fix: bool, out
         text = (root / path).read_text(encoding="utf-8")
         expected = _replace_block(text, start, end, render(text))
         if expected is None:
-            out.append(Violation(rule, path, 1, f"缺少生成区标记 `{start}` / `{end}`，补回这两行"))
+            out.append(Violation(rule, path, 1, f"Missing generated-block markers `{start}` / `{end}`; add these two lines back"))
         elif expected != text:
             if fix:
                 (root / path).write_text(expected, encoding="utf-8")
@@ -275,7 +275,7 @@ def check_tool_versions(root: Path, out: list[Violation]) -> None:
                     "TOOL-VERSION",
                     CI_WORKFLOW,
                     1,
-                    f"找不到 {tool} 的版本声明，更新本脚本的匹配规则或补回 pre-commit / workflow 中的声明",
+                    f"No version declaration found for {tool}; update this script's matching rule or restore the declaration in pre-commit / workflow",
                 )
             )
             continue
@@ -286,7 +286,7 @@ def check_tool_versions(root: Path, out: list[Violation]) -> None:
                     "TOOL-VERSION",
                     CI_WORKFLOW,
                     line,
-                    f"{tool} 版本 {match.group(1)} 与 .pre-commit-config.yaml 的 {pre_commit_version} 不一致，两处同步升级",
+                    f"{tool} version {match.group(1)} differs from {pre_commit_version} in .pre-commit-config.yaml; upgrade both together",
                 )
             )
 
@@ -350,7 +350,7 @@ def _python_suppressions(rel: Path, source: str, out: list[Violation]) -> None:
         else:
             if re.match(r"\s*#\s*\S", rest):
                 continue
-            guidance = f"`# {last['tool']}: ignore[<规则>]` 后接 `  # 理由`，写明这里为什么是工具误报"
+            guidance = f"Follow `# {last['tool']}: ignore[<rule>]` with `  # reason`, explaining why this is a tool false positive"
         out.append(Violation("SUPPRESSION-REASON", rel, token.start[0], guidance))
 
 
@@ -441,8 +441,8 @@ def check_bundled_ffmpeg(root: Path, out: list[Violation]) -> None:
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and node.value in _FFMPEG_NAMES:
                 guidance = (
-                    f"不按名字 {node.value!r} 查找可执行文件：ffmpeg 随包分发、不查 PATH（ADR 0095），"
-                    "调用 ffmpeg 用 lib.infra.ffmpeg 的 ffmpeg_executable()；ffprobe 不随包，媒体探测用 lib.infra.media_probe"
+                    f"Do not look up the executable by name {node.value!r}: ffmpeg ships with the package and PATH is not searched (ADR 0095). "
+                    "Call ffmpeg via ffmpeg_executable() from lib.infra.ffmpeg; ffprobe is not bundled, use lib.infra.media_probe for media probing"
                 )
                 out.append(Violation("BUNDLED-FFMPEG", rel, node.lineno, guidance))
 
@@ -479,8 +479,8 @@ def check_private_imports(root: Path, out: list[Violation]) -> None:
             for alias in node.names:
                 if _is_private_name(alias.name) and not is_local_module(f"{module}.{alias.name}"):
                     guidance = (
-                        f"`{alias.name}` 是 `{module}` 的私有名：把它在定义处改成公开名 `{alias.name.lstrip('_')}`，"
-                        "同步更新调用点与 tests 里的引用和 patch 目标"
+                        f"`{alias.name}` is a private name of `{module}`: rename it to the public name `{alias.name.lstrip('_')}` where it is defined, "
+                        "and update the call sites plus the references and patch targets in tests"
                     )
                     out.append(Violation("PRIVATE-IMPORT", rel, node.lineno, guidance))
 
@@ -576,7 +576,7 @@ def _hard_delete_tags(source: str) -> tuple[dict[int, re.Match[str]], set[int]]:
 
 
 def check_hard_deletes(root: Path, out: list[Violation]) -> None:
-    categories = "、".join(f"`{c}`" for c in HARD_DELETE_CATEGORIES)
+    categories = ", ".join(f"`{c}`" for c in HARD_DELETE_CATEGORIES)
     for path in sorted({p for pattern in HARD_DELETE_SCAN_GLOBS for p in root.glob(pattern)}):
         rel = path.relative_to(root)
         if rel in HARD_DELETE_EXEMPT:
@@ -594,16 +594,16 @@ def check_hard_deletes(root: Path, out: list[Violation]) -> None:
             tag = next((tags[n] for n in lines if n in tags), None)
             if tag is None:
                 guidance = (
-                    f"删除文件要标注类别：在所在语句行尾或上一行写 `# hard-delete: <类别> -- 理由`，类别取 {categories}；"
-                    "项目数据的删除应进项目回收站（docs/adr/0107）"
+                    f"File deletions must be tagged with a category: write `# hard-delete: <category> -- reason` at the end of the statement line or on the line above, category one of {categories}; "
+                    "project data deletions should go to the project trash (docs/adr/0107)"
                 )
             elif tag["category"] == "pending-trash":
                 guidance = (
-                    "`pending-trash` 已退役：项目数据只能经项目回收站删除（docs/adr/0107），"
-                    "把这处删除改为移入回收站（lib/project/project_trash.py），不要用标注放行"
+                    "`pending-trash` is retired: project data may only be deleted via the project trash (docs/adr/0107); "
+                    "change this deletion to a move into the trash (lib/project/project_trash.py), do not allow it with a tag"
                 )
             elif tag["category"] not in HARD_DELETE_CATEGORIES:
-                guidance = f"`hard-delete` 类别 `{tag['category']}` 不存在，取 {categories}"
+                guidance = f"`hard-delete` category `{tag['category']}` does not exist; use one of {categories}"
             elif not re.match(r"\s*--\s*\S", tag["rest"]):
                 guidance = "Follow `# hard-delete: <category>` with ` -- reason`, explaining why this deletion belongs to that category"
             else:
@@ -697,12 +697,12 @@ def check_root_fixture_patched_names(root: Path, out: list[Violation]) -> None:
                     hits = [(module, node.attr)]
             for module, name in hits:
                 package, leaf = module.rsplit(".", 1)
-                shown = "被替换的函数" if name == "*" else f"`{name}`"
+                shown = "patched functions" if name == "*" else f"`{name}`"
                 guidance = (
-                    f"导入时就绑定了 `{module}` 的{shown}：根 conftest 在用例开始时才替换这个模块属性，"
-                    "导入时绑定的是替换前的真实函数，用例因此读到出厂快照或真实日期。"
-                    f"在用例或 fixture 里经模块属性取用（`from {package} import {leaf}` 后在函数体内写 `{leaf}.<名字>`），"
-                    "换数据或日期用 tests/catalog_support.py 的装入函数"
+                    f"binds {shown} of `{module}` at import time: the root conftest replaces this module attribute only when a test starts, "
+                    "so an import-time binding holds the real function from before the replacement and the test reads the factory snapshot or the real date. "
+                    f"Access it via the module attribute inside the test or fixture (`from {package} import {leaf}`, then write `{leaf}.<name>` in the function body); "
+                    "to swap data or the date, use the loader functions in tests/catalog_support.py"
                 )
                 found.append(Violation("TEST-PATCHED-NAME", rel, node.lineno, guidance))
         out.extend(sorted(found, key=lambda v: v.line))

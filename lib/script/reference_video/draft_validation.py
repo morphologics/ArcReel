@@ -62,15 +62,15 @@ def validate_source_text_anchor(label: str, source_text: str, novel_text: str) -
     anchor = _normalize_for_anchor(source_text)
     if not anchor:
         raise DraftViolation(
-            f"{label} 的 source_text 为空：每个 unit 必须摘录其所依据的原文片段作为追溯锚",
+            f"{label} has an empty source_text: every unit must quote the source passage it is based on as a traceability anchor",
             code="source_text_empty",
             label=label,
             params={"label": label},
         )
     if not is_verbatim_source_anchor(source_text, novel_text):
         raise DraftViolation(
-            f"{label} 的 source_text 不是小说原文的逐字片段（存在改写、翻译或杜撰）："
-            f"{source_text.strip()[:40]!r}；请原样复制原文，不要转述",
+            f"{label} source_text is not a verbatim excerpt of the novel (rewritten, translated or invented): "
+            f"{source_text.strip()[:40]!r}; copy the source text exactly, do not paraphrase",
             code="source_text_not_verbatim",
             label=label,
             params={"label": label, "excerpt": repr(source_text.strip()[:40])},
@@ -90,8 +90,8 @@ def _assert_line_syntax(label: str, text: str, character_references: Container[s
     for idx, line in enumerate(text.splitlines()):
         if any(ch in line for ch in _FULLWIDTH_BRACES):
             raise DraftViolation(
-                f"{label} 使用了全角花括号：{line.strip()[:40]!r}；"
-                "台词与画外音的花括号必须是半角 `{}`，全角形不会被识别为台词",
+                f"{label} uses full-width curly braces: {line.strip()[:40]!r}; "
+                "dialogue and voiceover braces must be half-width `{}`; full-width braces are not recognized as dialogue",
                 code="fullwidth_braces",
                 label=label,
                 line=idx,
@@ -100,9 +100,9 @@ def _assert_line_syntax(label: str, text: str, character_references: Container[s
         malformed = find_malformed_mention(line)
         if malformed is not None:
             raise DraftViolation(
-                f"{label} 有写坏的资产引用：{malformed!r}；"
-                "引用须写成 `@[资产名]`，方括号要成对闭合、名称非空，否则既不进 references，"
-                "又会原样进入视频请求",
+                f"{label} has a malformed asset reference: {malformed!r}; "
+                "references must be written as `@[asset name]` with closed brackets and a non-empty name, otherwise "
+                "they are left out of references and sent as-is in the video request",
                 code="malformed_mention",
                 label=label,
                 line=idx,
@@ -112,9 +112,9 @@ def _assert_line_syntax(label: str, text: str, character_references: Container[s
         leads_with_speech = bool(parts) and isinstance(parts[0], SpeechMark) and bool(parts[0].speaker)
         if not leads_with_speech and (leading_mention_before_colon(line) or "") in character_references:
             raise DraftViolation(
-                f"{label} 的台词写法不合法：{line.strip()[:40]!r}；"
-                "台词须写成 `@[角色]{台词}`——说话人非空、台词由半角花括号成对包裹，"
-                "否则这段会被当成画面描述、台词整句丢失",
+                f"{label} has invalid dialogue syntax: {line.strip()[:40]!r}; "
+                "dialogue must be written as `@[character]{line}` with a non-empty speaker and the line wrapped in half-width braces, "
+                "otherwise it is treated as visual description and the whole line is lost",
                 code="dialogue_line_syntax",
                 label=label,
                 line=idx,
@@ -126,16 +126,16 @@ def _assert_line_syntax(label: str, text: str, character_references: Container[s
         excerpt = line.strip()[:40]
         if rest.count("{") != rest.count("}"):
             raise DraftViolation(
-                f"{label} 有未闭合的花括号：{excerpt!r}",
+                f"{label} has an unclosed curly brace: {excerpt!r}",
                 code="unclosed_brace",
                 label=label,
                 line=idx,
                 params={"label": label, "excerpt": repr(excerpt)},
             )
         raise DraftViolation(
-            f"{label} 在画面描述里使用了花括号：{excerpt!r}；"
-            "花括号是发声保留语法，台词写作 `@[角色]{台词}`、画外音写作 `{画外音}`，"
-            "说话人须非空、花括号不得嵌套",
+            f"{label} uses curly braces in visual description: {excerpt!r}; "
+            "braces are reserved for speech: write dialogue as `@[character]{line}` and voiceover as `{voiceover}`; "
+            "the speaker must be non-empty and braces must not be nested",
             code="braces_in_description",
             label=label,
             line=idx,
@@ -212,7 +212,7 @@ def validate_unit_text(
     """
     if not text.strip():
         raise DraftViolation(
-            f"{label} 的正文为空",
+            f"{label} has empty text",
             code="empty_text",
             label=label,
             params={"label": label},
@@ -223,7 +223,7 @@ def validate_unit_text(
 
     if not _has_description_line(text):
         raise DraftViolation(
-            f"{label} 没有画面描述；只有台词与画外音的单元没有可生成的画面",
+            f"{label} has no visual description; a unit with only dialogue and voiceover has nothing to render",
             code="blank_description",
             label=label,
             params={"label": label},
@@ -232,7 +232,7 @@ def validate_unit_text(
     refs, missing = derive_references_from_text(text, project)
     if missing:
         raise DraftViolation(
-            f"{label} 引用了未登记的资产名: {missing}；资产名必须逐字取自 project.json 三张表",
+            f"{label} references unregistered asset names: {missing}; asset names must match the three project.json tables exactly",
             code="unregistered_asset",
             label=label,
             params={"label": label, "field": "text", "names": missing},
@@ -243,7 +243,7 @@ def validate_unit_text(
     bad_speakers = sorted({s for s in dialogue_speakers(text) if s not in registered_speakers and s not in tolerated})
     if bad_speakers:
         raise DraftViolation(
-            f"{label} 的台词说话人未登记为角色资产: {bad_speakers}；说话人决定该句台词绑哪段参考音频，必须是登记角色",
+            f"{label} has dialogue speakers not registered as character assets: {bad_speakers}; the speaker decides which reference audio the line uses, so it must be a registered character",
             code="unregistered_speaker",
             label=label,
             params={"label": label, "names": bad_speakers},
@@ -255,8 +255,8 @@ def validate_unit_text(
     )
     if bad_forms:
         raise DraftViolation(
-            f"{label} 的台词说话人写了该角色没有的衍生: {bad_forms}；"
-            "衍生须先登记在该角色下，或改写成本体名 `@[角色]{台词}`",
+            f"{label} has dialogue speakers using a variant the character does not have: {bad_forms}; "
+            "register the variant under that character first, or use the base name `@[character]{line}`",
             code="unregistered_speaker_derivative",
             label=label,
             params={"label": label, "names": bad_forms},
@@ -264,15 +264,15 @@ def validate_unit_text(
 
     if max_refs is not None and len(refs) > max_refs:
         raise DraftViolation(
-            f"{label} 的参考图数 {len(refs)} 超过模型上限 {max_refs}；请把次要角色融入背景描述（不用 `@` 引用）",
+            f"{label} uses {len(refs)} reference images, above the model limit of {max_refs}; fold minor characters into the background description (without `@` references)",
             code="refs_over_limit",
             label=label,
             params={"label": label, "count": len(refs), "limit": max_refs},
         )
     if max_speakers is not None and (speaker_count := len(dialogue_speakers(text))) > max_speakers:
         raise DraftViolation(
-            f"{label} 的说话人数 {speaker_count} 超过模型参考音频段数上限 {max_speakers}；"
-            "请按说话人拆分镜头，使每个视频单元的说话人数不超过上限",
+            f"{label} has {speaker_count} speakers, above the model limit of {max_speakers} reference audio clips; "
+            "split the shot by speaker so no video unit exceeds the limit",
             code="speakers_over_limit",
             label=label,
             params={"label": label, "count": speaker_count, "limit": max_speakers},
@@ -310,9 +310,9 @@ def validate_dialogue_load(
     budget = duration_seconds * (1 + SPEECH_OVERFLOW_TOLERANCE)
     if spoken > budget:
         raise DraftViolation(
-            f"{label} 的台词念完约需 {spoken:.1f} 秒，超过该 unit 的 {duration_seconds} 秒"
-            f"（宽容 {SPEECH_OVERFLOW_TOLERANCE:.0%} 后上限 {budget:.1f} 秒）；"
-            "请改取更长的时长档、把该 unit 拆开，或精简台词",
+            f"{label} dialogue takes about {spoken:.1f}s to speak, longer than the unit's {duration_seconds}s "
+            f"(limit {budget:.1f}s with {SPEECH_OVERFLOW_TOLERANCE:.0%} tolerance); "
+            "choose a longer duration, split the unit, or shorten the dialogue",
             code="dialogue_overload",
             label=label,
             params={
@@ -343,8 +343,8 @@ def assert_dialogue_preserved(label: str, script_plan_text: str, prompt_authorin
         return
     if len(before) != len(after):
         raise DraftViolation(
-            f"{label} 的台词条数被改动（script_plan 有 {len(before)} 条，prompt_authoring 产出 {len(after)} 条）；"
-            "prompt_authoring 只做提示词编写，台词须逐字保留",
+            f"{label} dialogue line count changed (script_plan has {len(before)}, prompt_authoring produced {len(after)}); "
+            "prompt_authoring only writes prompts, dialogue must be kept verbatim",
             code="dialogue_line_count_changed",
             label=label,
             params={"label": label, "before": len(before), "after": len(after)},
@@ -352,8 +352,8 @@ def assert_dialogue_preserved(label: str, script_plan_text: str, prompt_authorin
     for index, (old, new) in enumerate(zip(before, after, strict=True), start=1):
         if old != new:
             raise DraftViolation(
-                f"{label} 第 {index} 条台词被改写（原：{old[1] or 'voiceover'}「{old[2]}」，"
-                f"现：{new[1] or 'voiceover'}「{new[2]}」）；prompt_authoring 只做提示词编写，台词须逐字保留",
+                f"{label} dialogue line {index} was rewritten (was: {old[1] or 'voiceover'} '{old[2]}', "
+                f"now: {new[1] or 'voiceover'} '{new[2]}'); prompt_authoring only writes prompts, dialogue must be kept verbatim",
                 code="dialogue_rewritten",
                 label=label,
                 params={"label": label, "index": index, "before": _speech_syntax(old), "after": _speech_syntax(new)},

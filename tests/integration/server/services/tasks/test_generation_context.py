@@ -830,7 +830,7 @@ class TestBackendCache:
         with pytest.raises(ModelDiscontinuedError) as excinfo:
             await _get(SEEDREAM_LITE)
         assert excinfo.value.params["successor"] == "bytedance/doubao-seedream-5-0-pro"
-        with pytest.raises(ValueError, match="没有默认 t2i image 模型"):
+        with pytest.raises(ValueError, match="has no default t2i image model"):
             await _get(None)
         live = await _get("relay-image")
         assert live.model == "relay-image"

@@ -67,8 +67,9 @@ def warn_if_auth_disabled() -> None:
     if is_auth_enabled():
         return
     logger.warning(
-        "AUTH_ENABLED=false：全部管理接口无需认证即可访问。"
-        "该模式仅适用于受独立网络边界保护的本机环境，远程部署请保持认证开启"
+        "AUTH_ENABLED=false: all management endpoints are accessible without authentication. "
+        "This mode is only for local environments protected by a separate network boundary; "
+        "keep auth on for remote deployments"
     )
 
 
@@ -308,8 +309,8 @@ def ensure_auth_password(env_path: str | None = None) -> str:
                 # 不强制覆写以免丢失用户内容，仅 log 并跳过自动回写。
                 # 进程内 password 已 set 到 os.environ，本次启动仍可用，只是不持久化。
                 logger.warning(
-                    "无法以 UTF-8 解码 %s，跳过 AUTH_PASSWORD 自动回写；"
-                    "请将该文件转存为 UTF-8 后重启以持久化生成的密码",
+                    "Cannot decode %s as UTF-8; skipping the automatic AUTH_PASSWORD write-back. "
+                    "Re-save the file as UTF-8 and restart to persist the generated password",
                     env_path,
                 )
                 return password

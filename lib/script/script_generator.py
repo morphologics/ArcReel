@@ -186,7 +186,7 @@ class ReferenceAuthoringFailed(ValueError):
     def __init__(self, failed_units: list[dict[str, str]]) -> None:
         self.failed_units = failed_units
         super().__init__(
-            "；".join(
+            "; ".join(
                 f"{unit['unit_id']}: {unit['message']} {unit.get('abort_reason', '')}".rstrip() for unit in failed_units
             )
         )
@@ -527,7 +527,7 @@ class ScriptGenerator:
                     "in the web app; confirming creates the final script"
                 )
             if entry_ids:
-                raise PromptAuthoringTargetError(f"集（id={episode}）尚无正式脚本，entry_ids 无从对应")
+                raise PromptAuthoringTargetError(f"episode (id={episode}) has no final script yet; entry_ids cannot be matched")
             prompt, schema = await self._compose_ad(episode, gen_mode, instructions)
             return await self._generate_and_save(
                 prompt,
@@ -770,13 +770,13 @@ class ScriptGenerator:
 
         plan_path = script_plan_path(self.project_path, self.project_json, episode)
         if plan_path is None:
-            raise FileNotFoundError(f"集（id={episode}）不适用脚本规划")
+            raise FileNotFoundError(f"script planning does not apply to episode (id={episode})")
 
         def update_project(project: dict[str, Any]) -> None:
             if validate_locked is not None:
                 validate_locked(project, plan_path)
             if resolve_new_assets(project, self._script_plan_new_assets) != new_assets:
-                raise ValueError("本集新增资产的处理结果已变化，请刷新后重新确认")
+                raise ValueError("the handling of this episode's new assets has changed; refresh and confirm again")
             new_assets.apply_to_project(project)
             project_update(project)
 
@@ -1604,12 +1604,12 @@ class ScriptGenerator:
             ProjectManager.require_filename_episode_consistency(targets.script, filename)
             structure = validate_script_structure(targets.script)
             if not structure.valid:
-                raise PromptAuthoringTargetError("；".join(structure.errors))
+                raise PromptAuthoringTargetError("; ".join(structure.errors))
             ids = [unit["unit_id"] for unit in targets.items]
             if len(set(ids)) != len(ids) or any(
                 not uid.startswith(f"E{episode}U") or item_id_number(uid, episode) is None for uid in ids
             ):
-                raise PromptAuthoringTargetError("正式脚本的 unit_id 重复或格式错误")
+                raise PromptAuthoringTargetError("the final script has duplicate or malformed unit_id values")
             try:
                 self._assert_reference_units_authorable(units, facts=facts)
             except DraftViolation as exc:
@@ -1628,8 +1628,8 @@ class ScriptGenerator:
         failures: dict[str, dict[str, str]] = {}
         round_targets = targets
         reason = ""
-        conflict = "formal_revision_conflict: 正式脚本已变化，已停止写回"
-        caps_changed = "视频模型配置已变化，已停止写回，请重新发起编写"
+        conflict = "formal_revision_conflict: the final script changed, write-back stopped"
+        caps_changed = "the video model configuration changed, write-back stopped; start the authoring again"
 
         def require_current_capabilities(project: dict[str, Any]) -> None:
             if plan_capability_inputs(project) != capability_inputs:
@@ -1697,18 +1697,18 @@ class ScriptGenerator:
         except Exception as exc:
             if not written:
                 raise
-            logger.warning("第 %d 集提示词补跑中止", episode, exc_info=True)
+            logger.warning("Prompt authoring follow-up run for episode %d stopped", episode, exc_info=True)
             reason = f"{type(exc).__name__}: {exc}"
 
         if reason:
             for uid in targets.ids:
                 if uid not in written:
                     failure = failures.setdefault(
-                        uid, {"unit_id": uid, "code": "formal_revision_conflict", "message": "未写入"}
+                        uid, {"unit_id": uid, "code": "formal_revision_conflict", "message": "not written"}
                     )
                     failure["abort_reason"] = reason
         for failure in failures.values():
-            failure["message"] += "；请用 entry_ids 点名重试（重写需重新认可覆盖），或用 patch_episode_script 修改"
+            failure["message"] += "; retry by naming them in entry_ids (a rewrite needs the overwrite approved again), or edit with patch_episode_script"
         if written_ids is not None:
             written_ids[:] = [uid for uid in targets.ids if uid in written]
         remaining = [failures[uid] for uid in targets.ids if uid in failures]
@@ -1747,7 +1747,7 @@ class ScriptGenerator:
         rows = data.get("units") if isinstance(data, dict) else None
         if not isinstance(rows, list):
             return {}, {
-                uid: {"unit_id": uid, "code": "invalid_response", "message": "模型未返回单元列表"}
+                uid: {"unit_id": uid, "code": "invalid_response", "message": "the model did not return a unit list"}
                 for uid in targets.ids
             }
         by_id: dict[str, list[dict]] = defaultdict(list)
@@ -1806,7 +1806,7 @@ class ScriptGenerator:
                     "unit_id": uid,
                     "code": exc.code,
                     "message": exc.failure.summary(),
-                    "abort_reason": "视频模型能力不可用",
+                    "abort_reason": "video model capabilities are unavailable",
                 }
             except DraftViolation as exc:
                 failures[uid] = {
@@ -1815,7 +1815,7 @@ class ScriptGenerator:
                     "message": str(exc),
                 }
                 if exc.code == "speakers_over_limit" and not self._reference_dialogue_fits_a_bucket(unit, facts):
-                    failures[uid]["abort_reason"] = "原台词的说话人数和单元时长无法同时满足可用视频模型的要求"
+                    failures[uid]["abort_reason"] = "the original lines' speaker count and the unit duration cannot both meet the available video models' limits"
         return accepted, failures
 
     def _reference_dialogue_fits_a_bucket(self, unit: dict, facts: PlanningVideoFacts) -> bool:
@@ -1835,7 +1835,7 @@ class ScriptGenerator:
         try:
             data = json.loads(text)
         except json.JSONDecodeError as e:
-            raise ValueError(f"JSON 解析失败: {e}") from e
+            raise ValueError(f"JSON parse failed: {e}") from e
         if isinstance(data, dict):
             raw_title = data.get("title")
             if not (isinstance(raw_title, str) and raw_title.strip()):
@@ -1891,7 +1891,7 @@ class ScriptGenerator:
                     continue
             authored.append({**unit, "text": flat_unit.text})
         if problems:
-            raise ValueError("prompt authoring returned invalid unit text: " + "；".join(problems))
+            raise ValueError("prompt authoring returned invalid unit text: " + "; ".join(problems))
         script_data = self._authored_script(episode, targets, authored)
         output_path = await run_sync_transaction(
             self._save_script,

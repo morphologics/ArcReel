@@ -1012,8 +1012,8 @@ class AssistantService:
         identities = {(item["name"], item["user_invocable"]) for item in metadata if item is not None}
         if len(identities) > 1:
             logger.warning(
-                "skill %s 各 content_mode 变体的 name 或 user-invocable 不一致，跳过；"
-                "请保证所有 SKILL.<mode>.md frontmatter 身份一致",
+                "skill %s content_mode variants disagree on name or user-invocable, skipping; "
+                "make the identity in every SKILL.<mode>.md frontmatter match",
                 skill_dir.name,
             )
             return None

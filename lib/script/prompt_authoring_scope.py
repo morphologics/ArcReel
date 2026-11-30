@@ -118,8 +118,9 @@ class PromptOverwriteRequired(ValueError):
     """显式重写会替换已有视觉层内容，而调用方没有给出与当前正式脚本相符的覆盖令牌。"""
 
     def __init__(self, overwrite: PromptOverwrite) -> None:
-        ids = "、".join(entry.entry_id for entry in overwrite.entries)
-        super().__init__(f"显式重写会替换这些条目已有的视觉层内容，需先确认覆盖: {ids}")
+        ids = ", ".join(entry.entry_id for entry in overwrite.entries)
+        super().__init__(f"An explicit rewrite would replace the existing visual-layer content of these entries;"
+            f" confirm the overwrite first: {ids}")
         self.overwrite = overwrite
 
 

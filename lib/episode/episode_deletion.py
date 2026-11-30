@@ -147,7 +147,7 @@ def _ledger_entry(project: Mapping[str, Any], episode: int) -> Mapping[str, Any]
     for entry in raw if isinstance(raw, list) else []:
         if isinstance(entry, Mapping) and parse_positive_episode_num(entry.get("episode")) == episode:
             return entry
-    raise EpisodeManagementError("episode_not_found", f"集（id={episode}）不在账本中")
+    raise EpisodeManagementError("episode_not_found", f"Episode (id={episode}) is not in the ledger")
 
 
 def _script_path(project_dir: Path, project: Mapping[str, Any], episode: int) -> Path | None:

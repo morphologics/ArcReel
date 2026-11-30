@@ -108,8 +108,8 @@ def test_storyboard_recheck_preserves_asset_and_coverage_diagnostics(tmp_path: P
     assert all((issue.item_index, issue.item_id) == (0, "E1S07") for issue in drama_issues)
     assert drama_issues[0].params == {"label": "scene E1S07", "field": "characters_in_scene", "names": ["丙"]}
     assert str(drama_issues[0]) == (
-        "scene E1S07 的 characters_in_scene 引用了未登记的资产名: ['丙']；"
-        "资产名必须逐字取自已登记资产，或把它列进 new_assets 并给出处理决定"
+        "scene E1S07 characters_in_scene references unregistered asset names: ['丙']; "
+        "asset names must match registered assets exactly, or be listed in new_assets with a decision"
     )
     narration_issues = narration_result.blocking_issues
     assert [(issue.code, issue.item_id) for issue in narration_issues] == [

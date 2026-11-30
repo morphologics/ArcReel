@@ -886,7 +886,7 @@ class GenerationQueue:
         if affected > 0:
             logger.info("task succeeded task_id=%s", task_id)
         else:
-            logger.info("mark_succeeded 0 rows task_id=%s (任务不再符合写回条件)", task_id)
+            logger.info("mark_succeeded 0 rows task_id=%s (the task no longer qualifies for write-back)", task_id)
         return affected
 
     async def mark_task_failed(self, task_id: str, error_message: str) -> int:
@@ -894,7 +894,7 @@ class GenerationQueue:
         async with self._task_repo() as repo:
             affected = await repo.mark_failed(task_id, error_message)
         if affected > 0:
-            logger.warning("任务失败 task_id=%s", task_id)
+            logger.warning("task failed task_id=%s", task_id)
         else:
             logger.info("mark_failed 0 rows task_id=%s (task no longer running)", task_id)
         return affected

@@ -1583,13 +1583,13 @@ class TestLoadNarrationScriptPlan:
         path = self._script_plan_path(sg, 1)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{not json", encoding="utf-8")
-        with pytest.raises(ValueError, match=r"script_plan_segments\.json 解析失败"):
+        with pytest.raises(ValueError, match=r"script_plan_segments\.json parse failed"):
             sg._load_narration_script_plan(1, [4, 6, 8])
 
     def test_invalid_structure_missing_novel_text_raises(self, tmp_path):
         sg = _bare_generator(tmp_path)
         self._write(sg, 1, {"segments": [{"segment_id": "E1S01", "duration_seconds": 4}]})
-        with pytest.raises(ValueError, match=r"script_plan_segments\.json 结构校验失败"):
+        with pytest.raises(ValueError, match=r"script_plan_segments\.json structure validation failed"):
             sg._load_narration_script_plan(1, [4, 6, 8])
 
     def test_duplicate_segment_id_raises(self, tmp_path):
@@ -1614,14 +1614,14 @@ class TestLoadNarrationScriptPlan:
     def test_empty_segments_raises(self, tmp_path):
         sg = _bare_generator(tmp_path)
         self._write(sg, 1, {"segments": []})
-        with pytest.raises(ValueError, match=r"script_plan_segments\.json segments 为空"):
+        with pytest.raises(ValueError, match=r"script_plan_segments\.json segments is empty"):
             sg._load_narration_script_plan(1, [4, 6, 8])
 
     def test_missing_asset_arrays_raises(self, tmp_path):
         """script_plan 资产字段必填：漏写 characters_in_segment/scenes/props → fail-loud（不静默补 []）。"""
         sg = _bare_generator(tmp_path)
         self._write(sg, 1, {"segments": [{"segment_id": "E1S01", "novel_text": "甲", "duration_seconds": 4}]})
-        with pytest.raises(ValueError, match=r"script_plan_segments\.json 结构校验失败"):
+        with pytest.raises(ValueError, match=r"script_plan_segments\.json structure validation failed"):
             sg._load_narration_script_plan(1, [4, 6, 8])
 
     def test_explicit_empty_asset_arrays_pass(self, tmp_path):
@@ -1742,7 +1742,7 @@ class TestLoadReferenceScriptPlan:
     def test_empty_units_raises(self, tmp_path):
         sg = self._generator(tmp_path)
         self._write(sg, 1, {"units": []})
-        with pytest.raises(ValueError, match=r"script_plan_reference_units\.json units 为空"):
+        with pytest.raises(ValueError, match=r"script_plan_reference_units\.json units is empty"):
             sg._load_reference_script_plan(1, [4, 6, 8])
 
 

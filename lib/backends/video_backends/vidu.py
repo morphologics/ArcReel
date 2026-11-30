@@ -439,7 +439,7 @@ class ViduVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities):
         resp = await submit_post(lambda: client.post(endpoint, json=body), provider=PROVIDER_VIDU, request=request)
         data = resp.json()
         if not data.get("task_id"):
-            raise RuntimeError(f"Vidu 视频任务创建响应缺少 task_id: {data}")
+            raise RuntimeError(f"Vidu video task create response is missing task_id: {data}")
         return data
 
     async def _download_video(self, url: str, output_path: Path) -> None:

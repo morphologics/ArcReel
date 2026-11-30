@@ -78,12 +78,12 @@ def check(root: Path, base: str) -> int:
         after = file.read_text(encoding="utf-8")
         for entry in comment_additions(path, before.replace("\r\n", "\n"), after):
             first_line = entry.raw.split("\n", 1)[0]
-            print(f"{path}:{entry.start_line}:{entry.start_col + 1}: ARC001 新增代码注释：{first_line}")
+            print(f"{path}:{entry.start_line}:{entry.start_col + 1}: ARC001 new code comment: {first_line}")
             failures += 1
     if failures:
-        print(f"ARC001 发现 {failures} 处新增注释。请优先用代码表达意图，将长期决策写入相关 ADR。")
+        print(f"ARC001 found {failures} new comment(s). Prefer expressing intent in code, and record lasting decisions in the relevant ADR.")
         return 1
-    print("ARC001 通过")
+    print("ARC001 passed")
     return 0
 
 

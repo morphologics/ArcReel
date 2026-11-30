@@ -546,10 +546,10 @@ def normalize_requested_ids(raw: object, *, field: str) -> list[str] | None:
     if raw is None:
         return None
     if not isinstance(raw, list | tuple):
-        raise ValueError(f"{field} 必须是 ID 数组，收到: {raw!r}")
+        raise ValueError(f"{field} must be an array of IDs, got: {raw!r}")
     ids = list(dict.fromkeys(str(value) for value in raw))
     if not ids:
-        raise ValueError(f"{field} 不能为空数组：省略该参数表示只补缺失项")
+        raise ValueError(f"{field} cannot be an empty array: omit the parameter to fill in only the missing items")
     return ids
 
 
@@ -1056,7 +1056,7 @@ _ACTION_LABELS: dict[GenerationAction, str] = {
     GenerationAction.REPLAN_UNIT: "replan the content",
     GenerationAction.CONFIRM_REQUEST_DURATION: "confirm the duration option",
     GenerationAction.CONFIGURE_PROVIDER: "configure a provider",
-    GenerationAction.CONFIGURE_DEFAULT_MODEL: "需设置默认模型",
+    GenerationAction.CONFIGURE_DEFAULT_MODEL: "set a default model",
     GenerationAction.REPAIR_ARTIFACT_STATE: "repair the output state",
     GenerationAction.RETRY_ARTIFACT_DOWNLOAD: "retry the download, no need to regenerate",
     GenerationAction.RETRY_PROJECT_MIGRATION: "retry the project migration",
@@ -1103,11 +1103,11 @@ def render_generation_result(
 
     operation_label = _OPERATION_LABELS.get(result.operation, _FALLBACK_OPERATION_LABEL)
     header = (
-        f"{operation_label}：成功 {len(result.succeeded)} 件、"
-        f"失败 {len(result.failed)} 件、受阻 {len(result.blocked)} 件"
+        f"{operation_label}: {len(result.succeeded)} succeeded, "
+        f"{len(result.failed)} failed, {len(result.blocked)} blocked"
     )
     if result.skipped:
-        header += f"、复用 {len(result.skipped)} 件"
+        header += f", {len(result.skipped)} reused"
     lines = [header, *log]
     for item in result.items:
         mark = _STATE_MARKS[item.state]
@@ -1131,8 +1131,8 @@ def render_generation_result(
         lines.append(line)
     for entry in result.skipped:
         label = _ARTIFACT_STATUS_LABELS.get(entry.artifact_status, "") if entry.artifact_status is not None else ""
-        suffix = f"（{label}）" if label else ""
-        lines.append(f"  ↺ {entry.unit_id}: 复用现有产物{suffix}")
+        suffix = f" ({label})" if label else ""
+        lines.append(f"  ↺ {entry.unit_id}: reused existing output{suffix}")
     return "\n".join(lines)
 
 

@@ -1198,7 +1198,7 @@ class UsageCursor:
                 raise ValueError("Cursor field has an invalid type or range")
             return cls(started_at=as_utc(datetime.fromisoformat(started_at)), id=cursor_id)
         except (binascii.Error, LookupError, OverflowError, TypeError, UnicodeError, ValueError) as exc:
-            raise UsageCursorError(f"无法解码的游标: {raw!r}") from exc
+            raise UsageCursorError(f"Undecodable cursor: {raw!r}") from exc
 
 
 @dataclass(frozen=True)
@@ -1224,7 +1224,7 @@ class UsageSessionCursor:
                 raise ValueError("Cursor field has an invalid type or range")
             return cls(last_started_at=as_utc(datetime.fromisoformat(last_started_at)), session_id=session_id)
         except (binascii.Error, LookupError, OverflowError, TypeError, UnicodeError, ValueError) as exc:
-            raise UsageCursorError(f"无法解码的游标: {raw!r}") from exc
+            raise UsageCursorError(f"Undecodable cursor: {raw!r}") from exc
 
 
 def _record_iso(value: datetime | None) -> str | None:

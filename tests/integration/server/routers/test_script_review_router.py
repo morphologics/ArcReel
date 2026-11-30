@@ -588,7 +588,7 @@ async def test_blocked_first_generation_and_regeneration_transaction(tmp_path, m
     assert client.post(f"{url}/confirm").status_code == 422
     pending = snapshot()
     pending_high_water = pm.load_project("demo")["episodes"][0].get("item_id_high_water")
-    with pytest.raises(TextGenerationError, match="原规划"):
+    with pytest.raises(TextGenerationError, match="original plan"):
         await generate(bad)
     assert snapshot() == pending
     assert pm.load_project("demo")["episodes"][0].get("item_id_high_water") == pending_high_water
@@ -597,7 +597,7 @@ async def test_blocked_first_generation_and_regeneration_transaction(tmp_path, m
     assert client.post(f"{url}/confirm").json()["status"] == "confirmed"
     confirmed = snapshot()
     confirmed_high_water = pm.load_project("demo")["episodes"][0].get("item_id_high_water")
-    with pytest.raises(TextGenerationError, match="原规划"):
+    with pytest.raises(TextGenerationError, match="original plan"):
         await generate(bad)
     assert snapshot() == confirmed
     assert pm.load_project("demo")["episodes"][0].get("item_id_high_water") == confirmed_high_water

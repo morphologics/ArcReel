@@ -117,7 +117,7 @@ async def _render_reference_unit_video(
             projection=projection,
         )
     except (ValueError, TypeError, KeyError):
-        logger.warning("参考视频单元 %s 的字段不合规，无法渲染预览", unit.get("unit_id"), exc_info=True)
+        logger.warning("Reference video unit %s has invalid fields; cannot render the preview", unit.get("unit_id"), exc_info=True)
         return RenderedPrompt(unavailable=UNAVAILABLE_INVALID, is_text_form=True)
     return RenderedPrompt(
         text=rendered["text"],

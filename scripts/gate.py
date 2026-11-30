@@ -204,7 +204,7 @@ def _holder_note() -> str:
         note = LOCK_PATH.read_text(encoding="utf-8").strip()
     except OSError:
         return ""
-    return f"（当前持有者：{note}）" if note else ""
+    return f"(current holder: {note})" if note else ""
 
 
 def _write_holder(handle: IO[str] | None, note: str) -> None:
@@ -228,12 +228,12 @@ def _acquire_gate_lock() -> portalocker.Lock:
             lock.acquire(timeout=0, fail_when_locked=True)
         except portalocker.AlreadyLocked:
             if not announced:
-                print(f"[gate] 另一份闸门正在运行，排队等待 {LOCK_PATH} {_holder_note()}", flush=True)
+                print(f"[gate] Another gate is running, queued waiting for {LOCK_PATH} {_holder_note()}", flush=True)
                 announced = True
             time.sleep(1.0)
             continue
         if announced:
-            print(f"[gate] 等待 {time.monotonic() - waited_from:.0f}s 后拿到锁", flush=True)
+            print(f"[gate] Got the lock after waiting {time.monotonic() - waited_from:.0f}s", flush=True)
         return lock
 
 
@@ -397,10 +397,10 @@ def _run_quick_tests(name: str, paths: list[str], root: Path = ROOT) -> int:
         if code == 0 and ran_tests:
             continue
         if code == 0 and step.testmon_sources and _testmon_covers_current_sources(step.testmon_sources, root):
-            print(f"[gate] {name} 增量缓存已覆盖当前改动，无需重跑", flush=True)
+            print(f"[gate] {name}: the incremental cache already covers the current changes, no rerun needed", flush=True)
             continue
         if code in {0, _PYTEST_NO_TESTS_COLLECTED}:
-            print(f"[gate] {name} 零命中，运行完整测试", flush=True)
+            print(f"[gate] {name}: no tests selected, running the full suite", flush=True)
             return _execute(FULL_SUITES[name])
         return code
     return 0
@@ -416,7 +416,7 @@ def run_domains(domains: list[str], paths: list[str], complete: set[str], root: 
                 return code
         if quick and (code := _run_quick_tests(name, paths, root)):
             return code
-    print(f"[gate] {' '.join(domains)} 全部通过，用时 {time.monotonic() - started:.0f}s", flush=True)
+    print(f"[gate] {' '.join(domains)} all passed in {time.monotonic() - started:.0f}s", flush=True)
     return 0
 
 
@@ -431,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Pick domains from the changes relative to BASE (default origin/main); can be combined with named domains",
     )
     parser.add_argument("--list", action="store_true", help="List each domain's trigger paths and steps, then exit")
-    parser.add_argument("--full", action="store_true", help="完整运行所有命中域")
+    parser.add_argument("--full", action="store_true", help="Run every matching domain in full")
     args = parser.parse_args(argv)
     if args.list:
         for name, steps in DOMAINS.items():
@@ -442,7 +442,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     unknown = [name for name in args.domains if name not in DOMAINS]
     if unknown:
-        parser.error(f"未知的域：{', '.join(unknown)}；可选 {', '.join(DOMAINS)}")
+        parser.error(f"Unknown domain: {', '.join(unknown)}; choose from {', '.join(DOMAINS)}")
     selected: set[str] = set(args.domains)
     paths: list[str] = []
     if args.changed is None and not args.domains:
@@ -451,9 +451,9 @@ def main(argv: list[str] | None = None) -> int:
         try:
             paths = changed_paths(args.changed)
         except subprocess.CalledProcessError as error:
-            parser.error(f"读取相对 {args.changed} 的改动失败：{error.stderr.strip()}")
+            parser.error(f"Failed to read the changes relative to {args.changed}: {error.stderr.strip()}")
         picked = select_domains(paths)
-        print(f"[gate] 相对 {args.changed} 改动 {len(paths)} 个文件，命中域：{' '.join(picked)}", flush=True)
+        print(f"[gate] {len(paths)} files changed relative to {args.changed}, matching domains: {' '.join(picked)}", flush=True)
         selected.update(picked)
     domains = [name for name in DOMAINS if name in selected]
     return run_domains(domains, paths, selected if args.full else set(args.domains))

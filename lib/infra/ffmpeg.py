@@ -64,9 +64,9 @@ def inspect_bundled_ffmpeg(binaries_dir: Path, *, run_version: VersionRunner = _
     try:
         result = run_version(executable)
     except (OSError, subprocess.SubprocessError) as exc:
-        return FfmpegStatus(executable, None, f"随包 ffmpeg 无法运行：{exc}")
+        return FfmpegStatus(executable, None, f"Bundled ffmpeg cannot run: {exc}")
     if result.returncode != 0:
-        return FfmpegStatus(executable, None, f"随包 ffmpeg 自检失败：退出码 {result.returncode}")
+        return FfmpegStatus(executable, None, f"Bundled ffmpeg self-check failed: exit code {result.returncode}")
     lines = result.stdout.decode(errors="replace").splitlines()
     return FfmpegStatus(executable, lines[0].strip() if lines else None, None)
 

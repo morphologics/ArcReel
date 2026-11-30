@@ -57,7 +57,7 @@ def resolve_items(script: dict[str, Any], *, kind: str | None = None) -> tuple[l
     if not isinstance(raw_items, list):
         type_name = type(raw_items).__name__
         raise ScriptEditError(
-            f"{kind} 必须是列表，当前为 {type_name}",
+            f"{kind} must be a list, got {type_name}",
             key="script_edit_items_not_list",
             kind=kind,
             type_name=type_name,
@@ -69,43 +69,45 @@ def _find_index(items: list[Any], id_field: str, item_id: str) -> int:
     for idx, item in enumerate(items):
         if isinstance(item, dict) and str(item.get(id_field)) == str(item_id):
             return idx
-    raise ScriptEditError(f"未找到 id={item_id!r} 的分镜（{id_field}）")
+    raise ScriptEditError(f"No shot found with id={item_id!r} ({id_field})")
 
 
 def _set_nested(obj: dict[str, Any], field_path: str, value: Any) -> None:
     parts = field_path.split(".")
     if not parts or any(not p for p in parts):
-        raise ScriptEditError(f"非法字段路径: {field_path!r}")
+        raise ScriptEditError(f"Invalid field path: {field_path!r}")
     if parts[0] == "generated_assets":
         raise ScriptEditError("patch_episode_script cannot change generated_assets; generating/regenerating assets is a separate explicit action")
     if parts[0] == "needs_replan":
         raise ScriptEditError("patch_episode_script cannot change the replan markers directly; the system recomputes them after the unit plan changes")
     if parts[0] == PENDING_AUTHORING_FIELD:
         raise ScriptEditError(
-            f"patch_episode_script 不可改 {PENDING_AUTHORING_FIELD}；它由新增条目置位，写齐视觉层或提示词编写写回时清除"
+            f"patch_episode_script cannot change {PENDING_AUTHORING_FIELD}; it is set by adding an entry and cleared "
+            "once the visual layer is complete or prompt authoring writes back"
         )
     if parts[0] == "end_frame_image":
         raise ScriptEditError("patch_episode_script cannot change end_frame_image; setting/clearing the end frame is a separate explicit action")
     if value is None and parts in (["image_prompt"], ["video_prompt"]):
         raise ScriptEditError(
-            f"patch_episode_script 不可把 {parts[0]} 清成 null；待生成态只由脚本规划机械转换写入，"
-            "要重写请给出新的提示词"
+            f"patch_episode_script cannot set {parts[0]} to null; the to-be-generated state is written only by the "
+            "mechanical script plan conversion. To rewrite it, give a new prompt"
         )
     if parts[0] in {"segment_id", "scene_id", "unit_id", "shot_id"}:
         raise ScriptEditError(
-            f"patch_episode_script 不可改分镜 id 字段 ({parts[0]})；id 由 insert/split 分配，不允许直接修改"
+            f"patch_episode_script cannot change the shot id field ({parts[0]}); ids are allocated by insert/split "
+            "and cannot be changed directly"
         )
     cur: Any = obj
     for p in parts[:-1]:
         if not isinstance(cur, dict):
-            raise ScriptEditError(f"父节点非对象 (类型 {type(cur).__name__}): {field_path!r}")
+            raise ScriptEditError(f"Parent node is not an object (type {type(cur).__name__}): {field_path!r}")
         if p not in cur:
-            raise ScriptEditError(f"字段路径不存在: {field_path!r}")
+            raise ScriptEditError(f"Field path does not exist: {field_path!r}")
         if not isinstance(cur[p], dict):
-            raise ScriptEditError(f"父节点非对象 (键 {p!r} 类型为 {type(cur[p]).__name__}): {field_path!r}")
+            raise ScriptEditError(f"Parent node is not an object (key {p!r} has type {type(cur[p]).__name__}): {field_path!r}")
         cur = cur[p]
     if not isinstance(cur, dict):
-        raise ScriptEditError(f"父节点非对象: {field_path!r}")
+        raise ScriptEditError(f"Parent node is not an object: {field_path!r}")
     cur[parts[-1]] = value
 
 
@@ -180,7 +182,7 @@ def remove_segment(script: dict[str, Any], item_id: str) -> dict[str, Any]:
 def move_segment(script: dict[str, Any], item_id: str, after_id: str | None) -> dict[str, Any]:
     """把 ``item_id`` 移到 ``after_id`` 之后；``after_id`` 为 ``None`` 时移到最前。条目内容与产物不变。"""
     if after_id == item_id:
-        raise ScriptEditError(f"id={item_id!r} 不能移到自己之后")
+        raise ScriptEditError(f"id={item_id!r} cannot be moved after itself")
     items, id_field, _ = resolve_items(script)
     item = items.pop(_find_index(items, id_field, item_id))
     idx = -1 if after_id is None else _find_index(items, id_field, after_id)

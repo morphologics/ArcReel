@@ -72,7 +72,7 @@ def test_failed_run_rerun_and_next_green(monkeypatch, result, job):
     assert created[0] == "create"
     body = created[created.index("--body") + 1]
     assert f"{job}: {result}" in body
-    assert "容量" in body
+    assert "Capacity" in body
     assert "integration" in body
     alerts.append(issue(12) | {"number": 42, "body": body, "title": created[created.index("--title") + 1]})
 
@@ -88,12 +88,12 @@ def test_failed_run_rerun_and_next_green(monkeypatch, result, job):
 @pytest.mark.parametrize(
     ("conclusion", "log", "kind"),
     [
-        ("timed_out", "", "容量"),
-        ("failure", "FATAL ERROR: Reached heap limit", "容量"),
-        ("failure", "Failed: Test timed out in 5000ms", "测试竞态"),
-        ("failure", "E   AssertionError: expected 4", "产品断言"),
-        ("failure", "Error: Property failed after 1 tests", "产品断言"),
-        ("failure", "connection reset by peer", "基础设施"),
+        ("timed_out", "", "Capacity"),
+        ("failure", "FATAL ERROR: Reached heap limit", "Capacity"),
+        ("failure", "Failed: Test timed out in 5000ms", "Test race"),
+        ("failure", "E   AssertionError: expected 4", "Product assertion"),
+        ("failure", "Error: Property failed after 1 tests", "Product assertion"),
+        ("failure", "connection reset by peer", "Infrastructure"),
     ],
 )
 def test_failed_job_signature(conclusion, log, kind):
@@ -101,7 +101,7 @@ def test_failed_job_signature(conclusion, log, kind):
 
 
 def test_step_timeout_routes_to_capacity():
-    assert signature("failure", "##[error]The action 'Run tests' has timed out after 20 minutes.") == "容量"
+    assert signature("failure", "##[error]The action 'Run tests' has timed out after 20 minutes.") == "Capacity"
 
 
 def test_nightly_explorations_report_and_keep_failure_logs():

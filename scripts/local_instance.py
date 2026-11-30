@@ -55,7 +55,7 @@ def prepare_data_dir(data_dir: Path | None = None) -> Path:
     sentinel = target / SENTINEL_NAME
     if not sentinel.is_file():
         if any(target.iterdir()):
-            raise RuntimeError(f"数据目录 {target} 非空且缺少实例哨兵 {SENTINEL_NAME}，拒绝使用")
+            raise RuntimeError(f"Data directory {target} is not empty and has no instance sentinel {SENTINEL_NAME}; refusing to use it")
         sentinel.write_text("arcreel-local-instance\n", encoding="utf-8")
     return target
 
@@ -67,7 +67,7 @@ def cleanup_data_dir(data_dir: Path) -> None:
         return
     sentinel = target / SENTINEL_NAME
     if not sentinel.is_file():
-        raise RuntimeError(f"数据目录 {target} 缺少实例哨兵 {SENTINEL_NAME}，拒绝删除")
+        raise RuntimeError(f"Data directory {target} has no instance sentinel {SENTINEL_NAME}; refusing to delete it")
     shutil.rmtree(target)
 
 
@@ -89,13 +89,13 @@ def is_port_free(port: int, host: str = DEFAULT_HOST) -> bool:
 def pick_port(port: int | None = None, host: str = DEFAULT_HOST) -> int:
     """校验显式给定的空闲端口，或由内核分配空闲端口。"""
     if port is not None and not is_port_free(port, host):
-        raise RuntimeError(f"端口 {host}:{port} 已被占用")
+        raise RuntimeError(f"Port {host}:{port} is already in use")
     with contextlib.closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             sock.bind((host, 0 if port is None else port))
         except OSError as exc:
-            raise RuntimeError(f"端口 {host}:{port} 无法绑定：{exc}") from exc
+            raise RuntimeError(f"Port {host}:{port} cannot be bound: {exc}") from exc
         return int(sock.getsockname()[1])
 
 
@@ -149,9 +149,9 @@ def ensure_frontend_dist(
         )
         if completed.returncode != 0:
             detail = (completed.stderr or completed.stdout).strip()
-            raise RuntimeError(f"构建 frontend/dist 失败：\n{detail}")
+            raise RuntimeError(f"Building frontend/dist failed:\n{detail}")
     if not index_file.is_file():
-        raise RuntimeError(f"缺少前端构建产物 {index_file}，请去掉 --skip-build 构建前端")
+        raise RuntimeError(f"Frontend build output {index_file} is missing; drop --skip-build to build the frontend")
     return index_file
 
 
@@ -189,11 +189,11 @@ def wait_until_healthy(
     while True:
         payload = fetch_health(base_url, opener=opener)
         if process is not None and process.poll() is not None:
-            raise RuntimeError(f"后端进程提前退出，退出码 {process.returncode}")
+            raise RuntimeError(f"Backend process exited early with exit code {process.returncode}")
         if payload is not None:
             return payload
         if clock() >= deadline:
-            raise TimeoutError(f"等待 {base_url}/health 就绪超时（{timeout}s）")
+            raise TimeoutError(f"Timed out waiting for {base_url}/health to be ready ({timeout}s)")
         sleeper(interval)
 
 
@@ -203,7 +203,7 @@ def resolve_state_file(data_dir: Path | None = None, state_file: Path | None = N
         return state_file.expanduser().resolve()
     if data_dir is not None:
         return data_dir.expanduser().resolve() / STATE_FILENAME
-    raise ValueError("需要指定 --data-dir 或 --state-file")
+    raise ValueError("Specify --data-dir or --state-file")
 
 
 def read_log_tail(log_file: Path, max_lines: int = 40) -> str:
@@ -217,7 +217,7 @@ def read_log_tail(log_file: Path, max_lines: int = 40) -> str:
 
 def owned_process(state: dict[str, Any]) -> psutil.Process | None:
     if "created_at" not in state:
-        raise RuntimeError("实例状态缺少进程身份，拒绝操作")
+        raise RuntimeError("Instance state has no process identity; refusing to act")
     try:
         process = psutil.Process(int(state["pid"]))
         if process.create_time() == state["created_at"] and process.status() != psutil.STATUS_ZOMBIE:
@@ -251,7 +251,7 @@ def start_instance(
     if host == "localhost":
         host = DEFAULT_HOST
     if not ipaddress.IPv4Address(host).is_loopback:
-        raise ValueError("本地验证实例仅支持 IPv4 回环地址")
+        raise ValueError("The local verification instance only supports IPv4 loopback addresses")
     ensure_frontend_dist(root, skip_build=skip_build, runner=runner)
     chosen_port = port_picker(port, host)
     new_dir = data_dir is None or not data_dir.expanduser().exists()
@@ -312,7 +312,7 @@ def start_instance(
         if not keep_on_failure and (data_dir is None or (new_dir and default_state in reserved)):
             cleanup_data_dir(target_dir)
         if isinstance(exc, Exception):
-            raise RuntimeError(f"启动本地实例失败：{exc}\n{tail}") from exc
+            raise RuntimeError(f"Starting the local instance failed: {exc}\n{tail}") from exc
         raise
     return state
 
@@ -321,10 +321,10 @@ def load_instance_state(data_dir: Path | None = None, state_file: Path | None = 
     """读取实例状态文件并返回 (状态文件路径, 状态字典)。"""
     target_state = resolve_state_file(data_dir, state_file)
     if not target_state.is_file():
-        raise FileNotFoundError(f"找不到实例状态文件：{target_state}")
+        raise FileNotFoundError(f"Instance state file not found: {target_state}")
     payload = json.loads(target_state.read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
-        raise ValueError(f"实例状态文件格式无效：{target_state}")
+        raise ValueError(f"Invalid instance state file format: {target_state}")
     return target_state, payload
 
 
@@ -370,7 +370,7 @@ def stop_instance(
 
     canonical_state = target_dir / STATE_FILENAME
     if not (target_dir / SENTINEL_NAME).is_file() or load_instance_state(target_dir)[1] != state:
-        raise RuntimeError("实例状态与数据目录不一致")
+        raise RuntimeError("Instance state does not match the data directory")
     process = owned_process(state)
     if process is not None:
         with contextlib.suppress(psutil.NoSuchProcess):
@@ -387,7 +387,7 @@ def stop_instance(
     port_free = port_checker(port, host)
     alive = owned_process(state) is not None
     if alive or not port_free:
-        raise RuntimeError(f"实例未干净释放：pid={pid} alive={alive}，port={host}:{port} free={port_free}")
+        raise RuntimeError(f"Instance not released cleanly: pid={pid} alive={alive}, port={host}:{port} free={port_free}")
 
     if not keep_data_dir:
         cleanup_data_dir(target_dir)
@@ -419,38 +419,38 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    start = sub.add_parser("start", help="构建或校验 frontend/dist，启动本地隔离实例并等待 /health 就绪")
-    start.add_argument("--host", default=DEFAULT_HOST, help="本地 IPv4 回环地址（默认 127.0.0.1）")
-    start.add_argument("--port", type=int, help="监听端口；省略时自动分配空闲端口")
-    start.add_argument("--data-dir", type=Path, help="隔离数据目录；省略时自动创建临时目录")
-    start.add_argument("--state-file", type=Path, help="实例状态 JSON 输出路径（默认 <data-dir>/instance.json）")
-    start.add_argument("--auth", action="store_true", help="开启登录认证（默认关闭认证）")
-    start.add_argument("--username", default="admin", help="开启认证时的登录用户名（默认 admin）")
-    start.add_argument("--password", help="开启认证时的登录密码（默认 arcreel-local-verify）")
-    start.add_argument("--skip-build", action="store_true", help="复用现有 frontend/dist，跳过 Vite 构建")
+    start = sub.add_parser("start", help="Build or check frontend/dist, start an isolated local instance and wait for /health to be ready")
+    start.add_argument("--host", default=DEFAULT_HOST, help="Local IPv4 loopback address (default 127.0.0.1)")
+    start.add_argument("--port", type=int, help="Listening port; a free port is picked when omitted")
+    start.add_argument("--data-dir", type=Path, help="Isolated data directory; a temporary directory is created when omitted")
+    start.add_argument("--state-file", type=Path, help="Output path of the instance state JSON (default <data-dir>/instance.json)")
+    start.add_argument("--auth", action="store_true", help="Turn on login authentication (off by default)")
+    start.add_argument("--username", default="admin", help="Login username when authentication is on (default admin)")
+    start.add_argument("--password", help="Login password when authentication is on (default arcreel-local-verify)")
+    start.add_argument("--skip-build", action="store_true", help="Reuse the existing frontend/dist and skip the Vite build")
     start.add_argument(
         "--wait-timeout",
         type=float,
         default=DEFAULT_WAIT_TIMEOUT,
-        help="等待 /health 就绪的超时秒数（默认 60）",
+        help="Timeout in seconds while waiting for /health to be ready (default 60)",
     )
-    start.add_argument("--keep-on-failure", action="store_true", help="启动失败时保留数据目录与日志供排查")
+    start.add_argument("--keep-on-failure", action="store_true", help="Keep the data directory and logs for troubleshooting when start-up fails")
 
-    status = sub.add_parser("status", help="检查本地隔离实例的进程、端口与 /health 状态")
+    status = sub.add_parser("status", help="Check the process, port and /health status of the isolated local instance")
     status_target = status.add_mutually_exclusive_group(required=True)
-    status_target.add_argument("--data-dir", type=Path, help="实例数据目录")
-    status_target.add_argument("--state-file", type=Path, help="实例状态文件路径")
+    status_target.add_argument("--data-dir", type=Path, help="Instance data directory")
+    status_target.add_argument("--state-file", type=Path, help="Instance state file path")
 
-    stop = sub.add_parser("stop", help="停止本地隔离实例、校验端口释放并清理临时数据目录")
+    stop = sub.add_parser("stop", help="Stop the isolated local instance, check the port is released and clean up the temporary data directory")
     stop_target = stop.add_mutually_exclusive_group(required=True)
-    stop_target.add_argument("--data-dir", type=Path, help="实例数据目录")
-    stop_target.add_argument("--state-file", type=Path, help="实例状态文件路径")
-    stop.add_argument("--keep-data-dir", action="store_true", help="停止进程但保留数据目录与日志")
+    stop_target.add_argument("--data-dir", type=Path, help="Instance data directory")
+    stop_target.add_argument("--state-file", type=Path, help="Instance state file path")
+    stop.add_argument("--keep-data-dir", action="store_true", help="Stop the process but keep the data directory and logs")
     stop.add_argument(
         "--timeout",
         type=float,
         default=DEFAULT_STOP_TIMEOUT,
-        help="等待进程退出与端口释放的超时秒数（默认 10）",
+        help="Timeout in seconds while waiting for the process to exit and the port to be released (default 10)",
     )
     return parser
 

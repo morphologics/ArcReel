@@ -147,7 +147,7 @@ class _Change:
 def _filename_rel(project: Mapping[str, Any], filename: str) -> str:
     rel = f"source/{filename}"
     if "/" in filename or "\\" in filename or rel not in whole_source_files(project):
-        raise SourceFileChangeError("source_file_not_found", f"整本源文里没有这个文件：{filename}")
+        raise SourceFileChangeError("source_file_not_found", f"The whole source has no such file: {filename}")
     return rel
 
 
@@ -174,14 +174,14 @@ def _spans(project: Mapping[str, Any], docs: list[SourceDoc]) -> dict[int, Sourc
 def _require_doc(docs: list[SourceDoc], rel: str) -> SourceDoc:
     doc = next((doc for doc in docs if doc.rel_path == rel), None)
     if doc is None:
-        raise SourceFileChangeError("source_file_unreadable", f"源文件不是可读的 UTF-8 文本：{rel}")
+        raise SourceFileChangeError("source_file_unreadable", f"Source file is not readable UTF-8 text: {rel}")
     return doc
 
 
 def _check_fingerprint(project_dir: Path, project: Mapping[str, Any], doc: SourceDoc) -> None:
     """文件在服务之外被改动过、还没有更新分集账本时拒绝。"""
     if changed_outside_service(project_dir, project, doc):
-        raise SourceFileChangeError("source_changed", f"源文件在服务之外被改动过：{doc.rel_path}")
+        raise SourceFileChangeError("source_changed", f"Source file was changed outside the service: {doc.rel_path}")
 
 
 def _require_text(text: str) -> str:
@@ -283,7 +283,7 @@ def _remember(path: Path, undo: ExitStack) -> None:
 
 def _write_text(path: Path, text: str, undo: ExitStack) -> None:
     if path.is_symlink():
-        raise SourceFileChangeError("episode_source_symlink", f"文件是符号链接，拒绝写入：{path.name}")
+        raise SourceFileChangeError("episode_source_symlink", f"File is a symlink; refusing to write: {path.name}")
     _remember(path, undo)
     path.write_text(text, encoding="utf-8", newline="\n")
 
@@ -351,7 +351,7 @@ def _apply(
         if remap.episode in changed and remap.after is not None:
             text = span_text(texts, rels, remap.after)
             if text is None:
-                raise SourceFileChangeError("conflict", f"集（id={remap.episode}）的原文范围落不进改动后的整本源文")
+                raise SourceFileChangeError("conflict", f"Episode (id={remap.episode}) source range does not fit the changed whole source")
             _write_text(episode_source_path(project_dir, remap.episode), text, undo)
     for episode in [*impact.retired, *impact.removed]:
         path = episode_source_path(project_dir, episode)
@@ -513,7 +513,7 @@ def move_whole_source_file(
         other = index - 1 if direction == "up" else index + 1
         if not 0 <= other < len(files):
             raise SourceFileChangeError(
-                "move_out_of_range", f"{filename} 已经在整本源文的{'first' if direction == 'up' else '最后'}"
+                "move_out_of_range", f"{filename} is already {'first' if direction == 'up' else 'last'} in the whole source"
             )
         docs = discover_sources(project_dir, project)
         for doc in docs:
@@ -563,11 +563,11 @@ def accept_external_source_change(
         docs = discover_sources(project_dir, project)
         doc = _require_doc(docs, rel)
         if not changed_outside_service(project_dir, project, doc):
-            raise SourceFileChangeError("source_not_changed", f"源文件没有在服务之外被改动过：{rel}")
+            raise SourceFileChangeError("source_not_changed", f"Source file was not changed outside the service: {rel}")
         snapshot = read_source_snapshot(project_dir, rel)
         if snapshot is None:
             if rel in cut_episode_source_files(project):
-                raise SourceFileChangeError("source_snapshot_missing", f"源文件没有快照，无法对齐：{rel}")
+                raise SourceFileChangeError("source_snapshot_missing", f"Source file has no snapshot; cannot realign: {rel}")
             snapshot = doc.text
         old_docs = [SourceDoc(rel_path=rel, text=snapshot) if d.rel_path == rel else d for d in docs]
         remaps = remap_for_edit(old_docs, _spans(project, old_docs), rel=rel, new_text=doc.text)

@@ -114,7 +114,7 @@ def _reject_retired_params(args: Mapping[str, Any]) -> None:
     """
     for name, guidance in _RETIRED_PARAMS.items():
         if name in args:
-            raise ValueError(f"参数 {name!r} 已不存在：{guidance}")
+            raise ValueError(f"parameter {name!r} no longer exists: {guidance}")
 
 
 _PositiveInt = Annotated[StrictInt, Field(ge=1)]
@@ -284,7 +284,7 @@ def _reference_request_options(request: GenerateVideosRequest) -> ReferenceReque
 
 def _speech_admission_error(name: str, exc: SpeechAdmissionError, log: list[str] | None = None) -> ToolOutcome[Any]:
     payload = exc.admission.to_dict()
-    text = f"{name} 失败: unit {exc.admission.unit_id} 发声准入未通过；请按 problems 的 action 修复"
+    text = f"{name} failed: unit {exc.admission.unit_id} did not pass speech admission; fix it per the action in problems"
     if log:
         text = "\n".join([text, *log])
     return ToolOutcome(problem=ToolProblem("speech_admission_refused", text, params={"speech_admission": payload}))
@@ -335,14 +335,14 @@ def _confirmation_lines(admission: BatchAdmission) -> list[str]:
     lines = ["The following units would use a different video duration option and need user confirmation first; no tasks were queued this time:"]
     for tier in admission.confirmation_tiers():
         tier_label = (
-            f"{tier.request_duration_seconds}s 档位" if tier.request_duration_seconds is not None else "option undetermined"
+            f"{tier.request_duration_seconds}s option" if tier.request_duration_seconds is not None else "option undetermined"
         )
-        headline = f"- {tier_label} × {tier.unit_count}：{'、'.join(tier.unit_ids)}"
+        headline = f"- {tier_label} × {tier.unit_count}: {', '.join(tier.unit_ids)}"
         if tier.cost_amount is not None:
             suffix = " (priced units only)" if tier.unpriced_count else ""
-            headline += f"；合计 {tier.cost_amount} {tier.cost_currency}{suffix}"
+            headline += f"; total {tier.cost_amount} {tier.cost_currency}{suffix}"
         if tier.unpriced_count:
-            headline += f"；其中 {tier.unpriced_count} 个 unit 未定价，费用未知，须如实告知用户"
+            headline += f"; {tier.unpriced_count} of these units are unpriced, cost unknown, tell the user so"
         lines.append(headline)
     for ticket in admission.tickets:
         if not ticket.confirmation_only:
@@ -352,14 +352,16 @@ def _confirmation_lines(admission: BatchAdmission) -> list[str]:
         delta = ""
         if isinstance(planned, int) and isinstance(requested, int) and requested != planned:
             direction = "longer" if requested > planned else "shorter"
-            delta = f"（成片{direction} {abs(requested - planned)}s）"
+            delta = f" (final cut {direction} by {abs(requested - planned)}s)"
         requested_label = f"{requested}s" if isinstance(requested, int) else "option undetermined"
-        lines.append(f"  · {ticket.unit_id}：剧本时长 {planned}s，将申请 {requested_label}{delta}")
+        lines.append(f"  · {ticket.unit_id}: script duration {planned}s, will request {requested_label}{delta}")
     lines.append(
-        "视频费用按上述申请档位计算，确认仅对本次请求有效。用户同意后，带 "
-        "confirmed_request_durations={<unit_id>: <request_duration>} 把原来这一批目标一次性重发；"
-        "整批只有一个档位时也可以用 confirmed_request_duration_seconds=<request_duration>。"
-        "不要按档位拆成多次调用——先入队的那一档已经花了钱，这批目标就不再是一次全有或全无的请求。"
+        "Video cost is calculated from the requested options above; confirmation applies to this request only. Once "
+        "the user agrees, resend the original batch of targets in one call with "
+        "confirmed_request_durations={<unit_id>: <request_duration>}; "
+        "when the whole batch has a single option you can also use confirmed_request_duration_seconds=<request_duration>. "
+        "Do not split it into several calls per option: the option queued first has already cost money, and the batch "
+        "would no longer be one all-or-nothing request."
     )
     return lines
 
@@ -368,7 +370,7 @@ def _blocked_lines(admission: BatchAdmission) -> list[str]:
     lines = ["This batch request did not pass admission; no tasks were queued. Gaps per unit:"]
     for ticket in admission.refused_tickets:
         lines.extend(
-            f"- {ticket.unit_id}：{problem.code}（下一步：{problem.action.value}）{problem.detail}"
+            f"- {ticket.unit_id}: {problem.code} (next step: {problem.action.value}) {problem.detail}"
             for problem in ticket.problems
         )
     lines.append("Fix all gaps and retry to submit the whole batch at once.")
@@ -484,7 +486,7 @@ def _build_reference_specs(
                 refused_ticket(
                     unit_id,
                     code=GenerationProblemCode.UNIT_REQUEST_INVALID,
-                    detail=f"入队校验未通过：{exc}",
+                    detail=f"enqueue validation failed: {exc}",
                     action=GenerationAction.FIX_INPUT,
                 )
             )
@@ -562,7 +564,7 @@ async def _generate_reference_units(
                         refused_ticket(
                             unit_id,
                             code=GenerationProblemCode.ARTIFACT_STATE_UNAVAILABLE,
-                            detail=f"unit {unit_id} 的产物状态不可读，跳过自动重生",
+                            detail=f"artifact state of unit {unit_id} is unreadable, skipping automatic regeneration",
                             action=GenerationAction.REPAIR_ARTIFACT_STATE,
                         )
                     )
@@ -733,10 +735,10 @@ async def _run_reference_episode(
     episode = _reference_episode(project, script, script_filename)
     units = script.get("video_units")
     if "video_units" in script and not isinstance(units, list):
-        logger.debug("第 %d 集 video_units 类型非法: %s (%s)", episode, type(units).__name__, script_filename)
-        raise ValueError(f"{describe_episode_for_agent(project, episode)} 的 video_units 必须是数组：{script_filename}")
+        logger.debug("episode %d video_units has an invalid type: %s (%s)", episode, type(units).__name__, script_filename)
+        raise ValueError(f"video_units of {describe_episode_for_agent(project, episode)} must be an array: {script_filename}")
     if not units:
-        raise ValueError(f"{describe_episode_for_agent(project, episode)} 的 video_units 为空：{script_filename}")
+        raise ValueError(f"video_units of {describe_episode_for_agent(project, episode)} is empty: {script_filename}")
     units, malformed = screen_script_entries(units, requested_ids=None)
     return await _run_reference_batch(
         call=call,
@@ -819,13 +821,13 @@ async def _run_reference_units(
     selected, unmatched, duplicated = _select_reference_units(script, unit_ids)
     if selected:
         action = "Regenerate (existing final cuts are overwritten)" if force else "Generate (usable final cuts are reused)"
-        log.append(f"{action} {len(selected)} 个 unit：{', '.join(u['unit_id'] for u in selected)}")
+        log.append(f"{action} {len(selected)} unit(s): {', '.join(u['unit_id'] for u in selected)}")
 
     unmatched_tickets = [
         refused_ticket(
             unit_id,
             code=GenerationProblemCode.UNIT_NOT_FOUND,
-            detail=f"unit {unit_id} 不在 video_units 中",
+            detail=f"unit {unit_id} is not in video_units",
             action=GenerationAction.FIX_INPUT,
         )
         for unit_id in unmatched
@@ -834,7 +836,7 @@ async def _run_reference_units(
         refused_ticket(
             unit_id,
             code=GenerationProblemCode.UNIT_REQUEST_INVALID,
-            detail=f"unit {unit_id} 在剧本中重复出现",
+            detail=f"unit {unit_id} appears more than once in the script",
             action=GenerationAction.FIX_INPUT,
         )
         for unit_id in duplicated
@@ -1086,7 +1088,7 @@ def _check_target_episode(call: _VideoCall, request: _VideoRequestContext, episo
         script_filename=request.script_filename,
     ) or ProjectManager.resolve_episode_from_script(request.script, request.script_filename)
     if episode != actual_episode:
-        raise ValueError(f"target.episode_id={episode} 与剧本所属的集 ID {actual_episode} 不一致")
+        raise ValueError(f"target.episode_id={episode} does not match the script's episode ID {actual_episode}")
 
 
 async def _generate_episode(call: _VideoCall, request: _VideoRequestContext, log: list[str]) -> ToolOutcome[Any]:
@@ -1108,7 +1110,7 @@ async def _generate_episode(call: _VideoCall, request: _VideoRequestContext, log
     sb = await asyncio.to_thread(_storyboard_context, call, request)
     episode = sb.episode
     if not items and not screen_refused:
-        raise ValueError(f"{describe_episode_for_agent(sb.project, episode)} 的剧本为空：{script_filename}")
+        raise ValueError(f"the script of {describe_episode_for_agent(sb.project, episode)} is empty: {script_filename}")
 
     def load_states() -> tuple[ArtifactCurrencyResolver, dict[str, GenerationTargetState]]:
         resolver = active_artifact_currency_resolver(project_dir, sb.project)
@@ -1280,7 +1282,7 @@ async def _generate_selected(
                 refused_ticket(
                     sid,
                     code=GenerationProblemCode.UNIT_NOT_FOUND,
-                    detail=f"分镜 '{sid}' 不存在",
+                    detail=f"storyboard shot '{sid}' does not exist",
                     action=GenerationAction.FIX_INPUT,
                 )
             )

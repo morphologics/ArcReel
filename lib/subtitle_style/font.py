@@ -38,7 +38,7 @@ def _table_offsets(data: bytes) -> dict[bytes, int]:
 def _table(data: bytes, tag: bytes) -> int:
     offset = _table_offsets(data).get(tag)
     if offset is None:
-        raise SubtitleFontError(f"字幕字体没有 {tag.decode()} 表")
+        raise SubtitleFontError(f"Subtitle font has no {tag.decode()} table")
     return offset
 
 
@@ -72,7 +72,7 @@ def _font_data() -> bytes:
     try:
         return SUBTITLE_FONT_FILE.read_bytes()
     except OSError as exc:
-        raise SubtitleFontError(f"随包字幕字体不可读：{exc}") from exc
+        raise SubtitleFontError(f"Bundled subtitle font is unreadable: {exc}") from exc
 
 
 @functools.cache

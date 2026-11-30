@@ -165,7 +165,7 @@ async def seed_provider_recommendations(session: AsyncSession, provider_id: str)
     if provider_id not in PROVIDER_REGISTRY:
         return
     if not await is_frozen(session):
-        logger.warning("默认模型的升级固化还没完成，暂不写入 %s 的推荐模型", provider_id)
+        logger.warning("Pinning the default models after the upgrade is not finished; not writing the recommended models for %s yet", provider_id)
         return
     repo = SystemSettingRepository(session)
     for media_type, model in (await _recommendations(session, provider_id)).items():
@@ -191,7 +191,7 @@ async def freeze_effective_defaults(session: AsyncSession) -> None:
         return
     table = await pre_upgrade_recommendations.load(session)
     if table is None:
-        raise RuntimeError("升级前的推荐模型还没有记下，默认模型的固化留到下次启动")
+        raise RuntimeError("The pre-upgrade recommended models are not recorded yet; pinning the default models is left to the next start")
     unknown: list[str] = []
     for media_type, key in GLOBAL_DEFAULT_KEYS.items():
         if _is_set(await repo.get(key, "")):
@@ -199,10 +199,10 @@ async def freeze_effective_defaults(session: AsyncSession) -> None:
         pick = table.auto_pick(media_type)
         if pick.kind == "unknown":
             unknown.append(media_type)
-            logger.warning("还原不了升级前 %s 的自动选择，%s 留空，运行时也不落到自定义默认模型", media_type, key)
+            logger.warning("Cannot restore the pre-upgrade automatic choice for %s; %s left empty, and at run time it does not fall back to a custom default model", media_type, key)
         elif pick.kind == "builtin" and pick.provider_id is not None and pick.model is not None:
             await repo.upsert(key, ProviderModel(pick.provider_id, pick.model).pair_key)
-            logger.info("固化默认模型：%s = %s/%s", key, pick.provider_id, pick.model)
+            logger.info("Pinned default model: %s = %s/%s", key, pick.provider_id, pick.model)
     for provider_id in table.ready:
         for media_type in MEDIA_TYPES:
             model = table.model(provider_id, media_type)

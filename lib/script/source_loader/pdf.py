@@ -15,7 +15,7 @@ class PdfOxideExtractor:
         try:
             doc_ctx = PdfDocument(str(path))
         except Exception as exc:
-            raise CorruptFileError(filename=path.name, reason=f"PDF 打开失败: {exc}") from exc
+            raise CorruptFileError(filename=path.name, reason=f"PDF could not be opened: {exc}") from exc
 
         pages_text: list[str] = []
         total_chars_via_chars_api = 0
@@ -25,13 +25,13 @@ class PdfOxideExtractor:
             try:
                 page_count = doc.page_count()
             except Exception as exc:
-                raise CorruptFileError(filename=path.name, reason=f"PDF 解析失败: {exc}") from exc
+                raise CorruptFileError(filename=path.name, reason=f"PDF parsing failed: {exc}") from exc
 
             for idx in range(page_count):
                 try:
                     page_text = doc.extract_text(idx) or ""
                 except Exception as exc:
-                    raise CorruptFileError(filename=path.name, reason=f"PDF 解析失败: {exc}") from exc
+                    raise CorruptFileError(filename=path.name, reason=f"PDF parsing failed: {exc}") from exc
                 pages_text.append(page_text)
                 try:
                     chars = doc.extract_chars(idx) or []

@@ -216,21 +216,21 @@ def _apply_files(
         try:
             path.unlink(missing_ok=True)  # hard-delete: derived -- 分集重置删除的派生集原文，可由分集账本重新生成
         except OSError as exc:
-            raise EpisodeResetError(f"派生集文件删除失败，重置已中止：{path.name}: {exc}") from exc
+            raise EpisodeResetError(f"failed to delete a derived episode file, reset aborted: {path.name}: {exc}") from exc
         deleted.append(_rel(project_dir, path))
     for path in plan.archives:
         target = archive_targets[path] if archive_targets is not None else archive_episode_file_path(path)
         try:
             path.rename(target)
         except OSError as exc:
-            raise EpisodeResetError(f"集文件留底改名失败，重置已中止：{path.name}: {exc}") from exc
+            raise EpisodeResetError(f"failed to rename an episode file for archiving, reset aborted: {path.name}: {exc}") from exc
         archived.append((_rel(project_dir, path), _rel(project_dir, target)))
     remaining = project_dir / "source" / "_remaining.txt"
     if remaining.is_file():
         try:
             remaining.unlink()  # hard-delete: derived -- 未切分原文的派生文件，可由分集账本重新生成
         except OSError as exc:
-            raise EpisodeResetError(f"余文文件清理失败，重置已中止：{remaining.name}: {exc}") from exc
+            raise EpisodeResetError(f"failed to clean up the remaining-text file, reset aborted: {remaining.name}: {exc}") from exc
     return deleted, archived
 
 
@@ -269,36 +269,36 @@ def _resolve_partial_reset(project_dir: Path, project: Mapping[str, Any], *, epi
     """
     raw_episodes = project.get("episodes")
     if not isinstance(raw_episodes, list):
-        raise EpisodeResetError(f"账本 episodes 字段形状异常，无法安全推算部分重置边界，{_FULL_RESET_HINT}")
+        raise EpisodeResetError(f"the ledger's episodes field has an unexpected shape, the partial reset boundary cannot be worked out safely; {_FULL_RESET_HINT}")
 
     ordered: list[tuple[int, Mapping[str, Any]]] = []
     seen: set[int] = set()
     for entry in raw_episodes:
         if not isinstance(entry, Mapping):
-            raise EpisodeResetError(f"账本存在非法条目（非对象），无法安全推算部分重置边界，{_FULL_RESET_HINT}")
+            raise EpisodeResetError(f"the ledger has an invalid entry (not an object), the partial reset boundary cannot be worked out safely; {_FULL_RESET_HINT}")
         num = parse_episode_num(entry.get("episode"))
         if num is None:
-            raise EpisodeResetError(f"账本存在无法解析集 ID 的条目，无法安全推算部分重置边界，{_FULL_RESET_HINT}")
+            raise EpisodeResetError(f"the ledger has an entry whose episode ID cannot be parsed, the partial reset boundary cannot be worked out safely; {_FULL_RESET_HINT}")
         if num < 1:
             raise EpisodeResetError(
-                f"账本存在非法集 ID {num}（须为正整数），无法安全推算部分重置边界，{_FULL_RESET_HINT}"
+                f"the ledger has an invalid episode ID {num} (must be a positive integer), the partial reset boundary cannot be worked out safely; {_FULL_RESET_HINT}"
             )
         if num in seen:
-            raise EpisodeResetError(f"账本存在重复集 ID {num}，无法安全推算部分重置边界，{_FULL_RESET_HINT}")
+            raise EpisodeResetError(f"the ledger has a duplicate episode ID {num}, the partial reset boundary cannot be worked out safely; {_FULL_RESET_HINT}")
         seen.add(num)
         ordered.append((num, entry))
 
     boundary = next((index for index, (num, _entry) in enumerate(ordered) if num == episode_id), None)
     if boundary is None:
-        raise EpisodeResetError(f"集 ID {episode_id} 不在账本中，无法从此处部分重置")
+        raise EpisodeResetError(f"episode ID {episode_id} is not in the ledger, cannot partially reset from here")
     retained = ordered[:boundary]
 
     current_sources = discover_sources(project_dir, project)
     mismatched = mismatched_source_fingerprints(project.get(SOURCE_FINGERPRINTS_KEY), current_sources)
     if mismatched:
         raise EpisodeResetError(
-            f"源文件已被修改或移除：{'、'.join(mismatched)}；账本坐标绑定的是修改前的原文内容，"
-            f"无法安全部分重置，{_FULL_RESET_HINT}"
+            f"source files were modified or removed: {', '.join(mismatched)}; the ledger positions refer to the original text before the change, "
+            f"so a partial reset is not safe; {_FULL_RESET_HINT}"
         )
 
     text_by_rel = {doc.rel_path: doc.text for doc in current_sources}
@@ -310,8 +310,8 @@ def _resolve_partial_reset(project_dir: Path, project: Mapping[str, Any], *, epi
         span = parse_source_range(entry)
         if span is None:
             raise EpisodeResetError(
-                f"保留段里的集 ID {num} 是没有带可信原文范围记录（source_range）的切出集，部分重置后仍无法接续"
-                f"分集规划，{_FULL_RESET_HINT}"
+                f"episode ID {num} in the retained part is a cut episode without a trusted source range record (source_range), "
+                f"so episode planning could not continue after a partial reset; {_FULL_RESET_HINT}"
             )
         first, last = source_order.get(span.source_file), source_order.get(span.end_file)
         start_text, end_text = text_by_rel.get(span.source_file), text_by_rel.get(span.end_file)
@@ -327,13 +327,13 @@ def _resolve_partial_reset(project_dir: Path, project: Mapping[str, Any], *, epi
         ):
             length = len(start_text) if start_text is not None else 0
             raise EpisodeResetError(
-                f"集 ID {num} 的原文范围无效（源文件 {span.source_file} 当前长度 {length}，"
-                f"记录范围 [{span.start}, {span.end})），无法安全部分重置，{_FULL_RESET_HINT}"
+                f"the source range of episode ID {num} is invalid (source file {span.source_file} current length {length}, "
+                f"recorded range [{span.start}, {span.end})), a partial reset is not safe; {_FULL_RESET_HINT}"
             )
         if prev is not None and (first, span.start) < prev:
             raise EpisodeResetError(
-                f"集 ID {num} 的原文范围与播出顺序中前一个切出集重叠或倒退，账本可能已损坏，"
-                f"无法安全部分重置，{_FULL_RESET_HINT}"
+                f"the source range of episode ID {num} overlaps or goes back from the previous cut episode in broadcast order, "
+                f"the ledger may be corrupt, a partial reset is not safe; {_FULL_RESET_HINT}"
             )
         prev = (last, span.end)
 
@@ -375,7 +375,7 @@ def reset_episode_planning(
         EpisodeResetConflictError: 重置期间出现确认清单之外的已消费集。
     """
     if episode_id is not None and episode_id < 1:
-        raise EpisodeResetError(f"episode_id 必须是正整数，收到 {episode_id}")
+        raise EpisodeResetError(f"episode_id must be a positive integer, got {episode_id}")
 
     project_dir = Path(project_path)
     pm = ProjectManager.for_project_dir(project_dir)
@@ -387,7 +387,7 @@ def reset_episode_planning(
         and (target := episode_entry(project, episode_id)) is not None
         and not is_cut_episode(target)
     ):
-        raise EpisodeResetError(f"集（id={episode_id}）不是切自整本源文的集；分集规划重置只能从切出集起算")
+        raise EpisodeResetError(f"episode (id={episode_id}) was not cut from the full source text; an episode plan reset can only start from a cut episode")
     partial_from = None if episode_id is None or episode_id == first_cut_episode_id(project) else episode_id
 
     def _boundary(p: Mapping[str, Any]) -> _PartialReset | None:
@@ -482,7 +482,7 @@ def reset_episode_planning(
     result = committed[0]
     logger.info(
         "episode plan %s reset: project %s, removed %d episodes, %d episodes left without source text, deleted %d derived files, archived %d",
-        "fully" if partial_from is None else f"部分（从集 ID {partial_from} 起）",
+        "fully" if partial_from is None else f"partially (from episode ID {partial_from})",
         project_name,
         len(result.removed_episodes),
         len(result.retired_episodes),

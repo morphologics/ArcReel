@@ -171,7 +171,7 @@ async def list_usage_records(
     provider: str | None = Query(None, description="Provider id; comma-separated for multiple"),
     model: str | None = Query(None, description="Model; comma-separated for multiple"),
     media_type: str | None = Query(None, description="Media type (image/video/text/audio); comma-separated"),
-    status: str | None = Query(None, description=f"{_CALL_STATUS_DESCRIPTION}，逗号分隔多选"),
+    status: str | None = Query(None, description=f"{_CALL_STATUS_DESCRIPTION}; comma-separated for multiple"),
     segment_id: str | None = Query(None, description="Segment id; comma-separated for multiple"),
     since: datetime | None = Query(None, description="Start time (inclusive), ISO 8601; UTC if no time zone"),
     until: datetime | None = Query(None, description="End time (exclusive), ISO 8601; UTC if no time zone"),

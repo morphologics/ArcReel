@@ -202,9 +202,9 @@ def replan_scope(project_dir: Path, project: Mapping[str, Any], episode: int) ->
     entries = _entries(project)
     entry = next((e for e in entries if parse_positive_episode_num(e.get("episode")) == episode), None)
     if entry is None:
-        raise ReplanError("episode_not_found", f"集（id={episode}）不在账本中")
+        raise ReplanError("episode_not_found", f"Episode (id={episode}) is not in the ledger")
     if not is_cut_episode(entry):
-        raise ReplanError("not_cut_episode", f"集（id={episode}）不是切自整本源文的集")
+        raise ReplanError("not_cut_episode", f"Episode (id={episode}) was not cut from the whole source text")
     docs = discover_sources(project_dir, project)
     if not any(doc.text.strip() for doc in docs):
         raise ReplanError("whole_source_missing", "The whole source text has no text to plan yet")
@@ -218,7 +218,7 @@ def replan_scope(project_dir: Path, project: Mapping[str, Any], episode: int) ->
     else:
         placement = placements.get(episode)
         if placement is None:
-            raise ReplanError("episode_not_placed", f"集（id={episode}）的原文范围落不到整本源文里")
+            raise ReplanError("episode_not_placed", f"The source range of episode (id={episode}) does not fall within the whole source text")
         source_file, offset, start = docs[placement.file_index].rel_path, placement.start, placement.position
     replaced = _replaced_ids(entries, placements, episode=episode, start=start, from_beginning=from_beginning)
     product_nums = discover_product_episode_nums(project_dir)
@@ -277,7 +277,7 @@ def discard_replan_candidate(project_path: str | Path, candidate_id: str) -> Non
 def record_replan_interruption(project_path: str | Path, candidate_id: str, reason: str) -> None:
     """记下候选生成中途停止的原因；候选已不在（已采纳或放弃）时什么都不做。"""
     if reason not in REPLAN_INTERRUPTIONS:
-        raise ValueError(f"未知的中断原因：{reason}")
+        raise ValueError(f"Unknown interruption reason: {reason}")
     project_dir = Path(project_path)
     pm = ProjectManager.for_project_dir(project_dir)
 

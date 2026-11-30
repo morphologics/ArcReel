@@ -471,7 +471,7 @@ class ProjectManager:
             try:
                 project_dir.mkdir()
             except FileExistsError as exc:
-                raise FileExistsError(f"项目 '{name}' 已存在") from exc
+                raise FileExistsError(f"Project '{name}' already exists") from exc
 
             try:
                 for subdir in self.SUBDIRS:
@@ -662,7 +662,7 @@ class ProjectManager:
         except PathTraversalError as exc:
             raise ValueError(f"Invalid project name: '{name}'") from exc
         if not project_dir.exists():
-            raise FileNotFoundError(f"项目 '{name}' 不存在")
+            raise FileNotFoundError(f"Project '{name}' does not exist")
         if history_recovery_required(project_dir):
             with project_metadata_lock(project_dir):
                 pass
@@ -1476,7 +1476,7 @@ class ProjectManager:
         with self.locked_script(project_name, script_filename, validate=False) as script:
             key = resolve_asset_key(script.get("characters"), name)
             if key is None:
-                raise KeyError(f"角色 '{name}' 不存在")
+                raise KeyError(f"Character '{name}' not found")
             script["characters"][key]["character_sheet"] = sheet_path
         return script
 
@@ -2753,7 +2753,7 @@ class ProjectManager:
             before_errors = set(validator.validate_project_payload(project).errors)
             bucket = project.setdefault(spec.bucket_key, {})
             if not isinstance(bucket, dict):
-                raise ValueError(f"project[{spec.bucket_key!r}] 必须是对象，当前为 {type(bucket).__name__}")
+                raise ValueError(f"project[{spec.bucket_key!r}] must be an object, got {type(bucket).__name__}")
             for name, attrs in cleaned.items():
                 match = find_project_asset_name(project, name)
                 if match is not None and not match.is_entry(asset_type, name):

@@ -186,7 +186,7 @@ async def _automatic_text_spec(session: AsyncSession) -> CustomTextSpec:
         if spec is not None:
             return spec
     raise NoAvailableProviderError(
-        "没有设置 text 默认模型。请在「全局设置 → 默认模型」中选择，或先在「全局设置 → 供应商」配置供应商。",
+        "No default text model is set. Choose one under Settings → Default models, or configure a provider under Settings → Providers first.",
         media_type="text",
     )
 

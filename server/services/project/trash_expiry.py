@@ -51,7 +51,7 @@ async def _release_deleted_project(tombstone: str) -> None:
     try:
         await release_holder(tombstone)
     except Exception:
-        logger.warning("撤下已删除项目的正式对象引用失败 deleted=%s", tombstone, exc_info=True)
+        logger.warning("Failed to release the formal object references of a deleted project deleted=%s", tombstone, exc_info=True)
 
 
 def start_trash_expiry(layout: DataRootLayout) -> asyncio.Task[None]:

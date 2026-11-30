@@ -33,7 +33,7 @@ class ShutdownController:
             try:
                 callback()
             except Exception:
-                logger.exception("预关停回调执行失败")
+                logger.exception("Pre-shutdown callback failed")
 
     @contextmanager
     def capture_signals(self) -> Generator[None]:

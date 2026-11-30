@@ -115,16 +115,16 @@ def main():
     projects_dir = layout.projects_dir
 
     if not projects_dir.exists():
-        print(f"❌ 项目目录不存在: {projects_dir}")
+        print(f"❌ Projects directory does not exist: {projects_dir}")
         return
 
     if args.dry_run:
-        print("🔍 预览模式 - 不会修改任何文件\n")
+        print("🔍 Preview mode - no files will be changed\n")
 
     total_stats = {"projects_processed": 0, "projects_cleaned": 0, "scripts_cleaned": 0, "fields_removed": []}
 
     for project_dir in list_project_dirs(projects_dir):
-        print(f"处理项目: {project_dir.name}")
+        print(f"Processing project: {project_dir.name}")
         stats = migrate_project(project_dir, args.dry_run)
 
         total_stats["projects_processed"] += 1
@@ -135,18 +135,18 @@ def main():
 
         if stats["fields_removed"]:
             for field in stats["fields_removed"]:
-                print(f"  - 移除: {field}")
+                print(f"  - Removed: {field}")
         else:
             print("  - Nothing to clean")
 
-    print(f"\n{'Preview' if args.dry_run else 'Migration'}完成:")
-    print(f"  - 处理项目: {total_stats['projects_processed']}")
-    print(f"  - 清理项目: {total_stats['projects_cleaned']}")
-    print(f"  - 清理剧本: {total_stats['scripts_cleaned']}")
-    print(f"  - 移除字段: {len(total_stats['fields_removed'])}")
+    print(f"\n{'Preview' if args.dry_run else 'Migration'} complete:")
+    print(f"  - Projects processed: {total_stats['projects_processed']}")
+    print(f"  - Projects cleaned: {total_stats['projects_cleaned']}")
+    print(f"  - Scripts cleaned: {total_stats['scripts_cleaned']}")
+    print(f"  - Fields removed: {len(total_stats['fields_removed'])}")
 
     if args.dry_run and total_stats["fields_removed"]:
-        print("\n要执行实际迁移，请移除 --dry-run 参数重新运行")
+        print("\nTo run the actual migration, run again without --dry-run")
 
 
 if __name__ == "__main__":

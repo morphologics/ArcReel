@@ -615,10 +615,10 @@ async def execute_tts_task(
             text = canonical_narration_text(admission.preparation)
             if not admission.allowed:
                 if not text:
-                    raise ValueError(f"segment {resource_id} 无可合成的旁白文本")
+                    raise ValueError(f"segment {resource_id} has no narration text to synthesize")
                 raise SpeechAdmissionError(admission)
             if not text:
-                raise ValueError(f"segment {resource_id} 无可合成的旁白文本")
+                raise ValueError(f"segment {resource_id} has no narration text to synthesize")
             return (
                 current_project,
                 project_path,
@@ -966,13 +966,13 @@ async def execute_character_voice_sample_task(
 
     content = await asyncio.to_thread(_read_bytes)
     if len(content) > AUDIO_REFERENCE_MAX_BYTES:
-        raise ValueError(f"生成的语音样本超过 {AUDIO_REFERENCE_MAX_BYTES // (1024 * 1024)}MB 限制")
+        raise ValueError(f"The generated voice sample exceeds the {AUDIO_REFERENCE_MAX_BYTES // (1024 * 1024)}MB limit")
 
     duration = await probe_audio_duration_seconds(content, Path(audio_rel).suffix)
     if duration is not None and not (AUDIO_REFERENCE_MIN_SECONDS <= duration <= AUDIO_REFERENCE_MAX_SECONDS):
         raise ValueError(
-            f"生成的语音样本时长 {duration:.1f}s 超出 "
-            f"{AUDIO_REFERENCE_MIN_SECONDS:.0f}-{AUDIO_REFERENCE_MAX_SECONDS:.0f} 秒范围"
+            f"The generated voice sample is {duration:.1f}s long, outside the "
+            f"{AUDIO_REFERENCE_MIN_SECONDS:.0f}-{AUDIO_REFERENCE_MAX_SECONDS:.0f}s range"
         )
 
     return {

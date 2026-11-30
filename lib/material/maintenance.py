@@ -40,13 +40,13 @@ class MaterialMaintenance:
         try:
             await recover_formal_commits(self._session_factory)
         except Exception:
-            logger.warning("结算中断的正式提交失败", exc_info=True)
+            logger.warning("Failed to settle interrupted formal commits", exc_info=True)
         last_cleanup = 0.0
         while True:
             try:
                 await sweep_formal_objects(self._session_factory)
             except Exception:
-                logger.warning("重试删除正式素材对象失败，等下一轮", exc_info=True)
+                logger.warning("Failed to retry deleting formal material objects, waiting for the next round", exc_info=True)
             if time.monotonic() - last_cleanup >= CACHE_CLEANUP_INTERVAL.total_seconds():
                 last_cleanup = time.monotonic()
                 try:
@@ -54,7 +54,7 @@ class MaterialMaintenance:
                         self._projects_dir, self._deleted_projects_dir, session_factory=self._session_factory
                     )
                 except Exception:
-                    logger.warning("重算正式对象引用失败，等下一轮", exc_info=True)
+                    logger.warning("Failed to recount formal object references, waiting for the next round", exc_info=True)
                 try:
                     await cleanup_work_cache(
                         self._projects_dir, min_idle=DEFAULT_MIN_IDLE, session_factory=self._session_factory
@@ -64,7 +64,7 @@ class MaterialMaintenance:
                             self._data_root, min_idle=DEFAULT_MIN_IDLE, session_factory=self._session_factory
                         )
                 except Exception:
-                    logger.warning("清理远端素材工作文件失败，等下一轮", exc_info=True)
+                    logger.warning("Failed to clean up remote material work files, waiting for the next round", exc_info=True)
             await asyncio.sleep(SWEEP_INTERVAL_SECONDS)
 
     def start(self) -> None:

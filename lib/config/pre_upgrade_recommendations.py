@@ -415,16 +415,16 @@ async def compute(session: AsyncSession) -> RecommendationTable:
     source = await _load_source(session)
     ready = await _ready(session)
     if not source.known:
-        logger.warning("没有升级前的库 revision 记录，升级前的推荐模型还原不了")
+        logger.warning("No pre-upgrade library revision is recorded; the pre-upgrade recommended models cannot be restored")
         return _unknown(ready)
     if source.revision is None:
         return await current_recommendations(session)
     releases = _RELEASES_BY_REVISION.get(source.revision)
     if releases is None:
-        logger.warning("升级前的库 revision %r 对不上已知的发布版，升级前的推荐模型还原不了", source.revision)
+        logger.warning("Pre-upgrade library revision %r matches no known release; the pre-upgrade recommended models cannot be restored", source.revision)
         return _unknown(ready)
     if await _stored_sync_not_loaded(session):
-        logger.warning("库里存着官方同步数据但没有读入，升级前的推荐模型还原不了")
+        logger.warning("The library holds official sync data that was not loaded; the pre-upgrade recommended models cannot be restored")
         return _unknown(ready)
     synced = catalog.synced_data()
     copies = await _user_copies(session)
@@ -455,7 +455,7 @@ async def capture(session: AsyncSession) -> RecommendationTable:
     await SystemSettingRepository(session).insert_if_absent(SETTING_KEY, table.dump())
     await session.commit()
     logger.info(
-        "记下升级前的推荐模型：应用版本=%s 补全 %d 项、还原不了 %d 项，自动挑选 %s",
+        "Recorded the pre-upgrade recommended models: app version=%s, %d filled in, %d could not be restored, auto picks %s",
         app_version(),
         len(table.models),
         len(table.unresolved),

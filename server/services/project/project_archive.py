@@ -530,7 +530,7 @@ class ProjectArchiveService:
     ) -> dict[str, list[dict[str, Any]]]:
         self._validate_scope(scope)
         if not self.project_manager.project_exists(project_name):
-            raise FileNotFoundError(f"项目 '{project_name}' 不存在或未初始化")
+            raise FileNotFoundError(f"Project '{project_name}' does not exist or is not initialized")
 
         temp_dir, _, _, diagnostics = self._prepare_export_snapshot(project_name, scope=scope)
         temp_dir.cleanup()
@@ -544,7 +544,7 @@ class ProjectArchiveService:
     ) -> tuple[Path, str]:
         self._validate_scope(scope)
         if not self.project_manager.project_exists(project_name):
-            raise FileNotFoundError(f"项目 '{project_name}' 不存在或未初始化")
+            raise FileNotFoundError(f"Project '{project_name}' does not exist or is not initialized")
 
         fd, archive_path_str = tempfile.mkstemp(
             prefix=f"{project_name}-",
@@ -658,7 +658,7 @@ class ProjectArchiveService:
             )
             verified.append((link, holder))
         if len(verified) < len(raw):
-            logger.info("导入包随带的供应商素材关联有 %d 条与包内图片对不上，已丢弃", len(raw) - len(verified))
+            logger.info("%d provider asset link(s) in the import package do not match its images and were dropped", len(raw) - len(verified))
         return verified
 
     def _restore_archived_links(
@@ -670,7 +670,7 @@ class ProjectArchiveService:
         try:
             self._provider_asset_links.restore(links)
         except Exception:
-            logger.exception("导入项目的供应商素材关联写入失败")
+            logger.exception("Failed to write provider asset links for the imported project")
             diagnostics.add(
                 "warnings",
                 "provider_asset_links_not_restored",
@@ -1517,7 +1517,7 @@ class ProjectArchiveService:
 
         raw_content_mode = script_payload.get("content_mode") or project_payload.get("content_mode")
         if not isinstance(raw_content_mode, str):
-            raise ValueError(f"未知或缺失 content_mode: {raw_content_mode!r}")
+            raise ValueError(f"Unknown or missing content_mode: {raw_content_mode!r}")
         content_mode = raw_content_mode
         generation_mode = project_payload.get("generation_mode")
 
@@ -2403,7 +2403,7 @@ class ProjectArchiveService:
     def _write_json_file(self, path: Path, payload: dict[str, Any]) -> None:
         real = self._resolve_json_path(path)
         if real is None:
-            raise ValueError(f"路径越界，拒绝写入: {path}")
+            raise ValueError(f"Path escapes the project, refusing to write: {path}")
         real.parent.mkdir(parents=True, exist_ok=True)
         with open(real, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, ensure_ascii=False, indent=2)
@@ -2411,7 +2411,7 @@ class ProjectArchiveService:
     @staticmethod
     def _validate_scope(scope: str) -> None:
         if scope not in {"full", "current"}:
-            raise ValueError(f"scope 仅支持 full 或 current，收到: {scope}")
+            raise ValueError(f"scope must be full or current, got: {scope}")
 
     def _scan_archive_members(self, archive: zipfile.ZipFile) -> list[ArchiveMember]:
         members: list[ArchiveMember] = []

@@ -190,7 +190,7 @@ class GeminiImageBackend:
         feedback = getattr(response, "prompt_feedback", None)
         candidate = (getattr(response, "candidates", None) or [None])[0]
         logger.warning(
-            "Gemini 未返回图片 model=%s block_reason=%s finish_reason=%s finish_message=%s text=%.200s",
+            "Gemini returned no image model=%s block_reason=%s finish_reason=%s finish_message=%s text=%.200s",
             model,
             getattr(feedback, "block_reason", None),
             getattr(candidate, "finish_reason", None),

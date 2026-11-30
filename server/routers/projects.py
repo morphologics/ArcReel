@@ -1333,7 +1333,7 @@ async def purge_deleted_project(deleted_id: str):
     try:
         await release_holder(deleted_id)
     except Exception:
-        logger.warning("撤下已删除项目的正式对象引用失败 deleted=%s", deleted_id, exc_info=True)
+        logger.warning("Failed to release the formal object references of a deleted project deleted=%s", deleted_id, exc_info=True)
     return {"success": True}
 
 
@@ -2206,7 +2206,7 @@ async def generate_overview(name: str, _t: Translator):
         logger.warning("Invalid overview generation parameters: name=%s (%s)", name, e)
         raise BadRequestError("overview_source_empty") from e
     except NoAvailableProviderError as exc:
-        logger.warning("生成概述缺少文本默认模型: name=%s", name)
+        logger.warning("Overview generation has no default text model: name=%s", name)
         raise BadRequestError("text_default_model_not_set") from exc
     except json.JSONDecodeError as exc:
         logger.exception("Overview generation failed: project data corrupted name=%s", name)

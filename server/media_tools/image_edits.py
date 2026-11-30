@@ -123,7 +123,7 @@ def _build_specs(
             warnings.append("⚠️  edits contains an entry without an id, skipped")
             continue
         if resource_id in seen_ids:
-            warnings.append(f"⚠️  {label} '{resource_id}' 在 edits 中重复出现，仅保留第一条编辑指令")
+            warnings.append(f"⚠️  {label} '{resource_id}' appears more than once in edits, only the first edit instruction is kept")
             continue
         seen_ids.add(resource_id)
         if not instruction:
@@ -131,7 +131,7 @@ def _build_specs(
                 resource_id,
                 problem=GenerationProblem(
                     code=GenerationProblemCode.UNIT_REQUEST_INVALID,
-                    detail=f"{label} '{resource_id}' 缺少编辑指令",
+                    detail=f"{label} '{resource_id}' has no edit instruction",
                     action=GenerationAction.FIX_INPUT,
                 ),
             )
@@ -151,7 +151,7 @@ def _build_specs(
                 resource_id,
                 problem=GenerationProblem(
                     code=GenerationProblemCode.UNIT_NOT_FOUND,
-                    detail=f"{label} '{resource_id}' 不存在",
+                    detail=f"{label} '{resource_id}' does not exist",
                     action=GenerationAction.FIX_INPUT,
                 ),
             )
@@ -171,7 +171,7 @@ def _build_specs(
                 resource_id,
                 problem=GenerationProblem(
                     code=GenerationProblemCode.UNIT_INPUT_UNUSABLE,
-                    detail=f"{label} '{resource_id}' 没有可编辑的当前图",
+                    detail=f"{label} '{resource_id}' has no current image to edit",
                     action=GenerationAction.GENERATE_DEPENDENCY,
                 ),
             )

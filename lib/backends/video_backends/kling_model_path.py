@@ -90,7 +90,7 @@ def decode_job_id(job_id: str) -> str:
     """从持久化 job_id 复原新版 API 的任务 id；不是本通道写下的 job_id 时拒绝，不拿它去查询。"""
     task_id = job_id.removeprefix(_JOB_ID_PREFIX)
     if task_id == job_id or not task_id:
-        raise ValueError(f"可灵新版 API 认不出这个任务 ID，它不是由本调用端点提交的: {job_id}")
+        raise ValueError(f"The new Kling API does not recognize this task ID; it was not submitted by this endpoint: {job_id}")
     return task_id
 
 
@@ -99,7 +99,7 @@ class KlingModelPathVideoBackend(
 ):
     """可灵新版 API 视频后端（Bearer API Key，异步轮询）。"""
 
-    _media_label = "视频"
+    _media_label = "video"
     endpoint_key = ENDPOINT_KEY
 
     def __init__(
@@ -115,7 +115,7 @@ class KlingModelPathVideoBackend(
         transport_layer: TransportLayer | None = None,
     ) -> None:
         if auth_mode != "bearer":
-            raise ValueError("可灵新版 API 只支持 API Key 鉴权，请到系统配置页填写可灵 Kling 的 API Key")
+            raise ValueError("The new Kling API only supports API Key authentication; enter the Kling API Key on the system config page")
         super().__init__(
             auth_mode=auth_mode,
             access_key=access_key,
@@ -237,7 +237,7 @@ class KlingModelPathVideoBackend(
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
         path, payload = await asyncio.to_thread(self._build_payload, request)
-        logger.info("调用 Kling 新版视频 API payload=%s", self._safe_log_view(path, payload))
+        logger.info("Calling the new Kling video API payload=%s", self._safe_log_view(path, payload))
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
             task_id = await self._submit_task(client, path, payload, request)
             logger.info("Kling video task created: task_id=%s model=%s", task_id, self._model)

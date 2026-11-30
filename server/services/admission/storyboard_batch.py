@@ -204,7 +204,7 @@ def storyboard_image_prompt(segment: dict[str, Any], style: str, style_descripti
 
     image_prompt = segment.get("image_prompt", "")
     if not image_prompt:
-        raise ValueError(f"分镜 {segment[id_field]} 缺少 image_prompt 字段")
+        raise ValueError(f"Storyboard {segment[id_field]} is missing the image_prompt field")
     return render_storyboard_image_prompt(image_prompt, style=style, style_description=style_description)
 
 

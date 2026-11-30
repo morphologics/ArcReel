@@ -1916,7 +1916,7 @@ class SessionManager:
                 raise SessionCapacityError("an idle session could not be closed, so no concurrency slot can be freed right now; please try again later") from exc
             return
 
-        raise SessionCapacityError(f"当前有{len(active)}个正在进行的会话，已达到最大上限，请稍后重试")
+        raise SessionCapacityError(f"There are {len(active)} sessions in progress, the maximum has been reached; please try again later")
 
     _PATROL_INTERVAL = 300
 
@@ -2050,13 +2050,13 @@ class SessionManager:
                 return PermissionResultAllow(updated_input=input_data)
 
             reason = getattr(_context, "decision_reason", None)
-            reason_line = f"上游决策原因: {reason}\n" if reason else ""
+            reason_line = f"upstream decision reason: {reason}\n" if reason else ""
             hint = (
-                f"未授权的工具调用: {tool_name}"
+                f"unauthorized tool call: {tool_name}"
                 f"({json.dumps(input_data, ensure_ascii=False)[:200]})\n"
                 f"{reason_line}"
-                "请检查工具名是否正确，以及 file_path / 命令是否触发了 "
-                "settings.json 的 deny 规则或 PreToolUse hook（跨项目/cwd 外写/代码扩展名）。"
+                "Check that the tool name is correct and whether the file_path / command triggered a "
+                "settings.json deny rule or PreToolUse hook (cross-project / write outside cwd / code extension)."
             )
             return PermissionResultDeny(message=hint)
 

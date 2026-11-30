@@ -155,8 +155,8 @@ def assert_no_provider_secrets_in_environ() -> None:
     leaked = sorted(k for k in PROVIDER_SECRET_KEYS if os.environ.get(k))
     if leaked:
         raise RuntimeError(
-            f"SECURITY: 父进程 os.environ 含 provider 密钥: {leaked}. "
-            "请到 WebUI 系统配置页填写，并从 env / .env 中移除对应条目。"
+            f"SECURITY: parent process os.environ holds provider secrets: {leaked}. "
+            "Enter them on the WebUI system config page and remove those entries from env / .env."
         )
 
 
@@ -295,8 +295,9 @@ def check_sandbox_available(
             )
         return True
     logger.warning(
-        "SANDBOX_UNSUPPORTED on %s — server 启动 sandbox=disabled，Bash 工具按 Agent 访问策略校验。"
-        "生产部署推荐 macOS / Linux / Docker；Windows 用户建议使用 WSL2。",
+        "SANDBOX_UNSUPPORTED on %s — server starts with sandbox=disabled, the Bash tool is checked against the "
+        "Agent access policy. "
+        "macOS / Linux / Docker is recommended for production; Windows users should use WSL2.",
         system,
     )
     return False
@@ -587,7 +588,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         await project_event_service.shutdown()
         logger.info("ProjectEventService stopped")
 
-        logger.info("正在停止 Agent 会话与 GenerationWorker...")
+        logger.info("Stopping Agent sessions and GenerationWorker...")
         results = await asyncio.gather(
             assistant.assistant_service.shutdown(),
             worker.stop(),
@@ -832,12 +833,12 @@ app.include_router(
     provider_models.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Providers"]
 )
 app.include_router(catalog.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Model catalog"])
-app.include_router(object_storage.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["对象存储"])
+app.include_router(object_storage.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Object storage"])
 app.include_router(
-    asset_library.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["供应商素材库"]
+    asset_library.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Provider asset library"]
 )
 app.include_router(
-    provider_asset_links.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["供应商素材库"]
+    provider_asset_links.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Provider asset library"]
 )
 app.include_router(system_config.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["System config"])
 app.include_router(system.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["System"])

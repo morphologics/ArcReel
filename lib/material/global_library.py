@@ -362,7 +362,7 @@ async def cleanup_global_work_files(
         freed += size
         kept += in_use
     if removed:
-        logger.info("清理全局资产库远端图片工作文件 %d 个，释放 %d 字节", removed, freed)
+        logger.info("Cleaned up %d remote image work files of the global asset library, freed %d bytes", removed, freed)
     return CacheCleanupResult(removed=removed, freed_bytes=freed, kept_in_use=kept)
 
 

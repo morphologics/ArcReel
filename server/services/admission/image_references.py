@@ -43,7 +43,7 @@ async def reference_image_limit(
     except ImageBucketCapabilityError as exc:
         return 0, exc.model_id
     except Exception as exc:
-        logging.getLogger(__name__).info("无法解析图生图通道：%s", exc)
+        logging.getLogger(__name__).info("Cannot resolve the image-to-image lane: %s", exc)
         return None, ""
     return lane.max_reference_images, lane.backend_model
 

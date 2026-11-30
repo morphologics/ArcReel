@@ -181,7 +181,7 @@ async def _automatic_audio_spec(session: AsyncSession) -> CustomAudioSpec:
         if spec is not None:
             return spec
     raise NoAvailableProviderError(
-        "没有设置 audio 默认模型。请在「全局设置 → 默认模型」中选择，或先在「全局设置 → 供应商」配置供应商。",
+        "No default audio model is set. Choose one under Settings → Default models, or configure a provider under Settings → Providers first.",
         media_type="audio",
     )
 

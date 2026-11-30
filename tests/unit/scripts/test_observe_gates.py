@@ -23,4 +23,4 @@ def test_reports_import_contract_configuration_change():
 
 
 def test_unrelated_change_has_empty_observation():
-    assert "未涉及" in summary("lib/foo.py")
+    assert "does not touch" in summary("lib/foo.py")

@@ -72,7 +72,7 @@ from lib.project.project_manager import get_project_manager
 logger = logging.getLogger(__name__)
 
 ASSET_GROUP_NAME = "ArcReel"
-_ASSET_GROUP_DESCRIPTION = "ArcReel 上传的图片素材"
+_ASSET_GROUP_DESCRIPTION = "Image assets uploaded by ArcReel"
 
 CHECK_INITIAL_DELAY = timedelta(seconds=5)
 CHECK_MAX_INTERVAL = timedelta(minutes=5)
@@ -594,7 +594,7 @@ async def run_once(
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.warning("推进入库任务失败，稍后重试 link=%s", link.id, exc_info=True)
+            logger.warning("Failed to advance ingest task, retrying later link=%s", link.id, exc_info=True)
             await _update(
                 session_factory,
                 link.id,
@@ -606,13 +606,13 @@ async def run_once(
     except asyncio.CancelledError:
         raise
     except Exception:
-        logger.warning("清理中转副本失败，等下一轮", exc_info=True)
+        logger.warning("Failed to clean up staging copies, waiting for the next round", exc_info=True)
     try:
         await release_ingest_holds(session_factory, now=now)
     except asyncio.CancelledError:
         raise
     except Exception:
-        logger.warning("撤下到期的入库任务引用失败，等下一轮", exc_info=True)
+        logger.warning("Failed to release references of expired ingest tasks, waiting for the next round", exc_info=True)
 
 
 class AssetIngestRunner:
@@ -636,13 +636,13 @@ class AssetIngestRunner:
         try:
             await recover_interrupted(self._session_factory)
         except Exception:
-            logger.warning("恢复中断的入库任务失败", exc_info=True)
+            logger.warning("Failed to recover interrupted ingest tasks", exc_info=True)
         while True:
             self._wake.clear()
             try:
                 await run_once(self._session_factory)
             except Exception:
-                logger.warning("入库任务处理异常，等下一轮", exc_info=True)
+                logger.warning("Ingest task processing failed, waiting for the next round", exc_info=True)
             raise_if_cancel_absorbed()
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), timeout=self._interval)

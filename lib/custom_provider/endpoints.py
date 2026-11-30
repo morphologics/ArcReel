@@ -1544,7 +1544,7 @@ def merge_builtin_definitions(registry: dict[str, EndpointSpec], directory: Path
     definitions = builtin_definitions() if directory is None else load_builtin_definitions(directory)
     for key, definition in definitions.items():
         if key in registry:
-            raise BuiltinDefinitionError(f"随版定义 {key}.json 的内置键与已有 endpoint 重复")
+            raise BuiltinDefinitionError(f"Bundled definition {key}.json has a built-in key that duplicates an existing endpoint")
         registry[key] = declarative_endpoint_spec(key, definition)
 
 

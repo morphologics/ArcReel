@@ -60,7 +60,7 @@ def map_status(raw: object, status_map: Mapping[str, str] | None = None) -> Prov
     if key in normalized_map:
         mapped = ProviderJobStatus(normalized_map[key])
         if mapped not in _DECLARATIVE_STATUSES:
-            raise ValueError(f"声明式状态不支持：{mapped.value}")
+            raise ValueError(f"Status not supported in declarative mode: {mapped.value}")
         return mapped
     fallback = normalize_provider_status(raw)
     return ProviderJobStatus.FAILED if fallback is ProviderJobStatus.EXPIRED else fallback
@@ -82,7 +82,7 @@ def normalize_extract_spec(spec: object) -> tuple[Sequence[object], str]:
         raise TypeError("Extraction rule is missing the paths array")
     accept = spec.get("accept", "string")
     if accept not in {"string", "scalar"}:
-        raise ValueError(f"未知 accept：{accept}")
+        raise ValueError(f"Unknown accept: {accept}")
     return paths, accept
 
 

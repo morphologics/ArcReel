@@ -47,14 +47,14 @@ def signature(conclusion: str, log: str) -> str:
         log,
         re.I,
     ):
-        return "容量"
+        return "Capacity"
     if re.search(r"Test timed out in \d+ms|TimeoutError: (?:locator|page)\.|Flaky Tests? ", log, re.I):
-        return "测试竞态"
+        return "Test race"
     if re.search(
         r"AssertionError[:\s]|TestingLibraryElementError:|Property failed after \d+ tests?\b|\bFAILED \S+::", log
     ):
-        return "产品断言"
-    return "基础设施"
+        return "Product assertion"
+    return "Infrastructure"
 
 
 def pages(endpoint: str) -> list:
@@ -66,7 +66,7 @@ def failure_details(repo: str, run_id: int, attempt: str) -> str:
     try:
         job_pages = pages(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
     except subprocess.CalledProcessError:
-        return "- 基础设施 · 读取作业列表失败，请检查运行记录。"
+        return "- Infrastructure · Failed to read the job list; check the run record."
     for page in job_pages:
         for job in page["jobs"]:
             if job["name"].endswith(" / ci-required"):
@@ -82,7 +82,7 @@ def failure_details(repo: str, run_id: int, attempt: str) -> str:
             rows.append(
                 f"- {signature(conclusion, log)} · [{job['name']}]({job['html_url']}) · {failed_steps or conclusion}"
             )
-    return "\n".join(rows) or "- 基础设施 · 未取得失败作业签名，请检查运行记录。"
+    return "\n".join(rows) or "- Infrastructure · No failed-job signature found; check the run record."
 
 
 def main() -> int:
@@ -99,11 +99,11 @@ def main() -> int:
     incomplete = [f"{job}: {state['result']}" for job, state in results.items() if state["result"] != "success"]
     if results and not incomplete:
         for number in recovery_targets(issues, ref, run_id):
-            gh("issue", "close", str(number), "-R", repo, "--comment", f"Nightly CI 已恢复：{url}")
+            gh("issue", "close", str(number), "-R", repo, "--comment", f"Nightly CI recovered: {url}")
         return 0
 
-    summary = ", ".join(incomplete) or "缺少作业结果"
-    report = f"Nightly CI 运行失败：{url}\n\n{summary}\n\n{failure_details(repo, run_id, attempt)}"
+    summary = ", ".join(incomplete) or "missing job results"
+    report = f"Nightly CI run failed: {url}\n\n{summary}\n\n{failure_details(repo, run_id, attempt)}"
     for issue in issues:
         if alert_run(issue, ref) == run_id:
             gh("issue", "comment", str(issue["number"]), "-R", repo, "--body", report)

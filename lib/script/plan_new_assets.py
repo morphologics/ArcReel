@@ -198,13 +198,13 @@ class NewAssetResolution:
             key = resolve_asset_key(characters, base) if isinstance(characters, dict) else None
             entry = characters.get(key) if isinstance(characters, dict) and key is not None else None
             if not isinstance(entry, dict):
-                raise ValueError(f"衍生「{derivative}」的本体角色「{base}」不存在")
+                raise ValueError(f'base character "{base}" of derivative "{derivative}" does not exist')
             table = ensure_derivative_table(entry)
             existing = find_derivative_name(table, derivative)
             if existing is None:
                 table[derivative] = {"description": description, ASSET_SPECS["character"].sheet_field: ""}
             elif asset_name_comparison_key(existing) != asset_name_comparison_key(derivative):
-                raise ValueError(f"衍生名「{derivative}」与「{base}」已有的衍生「{existing}」重名")
+                raise ValueError(f'derivative name "{derivative}" clashes with the existing derivative "{existing}" of "{base}"')
 
 
 def _remap_mention(outcome: _Outcome | None, speaker: bool) -> str | None:
@@ -230,7 +230,7 @@ def _parse_items(raw_items: object) -> tuple[list[PlanNewAsset | None], list[New
             problems.append(
                 NewAssetProblem(
                     "new_asset_invalid",
-                    f"new_assets[{index}] 结构非法: {exc}",
+                    f"new_assets[{index}] has an invalid structure: {exc}",
                     index,
                     {"label": f"new_assets[{index}]"},
                 )
@@ -295,7 +295,7 @@ class _Resolver:
                 self._problem(
                     "new_asset_name_taken",
                     index,
-                    f"「{item.name}」已是{_label(owner)}的名字",
+                    f"'{item.name}' is already the name of a {_label(owner)}",
                     name=item.name,
                     existing=item.name,
                     asset_type=owner,
@@ -322,7 +322,7 @@ class _Resolver:
 
     def _problem(self, code: str, index: int, message: str, **params: object) -> None:
         self.problems.append(
-            NewAssetProblem(code, f"new_assets[{index}]：{message}", index, {"label": f"new_assets[{index}]", **params})
+            NewAssetProblem(code, f"new_assets[{index}]: {message}", index, {"label": f"new_assets[{index}]", **params})
         )
 
     def _valid_name(self, name: str, index: int, field_name: str) -> bool:
@@ -370,7 +370,7 @@ class _Resolver:
             self._problem(
                 "new_asset_merge_cycle",
                 index,
-                f"归并关系成环：{' → '.join((*chain, key))}",
+                f"merge chain forms a cycle: {' → '.join((*chain, key))}",
                 chain=" → ".join((*chain, key)),
             )
             return None
@@ -384,7 +384,7 @@ class _Resolver:
                 self._problem(
                     "new_asset_target_unresolved",
                     index,
-                    f"归入目标「{item.target}」不是已登记的{_label(asset_type)}，也不是本集登记的新增项",
+                    f"merge target '{item.target}' is neither a registered {_label(asset_type)} nor a new item registered in this episode",
                     target=item.target,
                     asset_type=asset_type,
                 )
@@ -408,7 +408,7 @@ class _Resolver:
             self._problem(
                 "new_asset_name_taken",
                 index,
-                f"登记名「{final}」与已有{_label(owner)}「{existing}」重名",
+                f"registered name '{final}' clashes with existing {_label(owner)} '{existing}'",
                 name=final,
                 existing=existing,
                 asset_type=owner,
@@ -420,7 +420,7 @@ class _Resolver:
             self._problem(
                 "new_asset_name_taken",
                 index,
-                f"登记名「{final}」与本集新增的{_label(owner)}「{existing}」重名",
+                f"registered name '{final}' clashes with {_label(owner)} '{existing}' added in this episode",
                 name=final,
                 existing=existing,
                 asset_type=owner,
@@ -459,7 +459,7 @@ class _Resolver:
             self._problem(
                 "new_asset_base_unresolved",
                 index,
-                f"衍生的本体「{item.target}」不是已登记的角色，也不是本集登记的新角色",
+                f"variant base '{item.target}' is neither a registered character nor a new character registered in this episode",
                 target=item.target,
             )
             return
@@ -477,7 +477,7 @@ class _Resolver:
             self._problem(
                 "new_asset_name_taken",
                 index,
-                f"衍生名「{derivative}」与「{base}」{owner}衍生「{existing}」重名",
+                f"variant name '{derivative}' clashes with {owner} variant '{existing}' of '{base}'",
                 name=derivative,
                 existing=f"{base}/{existing}",
                 asset_type="character",

@@ -94,7 +94,7 @@ class LoopStallProbe:
         stack_id = hashlib.sha1(repr(key).encode(), usedforsecurity=False).hexdigest()[:8]
         self._repeats[key] = _RepeatedStall(window_start=now, stack_id=stack_id)
         logger.warning(
-            "事件循环已停滞至少 %.1f 秒，事件循环线程的调用栈 %s（最近的调用在最后）：\n%s",
+            "Event loop stalled for at least %.1f s, event loop thread call stack %s (most recent call last):\n%s",
             stalled_for,
             stack_id,
             "".join(stack.format()).rstrip("\n"),

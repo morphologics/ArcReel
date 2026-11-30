@@ -140,7 +140,7 @@ def build_grid_prompt(
     total = rows * cols
     n_scenes = len(scenes)
     if n_scenes > total:
-        raise ValueError(f"分镜数 {n_scenes} 超过 {rows}×{cols} 宫格的画格数 {total}，分组应先切块再构建 prompt")
+        raise ValueError(f"Shot count {n_scenes} exceeds the {total} panels of a {rows}×{cols} grid; chunk the group before building the prompt")
 
     effective_grid_ar = grid_aspect_ratio or aspect_ratio
     first = scenes[0]

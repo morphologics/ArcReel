@@ -67,8 +67,8 @@ def _unregistered_reference_violations(
         if bad:
             violations.append(
                 DraftViolation(
-                    f"{label} 的 {field} 引用了未登记的资产名: {bad}；"
-                    "资产名必须逐字取自已登记资产，或把它列进 new_assets 并给出处理决定",
+                    f"{label} {field} references unregistered asset names: {bad}; "
+                    "asset names must match registered assets exactly, or be listed in new_assets with a decision",
                     code="unregistered_asset",
                     label=label,
                     item_index=item_index,
@@ -143,7 +143,7 @@ def _validate_unit_duration_tier(label: str, duration: int, *, has_references: b
         failure = caps.text_problem
         params: dict[str, Any] = failure.parameters()
         raise DraftViolation(
-            f"{label}：{translate(failure.code, **params)}（{failure.summary()}）",
+            f"{label}: {translate(failure.code, **params)} ({failure.summary()})",
             code=failure.code,
             label=label,
             params=params,
@@ -151,14 +151,14 @@ def _validate_unit_duration_tier(label: str, duration: int, *, has_references: b
     tiers = caps.tiers_for(has_references=has_references)
     if duration in tiers:
         return
-    state = "带可用参考图" if has_references else "无可用参考图"
+    state = "with usable reference images" if has_references else "without usable reference images"
     remedy = (
-        "；请改取该档位内的时长，或把次要资产融入描述文字、不用 `@` 引用"
+        "; choose a duration from those options, or fold minor assets into the description without `@` references"
         if has_references
-        else "；请改取该档位内的时长"
+        else "; choose a duration from those options"
     )
     raise DraftViolation(
-        f"{label} 时长 {duration}s 不在{state}的 unit 的生效档位 {tiers} 内{remedy}",
+        f"{label} duration {duration}s is not among the available durations {tiers} for a unit {state}{remedy}",
         code="duration_off_tier",
         label=label,
         params={"label": label, "duration": duration, "tiers": tiers},
@@ -220,7 +220,7 @@ def collect_reference_flat_violations(
     if dupes := _duplicate_plan_ids(flat_units, id_field="unit_id", episode=episode):
         violations.append(
             DraftViolation(
-                f"unit_id 重复: {dupes}；每个视频单元的 ID 须全集唯一",
+                f"duplicate unit_id: {dupes}; every video unit ID must be unique within the episode",
                 code="duplicate_unit_id",
                 params={"ids": dupes},
             )
@@ -393,7 +393,7 @@ def coverage_source_scope(source: str | None, *, episode: int) -> str:
     范围本身：范围取错了（如拿别集的源文件判这一集的分镜表），分镜一个字没改也判不过。不把
     范围写进消息，Agent 只会反复去改分镜正文，而问题不在那里。
     """
-    return f"源文件 {source or episode_source_relpath(episode)}"
+    return f"source file {source or episode_source_relpath(episode)}"
 
 
 def _covers_source_verbatim(parts: list[str], source: str) -> bool:
@@ -456,7 +456,7 @@ def collect_narration_violations(
             label = _narration_segment_label(segment, index)
             violations.append(
                 DraftViolation(
-                    f"{label} 的 segment_id 必须为 E{episode}S## 格式且集号匹配",
+                    f"{label} segment_id must have the format E{episode}S## with a matching episode number",
                     code="invalid_segment_id",
                     label=label,
                     item_index=index,
@@ -468,7 +468,7 @@ def collect_narration_violations(
     if dupes:
         violations.append(
             DraftViolation(
-                f"segment_id 重复: {dupes}；每个分镜的 id 须全集唯一（prompt_authoring 视觉层按 id 与分镜对齐）",
+                f"duplicate segment_id: {dupes}; every segment id must be unique within the episode (the prompt_authoring visual layer aligns by id)",
                 code="duplicate_segment_id",
                 params={"ids": dupes},
             )
@@ -482,7 +482,7 @@ def collect_narration_violations(
         if not str(segment.get("novel_text") or "").strip():
             violations.append(
                 DraftViolation(
-                    f"{label} 的 novel_text 为空白；每个分镜必须携带逐字取自原文的旁白正文",
+                    f"{label} has a blank novel_text; every segment must carry narration text copied verbatim from the source",
                     code="blank_novel_text",
                     label=label,
                     item_index=index,
@@ -495,7 +495,7 @@ def collect_narration_violations(
         if allowed is not None and (not isinstance(duration, int) or duration not in allowed):
             violations.append(
                 DraftViolation(
-                    f"{label} 的时长 {duration} 不在模型档位 {sorted(allowed)} 内；请改取该档位内的时长",
+                    f"{label} duration {duration} is not among the model durations {sorted(allowed)}; choose one of those durations",
                     code="duration_off_tier",
                     label=label,
                     item_index=index,
@@ -519,9 +519,9 @@ def collect_narration_violations(
     if novel_text is not None and not _covers_source_verbatim(parts, _normalize_for_coverage(novel_text)):
         violations.append(
             DraftViolation(
-                "各分镜的 novel_text 未按序、逐字、完整覆盖小说原文（存在删减、改写或重排）；"
-                "分镜正文须原样复制原文、不要转述，且按序拼接后即是整篇原文。"
-                f"本次判定依据的源文范围：{source_scope}",
+                "the segments' novel_text does not cover the novel source in order, verbatim and completely (text was cut, rewritten or reordered); "
+                "segment text must copy the source exactly without paraphrasing, and concatenated in order must equal the whole source. "
+                f"Source range checked: {source_scope}",
                 code="novel_text_coverage",
                 params={"source": source_path or episode_source_relpath(episode)},
             )
@@ -555,7 +555,7 @@ def read_episode_plan_source(project_path: Path, project: Mapping[str, Any], epi
     return EpisodePlanSource(
         path=relpath,
         problem=DraftViolation(
-            f"分集账本声明本集有原文，但无法读取非空原文 {relpath}；请恢复本集原文后重试",
+            f"The episode ledger says this episode has source text, but no non-empty source text could be read from {relpath}; restore the episode source text and try again",
             code="episode_source_unavailable",
             params={"path": relpath},
         ),
@@ -575,7 +575,7 @@ def _drama_content_violations(
     if dupes := _duplicate_plan_ids(scenes, id_field="scene_id", episode=episode):
         issues.append(
             DraftViolation(
-                f"scene_id 重复: {dupes}；每个分镜的 ID 须全集唯一",
+                f"duplicate scene_id: {dupes}; every shot ID must be unique within the episode",
                 code="duplicate_scene_id",
                 params={"ids": dupes},
             )
@@ -587,7 +587,7 @@ def _drama_content_violations(
         if durations is not None and duration not in durations:
             issues.append(
                 DraftViolation(
-                    f"{label} 的时长 {duration} 不在模型档位 {list(durations)} 内；请改取该档位内的时长",
+                    f"{label} duration {duration} is not among the model durations {list(durations)}; choose one of those durations",
                     code="duration_off_tier",
                     label=label,
                     item_index=index,
@@ -635,12 +635,12 @@ def validate_script_plan(
     issues = [source.problem] if source.problem is not None else []
     soft: list[SoftViolation] = []
     if not entries:
-        issues.append(DraftViolation("脚本规划没有条目；请至少添加一条", code="empty_script_plan", params={}))
+        issues.append(DraftViolation("The script plan has no entries; add at least one", code="empty_script_plan", params={}))
     if entries and isinstance(capabilities, VideoRequestFactsFailure):
         params: dict[str, Any] = capabilities.parameters()
         issues.append(
             DraftViolation(
-                f"{translate(capabilities.code, **params)}（{capabilities.summary()}）",
+                f"{translate(capabilities.code, **params)} ({capabilities.summary()})",
                 code=capabilities.code,
                 params=params,
             )

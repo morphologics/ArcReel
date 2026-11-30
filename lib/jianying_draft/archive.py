@@ -125,7 +125,7 @@ class _AssetStaging:
             try:
                 source = safe_join(self._project_dir, relative_path, require_file=True)
             except (PathTraversalError, FileNotFoundError) as exc:
-                raise JianyingDraftArchiveError(f"草稿素材不在项目内或已不存在：{relative_path}") from exc
+                raise JianyingDraftArchiveError(f"Draft asset is outside the project or gone: {relative_path}") from exc
             name = self._unique_name(source.name)
             try:
                 (self.directory / name).hardlink_to(source)
@@ -326,7 +326,7 @@ def _resolve_project_asset(project_dir: Path, source: Mapping[str, object]) -> P
     try:
         return safe_join(project_dir, relative, require_file=True)
     except (PathTraversalError, FileNotFoundError) as exc:
-        raise JianyingDraftArchiveError(f"剪映草稿引用的项目素材已不存在：{relative}") from exc
+        raise JianyingDraftArchiveError(f"Project asset used by the JianYing draft is gone: {relative}") from exc
 
 
 def verify_jianying_draft(path: Path, *, project_dir: Path, expected_duration_us: int) -> None:
@@ -338,11 +338,11 @@ def verify_jianying_draft(path: Path, *, project_dir: Path, expected_duration_us
     for material_path in _material_paths(content):
         name = material_path.removeprefix(f"{ASSETS_PLACEHOLDER}/")
         if name == material_path or name not in assets:
-            raise JianyingDraftArchiveError(f"草稿素材路径没有写成占位符：{material_path}")
+            raise JianyingDraftArchiveError(f"Draft asset path is not written as a placeholder: {material_path}")
     for name, source in assets.items():
         if source.get("bundled") is True:
             if f"{ASSETS_DIR}/{name}" not in names:
-                raise JianyingDraftArchiveError(f"剪映草稿产物缺少自带素材：{name}")
+                raise JianyingDraftArchiveError(f"JianYing draft artifact is missing a bundled asset: {name}")
         else:
             _resolve_project_asset(project_dir, source)
     video_end = 0
@@ -354,7 +354,7 @@ def verify_jianying_draft(path: Path, *, project_dir: Path, expected_duration_us
                     video_end = max(video_end, int(target["start"]) + int(target["duration"]))
     if video_end != expected_duration_us:
         raise JianyingDraftArchiveError(
-            f"草稿主视频轨时长 {video_end} 微秒与剪辑时间线时长 {expected_duration_us} 微秒不一致"
+            f"Draft main video track length {video_end} us != edit timeline length {expected_duration_us} us"
         )
 
 

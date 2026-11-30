@@ -189,7 +189,7 @@ async def _forget_after_commit(holder: str, images: Iterable[GlobalImage | None]
     try:
         await forget_global_images(holder, images)
     except Exception:
-        logger.warning("撤下全局资产库条目的对象引用失败 holder=%s", holder, exc_info=True)
+        logger.warning("Failed to release object references of a global asset library entry holder=%s", holder, exc_info=True)
 
 
 async def _release_after_delete(holder: str) -> None:
@@ -197,7 +197,7 @@ async def _release_after_delete(holder: str) -> None:
     try:
         await release_library_entry(holder)
     except Exception:
-        logger.warning("撤下已删除库条目的对象引用失败 holder=%s", holder, exc_info=True)
+        logger.warning("Failed to release object references of a deleted library entry holder=%s", holder, exc_info=True)
 
 
 async def _discard(writer: GlobalImageWriter) -> None:
@@ -773,7 +773,7 @@ async def _discard_copied_links(link_ids: list[int]) -> None:
                     await session.delete(orphan)
             await session.commit()
     except Exception:
-        logger.warning("应用失败后未能删除复制的关联 %s", link_ids, exc_info=True)
+        logger.warning("Could not delete the copied links %s after the apply failed", link_ids, exc_info=True)
 
 
 def _applied_sheet_version(resource_type: str, resource_id: str, sheet_file: Path) -> InstalledVersionCommit:

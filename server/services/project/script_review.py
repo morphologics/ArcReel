@@ -269,7 +269,7 @@ class ScriptReviewService:
         with self.pm.file_lock(path):
             current = self.pm.load_project(project_name)
             if plan_capability_inputs(current) != plan_capability_inputs(project):
-                raise ScriptReviewError("conflict", "视频模型配置已变化，请重新读取规划")
+                raise ScriptReviewError("conflict", "The video model configuration has changed; reload the plan")
             yield current
 
     async def read_agent_content(
@@ -325,7 +325,7 @@ class ScriptReviewService:
         path = script_review.script_plan_path(project_path, project, episode)
         kind = script_review.script_plan_kind(project)
         if path is None or kind is None:
-            raise ScriptReviewError("script_plan_not_applicable", "当前项目不使用脚本规划")
+            raise ScriptReviewError("script_plan_not_applicable", "This project does not use script planning")
         _assert_no_plan_symlinks(path)
         with self._locked_plan_project(project_name, project, episode, path) as current:
             self._require_episode(project_name, current, episode)
@@ -335,13 +335,13 @@ class ScriptReviewService:
             revision = script_review.published_revision(script_review.content_fingerprint(path))
             try:
                 if script_review.formal_script_plan_confirmed(project_path, current, episode):
-                    raise ScriptReviewError("script_plan_confirmed", "脚本规划已确认，请编辑正式脚本")
+                    raise ScriptReviewError("script_plan_confirmed", "The script plan is already confirmed; edit the final script instead")
                 if revision is None:
-                    raise ScriptReviewError("file_not_found", "请先使用 generate_script_plan 生成脚本规划")
+                    raise ScriptReviewError("file_not_found", "Generate a script plan with generate_script_plan first")
                 if request.base_revision != revision:
-                    raise ScriptReviewError("revision_conflict", "脚本规划已变化，请重新读取后提交")
+                    raise ScriptReviewError("revision_conflict", "The script plan has changed; reload it and submit again")
                 if previous is None:
-                    raise ScriptReviewError("invalid_content", "脚本规划文件不是有效的 JSON 对象")
+                    raise ScriptReviewError("invalid_content", "The script plan file is not a valid JSON object")
                 high_water = episode_item_id_high_water(current, episode)
                 edit = ScriptPlanEdit(previous, kind, episode, high_water)
                 edit.apply(request.operations)
@@ -353,7 +353,7 @@ class ScriptReviewService:
                     if entry is None:
                         raise ScriptReviewError("episode_not_found")
                     if stored_item_id_high_water(entry) != high_water:
-                        raise ScriptReviewError("revision_conflict", "本集的条目编号已变化，请重新读取后提交")
+                        raise ScriptReviewError("revision_conflict", "The entry numbering of this episode has changed; reload it and submit again")
                     raise_item_id_high_water(entry, edit.issuer.last)
 
                 script_review.write_formal_script_plan_locked(
@@ -660,7 +660,7 @@ class ScriptReviewService:
 
         def validate_locked(project: dict[str, Any], path: Path) -> None:
             if plan_capability_inputs(project) != capability_inputs:
-                raise ScriptReviewError("conversion_conflict", "视频模型配置已变化")
+                raise ScriptReviewError("conversion_conflict", "The video model configuration has changed")
             diagnostics = self._diagnostics(project_path, project, episode, _read_json(path), capabilities)
             if issues := diagnostics["blocking_issues"]:
                 raise ScriptReviewError("conversion_refused", "\n".join(issue["message"] for issue in issues))

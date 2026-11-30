@@ -840,7 +840,7 @@ class TestFailureMessage:
                     VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", duration_seconds=8)
                 )
 
-        assert str(ei.value) == f"Sora 视频生成失败: {expected}"
+        assert str(ei.value) == f"Sora video generation failed: {expected}"
 
 
 _RELAY_A = "https://relay-a.example.com/v1"

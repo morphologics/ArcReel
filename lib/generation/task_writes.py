@@ -30,7 +30,7 @@ class TaskWrites:
         try:
             return await write()
         except Exception as exc:
-            logger.error("任务状态写入失败 task_id=%s error_type=%s", task_id, type(exc).__name__)
+            logger.error("Task status write failed task_id=%s error_type=%s", task_id, type(exc).__name__)
             raise
 
     async def failed(self, task_id: str, error: str) -> int:

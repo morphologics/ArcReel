@@ -107,10 +107,10 @@ def jianying_draft_summary(value: JianyingDraftToolValue) -> str | None:
         return None
     draft = value.jianying_draft
     label = "with narration" if draft.narration == WITH_NARRATION else "without narration"
-    warnings = f"；警告 {len(draft.warnings)} 条" if draft.warnings else ""
+    warnings = f"; {len(draft.warnings)} warnings" if draft.warnings else ""
     return (
-        f"剪映草稿已导出：剪辑时间线 {draft.timeline_id} 修订 {draft.revision}，{label}版本，第 {draft.version} 版，"
-        f"时长 {draft.duration} 秒{warnings}。创作者在 Web 端填写本机剪映草稿目录后下载。"
+        f"Jianying draft exported: edit timeline {draft.timeline_id} revision {draft.revision}, {label} version, version {draft.version}, "
+        f"duration {draft.duration} s{warnings}. The creator downloads it in the web app after entering their local Jianying draft directory."
     )
 
 

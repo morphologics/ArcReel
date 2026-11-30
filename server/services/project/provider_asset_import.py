@@ -163,7 +163,7 @@ async def _discard_orphan(session: AsyncSession, link: ProviderAssetLink) -> Non
             await session.delete(orphan)
             await session.commit()
     except Exception:
-        logger.warning("导入失败后未能删除关联记录 %s", link.id, exc_info=True)
+        logger.warning("Could not delete link record %s after the import failed", link.id, exc_info=True)
 
 
 async def import_provider_asset(

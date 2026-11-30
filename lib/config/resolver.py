@@ -938,6 +938,6 @@ class ConfigResolver:
 
         if not auto_fallback_allowed(marker, media_type):
             raise NoAvailableProviderError(
-                f"没有设置 {media_type} 默认模型。请在「全局设置 → 默认模型」中选择。",
+                f"No default {media_type} model is set. Choose one under Settings → Default models.",
                 media_type=media_type,
             )

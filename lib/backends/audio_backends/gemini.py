@@ -57,7 +57,7 @@ def _write_audio(data: bytes, mime_type: str | None, output_path: Path) -> None:
         output_path.write_bytes(data)
         return
     if mime_type and not mime_type.lower().startswith(("audio/l16", "audio/pcm")):
-        raise RuntimeError(f"Gemini 语音合成返回了不支持的音频格式: {mime_type}")
+        raise RuntimeError(f"Gemini speech synthesis returned an unsupported audio format: {mime_type}")
     rate, channels = _pcm_params(mime_type)
     with wave.open(str(output_path), "wb") as wav:
         wav.setnchannels(channels)

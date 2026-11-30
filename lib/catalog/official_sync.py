@@ -193,7 +193,7 @@ def start_official_sync(
 ) -> asyncio.Task[None] | None:
     """立即检查一次，之后每天一次；每次装入新数据后调用 ``on_applied``。离线录制设 ARCREEL_SKIP_CATALOG_SYNC=1 跳过网络同步。"""
     if os.getenv("ARCREEL_SKIP_CATALOG_SYNC") == "1":
-        logger.info("ARCREEL_SKIP_CATALOG_SYNC=1，跳过官方目录同步")
+        logger.info("ARCREEL_SKIP_CATALOG_SYNC=1, skipping the official catalog sync")
         return None
     return asyncio.get_running_loop().create_task(
         _sync_loop(session_factory, http_client, on_applied), name="catalog-official-sync"

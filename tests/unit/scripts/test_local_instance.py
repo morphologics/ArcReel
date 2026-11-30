@@ -139,7 +139,7 @@ def test_wait_until_healthy_detects_ready_early_exit_and_timeout() -> None:
     assert attempts == 2
 
     exited = FakeProcess(returncode=1)
-    with pytest.raises(RuntimeError, match="提前退出"):
+    with pytest.raises(RuntimeError, match="exited early"):
         wait_until_healthy(
             "http://127.0.0.1:18159",
             process=exited,
@@ -148,7 +148,7 @@ def test_wait_until_healthy_detects_ready_early_exit_and_timeout() -> None:
         )
 
     ticks = iter([0.0, 0.5, 1.5])
-    with pytest.raises(TimeoutError, match="超时"):
+    with pytest.raises(TimeoutError, match="Timed out"):
         wait_until_healthy(
             "http://127.0.0.1:18159",
             timeout=1.0,

@@ -556,26 +556,26 @@ def summarize(idle: dict[str, Any], peak: dict[str, Any]) -> str:
         )
     lines.append("")
     drain = f"{peak['drain_s']:.1f}s" + (
-        f"（达到上限，仍有 {peak['leftover']} 未完成）" if peak["drain_capped"] else ""
+        f" (hit the cap, {peak['leftover']} still unfinished)" if peak["drain_capped"] else ""
     )
-    lines.append(f"- 停止写入后的排空时间：{drain}")
+    lines.append(f"- Drain time after writes stop: {drain}")
     for name, p in peak["probes"].items():
-        lines.append(f"- 轻量请求 {name} 高峰 p95：{p['p95'] * 1000:.0f}ms（max {p['max'] * 1000:.0f}ms）")
-    for detail_name, label in (("workspace", "工作台"), ("project", "项目详情")):
+        lines.append(f"- Light request {name} peak p95: {p['p95'] * 1000:.0f}ms (max {p['max'] * 1000:.0f}ms)")
+    for detail_name, label in (("workspace", "the workspace"), ("project", "project details")):
         if detail_name in idle:
             lines.append(
-                f"- 热态打开{label}读取媒体内容（次数与字节）：{idle[detail_name]['warm_media']}；"
-                f"重启后首开：{idle[detail_name]['first_open_media']}"
+                f"- Media content read when opening {label} warm (count and bytes): {idle[detail_name]['warm_media']}; "
+                f"first open after restart: {idle[detail_name]['first_open_media']}"
             )
     migration = h.data_root() / "migration.json"
     if migration.exists():
         m = json.loads(migration.read_text())
         lines.append(
-            f"- 启动迁移（v17→v{m['target_schema']}，构建时测）：{m['startup_migration_s']:.1f}s；"
-            f"迁移后带内容指纹的视频条目 {m['with_facts']}/{m['videos']}"
+            f"- Startup migration (v17→v{m['target_schema']}, measured at build): {m['startup_migration_s']:.1f}s; "
+            f"video entries with a content fingerprint after migration {m['with_facts']}/{m['videos']}"
         )
     lines.append(
-        f"- 高峰期清单锁非阻塞加锁失败（重试）次数：{peak['manifest_lock_nb_failures']}；线程池队列最大长度：{peak['thread_queue_max']}"
+        f"- Non-blocking manifest lock failures (retries) at peak: {peak['manifest_lock_nb_failures']}; max thread pool queue length: {peak['thread_queue_max']}"
     )
     return "\n".join(lines)
 
@@ -630,7 +630,7 @@ def main() -> None:
     common.add_argument("--sheet-kb", type=int, default=512)
     common.add_argument("--video-ratio", type=float, default=0.9)
     common.add_argument("--rebuild", action="store_true")
-    common.add_argument("--no-racy-wait", action="store_true", help="构建完成后跳过内容指纹 racy 窗口等待（仅测试用）")
+    common.add_argument("--no-racy-wait", action="store_true", help="Skip the content-fingerprint racy-window wait after the build (testing only)")
     common.add_argument("--ep", type=int, default=45, help="Episode number used by per-episode requests such as the unit list")
     common.add_argument("--only", nargs="+", choices=ENDPOINTS)
     common.add_argument("--tag", default="default", help="Output file name suffix")

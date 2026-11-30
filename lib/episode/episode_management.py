@@ -43,7 +43,7 @@ def _index_of(entries: list[dict[str, Any]], episode: int) -> int:
         (i for i, entry in enumerate(entries) if parse_positive_episode_num(entry.get("episode")) == episode), None
     )
     if index is None:
-        raise EpisodeManagementError("episode_not_found", f"集（id={episode}）不在账本中")
+        raise EpisodeManagementError("episode_not_found", f"Episode (id={episode}) is not in the ledger")
     return index
 
 

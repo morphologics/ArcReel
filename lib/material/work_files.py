@@ -605,7 +605,7 @@ async def cleanup_work_cache(
             freed += size
             kept += in_use
     if removed:
-        logger.info("清理远端素材工作文件 %d 个，释放 %d 字节", removed, freed)
+        logger.info("Cleaned up %d remote material work files, freed %d bytes", removed, freed)
     return CacheCleanupResult(removed=removed, freed_bytes=freed, kept_in_use=kept)
 
 

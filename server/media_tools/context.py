@@ -19,7 +19,7 @@ def tool_error(name: str, exc: BaseException, log: list[str] | None = None) -> T
     """Return a typed handler failure for host adapters to encode."""
     if isinstance(exc, AssetResourceBusy):
         return tool_problem(translate(exc.key), code=exc.key)
-    msg = f"{name} 失败: {exc}"
+    msg = f"{name} failed: {exc}"
     text = "\n".join([msg, *log]) if log else msg
     return ToolOutcome(problem=ToolProblem("internal_error", text))
 
@@ -98,7 +98,7 @@ def validate_script_filename(value: str) -> str:
     if not is_str(value) or not value:
         raise ValueError("script filename cannot be empty")
     if "/" in value or "\\" in value or value in (".", ".."):
-        raise ValueError(f"script 必须是纯文件名，禁止路径分隔符: {value!r}")
+        raise ValueError(f"script must be a bare filename; path separators are not allowed: {value!r}")
     return value
 
 

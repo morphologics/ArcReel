@@ -283,7 +283,7 @@ class TestModelPathResponses:
         assert extract_kling_model_path_video_url(payload) == "https://x/v.mp4"
 
     def test_video_url_missing_raises(self):
-        with pytest.raises(RuntimeError, match="缺少视频 URL"):
+        with pytest.raises(RuntimeError, match="the video URL is missing"):
             extract_kling_model_path_video_url(_tasks(id="t", status="succeeded", outputs=[]))
 
     @pytest.mark.parametrize(

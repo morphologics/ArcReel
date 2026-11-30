@@ -31,7 +31,7 @@ def test_instance_owns_data_directory_and_process(tmp_path: Path):
         stale = dict(state, created_at=state["created_at"] - 1)
         external.write_text(json.dumps(stale))
         assert not instance_status(state_file=external)["process_alive"]
-        with pytest.raises(RuntimeError, match="不一致"):
+        with pytest.raises(RuntimeError, match="does not match"):
             stop_instance(state_file=external)
         assert psutil.pid_exists(state["pid"])
     finally:
@@ -51,7 +51,7 @@ def test_pick_port_and_is_port_free_detect_active_listener() -> None:
         listener.bind(("127.0.0.1", port))
         listener.listen(1)
         assert is_port_free(port) is False
-        with pytest.raises(RuntimeError, match="已被占用"):
+        with pytest.raises(RuntimeError, match="is already in use"):
             pick_port(port)
     assert is_port_free(port) is True
 
@@ -64,7 +64,7 @@ def test_backend_exit_releases_port_and_state(tmp_path: Path):
     data = tmp_path / "instance"
     external = tmp_path / "state.json"
     (tmp_path / "uvicorn.py").write_text("raise SystemExit(42)\n")
-    with pytest.raises(RuntimeError, match="退出码 42"):
+    with pytest.raises(RuntimeError, match="exit code 42"):
         start_instance(root=tmp_path, port=port, data_dir=data, state_file=external, skip_build=True)
     assert is_port_free(port)
     assert not data.exists()

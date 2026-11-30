@@ -86,31 +86,31 @@ def test_scanner_resolves_import_and_local_aliases(setup_line, call):
     [
         (
             "VideoCapabilityError('unregistered_direct_video')\n",
-            "server/probe.py:1 未登记错误码 unregistered_direct_video",
+            "server/probe.py:1 unregistered error code unregistered_direct_video",
         ),
         (
             "ImageCapabilityError('unregistered_direct_image')\n",
-            "server/probe.py:1 未登记错误码 unregistered_direct_image",
+            "server/probe.py:1 unregistered error code unregistered_direct_image",
         ),
         (
             "ReferencePayloadFloorError('unregistered_floor')\n",
-            "server/probe.py:1 未登记错误码 unregistered_floor",
+            "server/probe.py:1 unregistered error code unregistered_floor",
         ),
         (
             "import errors as base\nbase.VideoCapabilityError('unregistered_attr')\n",
-            "server/probe.py:2 未登记错误码 unregistered_attr",
+            "server/probe.py:2 unregistered error code unregistered_attr",
         ),
         (
             "from errors import ＶideoCapabilityError as VCE\nVCE('unregistered_nfkc_alias')\n",
-            "server/probe.py:2 未登记错误码 unregistered_nfkc_alias",
+            "server/probe.py:2 unregistered error code unregistered_nfkc_alias",
         ),
         (
             "Err = ImageCapabilityError\nErr('unregistered_local_alias')\n",
-            "server/probe.py:2 未登记错误码 unregistered_local_alias",
+            "server/probe.py:2 unregistered error code unregistered_local_alias",
         ),
         (
             "[label, (Err,)] = ('video', [VideoCapabilityError])\nErr('unregistered_unpacked')\n",
-            "server/probe.py:2 未登记错误码 unregistered_unpacked",
+            "server/probe.py:2 unregistered error code unregistered_unpacked",
         ),
     ],
 )
@@ -136,9 +136,9 @@ def test_audit_reports_dynamic_and_missing_params_across_all_supported_locales(t
 
     errors = audit(tmp_path)
 
-    assert "server/probe.py:2 未允许的动态错误码 (server/probe.py::<module>)" in errors
+    assert "server/probe.py:2 dynamic error code not allowed (server/probe.py::<module>)" in errors
     for locale in SUPPORTED_LOCALES:
-        assert f"server/probe.py:3 (video_duration_not_supported, {locale}) 缺参数 ['supported']" in errors
+        assert f"server/probe.py:3 (video_duration_not_supported, {locale}) missing parameters ['supported']" in errors
 
 
 def test_unrelated_error_code_keywords_are_not_construction_sites():
@@ -167,7 +167,7 @@ def test_template_checks_nested_format_fields(monkeypatch):
     monkeypatch.setitem(MESSAGES["en"], "video_duration_invalid", "{duration:>{width}}")
     tree = ast.parse("VideoCapabilityError('video_duration_invalid', duration=7)")
     sites = scan_tree(tree, "provider.py")
-    assert sites.missing_params == ["provider.py:1 (video_duration_invalid, en) 缺参数 ['width']"]
+    assert sites.missing_params == ["provider.py:1 (video_duration_invalid, en) missing parameters ['width']"]
 
 
 def test_constructor_aliases_follow_function_scope():
@@ -200,7 +200,7 @@ def test_audit_rejects_constructor_alias_from_any_branch(tmp_path, binding):
     source = tmp_path / "server" / "probe.py"
     source.parent.mkdir()
     source.write_text(f"{binding}\nraise Err('unregistered_branch')\n", encoding="utf-8")
-    assert f"server/probe.py:{len(binding.splitlines()) + 1} 未登记错误码 unregistered_branch" in audit(tmp_path)
+    assert f"server/probe.py:{len(binding.splitlines()) + 1} unregistered error code unregistered_branch" in audit(tmp_path)
 
 
 def test_unrelated_branch_calls_and_overwritten_bindings_are_ignored():
@@ -264,7 +264,7 @@ def test_audit_rejects_unregistered_code_on_reachable_path(tmp_path, snippet):
     source.parent.mkdir()
     source.write_text(snippet, encoding="utf-8")
     line = next(i for i, text in enumerate(snippet.splitlines(), 1) if "'unregistered_flow'" in text)
-    assert f"server/probe.py:{line} 未登记错误码 unregistered_flow" in audit(tmp_path)
+    assert f"server/probe.py:{line} unregistered error code unregistered_flow" in audit(tmp_path)
 
 
 def test_finally_and_exhausted_loop_else_replace_bindings():

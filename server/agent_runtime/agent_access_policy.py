@@ -206,7 +206,7 @@ class AgentAccessPolicy:
             return False, "Access denied: invalid file path"
 
         if self.is_sensitive_path(resolved):
-            return False, f"访问被拒绝：敏感文件不可访问 ({resolved})"
+            return False, f"Access denied: sensitive files cannot be accessed ({resolved})"
 
         if tool_name in self._WRITE_TOOLS:
             return self._check_write_access(resolved, project_cwd, logical_norm=logical_norm, user_id=user_id)
@@ -471,13 +471,13 @@ class AgentAccessPolicy:
         派生 allowed 列表，避免常量与文案双份漂移。"""
         allowed_lines = "\n".join(f"  - {prefix}" for prefix in cls.WINDOWS_BASH_PREFIX_WHITELIST)
         return (
-            f"未授权的 Bash 命令: {command[:200]}\n"
-            "当前 Bash 白名单仅允许以下前缀:\n"
+            f"Unauthorized Bash command: {command[:200]}\n"
+            "The current Bash whitelist only allows these prefixes:\n"
             f"{allowed_lines}\n"
-            "且命令不得包含 shell 元字符（; & | < > ` $ 或换行）或 .. 路径穿越——"
-            "复合命令请拆成多次独立调用，脚本路径不要用 .. 逃出目录。\n"
-            "python 仅允许跑 .claude/skills/<skill>/scripts/<script>.py 入口脚本。\n"
-            "其他 Bash 命令在 Windows 回退模式下不可用。"
+            "and the command must not contain shell metacharacters (; & | < > ` $ or newline) or .. path traversal -- "
+            "split compound commands into separate calls, and do not use .. in script paths to leave the directory.\n"
+            "python may only run .claude/skills/<skill>/scripts/<script>.py entry scripts.\n"
+            "Other Bash commands are not available in Windows fallback mode."
         )
 
     READ_ONLY_SUBAGENT_TOOLS: ClassVar[dict[str, frozenset[str]]] = {
@@ -493,8 +493,9 @@ class AgentAccessPolicy:
         if allowed is None or tool_name in allowed:
             return None
         return (
-            f"子智能体 {agent_type} 是只读的，不能调用 {tool_name}；"
-            f"只能使用 {'、'.join(sorted(allowed))}。需要改动时把建议写进报告，交给主对话执行。"
+            f"Subagent {agent_type} is read-only and cannot call {tool_name}; "
+            f"it may only use {', '.join(sorted(allowed))}. "
+            f"If changes are needed, write the suggestion into the report for the main conversation to carry out."
         )
 
     def filter_allowed_tools(self, tools: list[str]) -> list[str]:
@@ -585,14 +586,22 @@ class AgentAccessPolicy:
         if str(resolved).startswith(self._sdk_tmp_prefixes) and "tasks" in resolved.parts:
             return True, None
         if self._is_within_for_compare(resolved, self._layout.projects_dir):
-            return False, (f"访问被拒绝：不允许跨项目读取 ({resolved} 不在当前项目 {project_cwd} 内)")
+            return False, (
+                "Access denied: cross-project reads are not allowed "
+                f"({resolved} is not in the current project {project_cwd})"
+            )
         if self._is_within_for_compare(resolved, self.data_root):
-            return False, (f"访问被拒绝：数据根内只能读取当前项目与你的记忆 ({resolved})")
+            return False, (
+                f"Access denied: inside the data root only the current project and your memory can be read ({resolved})"
+            )
         if is_search and self._is_within_for_compare(self.data_root, resolved):
-            return False, (f"访问被拒绝：搜索范围包含数据根，请缩小到当前项目或具体的参考资料目录 ({resolved})")
+            return False, (
+                "Access denied: the search scope includes the data root; narrow it to the current project "
+                f"or a specific reference material directory ({resolved})"
+            )
         if resolved.is_relative_to(self.project_root):
             return True, None
-        return False, (f"访问被拒绝：路径在项目根外 ({resolved})")
+        return False, (f"Access denied: the path is outside the project root ({resolved})")
 
     def _check_write_access(
         self, resolved: Path, project_cwd: Path, *, logical_norm: Path, user_id: str
@@ -610,7 +619,7 @@ class AgentAccessPolicy:
 
         in_user_memory = self._is_user_memory_path(resolved, user_id=user_id)
         if not in_user_memory and not any(resolved.is_relative_to(base) for base in bases):
-            return False, (f"访问被拒绝：不允许写入当前项目目录之外的路径 ({resolved})")
+            return False, (f"Access denied: writing outside the current project directory is not allowed ({resolved})")
 
         for rule in self.PROTECTED_WRITE_RULES:
             if any(rule.matches(target, bases) for target in (resolved, logical_norm)):
@@ -619,9 +628,9 @@ class AgentAccessPolicy:
         ext = resolved.suffix.lower()
         if ext in self._CODE_EXTENSIONS_FORBIDDEN:
             return False, (
-                f"不允许在项目内创建/编辑 {ext} 类型的代码文件。"
-                "Write/Edit 应用于数据文件 (.json/.md/.txt 等)；"
-                "代码逻辑请通过现有 skill 脚本完成。"
+                f"Creating/editing {ext} code files inside the project is not allowed. "
+                "Write/Edit is for data files (.json/.md/.txt etc.); "
+                "do code logic through the existing skill scripts."
             )
 
         return True, None
@@ -790,9 +799,10 @@ AgentAccessPolicy.PROTECTED_WRITE_RULES = (
         name="project_json",
         matches=AgentAccessPolicy._is_protected_project_json,
         deny_message=(
-            "访问被拒绝：scripts/*.json 与 project.json 不可用 Write/Edit 直改，"
-            "请改用 MCP 工具——剧本编辑走 mcp__arcreel__patch_episode_script，"
-            "角色/场景/道具走 mcp__arcreel__patch_project，资产改名走 mcp__arcreel__rename_asset。"
+            "Access denied: scripts/*.json and project.json cannot be edited directly with Write/Edit; "
+            "use the MCP tools instead -- script edits go through mcp__arcreel__patch_episode_script, "
+            "characters/scenes/props through mcp__arcreel__patch_project, asset renames through "
+            "mcp__arcreel__rename_asset."
         ),
         sandbox_subpaths=("scripts", "project.json"),
     ),
@@ -800,10 +810,11 @@ AgentAccessPolicy.PROTECTED_WRITE_RULES = (
         name="edit_timeline",
         matches=AgentAccessPolicy._is_protected_edit_timeline,
         deny_message=(
-            "访问被拒绝：edit_timelines/ 下的剪辑时间线不可直接写入，每次剪辑都要经剪辑时间线工具追加修订；"
-            "新建与复制走 mcp__arcreel__create_timeline，查看走 mcp__arcreel__read_timeline，"
-            "修改走 mcp__arcreel__edit_timeline，改名走 mcp__arcreel__rename_timeline，"
-            "回滚走 mcp__arcreel__restore_revision。"
+            "Access denied: edit timelines under edit_timelines/ cannot be written directly; every edit must "
+            "append a revision through the edit timeline tools; "
+            "create and copy with mcp__arcreel__create_timeline, view with mcp__arcreel__read_timeline, "
+            "edit with mcp__arcreel__edit_timeline, rename with mcp__arcreel__rename_timeline, "
+            "roll back with mcp__arcreel__restore_revision."
         ),
         sandbox_subpaths=("edit_timelines",),
     ),
@@ -811,9 +822,11 @@ AgentAccessPolicy.PROTECTED_WRITE_RULES = (
         name="source",
         matches=AgentAccessPolicy._is_protected_source,
         deny_message=(
-            "访问被拒绝：source/ 下的源文不可直接写入，改动要按对齐重映射分集账本；"
-            "新增或整份替换源文走 mcp__arcreel__upload_source，修改整本源文的文件或自带原文的集的原文走 "
-            "mcp__arcreel__edit_source_text。删除、调序整本源文的文件请用户在「分集」视图里操作。"
+            "Access denied: source texts under source/ cannot be written directly; changes must remap the "
+            "episode ledger by alignment; "
+            "add or fully replace a source with mcp__arcreel__upload_source; edit a whole-book source file or the "
+            "original text of an episode that carries its own text with mcp__arcreel__edit_source_text. "
+            "To delete or reorder whole-book source files, ask the user to do it in the \"Episodes\" view."
         ),
         sandbox_subpaths=("source",),
     ),
@@ -821,8 +834,8 @@ AgentAccessPolicy.PROTECTED_WRITE_RULES = (
         name="trash",
         matches=AgentAccessPolicy._is_protected_trash,
         deny_message=(
-            "访问被拒绝：.arcreel/trash/ 是项目回收站，不可直接写入或删除。"
-            "回收站的清空与彻底删除只能由用户在文件视图里操作。"
+            "Access denied: .arcreel/trash/ is the project trash and cannot be written to or deleted from directly. "
+            "Emptying the trash and permanent deletion can only be done by the user in the files view."
         ),
         sandbox_subpaths=(f"{ARCREEL_DIRNAME}/{TRASH_DIRNAME}",),
     ),
@@ -831,10 +844,11 @@ AgentAccessPolicy.PROTECTED_WRITE_RULES = (
         matches=AgentAccessPolicy._is_protected_media,
         deny_message=(
             "Access denied: files in the media directories ("
-            + "、".join(f"{name}/" for name in AGENT_PROTECTED_MEDIA_DIRS)
-            + "）下的文件与根目录的 style_reference 风格参考图不可直接写入、覆盖或删除，媒体只经生成与编辑工具写入。"
-            "删除未引用文件走 mcp__arcreel__delete_project_file，文件移入项目回收站，可用 "
-            "mcp__arcreel__restore_trash_record 恢复。"
+            + ", ".join(f"{name}/" for name in AGENT_PROTECTED_MEDIA_DIRS)
+            + ") and the style_reference image in the root cannot be written, overwritten or deleted directly; "
+            "media is only written by the generation and editing tools. "
+            "Delete unreferenced files with mcp__arcreel__delete_project_file; the file moves to the project trash "
+            "and can be restored with mcp__arcreel__restore_trash_record."
         ),
         sandbox_subpaths=(*AGENT_PROTECTED_MEDIA_DIRS, *AGENT_PROTECTED_MEDIA_FILES),
     ),
@@ -842,8 +856,9 @@ AgentAccessPolicy.PROTECTED_WRITE_RULES = (
         name="versions",
         matches=AgentAccessPolicy._is_protected_versions,
         deny_message=(
-            "访问被拒绝：versions/ 是版本历史，不可直接写入、覆盖或删除；版本记录与快照只经版本管理维护。"
-            "切换视频版本走 mcp__arcreel__select_video_version。"
+            "Access denied: versions/ is the version history and cannot be written, overwritten or deleted "
+            "directly; version records and snapshots are only maintained by version management. "
+            "Switch video versions with mcp__arcreel__select_video_version."
         ),
         sandbox_subpaths=("versions",),
     ),
@@ -853,13 +868,13 @@ AgentAccessPolicy.PROTECTED_WRITE_RULES = (
             target, bases, filenames=AgentAccessPolicy._PROTECTED_SCRIPT_PLAN_FILENAMES_NORM
         ),
         deny_message=(
-            "访问被拒绝：正式脚本规划（"
+            "Access denied: the final script plan ("
             + " / ".join(sorted(AGENT_PROTECTED_SCRIPT_PLAN_FILENAMES))
-            + "）不可用 Write/Edit 直改。"
-            "这些文件与 Web 端保存、迁移读改写、重生成共享一把文件锁，而 Write/Edit 取不到这把锁，"
-            "直改会与并发的保存互相丢失更新。"
-            "请先用 mcp__arcreel__get_script_plan_content 读取脚本规划与 revision，"
-            "再用 mcp__arcreel__patch_script_plan 提交增量修改。"
+            + ") cannot be edited directly with Write/Edit. "
+            "These files share a file lock with web saves, migration read-modify-write and regeneration, and "
+            "Write/Edit cannot take that lock, so direct edits and concurrent saves would lose each other's updates. "
+            "First read the script plan and its revision with mcp__arcreel__get_script_plan_content, "
+            "then submit incremental changes with mcp__arcreel__patch_script_plan."
         ),
         sandbox_subpaths=("drafts",),
     ),

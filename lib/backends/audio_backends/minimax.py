@@ -46,7 +46,7 @@ def _decode_audio(payload: object) -> bytes:
     base = base if isinstance(base, dict) else {}
     code = base.get("status_code")
     if code not in (None, 0):
-        raise RuntimeError(f"MiniMax 语音合成失败 status_code={code}: {base.get('status_msg', '')}".strip())
+        raise RuntimeError(f"MiniMax speech synthesis failed status_code={code}: {base.get('status_msg', '')}".strip())
     data = body.get("data")
     data = data if isinstance(data, dict) else {}
     audio_hex = data.get("audio")

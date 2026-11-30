@@ -201,7 +201,7 @@ def _task_failure(task: Any, request: VideoGenerationRequest) -> str | None:
     rejection = _input_image_rejection(request, getattr(error, "code", None), getattr(error, "message", None))
     if rejection is not None:
         raise rejection
-    return f"Ark 视频生成失败(status={task.status}): {error or 'Unknown error'}"
+    return f"Ark video generation failed (status={task.status}): {error or 'Unknown error'}"
 
 
 class ArkVideoBackend(VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):

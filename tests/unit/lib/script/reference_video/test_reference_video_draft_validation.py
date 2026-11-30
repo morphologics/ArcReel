@@ -65,7 +65,7 @@ class TestUnitText:
     def test_speaker_limit(self, limit, blocked):
         text = "门开了\n@[李明]{走。}\n@[王五]{好。}"
         if blocked:
-            with pytest.raises(DraftViolation, match="说话人数 2 超过模型参考音频段数上限 1") as exc:
+            with pytest.raises(DraftViolation, match="has 2 speakers, above the model limit of 1 reference audio clips") as exc:
                 validate_unit_text("unit E1U01", text, PROJECT, max_refs=None, max_speakers=limit)
             assert exc.value.code == "speakers_over_limit"
             assert exc.value.label == "unit E1U01"

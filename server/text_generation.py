@@ -101,8 +101,9 @@ logger = logging.getLogger(__name__)
 MAX_INSTRUCTIONS_LEN = 4000
 
 SCOPE_REMOVED_MESSAGE = (
-    "scope 参数已取消：generate_episode_script 默认只编写正式脚本中全部待编写的条目；"
-    "要覆盖已有提示词的条目，请用 entry_ids 点名这些条目并传 rewrite=true；要整集重做，请重跑脚本规划并重新完成内容确认。"
+    "the scope parameter has been removed: generate_episode_script by default authors only the entries of the final "
+    "script that are still pending; to overwrite entries that already have prompts, name them in entry_ids and pass "
+    "rewrite=true; to redo the whole episode, re-run script planning and confirm the content again."
 )
 
 
@@ -179,10 +180,10 @@ class PromptOverwriteRequiredError(TextGenerationError):
 def _prompt_overwrite_error(episode_label: str, exc: PromptOverwriteRequired) -> PromptOverwriteRequiredError:
     overwrite = prompt_overwrite_with_text(exc.overwrite.to_dict(), translate)
     return PromptOverwriteRequiredError(
-        f"⚠️ {episode_label} 的显式重写需要用户确认覆盖，本次未调用文本模型、未写入。\n{overwrite['text']}\n"
-        "须先把上面的丢失清单原文转述给用户，得到明确同意后，再以 "
-        "overwrite_revision=params.prompt_overwrite.revision 重新调用；"
-        "正式脚本在此期间又有变化时会按新清单再次拒绝。",
+        f"⚠️ The explicit rewrite of {episode_label} needs the user to confirm the overwrite; the text model was not called and nothing was written.\n{overwrite['text']}\n"
+        "First relay the loss list above to the user verbatim; after explicit consent, call again with "
+        "overwrite_revision=params.prompt_overwrite.revision. "
+        "If the final script changes again in the meantime, the call is refused again with a new list.",
         overwrite,
     )
 
@@ -214,13 +215,13 @@ class ScriptOverwriteRequiredError(TextGenerationError):
         self.overwrite = overwrite
 
 
-_PRESERVED_PLAN = "原规划已保留。待确认时可继续编辑，也可调整指令后重新生成。"
+_PRESERVED_PLAN = "The original plan was kept. While it awaits confirmation you can keep editing it, or adjust the instructions and generate again."
 
 
 def _generation_issues(issues: list[DraftViolation], baseline: str | None) -> str:
     if not issues:
         return ""
-    report = "\n确认阻断项：\n" + "\n".join(f"- [{issue.code}] {issue}" for issue in issues)
+    report = "\nConfirmation blockers:\n" + "\n".join(f"- [{issue.code}] {issue}" for issue in issues)
     if baseline is not None:
         raise TextGenerationError(f"{_PRESERVED_PLAN}{report}")
     return report
@@ -278,11 +279,11 @@ async def _commit_generated_plan(
     latest = await run_noninterruptible_sync(projects.load_project, project_name)
     capability_inputs = plan_capability_inputs(latest)
     capabilities = await run_noninterruptible_async(resolve_plan_capabilities(latest, resolver))
-    preserved = f"。{_PRESERVED_PLAN}" if formal_baseline is not None else "，请重新生成。"
+    preserved = f". {_PRESERVED_PLAN}" if formal_baseline is not None else "; please generate again."
 
     def check_capabilities(current: dict[str, Any]) -> None:
         if plan_capability_inputs(current) != capability_inputs or script_review.script_plan_kind(current) != kind:
-            raise TextGenerationError(f"视频模型配置已变化{preserved}")
+            raise TextGenerationError(f"The video model configuration has changed{preserved}")
 
     def commit() -> tuple[ScriptPlanValidation, str]:
         path = script_review.script_plan_path(project_path, project, episode)
@@ -294,7 +295,7 @@ async def _commit_generated_plan(
             try:
                 script_review.assert_base_fingerprint(path, formal_baseline)
             except script_review.ScriptPlanWriteConflict as exc:
-                raise TextGenerationError(f"formal_revision_conflict: {exc}。{_PRESERVED_PLAN}") from exc
+                raise TextGenerationError(f"formal_revision_conflict: {exc}. {_PRESERVED_PLAN}") from exc
             variant = plan_variant(kind)
             key = variant.plan_items_key
             id_field = entry_id_field(kind)
@@ -303,7 +304,7 @@ async def _commit_generated_plan(
             validation_source = read_episode_plan_source(project_path, current, episode)
             if formal_baseline is not None:
                 if validation_source.text is None and validation_source.problem is None:
-                    raise TextGenerationError(f"本集缺少原文。{_PRESERVED_PLAN}")
+                    raise TextGenerationError(f"This episode has no source text. {_PRESERVED_PLAN}")
                 retained = _retain_ids_for_identical_plan(path, content, kind)
             else:
                 retained = False
@@ -318,7 +319,7 @@ async def _commit_generated_plan(
 
                 def record_ids(locked_project: dict[str, Any]) -> None:
                     if pm.episode_item_id_floor(project_name, locked_project, episode) != floor:
-                        raise TextGenerationError(f"本集的条目编号已变化{preserved}")
+                        raise TextGenerationError(f"The entry numbering of this episode has changed{preserved}")
                     entry = find_episode(locked_project, episode)
                     if entry is not None:
                         raise_item_id_high_water(entry, issuer.last)
@@ -355,7 +356,7 @@ async def _commit_generated_plan(
                 raise
             except Exception as exc:
                 if formal_baseline is not None:
-                    raise UnexpectedTextGenerationError(f"{exc}。{_PRESERVED_PLAN}") from exc
+                    raise UnexpectedTextGenerationError(f"{exc}. {_PRESERVED_PLAN}") from exc
                 raise
             return validation, report
 
@@ -384,7 +385,7 @@ def _instructions(value: Any) -> str | None:
         raise TextGenerationError("❌ Invalid parameter: instructions must be text")
     if len(value) > MAX_INSTRUCTIONS_LEN:
         raise TextGenerationError(
-            f"❌ 参数错误：instructions 过长（{len(value)} 字符，上限 {MAX_INSTRUCTIONS_LEN}），请精简后重试"
+            f"❌ Invalid parameter: instructions too long ({len(value)} characters, limit {MAX_INSTRUCTIONS_LEN}); shorten them and try again"
         )
     return value.strip() or None
 
@@ -407,7 +408,7 @@ def video_facts_failure_text(failure: VideoRequestFactsFailure) -> str:
     问题码与参数就是失败契约，与预检、执行同码。
     """
     params: dict[str, Any] = failure.parameters()
-    return f"❌ {translate(failure.code, **params)}（{failure.summary()}）"
+    return f"❌ {translate(failure.code, **params)} ({failure.summary()})"
 
 
 async def fetch_storyboard_durations(
@@ -446,13 +447,13 @@ def _parse_script_plan_json(response_text: str, model: type[BaseModel], *, label
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:
-        raise ValueError(f"{label} JSON 解析失败: {e}") from e
+        raise ValueError(f"{label}: JSON parse failed: {e}") from e
     if not isinstance(data, dict):
-        raise ValueError(f"{label}结构异常：顶层应为对象 {top_shape}")
+        raise ValueError(f"{label} has an invalid structure: top level must be an object {top_shape}")
     try:
         return model.model_validate(data).model_dump()
     except ValidationError as e:
-        raise ValueError(f"{label}结构校验失败: {e}") from e
+        raise ValueError(f"{label}: structure validation failed: {e}") from e
 
 
 def _parse_normalized_content(response_text: str, model: type[BaseModel]) -> dict:
@@ -491,7 +492,7 @@ class OperationNotAdmittedError(TextGenerationError):
 def _refusal_text(reason: AdmissionReason | None, episode: int | None, detail: str = "") -> str:
     where = translate("operation_episode", episode=episode) if episode is not None else translate("operation_project")
     code = reason.value if reason is not None else "refused"
-    text = f"⏸️ {translate(f'operation_{code}', where=where)}（{code}）。"
+    text = f"⏸️ {translate(f'operation_{code}', where=where)} ({code})."
     return f"{text}{detail}" if detail else text
 
 
@@ -509,10 +510,12 @@ def _ad_overwrite_error(
     rendered = script_review.overwrite_with_text(overwrite.to_dict(), translate)
     assert rendered is not None
     return ScriptOverwriteRequiredError(
-        f"⚠️ {episode_label} 的整份重做会替换已有的正式脚本，需要用户确认覆盖，本次未调用文本模型、未写入。\n"
+        f"⚠️ A full redo of {episode_label} would replace the existing final script and needs the user to confirm "
+        "the overwrite; the text model was not called and nothing was written.\n"
         f"{rendered['text']}\n"
-        "须先把上面的丢失清单原文转述给用户，得到明确同意后，再以 regenerate=true、"
-        "overwrite_revision=params.script_overwrite.revision 重新调用；正式脚本在此期间又有变化时会按新清单再次拒绝。",
+        "First relay the loss list above to the user verbatim; after explicit consent, call again with "
+        "regenerate=true and overwrite_revision=params.script_overwrite.revision. If the final script changes again "
+        "in the meantime, the call is refused again with a new list.",
         rendered,
     )
 
@@ -592,7 +595,7 @@ def prompt_authoring_preflight(
                 episode, entry_ids=entry_ids, rewrite=rewrite, overwrite_revision=overwrite_revision
             )
         except PromptAuthoringTargetError as exc:
-            raise TextGenerationError(f"❌ 编写范围无效: {exc}") from exc
+            raise TextGenerationError(f"❌ Invalid authoring scope: {exc}") from exc
         except PromptOverwriteRequired as exc:
             raise _prompt_overwrite_error(
                 describe_episode_for_agent(projects.load_project(project_path.name), episode), exc
@@ -606,7 +609,7 @@ def script_plan_preflight(project_path: Path, project: Mapping[str, Any], episod
 def _canonical_plan_source(project_path: Path, project: Mapping[str, Any], episode: int, source: str | None) -> str:
     canonical = episode_source_relpath(episode)
     if source is not None and source != canonical:
-        raise TextGenerationError(f"source 仅接受本集规范集原文路径 {canonical}")
+        raise TextGenerationError(f"source only accepts the canonical source path of this episode: {canonical}")
     current = read_episode_plan_source(project_path, project, episode)
     require_admitted(
         "prepare_script_plan",
@@ -659,7 +662,7 @@ async def generate_episode_script(
             prompt = await generator.build_prompt(
                 episode, instructions=instructions, entry_ids=request.entry_ids, rewrite=request.rewrite
             )
-            return TextGenerationResult(f"DRY RUN — 以下是将发送给文本模型的 Prompt:\n\n{prompt}")
+            return TextGenerationResult(f"DRY RUN — this is the prompt that would be sent to the text model:\n\n{prompt}")
 
         generator = await ScriptGenerator.create(
             project_path,
@@ -684,9 +687,9 @@ async def generate_episode_script(
         )
     except AdScriptRejected as exc:
         raise AdScriptRejectedError(
-            f"❌ {await _describe(projects, project_name, episode)} 的 AI 生成脚本不合规，本次未写入正式脚本、未登记资产：\n"
+            f"❌ The AI-generated script for {await _describe(projects, project_name, episode)} is invalid; no final script was written and no assets were registered:\n"
             + "\n".join(f"   - {problem}" for problem in exc.problems)
-            + "\n   可以带上针对这些问题的附加指令重新生成。",
+            + "\n   You can regenerate with extra instructions addressing these problems.",
             exc.problems,
         ) from exc
     except AdScriptOverwriteRequired as exc:
@@ -696,34 +699,35 @@ async def generate_episode_script(
     except PromptAuthoringUnitRejected as exc:
         raise PromptAuthoringInputError(str(exc), code=exc.code, params=exc.params) from exc
     except PromptAuthoringTargetError as exc:
-        raise TextGenerationError(f"❌ 编写范围无效: {exc}") from exc
+        raise TextGenerationError(f"❌ Invalid authoring scope: {exc}") from exc
     except VideoRequestFactsError as exc:
         raise VideoRequestFactsUnavailableError(exc.failure) from exc
     except FileNotFoundError as exc:
-        raise TextGenerationError(f"❌ 文件错误: {exc}") from exc
+        raise TextGenerationError(f"❌ File error: {exc}") from exc
     skipped_note = (
-        f"\n   视觉层已齐、补缺未改动的条目: {'、'.join(skipped)}（要覆盖请传 rewrite=true）" if skipped else ""
+        f"\n   Entries left unchanged (visual layer already complete): {', '.join(skipped)} (pass rewrite=true to overwrite)" if skipped else ""
     )
     if not rewritten and formal_existed and not request.regenerate:
         redo = (
             "to redo the whole script, pass regenerate=true" if generator.content_mode == "ad" else "to redo the whole episode, rerun script planning and confirm again"
         )
         return TextGenerationResult(
-            f"✅ {describe_episode_for_agent(generator.project_json, episode)} 没有待编写的条目，"
-            f"未调用文本模型，正式脚本未改动: {result_path.relative_to(project_path).as_posix()}{skipped_note}\n"
-            f"   要覆盖已有视觉层请用 entry_ids 点名并传 rewrite=true；{redo}。",
+            f"✅ {describe_episode_for_agent(generator.project_json, episode)} has no entries waiting to be written; "
+            f"the text model was not called and the final script is unchanged: "
+            f"{result_path.relative_to(project_path).as_posix()}{skipped_note}\n"
+            f"   To overwrite an existing visual layer, name it in entry_ids and pass rewrite=true; {redo}.",
             no_pending_authoring=True,
         )
-    rewritten_note = "、".join(rewritten) if rewritten else "whole script generated"
-    status = "部分完成" if failed_units else "生成完成"
+    rewritten_note = ", ".join(rewritten) if rewritten else "whole script generated"
+    status = "partially complete" if failed_units else "complete"
     summary = (
-        f"✅ 剧本{status}: {result_path.relative_to(project_path).as_posix()}\n"
-        f"   本次编写条目: {rewritten_note}{skipped_note}"
+        f"✅ Script generation {status}: {result_path.relative_to(project_path).as_posix()}\n"
+        f"   Entries written this time: {rewritten_note}{skipped_note}"
     )
     if registered:
         labels = {asset_type: spec.label_zh for asset_type, spec in ASSET_SPECS.items()}
-        summary += "\n   本次登记的新资产（待生成）: " + "、".join(
-            f"{labels.get(asset['type'], asset['type'])}「{asset['name']}」" for asset in registered
+        summary += "\n   New assets registered this time (to be generated): " + ", ".join(
+            f"{labels.get(asset['type'], asset['type'])} \"{asset['name']}\"" for asset in registered
         )
     warnings = await asyncio.to_thread(_rewritten_mention_warnings, projects, project_name, result_path, rewritten)
     summary += _unbound_mentions_note(warnings)
@@ -786,18 +790,19 @@ async def confirm_script_review(
             overwrite = script_review.overwrite_with_text(exc.overwrite, translate)
             loss_text = overwrite["text"] if overwrite is not None else ""
             raise ScriptOverwriteRequiredError(
-                f"⚠️ {await _describe(projects, project_name, episode)} 需要用户确认覆盖，本次未写入。\n{loss_text}\n"
-                "须先把上面的丢失清单原文转述给用户，得到明确同意后，再以 "
-                "overwrite_revision=params.script_overwrite.revision 重新确认；"
-                "正式脚本在此期间又有变化时会按新清单再次拒绝。",
+                f"⚠️ {await _describe(projects, project_name, episode)} needs the user to confirm the overwrite; nothing was written.\n{loss_text}\n"
+                "First relay the loss list above to the user verbatim; after explicit consent, confirm again with "
+                "overwrite_revision=params.script_overwrite.revision. "
+                "If the final script changes again in the meantime, the call is refused again with a new list.",
                 overwrite,
             ) from exc
         if exc.problem is not None:
             raise VideoRequestFactsUnavailableError(exc.problem) from exc
-        raise TextGenerationError(f"❌ 无法完成 script_plan 内容确认（{exc.code}）：{exc.message or exc.code}") from exc
+        raise TextGenerationError(f"❌ Could not confirm the script_plan content ({exc.code}): {exc.message or exc.code}") from exc
     return TextGenerationResult(
-        f"✅ {await _describe(projects, project_name, episode)} 的 script_plan 已确认并整份转为正式脚本，全部分镜待编写，"
-        f"prompt_authoring 视觉生成已放行（status={state['status']}）"
+        f"✅ The script_plan of {await _describe(projects, project_name, episode)} is confirmed and was converted "
+        f"into the final script as a whole; all shots are waiting to be written, "
+        f"prompt_authoring visual generation is now allowed (status={state['status']})"
     )
 
 
@@ -850,7 +855,7 @@ async def generate_drama_script_plan(
 
         if request.dry_run:
             return TextGenerationResult(
-                f"DRY RUN — 以下是将发送给文本模型的 Prompt:\n\n{prompt}\n\nPrompt 长度: {len(prompt)} 字符"
+                f"DRY RUN — this is the prompt that would be sent to the text model:\n\n{prompt}\n\nPrompt length: {len(prompt)} characters"
             )
 
         script_plan_path = episode_drafts_dir(project_path, episode) / SCRIPT_PLAN_FILENAMES["drama"]
@@ -897,8 +902,8 @@ async def generate_drama_script_plan(
     except VideoRequestFactsError as exc:
         raise VideoRequestFactsUnavailableError(exc.failure) from exc
     except Exception as exc:
-        preserved = f"。{_PRESERVED_PLAN}" if formal_baseline is not None else ""
-        raise UnexpectedTextGenerationError(f"generate_script_plan 失败: {exc}{preserved}") from exc
+        preserved = f". {_PRESERVED_PLAN}" if formal_baseline is not None else ""
+        raise UnexpectedTextGenerationError(f"generate_script_plan failed: {exc}{preserved}") from exc
 
 
 async def fetch_reference_split_caps(
@@ -974,7 +979,7 @@ def render_soft_violation_lines(soft_violations: list[SoftViolation]) -> list[st
     for soft in soft_violations:
         rendered = translate(soft.code, **soft.params)
         if soft.code == WARN_UNIT_WITHOUT_SCENE:
-            lines.append(f"unit {soft.item_id}：{rendered}")
+            lines.append(f"unit {soft.item_id}: {rendered}")
             continue
         if (soft.code, rendered) in seen:
             continue
@@ -991,17 +996,17 @@ def soft_violation_entries(soft_violations: list[SoftViolation]) -> list[dict[st
     ]
 
 
-SOFT_VIOLATION_NOTE_COMMITTED = "产物已落盘"
+SOFT_VIOLATION_NOTE_COMMITTED = "the output has been saved"
 
 
 def render_soft_violation_section(soft_violations: list[str], *, note: str) -> str:
     if not soft_violations:
         return ""
-    return f"\n⚠️ 降级提示（不阻断，{note}）:\n" + "\n".join(f"- {line}" for line in soft_violations)
+    return f"\n⚠️ Degradation notes (non-blocking, {note}):\n" + "\n".join(f"- {line}" for line in soft_violations)
 
 
 def drama_script_plan_result_text(script_plan_path: Path, scenes: list[dict]) -> str:
-    return f"✅ 规范化剧本生成（结构化内容）已保存: {script_plan_path}\n📊 生成统计: {len(scenes)} 个分镜"
+    return f"✅ Normalized script generated (structured content) and saved: {script_plan_path}\n📊 Stats: {len(scenes)} shots"
 
 
 def narration_script_plan_result_text(script_plan_path: Path, segments: list[dict]) -> str:
@@ -1009,9 +1014,9 @@ def narration_script_plan_result_text(script_plan_path: Path, segments: list[dic
     total_seconds = sum(int(segment.get("duration_seconds") or 0) for segment in segments)
     break_count = sum(1 for segment in segments if segment.get("segment_break"))
     return (
-        f"✅ 旁白/解说分镜拆分（结构化 script_plan）已保存: {script_plan_path}\n"
-        f"📊 生成统计: {len(segments)} 个分镜 / {total_chars} 字，"
-        f"预计总时长 {total_seconds} 秒；segment_break 标记 {break_count} 个"
+        f"✅ Narration shots split (structured script_plan) and saved: {script_plan_path}\n"
+        f"📊 Stats: {len(segments)} shots / {total_chars} characters, "
+        f"estimated total duration {total_seconds} s; {break_count} segment_break markers"
     )
 
 
@@ -1019,9 +1024,9 @@ def reference_result_text(script_plan_path: Path, units: list[dict], soft_violat
     total_seconds = sum(int(u.get("duration_seconds") or 0) for u in units)
     max_unit_refs = max(len(extract_mentions(str(u.get("text") or ""))) for u in units)
     text = (
-        f"✅ 视频单元拆分（结构化 script_plan）已保存: {script_plan_path}\n"
-        f"📊 生成统计: {len(units)} 个 unit，总时长 {total_seconds} 秒；"
-        f"单 unit `@` 提及最多 {max_unit_refs} 个"
+        f"✅ Video units split (structured script_plan) and saved: {script_plan_path}\n"
+        f"📊 Stats: {len(units)} units, total duration {total_seconds} s; "
+        f"at most {max_unit_refs} `@` mentions in a single unit"
     )
     return text + render_soft_violation_section(soft_violations, note=SOFT_VIOLATION_NOTE_COMMITTED)
 
@@ -1090,7 +1095,7 @@ async def generate_reference_script_plan(
 
         if request.dry_run:
             return TextGenerationResult(
-                f"DRY RUN — 以下是将发送给文本模型的 Prompt:\n\n{prompt}\n\nPrompt 长度: {len(prompt)} 字符"
+                f"DRY RUN — this is the prompt that would be sent to the text model:\n\n{prompt}\n\nPrompt length: {len(prompt)} characters"
             )
 
         formal_script_plan_path = script_review.official_reference_script_plan_path(project_path, episode)
@@ -1148,8 +1153,8 @@ async def generate_reference_script_plan(
     except VideoRequestFactsError as exc:
         raise VideoRequestFactsUnavailableError(exc.failure) from exc
     except Exception as exc:
-        preserved = f"。{_PRESERVED_PLAN}" if formal_baseline is not None else ""
-        raise UnexpectedTextGenerationError(f"generate_script_plan 失败: {exc}{preserved}") from exc
+        preserved = f". {_PRESERVED_PLAN}" if formal_baseline is not None else ""
+        raise UnexpectedTextGenerationError(f"generate_script_plan failed: {exc}{preserved}") from exc
 
 
 async def generate_narration_script_plan(
@@ -1199,7 +1204,7 @@ async def generate_narration_script_plan(
 
         if request.dry_run:
             return TextGenerationResult(
-                f"DRY RUN — 以下是将发送给文本模型的 Prompt:\n\n{prompt}\n\nPrompt 长度: {len(prompt)} 字符"
+                f"DRY RUN — this is the prompt that would be sent to the text model:\n\n{prompt}\n\nPrompt length: {len(prompt)} characters"
             )
 
         script_plan_path = narration_script_plan_path(project_path, episode)
@@ -1252,5 +1257,5 @@ async def generate_narration_script_plan(
     except VideoRequestFactsError as exc:
         raise VideoRequestFactsUnavailableError(exc.failure) from exc
     except Exception as exc:
-        preserved = f"。{_PRESERVED_PLAN}" if formal_baseline is not None else ""
-        raise UnexpectedTextGenerationError(f"generate_script_plan 失败: {exc}{preserved}") from exc
+        preserved = f". {_PRESERVED_PLAN}" if formal_baseline is not None else ""
+        raise UnexpectedTextGenerationError(f"generate_script_plan failed: {exc}{preserved}") from exc

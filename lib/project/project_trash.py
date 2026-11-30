@@ -485,7 +485,7 @@ def _notify(project_dir: Path) -> None:
 def _checked_rel(rel: str) -> str:
     path = PurePosixPath(rel)
     if not rel or "\\" in rel or path.is_absolute() or any(part in {"", ".", ".."} for part in rel.split("/")):
-        raise ValueError(f"非法的项目内路径: {rel!r}")
+        raise ValueError(f"Invalid project-relative path: {rel!r}")
     return rel
 
 

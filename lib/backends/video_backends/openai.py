@@ -328,7 +328,7 @@ class OpenAIVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
             poll_fn=lambda: client.videos.retrieve(video_id),
             is_done=lambda v: _video_status(v) in TERMINAL_PROVIDER_STATUSES,
             is_failed=lambda v: (
-                f"Sora 视频生成失败: {_video_error_message(v)}"
+                f"Sora video generation failed: {_video_error_message(v)}"
                 if _video_status(v) is ProviderJobStatus.FAILED
                 else None
             ),

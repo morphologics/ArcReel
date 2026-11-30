@@ -81,7 +81,7 @@ def _tts_admission_problem(admission: SpeechAdmission) -> GenerationProblem | No
         first = admission.problems[0]
         return GenerationProblem(
             code=first.code.value,
-            detail=f"unit {admission.unit_id} 发声准入未通过：{first.reason.value}",
+            detail=f"unit {admission.unit_id} did not pass speech admission: {first.reason.value}",
             action=(
                 GenerationAction.REPLAN_UNIT if first.action.value == "replan_unit" else GenerationAction.FIX_INPUT
             ),
@@ -90,13 +90,13 @@ def _tts_admission_problem(admission: SpeechAdmission) -> GenerationProblem | No
     if admission.mode is not SpeechMode.NARRATOR_VOICEOVER:
         return GenerationProblem(
             code="tts_not_applicable",
-            detail=f"unit {admission.unit_id} 的发声不属于叙述旁白，不产出 TTS",
+            detail=f"the speech of unit {admission.unit_id} is not narration, no TTS is produced",
             action=GenerationAction.NONE,
         )
     if not canonical_narration_text(admission.preparation):
         return GenerationProblem(
             code=GenerationProblemCode.UNIT_REQUEST_INVALID,
-            detail=f"unit {admission.unit_id} 没有可合成的旁白文本",
+            detail=f"unit {admission.unit_id} has no narration text to synthesize",
             action=GenerationAction.FIX_INPUT,
         )
     return None

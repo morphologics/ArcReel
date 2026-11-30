@@ -64,10 +64,10 @@ def _ensure_audio_body(resp: httpx.Response) -> bytes:
     """取出响应里的音频字节；空响应或 JSON、文本响应抛 RuntimeError，不落成产物。"""
     content_type = resp.headers.get("content-type", "").lower()
     if content_type.startswith(("application/json", "text/")):
-        raise RuntimeError(f"xAI 语音合成返回了非音频响应：{content_type}")
+        raise RuntimeError(f"xAI speech synthesis returned a non-audio response: {content_type}")
     audio = resp.content
     if not audio:
-        raise RuntimeError("xAI 语音合成返回空响应体")
+        raise RuntimeError("xAI speech synthesis returned an empty response body")
     return audio
 
 
@@ -97,7 +97,7 @@ class GrokAudioBackend:
         endpoint_profile("grok-tts", self._model).validate(request.voice, request.speed)
         audio = await self._request_speech(request)
         await run_noninterruptible_sync(request.output_path.write_bytes, audio)
-        logger.info("xAI 语音合成完成: %s", request.output_path)
+        logger.info("xAI speech synthesis complete: %s", request.output_path)
         return AudioSynthesisResult(
             provider=PROVIDER_GROK,
             model=self._model,
@@ -116,7 +116,7 @@ class GrokAudioBackend:
         if request.speed is not None:
             payload["speed"] = request.speed
         logger.info(
-            "调用 %s 语音合成 API model=%s voice=%s codec=%s chars=%d",
+            "Calling %s speech synthesis API model=%s voice=%s codec=%s chars=%d",
             self.name,
             self._model,
             request.voice,

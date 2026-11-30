@@ -101,23 +101,23 @@ async def list_pending_assets(
             user_id=caller.user_id,
         )
         pending = [*plan.target_ids, *(item.unit_id for item in plan.preflight.items)]
-        where = f"{describe_episode_for_agent(project, value.episode_id)}引用的" if value.episode_id is not None else ""
+        where = f" referenced by {describe_episode_for_agent(project, value.episode_id)}" if value.episode_id is not None else ""
         types = (value.type,) if value.type else ALL_TYPES
         lines: list[str] = []
         for asset_type in types:
             label = ASSET_SPECS[asset_type].label_zh
             of_type = [unit_id for unit_id in pending if plan.units[unit_id].asset_type == asset_type]
             if not of_type:
-                lines.append(f"✅ 项目 '{scope.project_name}' {where}{label}都已有资产图")
+                lines.append(f"✅ Project '{scope.project_name}': all {label} assets{where} already have asset images")
                 continue
-            lines.append(f"\n📋 {where}待生成的{label} ({len(of_type)} 个):")
+            lines.append(f"\n📋 {label} assets{where} pending generation ({len(of_type)}):")
             for unit_id in of_type:
                 unit = plan.units[unit_id]
-                kind = f"（{unit.owner} 的衍生）" if unit.is_derivative else ""
+                kind = f" (derivative of {unit.owner})" if unit.is_derivative else ""
                 generating = " (generating)" if unit_id in plan.generating else ""
                 lines.append(f"  {_EMOJI[asset_type]} {unit.name}{kind}{generating} — {_preview(unit.description)}")
         if not value.type and not pending:
-            lines.append(f"\n✅ 项目 '{scope.project_name}' {where}资产均已有资产图")
+            lines.append(f"\n✅ Project '{scope.project_name}': all assets{where} already have asset images")
         return ToolOutcome(value="\n".join(lines))
     except AssetBatchEpisodeNotFound as exc:
         return tool_problem(str(exc), code="episode_not_found", params={"episode_id": exc.episode_id})

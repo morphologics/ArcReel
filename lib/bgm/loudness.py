@@ -59,7 +59,7 @@ async def measure_integrated_loudness(
         raise LoudnessMeasurementError("Loudness measurement timed out") from None
     stderr = result.stderr.decode(errors="replace")
     if result.returncode != 0:
-        raise LoudnessMeasurementError(f"ffmpeg 退出码 {result.returncode}：{stderr.strip()[-500:]}")
+        raise LoudnessMeasurementError(f"ffmpeg exit code {result.returncode}: {stderr.strip()[-500:]}")
     return parse_integrated_loudness(stderr)
 
 

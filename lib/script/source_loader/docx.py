@@ -39,4 +39,4 @@ class DocxExtractor:
         except CorruptFileError:
             raise
         except Exception as exc:
-            raise CorruptFileError(filename=path.name, reason=f"DOCX 解析失败: {exc}") from exc
+            raise CorruptFileError(filename=path.name, reason=f"DOCX parsing failed: {exc}") from exc

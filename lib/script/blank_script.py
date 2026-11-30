@@ -38,7 +38,7 @@ def start_blank_script(pm: ProjectManager, project_name: str, episode: int) -> s
     """
     project = pm.load_project(project_name)
     if find_episode(project, episode) is None:
-        raise BlankScriptError("episode_not_found", f"集（id={episode}）不在分集账本里")
+        raise BlankScriptError("episode_not_found", f"Episode (id={episode}) is not in the episode ledger")
     project_path = pm.get_project_path(project_name)
     plan_path = script_review.script_plan_path(project_path, project, episode)
 
@@ -53,12 +53,12 @@ def start_blank_script(pm: ProjectManager, project_name: str, episode: int) -> s
         resolver = active_artifact_currency_resolver(project_path, project)
         key = ArtifactKey.episode_script(episode)
         if resolver.resolve_usable_entry(key, artifact_path=f"scripts/{filename}") is not None:
-            raise BlankScriptError("formal_script_exists", f"集（id={episode}）已有正式脚本 scripts/{filename}")
+            raise BlankScriptError("formal_script_exists", f"Episode (id={episode}) already has a formal script scripts/{filename}")
 
         def _drop_review(p: dict[str, Any]) -> None:
             entry = find_episode(p, episode)
             if entry is None:
-                raise BlankScriptError("episode_not_found", f"集（id={episode}）不在分集账本里")
+                raise BlankScriptError("episode_not_found", f"Episode (id={episode}) is not in the episode ledger")
             entry.pop(script_review.REVIEW_FIELD, None)
 
         pm.save_script(project_name, build_blank_script(project, episode), filename, project_update=_drop_review)

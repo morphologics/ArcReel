@@ -332,7 +332,7 @@ class ObjectContentStorage:
         try:
             await run_noninterruptible_async(self.settle())
         except Exception:
-            logger.warning("正式提交结算失败，下次启动时补做 attempt=%s", self.attempt_id, exc_info=True)
+            logger.warning("Formal commit settlement failed; it will be redone at next startup attempt=%s", self.attempt_id, exc_info=True)
         finally:
             _LIVE_ATTEMPTS.discard(self.attempt_id)
 
@@ -525,7 +525,7 @@ async def _delete_orphan(
         if exc.kind != "not_found":
             row.last_error = f"{exc.kind}:{exc.code}"[:128]
             row.next_attempt_at = now + _retry_delay(row.delete_attempts)
-            logger.info("正式素材对象删除失败，稍后重试 object=%s reason=%s", row.id, row.last_error)
+            logger.info("Failed to delete a formal material object; will retry later object=%s reason=%s", row.id, row.last_error)
             return False
     row.state = "deleted"
     row.deleted_at = now
@@ -783,7 +783,7 @@ async def retiring_project_references(
                 _trash_uses(project_path, uses)
             except Exception:
                 logger.warning(
-                    "收尾项目时读不出回收站记录，只按版本历史补登引用 project=%s", project_name, exc_info=True
+                    "Could not read trash records while finalizing the project; re-registering references from version history only project=%s", project_name, exc_info=True
                 )
             bridge.run(_add_holder_uses(session, project_name, uses))
 
@@ -930,7 +930,7 @@ async def retain_formal_objects(
         try:
             deleted += await reconcile_and_collect(project_dir.name, project_dir, session_factory)
         except Exception:
-            logger.warning("重算项目的正式对象引用失败 project=%s", project_dir.name, exc_info=True)
+            logger.warning("Failed to recompute the project's formal object references project=%s", project_dir.name, exc_info=True)
     if deleted_projects_dir is None:
         return deleted
     cutoff = (now or utc_now()) - RETENTION - _TOMBSTONE_GRACE

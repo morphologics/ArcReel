@@ -98,7 +98,7 @@ def _parse_stream(body: bytes) -> _Synthesis:
     try:
         text = body.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise _IncompleteStream("响应体不是 UTF-8 文本") from exc
+        raise _IncompleteStream("the response body is not UTF-8 text") from exc
     decoder = json.JSONDecoder()
     audio = bytearray()
     position = 0
@@ -106,30 +106,30 @@ def _parse_stream(body: bytes) -> _Synthesis:
         while position < len(text) and text[position].isspace():
             position += 1
         if position >= len(text):
-            raise _IncompleteStream("流在合成成功结束之前中断")
+            raise _IncompleteStream("the stream broke off before synthesis finished successfully")
         try:
             item, position = decoder.raw_decode(text, position)
         except json.JSONDecodeError as exc:
-            raise _IncompleteStream("流里有残缺的 JSON 对象") from exc
+            raise _IncompleteStream("the stream has an incomplete JSON object") from exc
         if not isinstance(item, dict):
-            raise _IncompleteStream("流里的对象不是 JSON 对象")
+            raise _IncompleteStream("an object in the stream is not a JSON object")
         code = _int_code(item.get("code"))
         if code == _CHUNK_CODE:
             data = item.get("data")
             if data is None:
                 continue
             if not isinstance(data, str):
-                raise _IncompleteStream("音频对象的 data 不是字符串")
+                raise _IncompleteStream("audio object data is not a string")
             try:
                 audio += base64.b64decode(data, validate=True)
             except (binascii.Error, ValueError) as exc:
-                raise _IncompleteStream("音频对象的 data 不是合法 base64") from exc
+                raise _IncompleteStream("audio object data is not valid base64") from exc
             continue
         if code == _SUCCESS_CODE:
             usage = item.get("usage")
             words = _int_code(usage.get("text_words")) if isinstance(usage, dict) else None
             if text[position:].strip():
-                raise _IncompleteStream("合成成功结束对象之后仍有内容")
+                raise _IncompleteStream("content remains after the synthesis success object")
             return _Synthesis(bytes(audio), words if words is not None and words >= 0 else None)
         raise _business_error(code)
 
@@ -158,7 +158,7 @@ def _rejection(response: httpx.Response) -> BadGatewayError:
 
 def _timeout_cause(exc: BaseException | None) -> httpx.TimeoutException | None:
     """替换掉原异常的因果链：只保留「是超时」这一事实供使用记录分类为 ``timeout``，不带底层异常原文。"""
-    return httpx.TimeoutException("语音合成请求超时") if isinstance(exc, httpx.TimeoutException) else None
+    return httpx.TimeoutException("speech synthesis request timed out") if isinstance(exc, httpx.TimeoutException) else None
 
 
 def _not_sent(exc: httpx.RequestError) -> BadGatewayError:
@@ -169,9 +169,9 @@ def _not_sent(exc: httpx.RequestError) -> BadGatewayError:
     底层原文只进日志；本地协议错误的原文可能回显请求头，日志里也只记类型。
     """
     if should_retry_submit(exc):
-        logger.warning("方舟 Agent Plan 语音合成无法建立连接: %s: %s", type(exc).__name__, exc)
+        logger.warning("Ark Agent Plan speech synthesis could not connect: %s: %s", type(exc).__name__, exc)
     else:
-        logger.warning("方舟 Agent Plan 语音合成请求未能发出: %s", type(exc).__name__)
+        logger.warning("Ark Agent Plan speech synthesis request could not be sent: %s", type(exc).__name__)
     return BadGatewayError("ark_agent_plan_tts_unreachable")
 
 
@@ -179,7 +179,7 @@ def _encode_artifact(audio: bytes, *, wrap_wav: bool) -> bytes:
     if not wrap_wav:
         return audio
     if len(audio) % (_PCM_SAMPLE_WIDTH * _PCM_CHANNELS):
-        raise _IncompleteStream("pcm 音频字节数不是整帧")
+        raise _IncompleteStream("pcm audio byte count is not a whole number of frames")
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as wav:
         wav.setnchannels(_PCM_CHANNELS)
@@ -200,10 +200,10 @@ class ArkAgentPlanAudioBackend:
         transport_layer: TransportLayer | None = None,
     ) -> None:
         if api_key is None or not api_key.strip():
-            raise ValueError("请到系统配置页填写方舟 Agent Plan API Key")
+            raise ValueError("Enter a Volcengine Ark Agent Plan API key on the system settings page")
         self._api_key = api_key.strip()
         if not self._api_key.isascii() or not self._api_key.isprintable():
-            raise ValueError("请到系统配置页填写有效的方舟 Agent Plan API Key")
+            raise ValueError("Enter a valid Volcengine Ark Agent Plan API key on the system settings page")
         self._model = model or DEFAULT_MODEL
         self._transport_layer = transport_layer
 
@@ -232,7 +232,7 @@ class ArkAgentPlanAudioBackend:
         except httpx.RequestError as exc:
             raise _not_sent(exc) from _timeout_cause(exc)
         await run_noninterruptible_sync(request.output_path.write_bytes, artifact)
-        logger.info("方舟 Agent Plan 语音合成完成: %s", request.output_path)
+        logger.info("Ark Agent Plan speech synthesis done: %s", request.output_path)
         return AudioSynthesisResult(
             provider=PROVIDER_ARK_AGENT_PLAN,
             model=self._model,
@@ -283,9 +283,9 @@ class ArkAgentPlanAudioBackend:
         try:
             synthesis = await run_noninterruptible_sync(lambda: _parse_stream(resp.content))
             if not synthesis.audio:
-                raise _IncompleteStream("合成成功结束，但没有音频")
+                raise _IncompleteStream("synthesis finished successfully but has no audio")
             artifact = await run_noninterruptible_sync(lambda: _encode_artifact(synthesis.audio, wrap_wav=wrap_wav))
         except _IncompleteStream as exc:
-            logger.warning("方舟 Agent Plan 语音合成结果不完整: %s", exc)
+            logger.warning("Ark Agent Plan speech synthesis result is incomplete: %s", exc)
             raise BadGatewayError("ark_agent_plan_tts_incomplete") from None
         return artifact, synthesis.billed_characters

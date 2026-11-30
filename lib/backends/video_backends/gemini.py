@@ -345,7 +345,7 @@ class GeminiVideoBackend(VideoEndpointCapabilities, EntryBoundCapabilities, Prov
                 metadata,
             )
             if error_detail:
-                raise RuntimeError(f"视频生成失败: {error_detail}")
+                raise RuntimeError(f"Video generation failed: {error_detail}")
             raise RuntimeError("Video generation failed: the API returned an empty result")
 
         generated_video = operation.response.generated_videos[0]

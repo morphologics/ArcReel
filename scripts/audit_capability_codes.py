@@ -353,7 +353,7 @@ def scan_tree(tree: ast.Module, rel: str) -> ConstructionSites:
                 template = MESSAGES[locale].get(code, "")
                 required = _template_fields(template)
                 if absent := required - provided.keys():
-                    sites.missing_params.append(f"{rel}:{node.lineno} ({code}, {locale}) 缺参数 {sorted(absent)}")
+                    sites.missing_params.append(f"{rel}:{node.lineno} ({code}, {locale}) missing parameters {sorted(absent)}")
 
     return sites
 
@@ -372,19 +372,19 @@ def audit(root: Path) -> list[str]:
             sites = scan_tree(ast.parse(source, filename=rel), rel)
             found.update(sites.codes)
             errors.extend(
-                f"{where} 未登记错误码 {code}"
+                f"{where} unregistered error code {code}"
                 for code, where in sites.codes.items()
                 if code not in CAPABILITY_FAILURE_CODES
             )
             for where, scope in sites.dynamic:
                 counts[scope] += 1
                 if scope not in _ALLOWED_DYNAMIC_SCOPES:
-                    errors.append(f"{where} 未允许的动态错误码 ({scope})")
+                    errors.append(f"{where} dynamic error code not allowed ({scope})")
             errors.extend(sites.missing_params)
     if stale := CAPABILITY_FAILURE_CODES - found:
-        errors.append(f"已登记但无构造点的错误码: {sorted(stale)}")
+        errors.append(f"Registered error codes with no construction site: {sorted(stale)}")
     if counts != Counter(_ALLOWED_DYNAMIC_SCOPES):
-        errors.append(f"动态构造点数量与白名单不符: {counts}")
+        errors.append(f"Dynamic construction site counts do not match the allowlist: {counts}")
     return errors
 
 

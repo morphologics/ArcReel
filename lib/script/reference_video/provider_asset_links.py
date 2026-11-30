@@ -135,7 +135,7 @@ async def _configured_scope(
         backend = await assemble_video(target.spec)
     except Exception:
         logger.debug(
-            "读侧装配视频调用通道失败，按没有素材库范围核对 provider=%s model=%s",
+            "Read side failed to assemble the video call channel; checking as if there were no asset library scope provider=%s model=%s",
             facts.provider_id,
             facts.model_id,
             exc_info=True,

@@ -419,7 +419,7 @@ async def install_manual_derivative_upload(
             payload={},
         )
     except Exception:
-        logger.warning("衍生资产图上传已提交，变更事件发送失败", exc_info=True)
+        logger.warning("Derivative asset image upload committed, but sending the change event failed", exc_info=True)
         fingerprints = {}
     return ManualDerivativeUpload(version=version, asset_fingerprints=fingerprints)
 

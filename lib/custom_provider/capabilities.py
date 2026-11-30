@@ -201,7 +201,9 @@ def filter_valid_overrides(
             entry_binding=entry_binding,
         )
     except ValueError:
-        logger.warning("忽略 %s/%s 的能力覆盖 %s：无法解析端点", endpoint, model_id, overrides)
+        logger.warning(
+            "Ignoring capability overrides for %s/%s (%s): the endpoint cannot be resolved", endpoint, model_id, overrides
+        )
         return {}
     return applied
 
@@ -255,7 +257,7 @@ def synthesize_video_capabilities_with_overrides(
     if isinstance(overrides, Mapping):
         for key, value in overrides.items():
             if LEGACY_AUDIO_KEYS.get(key, key) not in snapshot.overrides:
-                logger.warning("忽略 %s/%s 的能力覆盖 %s=%s", endpoint, model_id, key, value)
+                logger.warning("Ignoring capability override for %s/%s %s=%s", endpoint, model_id, key, value)
     elif overrides is not None:
-        logger.warning("忽略 %s/%s 的非字典能力覆盖", endpoint, model_id)
+        logger.warning("Ignoring capability overrides for %s/%s: expected a dict", endpoint, model_id)
     return projected_video_capabilities(snapshot), snapshot.override_dict()

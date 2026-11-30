@@ -105,7 +105,7 @@ def speech_problem_violation(problem: _SpeechProblemLike, *, label: str) -> Draf
     )
     line = problem.locations[0].line if len(problem.locations) == 1 else None
     return DraftViolation(
-        f"{label} 发声准入未通过（{problem.reason.value}，定位：{locations}）；下一步：{problem.action.value}",
+        f"{label} failed the speech admission check ({problem.reason.value}, at: {locations}); next step: {problem.action.value}",
         code=problem.code.value,
         label=label,
         line=line,
@@ -129,7 +129,7 @@ def schema_violations(
         item_id = item.get(id_field) if isinstance(item, dict) and id_field is not None else None
         value = error.get("input")
         show_value = error["type"] != "missing" and isinstance(value, (bool, int, float, str)) and len(str(value)) <= 40
-        shown = f"（当前值：{json.dumps(value, ensure_ascii=False)}）" if show_value else ""
+        shown = f" (current value: {json.dumps(value, ensure_ascii=False)})" if show_value else ""
         schema_error: dict[str, object] = {"type": error["type"], "msg": error["msg"]}
         ctx = {key: item for key, item in (error.get("ctx") or {}).items() if isinstance(item, (bool, int, float, str))}
         if ctx:
@@ -138,7 +138,7 @@ def schema_violations(
             schema_error["input"] = value
         violations.append(
             DraftViolation(
-                f"草稿的 content.{'.'.join(str(part) for part in loc)} 不符合产出结构：{error['msg']}{shown}",
+                f"Draft field content.{'.'.join(str(part) for part in loc)} does not match the output structure: {error['msg']}{shown}",
                 code="schema_invalid",
                 item_index=index,
                 item_id=item_id if isinstance(item_id, str) else None,

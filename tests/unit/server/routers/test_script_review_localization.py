@@ -58,7 +58,7 @@ def test_storyboard_diagnostics_localize_without_changing_agent_reports(route):
         items = collect_drama_violations(
             [{"scene_id": "E1S01", "characters_in_scene": ["Missing"]}], project={}, new_assets=[]
         )
-        expected = "scene E1S01 的 characters_in_scene 引用了未登记的资产名: ['Missing']；资产名必须逐字取自已登记资产，或把它列进 new_assets 并给出处理决定"
+        expected = "scene E1S01 characters_in_scene references unregistered asset names: ['Missing']; asset names must match registered assets exactly, or be listed in new_assets with a decision"
     else:
         items = collect_narration_violations(
             [{"segment_id": "E1S01", "novel_text": " ", "duration_seconds": 8}],
@@ -70,7 +70,7 @@ def test_storyboard_diagnostics_localize_without_changing_agent_reports(route):
             source_scope="源文件 source.txt",
             source_path="source.txt",
         )
-        expected = "segment E1S01 的 novel_text 为空白；每个分镜必须携带逐字取自原文的旁白正文"
+        expected = "segment E1S01 has a blank novel_text; every segment must carry narration text copied verbatim from the source"
     assert str(items[0]) == expected
     result = router_mod.localize_draft_view(
         {"violations": violation_entries(items)},
@@ -172,11 +172,11 @@ def test_schema_violations_show_bounds_and_allowed_values_in_each_locale():
         "scene_id",
     )
     assert narration_agent == [
-        "草稿的 content.segments.0.duration_seconds 不符合产出结构：Input should be less than or equal to 60（当前值：99）"
+        "Draft field content.segments.0.duration_seconds does not match the output structure: Input should be less than or equal to 60 (current value: 99)"
     ]
     assert drama_agent == [
-        "草稿的 content.scenes.0.duration_seconds 不符合产出结构：Input should be 4, 6 or 8（当前值：5）",
-        "草稿的 content.scenes.0.utterances.0.kind 不符合产出结构：Input should be 'dialogue' or 'voiceover'（当前值：\"monologue\"）",
+        "Draft field content.scenes.0.duration_seconds does not match the output structure: Input should be 4, 6 or 8 (current value: 5)",
+        "Draft field content.scenes.0.utterances.0.kind does not match the output structure: Input should be 'dialogue' or 'voiceover' (current value: \"monologue\")",
     ]
     entries = narration + drama
     assert _web_messages(entries, "zh") == {
@@ -261,7 +261,7 @@ def test_length_limits_read_naturally_for_a_single_character():
 def test_custom_schema_reasons_follow_the_interface_language(model, content, path, raw_reason, english_reason):
     entries, agent = _schema_entries(model, content, "items")
     assert [(entry["code"], entry["message"]) for entry in entries] == [
-        ("schema_invalid", f"草稿的 {path} 不符合产出结构：Value error, {raw_reason}")
+        ("schema_invalid", f"Draft field {path} does not match the output structure: Value error, {raw_reason}")
     ]
     assert _web_messages(entries, "en") == {
         path: f"Draft {path} does not match the output structure: {english_reason}. Check required fields, types, and values."
@@ -272,7 +272,7 @@ def test_custom_schema_reasons_follow_the_interface_language(model, content, pat
         assert "draft_schema_" not in message
         if locale != "zh":
             assert not any("\u4e00" <= ch <= "\u9fff" for ch in message)
-    assert agent == [f"草稿的 {path} 不符合产出结构：Value error, {raw_reason}"]
+    assert agent == [f"Draft field {path} does not match the output structure: Value error, {raw_reason}"]
 
 
 def test_schema_types_without_dedicated_copy_show_the_pydantic_reason():

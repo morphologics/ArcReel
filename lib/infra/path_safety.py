@@ -64,13 +64,13 @@ def safe_join(
     try:
         candidate_real = os.path.realpath(os.path.join(base_real, *parts))
     except (OSError, ValueError) as exc:
-        raise PathTraversalError(f"路径解析失败：{parts!r}") from exc
+        raise PathTraversalError(f"Path resolution failed: {parts!r}") from exc
 
     if candidate_real == base_real:
         if not allow_base:
-            raise PathTraversalError(f"路径越界：{candidate_real!r} 不在 {base_real!r} 内")
+            raise PathTraversalError(f"Path out of bounds: {candidate_real!r} is not inside {base_real!r}")
     elif not candidate_real.startswith(base_prefix):
-        raise PathTraversalError(f"路径越界：{candidate_real!r} 不在 {base_real!r} 内")
+        raise PathTraversalError(f"Path out of bounds: {candidate_real!r} is not inside {base_real!r}")
 
     if require_file and not os.path.isfile(candidate_real):
         raise FileNotFoundError(candidate_real)

@@ -169,7 +169,7 @@ async def _delete_relay(relay: RelayObject, connection: ObjectStorageConnection,
         if exc.kind != "not_found":
             relay.last_error = f"{exc.kind}:{exc.code}"[:128]
             relay.next_attempt_at = now + _retry_delay(relay.delete_attempts)
-            logger.info("中转副本删除失败，稍后重试 relay=%s reason=%s", relay.id, relay.last_error)
+            logger.info("Failed to delete a relay copy; will retry later relay=%s reason=%s", relay.id, relay.last_error)
             return False
     relay.state = "deleted"
     relay.deleted_at = now

@@ -403,6 +403,6 @@ async def _automatic_spec(session: AsyncSession, bucket: VideoGenerationType | N
         if spec and (bucket is None or bucket not in bucket_fit("video", spec.snapshot)):
             return spec
     raise NoAvailableProviderError(
-        "没有设置 video 默认模型。请在「全局设置 → 默认模型」中选择，或先在「全局设置 → 供应商」配置供应商。",
+        "No default video model is set. Choose one under Settings → Default models, or configure a provider under Settings → Providers first.",
         media_type="video",
     )

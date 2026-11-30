@@ -262,7 +262,7 @@ async def test_prompt_authoring_off_tier_fails_as_fix_input_through_the_worker(
         GenerationAction.FIX_INPUT,
         {"unit_id": "E1U04", "position": 2, "duration_seconds": 5, "tiers": "4 / 6 / 8"},
     )
-    assert "generate_episode_script 失败" not in problem.detail
+    assert "generate_episode_script failed" not in problem.detail
     assert model.requests == []
 
 
@@ -704,7 +704,7 @@ async def test_queued_text_task_failure_is_refused_only_when_the_provider_refuse
     assert (problem.code, problem.action) == (code, action)
     if code == "generation_task_failed":
         operation = "generate_episode_script" if task_type == "text_episode_script" else "generate_script_plan"
-        assert problem.detail == f"{operation} 失败: backend 构造失败"
+        assert problem.detail == f"{operation} failed: backend 构造失败"
     if code == "internal_server_error":
         from lib.generation.task_failure_encoding import encode_task_failure_message
 
@@ -1253,7 +1253,7 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
         assert all("formal_revision_conflict" in f["abort_reason"] for f in member["failed_units"])
     if race == "after_reply_caps":
         assert saved[1:4] == units[1:4]
-        assert all("视频模型配置已变化" in f["abort_reason"] for f in member["failed_units"])
+        assert all("The video model configuration has changed" in f["abort_reason"] for f in member["failed_units"])
     async with file_db_factory() as session:
         calls = list((await session.scalars(select(ApiCall).where(ApiCall.project_name == "demo"))).all())
     expected_calls = 1 if race == "before_retry" else 2

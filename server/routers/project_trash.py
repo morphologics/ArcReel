@@ -41,7 +41,7 @@ async def _collect_released_objects(project_name: str) -> None:
     try:
         await reconcile_and_collect(project_name, await asyncio.to_thread(_project_dir, project_name))
     except Exception:
-        logger.warning("回收站清除后回收正式对象失败 project=%s", project_name, exc_info=True)
+        logger.warning("Failed to reclaim formal objects after emptying the trash project=%s", project_name, exc_info=True)
 
 
 @router.get("")

@@ -116,7 +116,7 @@ class ScriptPlanEdit:
         self.editable_fields = EDITABLE_PLAN_FIELDS[kind]
         entries = self.content.get(self.root)
         if not isinstance(entries, list):
-            raise self.error("invalid_content", (self.root,), "脚本规划缺少条目列表")
+            raise self.error("invalid_content", (self.root,), "the script plan has no entry list")
         self.entries: list[Any] = entries
         ids = [entry.get(self.id_field) for entry in entries if isinstance(entry, dict)]
         self.issuer = ItemIdIssuer(episode, variant.skeleton_kind, max(high_water, max_item_number(ids, episode)))
@@ -169,7 +169,7 @@ class ScriptPlanEdit:
         raise self.error(
             "item_not_found",
             ("operations", index, argument),
-            f"找不到条目 {item_id}",
+            f"entry {item_id} not found",
             operation_index=index,
             unit_id=item_id,
         )
@@ -180,7 +180,7 @@ class ScriptPlanEdit:
             raise self.error(
                 "field_not_editable",
                 (*location, field),
-                f"当前脚本规划不可编辑字段 {field}",
+                f"field {field} is not editable in this script plan",
                 operation_index=index,
             )
 
@@ -195,7 +195,7 @@ class ScriptPlanEdit:
             if isinstance(operation, SetPlanTitleOperation):
                 if self.root != "scenes":
                     raise self.error(
-                        "title_not_editable", (*path, "title"), "仅剧情演绎规划可改标题", operation_index=index
+                        "title_not_editable", (*path, "title"), "only drama plans have editable titles", operation_index=index
                     )
                 self.content["title"] = operation.title
                 self._changes[None, "title"] = index
@@ -225,7 +225,7 @@ class ScriptPlanEdit:
                     raise self.error(
                         "invalid_operation",
                         (*path, "after_id"),
-                        "不能将条目移到自身之后",
+                        "cannot move an entry after itself",
                         operation_index=index,
                         unit_id=item_id,
                     )
