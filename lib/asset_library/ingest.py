@@ -71,8 +71,9 @@ from lib.project.project_manager import get_project_manager
 
 logger = logging.getLogger(__name__)
 
-ASSET_GROUP_NAME = "ArcReel"
-_ASSET_GROUP_DESCRIPTION = "Image assets uploaded by ArcReel"
+# YouReel: the group members see in their provider account carries our name (the ArcReel name is not licensed)
+ASSET_GROUP_NAME = "YouReel"
+_ASSET_GROUP_DESCRIPTION = "Image assets uploaded by YouReel Studio"
 
 CHECK_INITIAL_DELAY = timedelta(seconds=5)
 CHECK_MAX_INTERVAL = timedelta(minutes=5)
