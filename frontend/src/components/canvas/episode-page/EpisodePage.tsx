@@ -40,6 +40,8 @@ import { EpisodeHead } from "./EpisodeHead";
 import { EpisodeHeaderActions, EpisodeHeaderSlotProvider } from "./EpisodeHeaderActions";
 import { EpisodePageHeader } from "./EpisodePageHeader";
 import { EpisodeSourceViewer } from "./EpisodeSourceViewer";
+import { openEpisodeInOpenReel } from "@/components/canvas/edit/open-in-openreel";
+import { useDefaultEditor } from "@/preferences/user-options";
 import { EpisodeViewFactsProvider } from "./EpisodeViewScope";
 import { StorySettingView } from "./StorySettingView";
 
@@ -134,12 +136,25 @@ function EpisodePageContent({
   const tabs = useMemo(() => episodeViewTabs(facts), [facts]);
   const view = resolveEpisodeView(searchParams.get(EPISODE_VIEW_PARAM), facts);
 
+  // With the YouReel Editor as the default editor (Settings → Options), the Edit tab opens the episode in its own tab
+  const { editor: defaultEditor, ready: defaultEditorReady } = useDefaultEditor();
   const changeView = useCallback(
     (next: EpisodeView, options?: EpisodeViewChangeOptions) => {
       if (next === view || !tabs.some((tab) => tab.view === next && !tab.disabled)) return;
       setSearchParams((params) => withEpisodeView(params, next, facts), { replace: options?.replace });
     },
     [view, tabs, facts, setSearchParams],
+  );
+  // The Edit tab itself (not links that open the Edit view for a purpose, e.g. "Show issues")
+  const selectTab = useCallback(
+    (next: EpisodeView, options?: EpisodeViewChangeOptions) => {
+      if (next === "edit" && defaultEditorReady && defaultEditor === "openreel") {
+        openEpisodeInOpenReel(projectName, episode);
+        return;
+      }
+      changeView(next, options);
+    },
+    [changeView, defaultEditor, defaultEditorReady, projectName, episode],
   );
 
   const confirmLeave = useConfirmLeave();
@@ -251,7 +266,7 @@ function EpisodePageContent({
           }
           tabs={tabs}
           view={view}
-          onViewChange={changeView}
+          onViewChange={selectTab}
           boardLabel={t(route === "reference_video" ? "episode_view_units" : "episode_view_board")}
           onActionsSlot={setActionsSlot}
           // the Edit view needs the height for its player
