@@ -168,6 +168,7 @@ function EpisodePageContent({
           script={script}
           aspect={previewAspect(projectData)}
           ttsNarration={ttsNarration}
+          onViewUnit={viewUnit}
           renderActions={({ timelineId, timelineName, issues, showIssues }) =>
             issues === null ? null : (
               <EpisodeHeaderActions>
