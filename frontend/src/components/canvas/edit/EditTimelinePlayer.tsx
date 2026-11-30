@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode, RefObject } from "react";
+import type { CSSProperties, MouseEvent, ReactNode, RefObject } from "react";
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { cn } from "cn";
 import { AlertTriangle, Captions, Loader2, Pause, Play } from "lucide-react";
@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { DropdownMenuContent } from "@/components/ui/dropdown-menu";
+import { useEditFocusStore } from "@/stores/edit-focus-store";
 import { Toggle } from "@/components/ui/toggle";
 import type { EditClip } from "@/types/edit-timeline";
 import { aspectCss, aspectNum, type PreviewAspect } from "@/utils/preview-aspect";
@@ -60,6 +61,14 @@ export function EditTimelinePlayer({
   const subtitle = showSubtitles ? subtitleAt(subtitles, playback.t) : null;
   const layout = subtitleLayout(aspect);
 
+  const toggleFocusFromPicture = (event: MouseEvent) => {
+    // double-clicks on the player's own controls (Play, speed, subtitles) are theirs
+    if ((event.target as Element).closest("button, input, [role=slider], [role=radiogroup], a")) return;
+    const focus = useEditFocusStore.getState();
+    if (focus.on) focus.exit();
+    else focus.enter();
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       <div className="flex min-h-0 flex-1 gap-2">
@@ -70,6 +79,9 @@ export function EditTimelinePlayer({
             <div
                 role="region"
                 aria-label={t("edit_view_player_aria")}
+                // double-click on the picture: into focus mode, or back out (like Esc); the Focus button beside the
+                // view tabs is the keyboard way
+                onDoubleClick={toggleFocusFromPicture}
                 className={cn(
                   // YouReel (2026-11-24): the frame takes the project's real ratio (was 9:16 or 16:9)
                   "group/player @container-size relative aspect-(--ar) w-[min(100cqw,calc(100cqh*var(--ar-n)))] overflow-hidden rounded-lg bg-black",
