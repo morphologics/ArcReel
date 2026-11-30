@@ -261,6 +261,21 @@ export function PresentationPlayer({
     [presentation],
   );
 
+  // YouReel (owner 2026-11-20): play pressed at the shot's end point starts the shot over. The player stops a shot at
+  // its end point (stopAtPresentationBoundary); when that point is before the end of the file the browser doesn't
+  // count it as ended, so a new play started there and was paused at once (a flash of play).
+  const restartAtPresentationEnd = useCallback(
+    (video: HTMLVideoElement) => {
+      if (!presentation) return false;
+      const start = presentation.video.start_microseconds / 1_000_000;
+      const boundary = start + presentation.video.duration_microseconds / 1_000_000;
+      if (video.currentTime < boundary - 0.05) return false;
+      video.currentTime = start;
+      return true;
+    },
+    [presentation],
+  );
+
   const refreshNativeCaptionMode = useCallback(() => {
     const tracks = videoRef.current?.textTracks;
     let showing = false;
@@ -389,6 +404,7 @@ export function PresentationPlayer({
         }}
         onRateChange={(event) => synchronizeNarrationControls(event.currentTarget)}
         onPlay={(event) => {
+          if (restartAtPresentationEnd(event.currentTarget)) return;
           if (!stopAtPresentationBoundary(event.currentTarget)) synchronizeNarration(true);
         }}
         onPlaying={(event) => {
