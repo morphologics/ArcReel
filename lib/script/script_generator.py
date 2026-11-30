@@ -27,6 +27,7 @@ from lib.artifacts.artifact_activation import (
 )
 from lib.artifacts.artifact_manifest import ArtifactBasisDescriptor, ArtifactKey
 from lib.artifacts.artifact_provenance import (
+    DEFAULT_SOURCE_LANGUAGE,
     build_ad_episode_script_basis,
     project_ad_episode_script_inputs,
 )
@@ -230,7 +231,7 @@ class AdScriptRejected(ValueError):
 
     def __init__(self, problems: Sequence[str]) -> None:
         self.problems = tuple(problems)
-        super().__init__("；".join(self.problems))
+        super().__init__("; ".join(self.problems))
 
 
 class AdScriptOverwriteRequired(ValueError):
@@ -425,13 +426,15 @@ class ScriptGenerator:
         kind = resolve_declared_kind(self.content_mode, self.generation_mode)
         raw_items, id_field, _kind = resolve_kind_items(script, kind=kind)
         if not isinstance(raw_items, list):
-            raise ValueError(f"集（id={episode}）正式脚本的 {kind} 不是条目数组，无法编写提示词")
+            raise ValueError(
+                f"episode (id={episode}): {kind} in the final script is not an entry array; cannot author prompts"
+            )
         items = [item for item in cast(list[Any], raw_items) if isinstance(item, dict) and id_field in item]
         requested = tuple(dict.fromkeys(entry_ids or ()))
         known = {str(item[id_field]) for item in items}
         unknown = [entry_id for entry_id in requested if entry_id not in known]
         if unknown:
-            raise PromptAuthoringTargetError(f"entry_ids 不在集（id={episode}）正式脚本内: {unknown}")
+            raise PromptAuthoringTargetError(f"entry_ids not in the final script of episode (id={episode}): {unknown}")
         selection = select_prompt_authoring(items, kind=kind, id_field=id_field, entry_ids=requested, rewrite=rewrite)
         selected = {entry.entry_id for entry in selection.entries}
         entries = tuple(item for item in items if str(item[id_field]) in selected)
@@ -487,7 +490,10 @@ class ScriptGenerator:
         if output_filename is not None and (
             not output_filename or Path(output_filename).name != output_filename or "\\" in output_filename
         ):
-            raise ValueError(f"output_filename 只接受纯文件名，不允许目录或路径分隔符: {output_filename!r}")
+            raise ValueError(
+                "output_filename accepts a bare file name only; directories and path separators are not allowed: "
+                f"{output_filename!r}"
+            )
 
         self._script_plan_fingerprint = None
         self._artifact_basis = None
@@ -517,7 +523,8 @@ class ScriptGenerator:
         if targets is None:
             if self.content_mode != "ad":
                 raise PromptAuthoringTargetError(
-                    f"集（id={episode}）尚无正式脚本：请先完成脚本规划并在 Web 端完成内容确认，确认即生成正式脚本"
+                    f"episode (id={episode}) has no final script yet: finish script planning and confirm the content "
+                    "in the web app; confirming creates the final script"
                 )
             if entry_ids:
                 raise PromptAuthoringTargetError(f"集（id={episode}）尚无正式脚本，entry_ids 无从对应")
@@ -609,7 +616,7 @@ class ScriptGenerator:
             script_plan_segments=entries,
             aspect_ratio=self._resolve_aspect_ratio(),
             episode=episode,
-            target_language=self.project_json.get("source_language") or "中文",
+            target_language=self.project_json.get("source_language") or DEFAULT_SOURCE_LANGUAGE,
             instructions=instructions,
         )
 
@@ -623,11 +630,11 @@ class ScriptGenerator:
         try:
             data = json.loads(text)
         except json.JSONDecodeError as e:
-            raise ValueError(f"提示词编写视觉层 JSON 解析失败: {e}") from e
+            raise ValueError(f"prompt authoring visual layer: JSON parse failed: {e}") from e
         try:
             validated = _VISUAL_RESPONSE_SCHEMA[targets.kind].model_validate(data)
         except ValidationError as e:
-            raise ValueError(f"提示词编写视觉层结构校验失败: {e}") from e
+            raise ValueError(f"prompt authoring visual layer: structure validation failed: {e}") from e
         return cast(list[dict], validated.model_dump()[targets.kind])
 
     @staticmethod
@@ -641,14 +648,16 @@ class ScriptGenerator:
         for item in visual_items:
             entry_id = str(item[id_field])
             if entry_id in visual_by_id:
-                raise ValueError(f"集（id={episode}）视觉层 {id_field} 重复: {entry_id}")
+                raise ValueError(f"episode (id={episode}): duplicate {id_field} in visual layer: {entry_id}")
             visual_by_id[entry_id] = item
         missing = [entry_id for entry_id in targets.ids if entry_id not in visual_by_id]
         if missing:
-            raise ValueError(f"集（id={episode}）视觉层缺少本次编写的条目: {missing}")
+            raise ValueError(f"episode (id={episode}): visual layer is missing entries authored in this run: {missing}")
         extra = sorted(set(visual_by_id) - set(targets.ids))
         if extra:
-            raise ValueError(f"集（id={episode}）视觉层含本次编写范围之外的 {id_field}: {extra}")
+            raise ValueError(
+                f"episode (id={episode}): visual layer contains {id_field} outside this run's scope: {extra}"
+            )
         return [
             {
                 **entry,
@@ -840,8 +849,9 @@ class ScriptGenerator:
         bad = sorted(seen - allowed)
         if bad:
             raise ValueError(
-                f"script_plan 已定分镜时长非法（不在 {sorted(allowed)} 内）: {bad}；"
-                "当前分辨率与型号下这些时长不可用，请调用 generate_script_plan 按当前能力规范化"
+                f"script_plan has invalid fixed shot durations (not in {sorted(allowed)}): {bad}; "
+                "these durations are unavailable for the current resolution and model; call generate_script_plan to "
+                "normalize to the current capabilities"
             )
 
     def _build_drama_prompt_authoring_prompt(
@@ -861,7 +871,7 @@ class ScriptGenerator:
             scenes_content=render_drama_content_for_prompt_authoring(content_scenes),
             episode=episode,
             aspect_ratio=self._resolve_aspect_ratio(),
-            target_language=self.project_json.get("source_language") or "中文",
+            target_language=self.project_json.get("source_language") or DEFAULT_SOURCE_LANGUAGE,
             characters=characters,
             scenes=scenes,
             props=props,
@@ -907,7 +917,7 @@ class ScriptGenerator:
             script_data, new_assets = self._parse_ad_storyboard_response(response_text, episode)
         items, id_field, _kind = resolve_kind_items(script_data)
         if not isinstance(items, list) or not items:
-            raise AdScriptRejected([f"第 {episode} 集的 AI 生成脚本没有任何条目"])
+            raise AdScriptRejected([f"the AI-generated script for episode {episode} has no entries"])
         registered_project = self._settle_ad_new_assets(script_data, new_assets, id_field)
         script_data = self._add_metadata(script_data, episode)
         structure = validate_script_structure(script_data)
@@ -943,13 +953,13 @@ class ScriptGenerator:
         """
         items, _id_field, kind = resolve_kind_items(script_data)
         if not all(isinstance(item, dict) for item in items):
-            raise AdScriptRejected([f"{kind} 里有不是对象的条目"])
+            raise AdScriptRejected([f"{kind} contains entries that are not objects"])
         entries = new_assets.rewrite_entries(items)
         script_data[kind] = entries
         registered_project = copy.deepcopy(self.project_json)
         new_assets.apply_to_project(registered_project)
         problems = [
-            f"{reference.item_id} 引用了未登记、也不在本次新增资产里的名字：{'、'.join(reference.names)}"
+            f"{reference.item_id} references names that are neither registered nor among this run's new assets: {', '.join(reference.names)}"
             for reference in unregistered_references(registered_project, entries, id_field=id_field)
         ]
         products = registered_project.get("products")
@@ -964,7 +974,7 @@ class ScriptGenerator:
                 if isinstance(name, str) and asset_name_comparison_key(name) not in known_products
             ]
             if unknown:
-                problems.append(f"{entry.get(id_field)} 引用了未登记的商品：{'、'.join(unknown)}")
+                problems.append(f"{entry.get(id_field)} references unregistered products: {', '.join(unknown)}")
         if problems:
             raise AdScriptRejected(problems)
         return registered_project
@@ -1052,10 +1062,13 @@ class ScriptGenerator:
         if targets is None:
             if self.content_mode != "ad":
                 raise PromptAuthoringTargetError(
-                    f"集（id={episode}）尚无正式脚本：请先完成脚本规划并在 Web 端完成内容确认，确认即生成正式脚本"
+                    f"episode (id={episode}) has no final script yet: finish script planning and confirm the content "
+                    "in the web app; confirming creates the final script"
                 )
             if entry_ids:
-                raise PromptAuthoringTargetError(f"集（id={episode}）尚无正式脚本，entry_ids 无从对应")
+                raise PromptAuthoringTargetError(
+                    f"episode (id={episode}) has no final script yet; entry_ids cannot be matched"
+                )
             prompt, _schema = await self._compose_ad(episode, self.generation_mode, instructions)
             return prompt
         if not targets.entries:
@@ -1166,7 +1179,7 @@ class ScriptGenerator:
         """加载 project.json"""
         path = self.project_path / "project.json"
         if not path.exists():
-            raise FileNotFoundError(f"未找到 project.json: {path}")
+            raise FileNotFoundError(f"project.json not found: {path}")
 
         with open(path, encoding="utf-8") as f:
             return json.load(f)
@@ -1217,7 +1230,8 @@ class ScriptGenerator:
 
         if not script_plan_path.exists():
             raise ScriptPlanNotFoundError(
-                f"未找到脚本规划中间文件: {script_plan_path}；content_mode={self.content_mode} 期望该文件，请先完成本集脚本规划"
+                f"script planning intermediate file not found: {script_plan_path}; content_mode={self.content_mode} "
+                f"expects this file; finish script planning for this episode first"
             )
 
         raw = script_plan_path.read_bytes()
@@ -1245,12 +1259,12 @@ class ScriptGenerator:
             legacy_md = drafts_path / REFERENCE_VIDEO_SCRIPT_PLAN_LEGACY_FILENAME
             if legacy_md.exists():
                 raise ScriptPlanNotFoundError(
-                    f"仅找到结构化前的旧拆分表 {legacy_md}，未找到 {script_plan_json}；"
-                    f"请调用 generate_script_plan 产出结构化 {REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME}"
+                    f"only the legacy pre-structured split table {legacy_md} was found, not {script_plan_json}; "
+                    f"call generate_script_plan to produce a structured {REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME}"
                 )
             raise ScriptPlanNotFoundError(
-                f"未找到脚本规划中间文件: {script_plan_json}；generation_mode=reference_video 期望该文件，"
-                "请先完成 video_unit 拆分"
+                f"script planning intermediate file not found: {script_plan_json}; generation_mode=reference_video "
+                "expects this file; finish the video_unit split first"
             )
 
         pm = ProjectManager.for_project_dir(self.project_path)
@@ -1258,7 +1272,7 @@ class ScriptGenerator:
             try:
                 raw = json.loads(script_plan_json.read_text(encoding="utf-8"))
             except json.JSONDecodeError as e:
-                raise ValueError(f"script_plan_reference_units.json 解析失败: {e}") from e
+                raise ValueError(f"script_plan_reference_units.json parse failed: {e}") from e
 
             migrate_script_plan_draft_in_place(
                 self.project_path,
@@ -1278,7 +1292,7 @@ class ScriptGenerator:
         try:
             draft = ReferenceScriptPlanDraft.model_validate(raw)
         except ValidationError as e:
-            raise ValueError(f"script_plan_reference_units.json 结构校验失败: {e}") from e
+            raise ValueError(f"script_plan_reference_units.json structure validation failed: {e}") from e
 
         units = [u.model_dump() for u in draft.units]
         if not units:
@@ -1287,13 +1301,14 @@ class ScriptGenerator:
         ids = [u["unit_id"] for u in units]
         dupes = sorted(uid for uid, count in Counter(ids).items() if count > 1)
         if dupes:
-            raise ValueError(f"script_plan_reference_units.json unit_id 重复: {dupes}")
+            raise ValueError(f"script_plan_reference_units.json duplicate unit_id: {dupes}")
 
         rewritten_ids = [str(rewrite_episode_prefix(uid, episode)) for uid in ids]
         rewritten_dupes = sorted(uid for uid, count in Counter(rewritten_ids).items() if count > 1)
         if rewritten_dupes:
             raise ValueError(
-                f"script_plan_reference_units.json unit_id 改写到 episode={episode} 后重复: {rewritten_dupes}"
+                f"script_plan_reference_units.json unit_id duplicates after rewriting to episode={episode}: "
+                f"{rewritten_dupes}"
             )
 
         return units
@@ -1315,18 +1330,19 @@ class ScriptGenerator:
             legacy_md = drafts_path / SCRIPT_PLAN_LEGACY_FILENAMES["narration"][0]
             if legacy_md.exists():
                 raise ScriptPlanNotFoundError(
-                    f"仅找到结构化前的旧拆分表 {legacy_md}，未找到 {script_plan_json}；"
-                    f"请调用 generate_script_plan 产出结构化 {narration_json}"
+                    f"only the legacy pre-structured split table {legacy_md} was found, not {script_plan_json}; "
+                    f"call generate_script_plan to produce a structured {narration_json}"
                 )
             raise ScriptPlanNotFoundError(
-                f"未找到脚本规划中间文件: {script_plan_json}；content_mode=narration 期望该文件，请先完成分镜拆分"
+                f"script planning intermediate file not found: {script_plan_json}; "
+                "content_mode=narration expects this file; finish the shot split first"
             )
 
         raw_bytes = script_plan_json.read_bytes()
         try:
             raw = json.loads(raw_bytes.decode("utf-8"))
         except json.JSONDecodeError as e:
-            raise ValueError(f"script_plan_segments.json 解析失败: {e}") from e
+            raise ValueError(f"script_plan_segments.json parse failed: {e}") from e
         self._script_plan_fingerprint = content_fingerprint_of_data(raw)
         self._script_plan_new_assets = raw.get(NEW_ASSETS_FIELD) if isinstance(raw, dict) else None
         self._freeze_script_plan_input_claim(
@@ -1338,7 +1354,7 @@ class ScriptGenerator:
         try:
             draft = NarrationScriptPlanDraft.model_validate(raw)
         except ValidationError as e:
-            raise ValueError(f"script_plan_segments.json 结构校验失败: {e}") from e
+            raise ValueError(f"script_plan_segments.json structure validation failed: {e}") from e
 
         segments = [s.model_dump() for s in draft.segments]
         if not segments:
@@ -1347,17 +1363,20 @@ class ScriptGenerator:
         ids = [s["segment_id"] for s in segments]
         dupes = sorted(sid for sid, count in Counter(ids).items() if count > 1)
         if dupes:
-            raise ValueError(f"script_plan_segments.json segment_id 重复: {dupes}")
+            raise ValueError(f"script_plan_segments.json duplicate segment_id: {dupes}")
 
         rewritten_ids = [str(rewrite_episode_prefix(sid, episode)) for sid in ids]
         rewritten_dupes = sorted(sid for sid, count in Counter(rewritten_ids).items() if count > 1)
         if rewritten_dupes:
-            raise ValueError(f"script_plan_segments.json segment_id 改写到 episode={episode} 后重复: {rewritten_dupes}")
+            raise ValueError(
+                f"script_plan_segments.json segment_id duplicates after rewriting to episode={episode}: "
+                f"{rewritten_dupes}"
+            )
 
         allowed = {int(d) for d in supported_durations}
         bad = sorted({s["duration_seconds"] for s in segments if s["duration_seconds"] not in allowed})
         if bad:
-            raise ValueError(f"script_plan_segments.json duration_seconds 非法（不在 {sorted(allowed)} 内）: {bad}")
+            raise ValueError(f"script_plan_segments.json invalid duration_seconds (not in {sorted(allowed)}): {bad}")
 
         return segments
 
@@ -1375,9 +1394,13 @@ class ScriptGenerator:
         try:
             data = json.loads(raw)
         except json.JSONDecodeError as e:
-            raise ValueError(f"脚本规划内容文件不是合法 JSON（drama script_plan 应为结构化内容）: {e}") from e
+            raise ValueError(
+                f"script planning content file is not valid JSON (a drama script_plan must be structured content): {e}"
+            ) from e
         if not isinstance(data, dict):
-            raise ValueError("脚本规划内容文件结构异常：顶层应为对象 {title, scenes}")
+            raise ValueError(
+                "script planning content file has an invalid structure: top level must be an object {title, scenes}"
+            )
         self._script_plan_fingerprint = content_fingerprint_of_data(data)
         self._script_plan_new_assets = data.get(NEW_ASSETS_FIELD)
         scenes = data.get("scenes")
@@ -1386,15 +1409,23 @@ class ScriptGenerator:
         scene_ids: list[str] = []
         for idx, scene in enumerate(scenes):
             if not isinstance(scene, dict):
-                raise ValueError(f"脚本规划内容文件结构异常：scenes[{idx}] 必须是分镜对象")
+                raise ValueError(
+                    f"script planning content file has an invalid structure: scenes[{idx}] must be a shot object"
+                )
             scene_id = scene.get("scene_id")
             if not isinstance(scene_id, str) or not scene_id:
-                raise ValueError(f"脚本规划内容文件结构异常：scenes[{idx}].scene_id 必须是非空字符串")
+                raise ValueError(
+                    f"script planning content file has an invalid structure: scenes[{idx}].scene_id must be a "
+                    "non-empty string"
+                )
             scene_ids.append(scene_id)
         rewritten_ids = [str(rewrite_episode_prefix(sid, episode)) for sid in scene_ids]
         rewritten_dupes = sorted(sid for sid, count in Counter(rewritten_ids).items() if count > 1)
         if rewritten_dupes:
-            raise ValueError(f"脚本规划内容文件 scene_id 改写到 episode={episode} 后重复: {rewritten_dupes}")
+            raise ValueError(
+                f"script planning content file: scene_id duplicates after rewriting to episode={episode}: "
+                f"{rewritten_dupes}"
+            )
         return data
 
     def _assert_reference_script_plan_durations(
@@ -1414,9 +1445,10 @@ class ScriptGenerator:
             if off_tiers is not None:
                 tiers = sorted(set(off_tiers))
                 raise UnitDurationOffTier(
-                    f"视频单元 {position} 已确认时长 {duration}s 不在当前生效档位 {tiers} 内；"
-                    "通常是模型或分辨率配置变化让档位收窄导致，请调整配置回原档位，"
-                    "或在脚本规划里把该单元时长改到档位内（也可重新拆分该集 script_plan）后重新完成内容确认",
+                    f"video unit {position}: confirmed duration {duration}s is not in the active duration tiers "
+                    f"{tiers}; usually a model or resolution change narrowed the tiers. Restore the configuration, "
+                    "or change this unit's duration in script planning to an allowed tier (or re-split the "
+                    "episode's script_plan) and confirm the content again",
                     unit_id=str(unit["unit_id"]),
                     duration_seconds=duration,
                     tiers=tiers,
@@ -1433,8 +1465,9 @@ class ScriptGenerator:
             if off_tiers is not None:
                 tiers = sorted(set(off_tiers))
                 raise UnitDurationOffTier(
-                    f"unit {unit['unit_id']} 时长 {duration}s 不在当前生效档位 {tiers} 内；"
-                    "通常是模型或分辨率配置变化让档位收窄导致，请调整配置回原档位，或在时间线上把该单元时长改到档位内",
+                    f"unit {unit['unit_id']}: duration {duration}s is not in the active duration tiers {tiers}; "
+                    "usually a model or resolution change narrowed the tiers. Restore the configuration, "
+                    "or change this unit's duration on the timeline to an allowed tier",
                     unit_id=str(unit["unit_id"]),
                     duration_seconds=duration,
                     tiers=tiers,
@@ -1495,7 +1528,7 @@ class ScriptGenerator:
         speech_rate_override = project_speech_rate_override(self.project_json)
         hint = "this text comes from the final script and prompt authoring keeps its dialogue verbatim; fix this unit's text or duration on the timeline first"
         for unit in units:
-            label = f"正式脚本 的 unit {unit['unit_id']}"
+            label = f"final script unit {unit['unit_id']}"
             text = str(unit.get("text") or "")
             try:
                 validate_unit_text(
@@ -1512,7 +1545,7 @@ class ScriptGenerator:
             except DraftViolation as exc:
                 enriched = [
                     DraftViolation(
-                        f"{item}；{hint}",
+                        f"{item}; {hint}",
                         code=item.code,
                         label=label,
                         line=item.line,
@@ -1542,7 +1575,7 @@ class ScriptGenerator:
             max_refs=self._resolve_max_refs(facts),
             aspect_ratio=self._resolve_aspect_ratio(),
             episode=episode,
-            target_language=self.project_json.get("source_language") or "中文",
+            target_language=self.project_json.get("source_language") or DEFAULT_SOURCE_LANGUAGE,
             instructions=instructions,
         )
 
@@ -1810,7 +1843,7 @@ class ScriptGenerator:
         try:
             return ReferencePromptAuthoringFlatScript.model_validate(data)
         except ValidationError as e:
-            raise ValueError(f"prompt_authoring 提示词编写结构校验失败: {e}") from e
+            raise ValueError(f"prompt_authoring structure validation failed: {e}") from e
 
     async def _author_ad_reference_units(
         self,
@@ -1841,7 +1874,8 @@ class ScriptGenerator:
         flat = self._parse_unit_texts(result.text, episode)
         if len(flat.units) != len(targets.entries):
             raise ValueError(
-                f"提示词编写产出的 unit 数（{len(flat.units)}）与待编写单元数（{len(targets.entries)}）不一致"
+                f"prompt authoring returned {len(flat.units)} units, "
+                f"but {len(targets.entries)} units were to be authored"
             )
         authored: list[dict] = []
         problems: list[str] = []
@@ -1922,9 +1956,9 @@ class ScriptGenerator:
         try:
             data = json.loads(text)
         except json.JSONDecodeError as e:
-            raise ValueError(f"JSON 解析失败: {e}") from e
+            raise ValueError(f"JSON parse failed: {e}") from e
         if not isinstance(data, dict):
-            raise ValueError(f"JSON 顶层须是对象，实际是 {type(data).__name__}")
+            raise ValueError(f"JSON top level must be an object, got {type(data).__name__}")
 
         title = data.get("title")
         if not (isinstance(title, str) and title.strip()):
@@ -1971,11 +2005,11 @@ class ScriptGenerator:
         try:
             data = json.loads(text)
         except json.JSONDecodeError as exc:
-            raise AdScriptRejected([f"广告参考剧本 JSON 解析失败: {exc}"]) from exc
+            raise AdScriptRejected([f"ad reference script: JSON parse failed: {exc}"]) from exc
         try:
             flat = AdReferenceFlatScript.model_validate(data)
         except ValidationError as exc:
-            raise AdScriptRejected([f"广告参考剧本结构校验失败: {exc}"]) from exc
+            raise AdScriptRejected([f"ad reference script: structure validation failed: {exc}"]) from exc
         raw_new_assets = [item.model_dump() for item in flat.new_assets]
         planning = planning_project(self.project_json, raw_new_assets)
         problems: list[str] = []
@@ -2037,13 +2071,13 @@ class ScriptGenerator:
         if reference_unit_durations is not None:
             dupes = sorted(uid for uid, count in Counter(rewritten_output_ids).items() if count > 1)
             if dupes:
-                raise ValueError(f"reference_video 输出 unit_id 重复: {dupes}")
+                raise ValueError(f"reference_video output has duplicate unit_id: {dupes}")
             missing = sorted(set(reference_unit_durations) - set(rewritten_output_ids))
             if missing:
-                raise ValueError(f"reference_video 输出缺少 script_plan 已确认的 unit_id: {missing}")
+                raise ValueError(f"reference_video output is missing unit_id confirmed in script_plan: {missing}")
             unknown = sorted(set(rewritten_output_ids) - set(reference_unit_durations))
             if unknown:
-                raise ValueError(f"reference_video 输出包含 script_plan 之外的未知 unit_id: {unknown}")
+                raise ValueError(f"reference_video output contains unknown unit_id outside script_plan: {unknown}")
 
             raw_rewrite_items, id_field, _kind = resolve_kind_items(
                 script_data, kind=resolve_declared_kind(self.content_mode, gen_mode)
@@ -2063,7 +2097,7 @@ class ScriptGenerator:
                 except VideoRequestFactsError as exc:
                     params: dict[str, Any] = exc.params
                     raise DraftViolation(
-                        f"unit {s[id_field]}：{translate(exc.code, **params)}（{exc.failure.summary()}）",
+                        f"unit {s[id_field]}: {translate(exc.code, **params)} ({exc.failure.summary()})",
                         code=exc.code,
                         label=f"unit {s[id_field]}",
                         item_id=str(s[id_field]),
@@ -2072,10 +2106,10 @@ class ScriptGenerator:
                 unit_tiers = self._unit_duration_off_tier(target_duration, facts=facts, generation_type=bucket)
                 if unit_tiers is not None:
                     raise DraftViolation(
-                        f"unit {s[id_field]} 已确认时长 {target_duration}s 不在当前生效档位 "
-                        f"{sorted(set(unit_tiers))} 内；通常是该次生成给该 unit 新增/去掉了引用"
-                        "导致，请调整该 unit 正文里的 `@` 引用使其回到该档位；若引用本就该是这样，"
-                        "说明模型能力已变化，需要重新拆分该集 script_plan",
+                        f"unit {s[id_field]} confirmed duration {target_duration}s is not among the currently available durations "
+                        f"{sorted(set(unit_tiers))}; usually this generation added or removed references for the unit, "
+                        "so adjust the `@` references in the unit text to return to that duration; if the references "
+                        "are meant to be this way, the model capabilities have changed and the episode script_plan must be re-split",
                         code="duration_off_tier",
                         label=f"unit {s[id_field]}",
                         item_id=str(s[id_field]),

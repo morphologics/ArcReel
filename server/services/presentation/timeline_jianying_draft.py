@@ -127,7 +127,8 @@ class JianyingDraftJob:
             if frame is None:
                 raise JianyingDraftError(
                     "jianying_draft_hold_frame_unavailable",
-                    f"无法取出剪辑片段 {clip.clip_id} 的出点帧，定格延长写不进剪映草稿",
+                    f"Could not extract the out-point frame of clip {clip.clip_id}; "
+                    "the freeze-frame extension cannot be written to the Jianying draft",
                     clip_id=clip.clip_id,
                 )
             hold_frames[clip.clip_id] = frame
@@ -154,7 +155,9 @@ class JianyingDraftJob:
                 expected_duration_us=self.placement.duration_us,
             )
         except JianyingDraftArchiveError as exc:
-            raise JianyingDraftError("jianying_draft_acceptance_failed", f"剪映草稿未通过验收：{exc}") from exc
+            raise JianyingDraftError(
+                "jianying_draft_acceptance_failed", f"Jianying draft failed acceptance checks: {exc}"
+            ) from exc
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,7 +233,7 @@ class TimelineJianyingDraftService:
         document = await asyncio.to_thread(lambda: EditTimelineStore(self._projects, project_name).find(timeline_id))
         target = document.revision(number)
         if target is None:
-            raise EditTimelineError("revision_not_found", f"剪辑时间线「{timeline_id}」没有修订 {number}")
+            raise EditTimelineError("revision_not_found", f"Edit timeline '{timeline_id}' has no revision {number}")
         project_dir = await asyncio.to_thread(self._projects.get_project_path, project_name)
         kind, _items = await asyncio.to_thread(
             load_episode_items, self._projects, project_name, checked.project, episode
@@ -243,7 +246,7 @@ class TimelineJianyingDraftService:
         except UnitMaterialUnavailableError as exc:
             raise JianyingDraftError(
                 "jianying_draft_presentation_unavailable",
-                f"视频单元 {exc.unit_id} 的素材无法用于剪映草稿：{exc}",
+                f"The material of video unit {exc.unit_id} cannot be used in a Jianying draft: {exc}",
                 unit_id=exc.unit_id,
             ) from exc
         aspect_ratio = resolve_video_aspect_ratio(checked.project, resource_type)
@@ -367,7 +370,7 @@ class TimelineJianyingDraftService:
         if status.status not in {ArtifactStatus.CURRENT, ArtifactStatus.STALE}:
             raise JianyingDraftError(
                 "jianying_draft_not_exported",
-                f"剪辑时间线「{timeline_id}」还没有导出过这个旁白版本的剪映草稿",
+                f"Edit timeline '{timeline_id}' has not exported a Jianying draft for this narration version yet",
                 timeline_id=timeline_id,
                 narration=narration,
             )

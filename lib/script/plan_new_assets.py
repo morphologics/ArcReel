@@ -60,7 +60,7 @@ class NewAssetsError(ValueError):
     """新增资产的处理决定解析不出：确认整笔拒绝，项目与正式脚本都不改。"""
 
     def __init__(self, problems: Sequence[NewAssetProblem]):
-        super().__init__("；".join(problem.message for problem in problems))
+        super().__init__("; ".join(problem.message for problem in problems))
         self.problems = list(problems)
 
 
@@ -487,7 +487,9 @@ class _Resolver:
 
 
 def _label(asset_type: str) -> str:
-    return ASSET_SPECS[asset_type].label_zh
+    # User-facing violation text is English: the asset type key itself (character / scene / prop / product) is the label.
+    # 面向用户的违约文案为英文：直接以资产类型键作标签。
+    return asset_type
 
 
 def resolve_new_assets(project: Mapping[str, Any], raw_items: object) -> NewAssetResolution:
@@ -502,7 +504,7 @@ def new_asset_violations(project: Mapping[str, Any], raw_items: object) -> list[
     except NewAssetsError as exc:
         return [
             DraftViolation(
-                f"{problem.message}；请改正该项的 decision / target，或改用 register / skip",
+                f"{problem.message}; fix this item's decision / target, or use register / skip instead",
                 code=problem.code,
                 label=f"new_assets[{problem.index}]" if problem.index >= 0 else "new_assets",
                 params=problem.params,

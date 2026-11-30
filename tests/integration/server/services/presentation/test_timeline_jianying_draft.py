@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import shutil
 import zipfile
@@ -22,8 +23,9 @@ from lib.edit_timeline import EditTimelineService
 from lib.edit_timeline.model import BgmClip, EditTimelineContent
 from lib.edit_timeline.operations import InsertBgm, SetHold, SetReason, SetTransition, SetVolume, TransitionSpec
 from lib.edit_timeline.store import EditTimelineStore
+from lib.i18n import _ as translate
 from lib.jianying_draft.errors import JianyingDraftError
-from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
+from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService, draft_folder_name
 from tests.factories import wav_bytes
 from tests.integration.server.services.presentation.timeline_render_support import (
     CREATOR,
@@ -188,10 +190,15 @@ async def test_download_substitutes_local_draft_directory_and_jianying_version(t
         ("C:\\Users\\me\\JianyingPro Drafts\\", "5", "C:\\Users\\me\\JianyingPro Drafts", "draft_content.json"),
     ):
         package, name = await service.package_download(
-            "demo", timeline_id, narration="with_narration", draft_root=draft_root, jianying_version=jianying_version
+            "demo",
+            timeline_id,
+            narration="with_narration",
+            draft_root=draft_root,
+            jianying_version=jianying_version,
+            translate=functools.partial(translate, locale="en"),
         )
         try:
-            assert name == "01_One_完整版_带旁白"
+            assert name == "01_One_完整版_with_narration"
             assets_dir = f"{assets_prefix}/{name}/assets/"
             with zipfile.ZipFile(package) as archive:
                 names = set(archive.namelist())
