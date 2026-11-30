@@ -32,6 +32,11 @@ export const BRAND = {
   docsUrl: normalizeBaseUrl(env.VITE_BRAND_DOCS_URL, DEFAULT_DOCS_URL),
 } as const;
 
+// The editor the studio opens in its own tab (our fork of OpenReel, MIT: its copyright notice stays with that code),
+// shown under this name everywhere in the app. Override with VITE_EDITOR_BRAND. i18n resources write it as the
+// [[editor]] placeholder.
+export const EDITOR_BRAND = fallback(env.VITE_EDITOR_BRAND, "YouReel Editor");
+
 export const BRAND_DOCUMENT_TITLE = `${BRAND.name} · ${BRAND.tagline}`;
 
 export function getDocsUrl(language: string | undefined, baseUrl: string = BRAND.docsUrl): string {

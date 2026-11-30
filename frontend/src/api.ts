@@ -774,6 +774,11 @@ class API {
     return `/projects/${encodeURIComponent(projectName)}/edit-timelines/${encodeURIComponent(timelineId)}`;
   }
 
+  /** The latest revision as an OpenReel project backup (.oreelpack), for the experimental "Open in the editor". */
+  static getEditTimelineOreelpackUrl(projectName: string, timelineId: string): string {
+    return `${API_BASE}${this.editTimelinePath(projectName, timelineId)}/oreelpack`;
+  }
+
   static async getFinalCutStatus(
     projectName: string,
     timelineId: string,
