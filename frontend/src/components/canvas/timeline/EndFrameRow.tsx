@@ -15,6 +15,7 @@ import type { EditorContentMode } from "@/utils/script-shape";
 import { errMsg } from "@/utils/async";
 import { useItemPositionLabel } from "@/components/shared/episode-item/useEpisodeItem";
 import { EndFramePicker } from "./EndFramePicker";
+import type { PreviewAspect } from "@/utils/preview-aspect";
 
 interface EndFrameRowProps {
   projectName: string;
@@ -23,7 +24,8 @@ interface EndFrameRowProps {
   segmentId: string;
   scriptFile: string;
   contentMode: EditorContentMode;
-  aspectRatio: "9:16" | "16:9";
+  aspectRatio: PreviewAspect;
+  /** Path of the currently set end frame snapshot (project-relative), null when not set. */
   endFramePath: string | null;
   readOnly?: boolean;
   onSubmittingChange?: (submitting: boolean) => void;

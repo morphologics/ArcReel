@@ -19,6 +19,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { getScriptItems, type EditorContentMode } from "@/utils/script-shape";
 import { stripScriptsPrefix } from "@/utils/task-target";
 import { itemPositionLabel } from "@/utils/episode-display";
+import type { PreviewAspect } from "@/utils/preview-aspect";
 
 interface PickableImage {
   path: string;
@@ -34,7 +35,7 @@ interface EndFramePickerProps {
   projectName: string;
   scriptFile: string;
   contentMode: EditorContentMode;
-  aspectRatio: "9:16" | "16:9";
+  aspectRatio: PreviewAspect;
   onClose: () => void;
   onPickProjectImage: (sourcePath: string) => void;
   onPickUpload: (file: File) => void;
@@ -185,7 +186,7 @@ export function EndFramePicker({
 interface PickerCellProps {
   projectName: string;
   image: PickableImage;
-  aspectRatio: "9:16" | "16:9";
+  aspectRatio: PreviewAspect;
   selected: boolean;
   onToggle: () => void;
 }

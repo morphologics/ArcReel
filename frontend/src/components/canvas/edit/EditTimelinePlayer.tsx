@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenuContent } from "@/components/ui/dropdown-menu";
 import { Toggle } from "@/components/ui/toggle";
 import type { EditClip } from "@/types/edit-timeline";
-import type { PreviewAspect } from "@/utils/preview-aspect";
+import { aspectCss, aspectNum, type PreviewAspect } from "@/utils/preview-aspect";
 
 import { transitionOpacity, type PlaybackPlan } from "./playback-schedule";
 import { unitPositionLabel } from "./timeline-view";
@@ -59,7 +59,6 @@ export function EditTimelinePlayer({
   const hasTransitions = plan.segments.some((item) => item.fadeOut > 0);
   const subtitle = showSubtitles ? subtitleAt(subtitles, playback.t) : null;
   const layout = subtitleLayout(aspect);
-  const portrait = aspect === "9:16";
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
@@ -72,11 +71,10 @@ export function EditTimelinePlayer({
                 role="region"
                 aria-label={t("edit_view_player_aria")}
                 className={cn(
-                  "group/player @container-size relative overflow-hidden rounded-lg bg-black",
-                  portrait
-                    ? "aspect-[9/16] w-[min(100cqw,calc(100cqh*9/16))]"
-                    : "aspect-video w-[min(100cqw,calc(100cqh*16/9))]",
+                  // YouReel (2026-11-24): the frame takes the project's real ratio (was 9:16 or 16:9)
+                  "group/player @container-size relative aspect-(--ar) w-[min(100cqw,calc(100cqh*var(--ar-n)))] overflow-hidden rounded-lg bg-black",
                 )}
+                style={{ "--ar": aspectCss(aspect), "--ar-n": aspectNum(aspect) } as CSSProperties}
             />
           }
         >

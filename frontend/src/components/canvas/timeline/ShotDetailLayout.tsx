@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { isTallAspect, type PreviewAspect } from "@/utils/preview-aspect";
 
 export function ShotDetailLayout({
   header,
@@ -96,12 +97,13 @@ export function ShotMediaGrid({
   video,
   audio,
 }: {
-  aspectRatio: "9:16" | "16:9";
+  aspectRatio: PreviewAspect;
   storyboard: ReactNode;
   video: ReactNode;
   audio?: ReactNode;
 }) {
-  const portrait = aspectRatio === "9:16";
+  // portrait and square frames lay out like 9:16, landscape ones like 16:9
+  const portrait = isTallAspect(aspectRatio);
   return (
     <div
       className={cn(

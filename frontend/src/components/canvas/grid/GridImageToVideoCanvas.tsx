@@ -19,6 +19,7 @@ import { useAppStore } from "@/stores/app-store";
 import { useActiveResourceIds, useHasActiveTaskForScriptFile } from "@/stores/tasks-store";
 import { getScriptItemId } from "@/utils/script-shape";
 import type { DurationOutOfRangeReason } from "@/hooks/useModelCapabilities";
+import { previewAspect } from "@/utils/preview-aspect";
 import type {
   EpisodeScript,
   NarrationEpisodeScript,
@@ -100,13 +101,8 @@ export function GridImageToVideoCanvas({
   const videoGap = useBatchGap(projectName, episode, "videos", "video");
   const narrationGap = useBatchGap(projectName, episode, "narration", "tts");
 
-  const rawAspect =
-    typeof projectData?.aspect_ratio === "string"
-      ? projectData.aspect_ratio
-      : (projectData?.aspect_ratio?.storyboard ??
-        (contentMode === "narration" ? "9:16" : "16:9"));
-  const aspectRatio: "9:16" | "16:9" =
-    rawAspect === "9:16" || rawAspect === "16:9" ? rawAspect : "16:9";
+  // YouReel (2026-11-24): the shared rule (utils/preview-aspect.ts), any supported ratio
+  const aspectRatio = previewAspect(projectData);
 
   const segments = useMemo<Segment[]>(
     () =>

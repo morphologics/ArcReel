@@ -17,13 +17,14 @@ import { ShotDetail, type ShotEditHandle } from "./ShotDetail";
 import { ShotShortcutHint } from "./ShotShortcutHint";
 import type { InsertShotHandler } from "./ShotStructureActions";
 import { useShotShortcuts } from "./useShotShortcuts";
+import type { PreviewAspect } from "@/utils/preview-aspect";
 
 type Segment = NarrationSegment | DramaScene | AdShot;
 
 interface ShotSplitViewProps {
   segments: Segment[];
   contentMode: EditorContentMode;
-  aspectRatio: "9:16" | "16:9";
+  aspectRatio: PreviewAspect;
   projectName: string;
   episode?: number;
   scriptFile?: string;

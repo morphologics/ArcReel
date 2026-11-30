@@ -20,6 +20,7 @@ import type { CostBreakdown } from "@/types";
 import { useItemPositionLabel } from "@/components/shared/episode-item/useEpisodeItem";
 import { ImageEditButton } from "./ImageEditButton";
 import { VersionTimeMachine } from "./VersionTimeMachine";
+import type { PreviewAspect } from "@/utils/preview-aspect";
 
 type MediaKind = "storyboard" | "video";
 
@@ -32,7 +33,7 @@ interface MediaCardProps {
   segmentId: string;
   assetPath: string | null;
   posterPath?: string | null;
-  aspectRatio: "9:16" | "16:9";
+  aspectRatio: PreviewAspect;
   generateDisabled?: boolean;
   generateDisabledHint?: string;
   generating?: boolean;

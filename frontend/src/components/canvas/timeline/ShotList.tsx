@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, ChevronRight, SearchIcon } from "lucide-react";
 import { cn } from "cn";
@@ -19,6 +19,7 @@ import {
 } from "@/utils/script-shape";
 import { ItemPositionBadge } from "@/components/shared/episode-item/ItemPositionBadge";
 import { InsertShotButton, type InsertShotHandler } from "./ShotStructureActions";
+import { aspectCss, isTallAspect, type PreviewAspect } from "@/utils/preview-aspect";
 
 type Segment = ScriptItem;
 type ListContentMode = EditorContentMode;
@@ -29,7 +30,7 @@ interface ShotListProps {
   onSelect: (index: number) => void;
   contentMode: ListContentMode;
   projectName: string;
-  aspectRatio?: "9:16" | "16:9";
+  aspectRatio?: PreviewAspect;
   collapsed: boolean;
   onToggleCollapse: () => void;
   onAppend?: InsertShotHandler;
@@ -241,9 +242,10 @@ export function ShotList({
                   >
                     <span
                       className={cn(
-                        "relative shrink-0 overflow-hidden rounded-sm bg-muted",
-                        aspectRatio === "9:16" ? "h-14 w-10" : "h-9 w-16",
+                        "relative aspect-(--ar) shrink-0 overflow-hidden rounded-sm bg-muted",
+                        isTallAspect(aspectRatio ?? "16:9") ? "h-14 w-auto" : "h-auto w-16",
                       )}
+                      style={{ "--ar": aspectCss(aspectRatio ?? "16:9") } as CSSProperties}
                     >
                       {sbUrl ? (
                         <img src={sbUrl} alt="" className="size-full object-cover" loading="lazy" decoding="async" />
