@@ -106,3 +106,27 @@ def test_a_video_call_is_refused_where_an_image_is_expected_and_vice_versa():
 def test_allowed_durations():
     assert allowed_durations(parse_call(_video_call(params={"durations": [10, "5", 0, "x", 5.0]}), media="video")) == (5, 10)
     assert allowed_durations(parse_call(_video_call(params={}), media="video")) == ()
+
+
+# ---- the call is the authority (owner 2026-11-30): the definition only shapes the request ----
+
+
+def test_the_calls_reference_count_is_not_trimmed_to_the_definitions():
+    # the definition says 4; Director's tables say 10
+    backend = build_image_backend(parse_call(_call(capabilities={"text_to_image": True, "image_to_image": True,
+                                                                 "max_reference_images": 10}), media="image"))
+    assert backend.snapshot.reference_images.clamp_bound() == 10
+
+
+def test_an_input_the_call_claims_is_open_even_when_the_definition_lacks_it(caplog):
+    # video.json takes no reference pictures; the call says 3: the studio takes the call's word and logs the gap
+    with caplog.at_level("WARNING", logger="lib.director_hook"):
+        backend = build_video_backend(parse_call(_video_call(capabilities={"first_frame": True, "last_frame": True,
+                                                                           "max_reference_images": 3}), media="video"))
+    assert backend.snapshot.reference_images.clamp_bound() == 3
+    assert "reference pictures claimed" in caplog.text
+
+
+def test_the_calls_durations_are_the_models():
+    backend = build_video_backend(parse_call(_video_call(params={"durations": [10, 6]}), media="video"))
+    assert tuple(backend.snapshot.effective["durations"]) == (6, 10)

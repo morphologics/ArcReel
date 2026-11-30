@@ -12,12 +12,15 @@ Turned off with ``DIRECTOR_CALLS=0`` in the environment.
 
 from __future__ import annotations
 
+import logging
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import urlsplit
 
 from arcreel_market_core.endpoint_definition import definition_media_type, validate_definition
+
+logger = logging.getLogger(__name__)
 
 DIRECTOR_PROVIDER = "director"
 CALL_VERSION = 1
@@ -93,10 +96,39 @@ def parse_call(raw: object, *, media: str) -> DirectorCall:
                         endpoint=endpoint, key_ticket=ticket, capabilities=caps, params=params, raw=raw)
 
 
+# The call's capability flags and the endpoint inputs (slots) each one opens.
+_IMAGE_FLAGS = {"text_to_image": "text_to_image", "image_to_image": "image_to_image"}
+_VIDEO_FLAGS = {"text_to_video": "text_to_video", "first_frame": "first_frame", "last_frame": "last_frame"}
+
+
+def _call_endpoint(call: DirectorCall, endpoint, flags: dict[str, str], wanted: dict[str, bool]):
+    """The definition's endpoint description with the call's capabilities as the authority (owner 2026-11-30: Director's
+    model tables decide what a model can do; the definition only shapes the request). The inputs the call names are
+    opened and the ones it turns off are closed; the definition's limits no longer cap the call's numbers. A call that
+    claims an input the definition has no field for is logged (the provider would get no such field)."""
+    slots = set(endpoint.slots)
+    for key, slot in flags.items():
+        if wanted.get(key):
+            if slot not in slots:
+                logger.warning("director call %s: %s claimed but the endpoint definition has no %s input",
+                               call.model_id, key, slot)
+            slots.add(slot)
+        else:
+            slots.discard(slot)
+    if call.max_reference_images > 0:
+        if "reference_images" not in slots and endpoint.media == "video":
+            logger.warning("director call %s: reference pictures claimed but the endpoint definition takes none",
+                           call.model_id)
+        slots.add("reference_images")
+    elif endpoint.media == "video":
+        slots.discard("reference_images")
+    return replace(endpoint, slots=frozenset(slots), limits={})
+
+
 def build_image_backend(call: DirectorCall):
     """A CustomImageBackend for the call: the definition through the declarative engine (the ticket in the key's
-    place, the relay as the base URL), with a capability snapshot built from the call's limits (the call's model
-    facts; nothing is read from this studio's catalogue)."""
+    place, the relay as the base URL), with a capability snapshot from the call's own capabilities and limits (nothing
+    is read from this studio's models or catalogue, and the call's values are not trimmed to the definition's)."""
     from lib.capabilities.kernel import resolve
     from lib.custom_provider.endpoint_resolution import _SPEC_BY_KIND, _dispatch
     from lib.custom_provider.endpoints import ProviderConnectionSnapshot
@@ -114,8 +146,11 @@ def build_image_backend(call: DirectorCall):
     sizes = [str(wh) for wh in (call.params.get("sizes") or [])]
     if sizes:
         facts["sizes"] = tuple(sizes)
+    endpoint = _call_endpoint(call, spec.image_description(), _IMAGE_FLAGS, facts)
+    # the call's reference count, not the definition's default
+    endpoint = replace(endpoint, defaults={**endpoint.defaults, "max_reference_images": call.max_reference_images or None})
     snapshot = resolve(
-        spec.image_description(),
+        endpoint,
         facts=facts,
         model_id=call.model_id,
         provider_id=DIRECTOR_PROVIDER,
@@ -128,13 +163,13 @@ def build_image_backend(call: DirectorCall):
 
 def build_video_backend(call: DirectorCall):
     """A CustomVideoBackend for the call: the definition through the declarative engine (the ticket in the key's
-    place, the relay as the base URL), with a capability snapshot from the definition's video description and the
-    call's ``capabilities`` (and ``params.durations``) laid over it through the same override path as a studio model
-    row's capability_overrides (first_frame, last_frame, text_to_video, max_reference_images, ...; unknown or invalid
-    keys are ignored)."""
+    place, the relay as the base URL), with a capability snapshot from the call's own capabilities (first_frame,
+    last_frame, text_to_video, max_reference_images, ...) and ``params.durations``: the call is the authority, the
+    definition only shapes the request (nothing is read from this studio's models or catalogue)."""
+    from lib.backends.video_capabilities import UNRECORDED_VIDEO_FACTS, resolve_video_model
     from lib.capabilities.override_schema import OVERRIDE_KEYS
     from lib.custom_provider.backends import CustomVideoBackend
-    from lib.custom_provider.capabilities import custom_video_snapshot_from_entry
+    from lib.custom_provider.duration_presets import infer_supported_durations
     from lib.custom_provider.endpoint_resolution import _SPEC_BY_KIND, _dispatch
     from lib.custom_provider.endpoints import ProviderConnectionSnapshot
     from lib.custom_provider.path_overrides import NO_PATH_OVERRIDES
@@ -144,15 +179,21 @@ def build_video_backend(call: DirectorCall):
     backend = spec.build_backend(connection, call.model_id, NO_PATH_OVERRIDES)
     if not isinstance(backend, CustomVideoBackend):
         raise DirectorCallError("director_call.endpoint does not build a video backend")
+    endpoint = spec.video_description(call.model_id, None)
+    # an unset flag keeps what the definition says
+    wanted = {key: bool(call.capabilities.get(key, slot in endpoint.slots)) for key, slot in _VIDEO_FLAGS.items()}
+    endpoint = _call_endpoint(call, endpoint, _VIDEO_FLAGS, wanted)
+    # the call's values go in as overrides: every input it names is now open, so none is refused for the definition
     overrides = {k: v for k, v in call.capabilities.items() if k in OVERRIDE_KEYS["video"]}
-    durations = allowed_durations(call)
-    if durations:
-        overrides["durations"] = list(durations)
-    snapshot = custom_video_snapshot_from_entry(
-        spec,
-        call.model_id,
-        None,
+    overrides.update(wanted)
+    overrides["max_reference_images"] = call.max_reference_images
+    # the call's clip lengths; without any, the usual guess from the model id (as for a custom model with no entry)
+    overrides["durations"] = list(allowed_durations(call) or infer_supported_durations(call.model_id))
+    snapshot = resolve_video_model(
+        endpoint,
+        UNRECORDED_VIDEO_FACTS,
         overrides,
+        model_id=call.model_id,
         provider_id=DIRECTOR_PROVIDER,
         default_resolution=str(call.params.get("resolution") or "") or None,
     )
