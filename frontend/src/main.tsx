@@ -7,6 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { initTheme } from "@/theme";
 import { exposeStudioNavigate } from "@/components/canvas/edit/open-in-openreel";
 import { startClientErrorReporter } from "@/diagnostics/client-error-reporter";
+import { startPerfReporter } from "@/diagnostics/perf-reporter";
 
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
@@ -33,6 +34,8 @@ exposeStudioNavigate();
 // YouReel: errors the member hits (error toasts, uncaught exceptions, failed requests) go to the error log
 // (Settings → Options → Diagnostics)
 startClientErrorReporter();
+// YouReel: one page-load performance record, and jank (main thread blocked) records, into the same log
+startPerfReporter();
 
 const root = document.getElementById("app-root");
 if (root) {
