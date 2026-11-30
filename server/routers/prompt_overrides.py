@@ -45,6 +45,12 @@ _CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 def chinese_lines(text: str) -> int:
     """How many lines hold Chinese beyond the code-matched strings."""
     return sum(1 for line in text.split("\n") if _CJK.search(_CODE_STRINGS.sub("", line)))
+
+
+def token_lines(text: str) -> int:
+    """How many lines hold a code-matched Chinese token (owner 2026-11-30: the editor's "Contains Chinese tokens"
+    filter, to see tokens until they are phased out and catch any that come in with upstream merges)."""
+    return sum(1 for line in text.split("\n") if _CODE_STRINGS.search(line))
 MAX_SOURCE = 200_000
 
 
@@ -149,7 +155,8 @@ async def list_files(language: str = Query("zh"), project: str | None = Query(No
                 "protected": front.get("protected") is True, "base_sha": source_sha(text),
                 "common_sha": source_sha(common) if common is not None else None,
                 "project_sha": source_sha(mine) if mine is not None else None,
-                "chinese_lines": chinese_lines(mine if mine is not None else common if common is not None else text),
+                "chinese_lines": chinese_lines(in_force := mine if mine is not None else common if common is not None else text),
+                "token_lines": token_lines(in_force),
             })
         return out
 
