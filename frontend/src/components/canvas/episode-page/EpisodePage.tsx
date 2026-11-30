@@ -11,6 +11,7 @@ import { EditTimelineEmptyState } from "@/components/canvas/edit-render/EditTime
 import { createScriptEditTimeline } from "@/components/canvas/edit-render/create-script-timeline";
 import { useAppStore } from "@/stores/app-store";
 import { errMsg } from "@/utils/async";
+import { EpisodeRenderShortcut } from "@/components/canvas/edit-render/EpisodeRenderShortcut";
 import { RenderButton } from "@/components/canvas/edit-render/RenderButton";
 import { EpisodeSourceReview } from "@/components/canvas/EpisodeSourceReview";
 import { AdScriptHost } from "@/components/canvas/shared/AdScriptDialog";
@@ -191,6 +192,8 @@ function EpisodePageContent({
   );
 
   const ttsNarration = projectData?.narration_delivery === "use_tts";
+  // prefix of the final cut's download name: project title and episode (RenderDialog adds timeline, version, time)
+  const renderFileStem = `${projectData?.title || projectName} - E${episode}`;
   let body: ReactNode;
   if (view === "edit") {
     body = (
@@ -214,6 +217,7 @@ function EpisodePageContent({
                   issues={issues}
                   narrationAvailable={ttsNarration}
                   onShowIssues={showIssues}
+                  fileStem={renderFileStem}
                 />
               </EpisodeHeaderActions>
             )
@@ -283,6 +287,18 @@ function EpisodePageContent({
           // the Edit view needs the height for its player
           compact={view === "edit"}
         />
+        {/* Render shortcut on the views other than Edit (the Edit view places its own via EditTimelineView) */}
+        {!demo && view !== "edit" && (
+          <EpisodeHeaderActions>
+            <EpisodeRenderShortcut
+              projectName={projectName}
+              episode={episode}
+              narrationAvailable={ttsNarration}
+              fileStem={renderFileStem}
+              onShowIssues={() => changeView("edit")}
+            />
+          </EpisodeHeaderActions>
+        )}
         {!demo && (
           <>
             <TextTaskFailureNote projectName={projectName} episode={episode} isAd={isAd} hasScript={hasScript} />
