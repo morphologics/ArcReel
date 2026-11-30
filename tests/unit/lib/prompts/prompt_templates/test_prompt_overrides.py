@@ -110,3 +110,16 @@ def test_search_finds_words_in_the_text_in_force(data_root):
     assert [f["path"] for f in found] == [PATH]   # the override in force is what is searched
     zh = client.get("/api/v1/prompt-overrides/search", params={"language": "zh", "q": "画外音"}).json()["files"]
     assert zh and all(any("画外音" in l["text"] for l in f["lines"]) for f in zh)
+
+
+def test_files_count_the_chinese_lines_in_the_text_in_force(data_root):
+    """owner 2026-11-30: the editor's "contains Chinese" filter; the code-matched strings (【待编写】, 图N …) don't count."""
+    from server.routers.prompt_overrides import chinese_lines
+
+    assert chinese_lines("plain\n画外音 here\n【待编写】 and 图3 and @图片2\n竖屏构图") == 1
+    client = _client()
+    files = {f["path"]: f for f in client.get("/api/v1/prompt-overrides/files", params={"language": "en"}).json()["files"]}
+    assert files[PATH]["chinese_lines"] == 0
+    client.put("/api/v1/prompt-overrides", json={"language": "en", "path": PATH, "source": _base() + "\n不要字幕\n还有一行"})
+    files = {f["path"]: f for f in client.get("/api/v1/prompt-overrides/files", params={"language": "en"}).json()["files"]}
+    assert files[PATH]["chinese_lines"] == 2   # the override in force is what is counted
