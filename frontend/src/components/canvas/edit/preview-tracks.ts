@@ -1,6 +1,6 @@
 
 import type { EditTimelinePreviewMedia, EditTimelineReadout } from "@/types/edit-timeline";
-import type { PreviewAspect } from "@/utils/preview-aspect";
+import { aspectParts, type PreviewAspect } from "@/utils/preview-aspect";
 
 import type { PlaybackPlan } from "./playback-schedule";
 
@@ -174,12 +174,16 @@ export interface SubtitleLayout {
 }
 
 export function subtitleLayout(aspect: PreviewAspect): SubtitleLayout {
-  const portrait = aspect === "9:16";
-  const size = portrait ? 12 : 8;
-  const offset = portrait ? 0.75 : 0.8;
+  // YouReel (owner 2026-11-24): blended by width / height between the portrait style (9:16 and taller) and the
+  // landscape style (16:9 and wider), same as lib/subtitle_style/baseline.py; 9:16 / 16:9 unchanged, 1:1 / 4:5 between.
+  const [w, h] = aspectParts(aspect);
+  const t = Math.min(1, Math.max(0, (w / h - 9 / 16) / (16 / 9 - 9 / 16)));
+  const mix = (a: number, b: number) => a + (b - a) * t;
+  const size = mix(12, 8);
+  const offset = mix(0.75, 0.8);
   return {
     fontSizePercentOfShortSide: round(((size * 5) / 1080) * 100),
     centerFromTopPercent: round(50 + offset * 50),
-    maxWidthPercent: portrait ? 82 : 60,
+    maxWidthPercent: round(mix(82, 60)),
   };
 }
