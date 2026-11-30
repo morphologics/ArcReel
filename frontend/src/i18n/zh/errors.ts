@@ -47,7 +47,7 @@ export default {
   "image_aspect_ratio_not_supported": "模型 {{model}} 不支持 {{aspect_ratio}} 比例（仅支持 {{supported}}）；请选择支持的比例",
   "image_seedream_edits_unavailable": "模型 {{model}} 当前的调用端点不支持带参考图生成；请在模型设置里把调用端点改为「Seedream (1K) / Seedream (2K)」后重试",
   "narration_tts_speed_out_of_range": "所选 TTS 模型的配音语速范围是 {{minimum}}～{{maximum}}，当前为 {{speed}}。请调整或清空配音语速",
-  "ark_agent_plan_tts_access_denied": "火山方舟 Agent Plan 拒绝了语音合成请求（错误码 {{code}}）。可能是 API Key 无效、套餐未开通语音合成、额度或并发已用尽，或音色未授权。在方舟控制台确认套餐状态与音色后重试；ArcReel 不会改用按量付费接口",
+  "ark_agent_plan_tts_access_denied": "火山方舟 Agent Plan 拒绝了语音合成请求（错误码 {{code}}）。可能是 API Key 无效、套餐未开通语音合成、额度或并发已用尽，或音色未授权。在方舟控制台确认套餐状态与音色后重试；[[brand]] 不会改用按量付费接口",
   "ark_agent_plan_tts_failed": "火山方舟 Agent Plan 语音合成失败（错误码 {{code}}），没有生成音频。稍后重试；问题持续时，在方舟控制台查看套餐状态",
   "ark_agent_plan_tts_incomplete": "火山方舟 Agent Plan 返回的语音不完整，没有保存音频。这次请求可能已计入套餐用量，在方舟控制台确认后再重试",
   "ark_agent_plan_tts_unreachable": "多次重试后仍无法连接火山方舟 Agent Plan 语音合成服务，没有生成音频，也不会计入套餐用量。检查网络与代理设置后重试",

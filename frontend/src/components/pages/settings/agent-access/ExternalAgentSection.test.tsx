@@ -48,7 +48,7 @@ describe("ExternalAgentSection", () => {
     expect(writeText).toHaveBeenLastCalledWith(`${window.location.origin}/mcp`);
     await user.click(screen.getByRole("button", { name: "复制提示词" }));
     expect(writeText).toHaveBeenLastCalledWith(
-      `帮我接入 ArcReel。请阅读并执行 ${window.location.origin}/agent-installation-guide.md`,
+      `帮我接入 YouReel Studio。请阅读并执行 ${window.location.origin}/agent-installation-guide.md`,
     );
   });
 

@@ -316,7 +316,7 @@ export default {
   editor_derivative_removed: "此衍生已被删除或改名。未保存的修改仍保留，保存或放弃后采用当前状态。",
   "provider_asset_select_from_library": "从供应商素材库选择",
   "provider_asset_dialog_title": "从供应商素材库选择",
-  "provider_asset_dialog_desc": "选择一张可用的图片素材。ArcReel 取回原图，保存为这张图片的新版本，并与该素材建立关联。",
+  "provider_asset_dialog_desc": "选择一张可用的图片素材。[[brand]] 取回原图，保存为这张图片的新版本，并与该素材建立关联。",
   "provider_asset_account": "素材库账号",
   "provider_asset_no_account": "还没有素材库账号。在设置的「素材库与存储」中添加账号后再选择。",
   "provider_asset_open_settings": "前往设置",
@@ -375,5 +375,5 @@ export default {
   "provider_asset_link_failure_content_unavailable": "图片版本文件不存在，没有提交入库。",
   "provider_asset_link_failure_content_changed": "图片版本文件与记录不一致，没有提交入库。",
   "provider_asset_link_failure_relay_upload_failed": "上传到对象存储失败，没有提交入库。检查对象存储连接后，解除关联并重新上传。",
-  "provider_asset_link_failure_object_storage_changed": "对象存储连接已更换或删除，入库已停止。原图仍在 ArcReel，解除关联后可重新上传。",
+  "provider_asset_link_failure_object_storage_changed": "对象存储连接已更换或删除，入库已停止。原图仍在 [[brand]]，解除关联后可重新上传。",
 } satisfies Record<keyof typeof enAssets, string>;
