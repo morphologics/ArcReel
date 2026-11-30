@@ -30,7 +30,7 @@ import type {
   EditTimelineReadout,
   EditTimelineSummary,
 } from "@/types/edit-timeline";
-import { LINK_TIME_PARAM, LINK_TIMELINE_PARAM, LINK_UNIT_PARAM, parseSeconds } from "@/utils/app-link";
+import { LINK_TIME_PARAM, LINK_TIMELINE_PARAM, parseSeconds } from "@/utils/app-link";
 import { errMsg } from "@/utils/async";
 import { formatRelativeTime, isJustNow } from "@/utils/date-format";
 import type { PreviewAspect } from "@/utils/preview-aspect";
@@ -91,9 +91,6 @@ interface EditTimelineViewProps {
 interface LinkJump {
   timelineId: string | null;
   seconds: number | null;
-  /** A shot / video unit to show: the playhead goes to its first clip, which is selected (the shots strip's
-   * "Edit view"). */
-  unitId?: string | null;
 }
 
 type Loaded<T> = { key: string; value: T } | { key: string; error: string };
@@ -123,22 +120,20 @@ export function EditTimelineView({
   const linkForOtherProject = routeProject !== undefined && routeProject !== projectName;
   const linkTimeline = searchParams.get(LINK_TIMELINE_PARAM);
   const linkTime = searchParams.get(LINK_TIME_PARAM);
-  const linkUnit = searchParams.get(LINK_UNIT_PARAM);
   const [jump, setJump] = useState<LinkJump | null>(null);
   useEffect(() => {
-    if (linkForOtherProject || (linkTimeline === null && linkTime === null && linkUnit === null)) return;
+    if (linkForOtherProject || (linkTimeline === null && linkTime === null)) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 订阅地址栏的一次性参数：读入后清掉，再点同一条链接才能重新触发
-    setJump({ timelineId: linkTimeline || null, seconds: parseSeconds(linkTime), unitId: linkUnit || null });
+    setJump({ timelineId: linkTimeline || null, seconds: parseSeconds(linkTime)});
     setSearchParams(
       (params) => {
         params.delete(LINK_TIMELINE_PARAM);
         params.delete(LINK_TIME_PARAM);
-        params.delete(LINK_UNIT_PARAM);
         return params;
       },
       { replace: true },
     );
-  }, [linkForOtherProject, linkTimeline, linkTime, linkUnit, setSearchParams]);
+  }, [linkForOtherProject, linkTimeline, linkTime, setSearchParams]);
   const handleDeleted = useCallback(() => {
     setChosenId(null);
     setRetry((n) => n + 1);
@@ -596,18 +591,14 @@ function TimelinePreview({
   const { seek } = playback;
   useEffect(() => {
     if (!seekRequest) return;
-    const unitClip = seekRequest.unitId ? readout.clips.find((clip) => clip.unit_id === seekRequest.unitId) : undefined;
-    if (unitClip) {
-      seek(unitClip.start);
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- 一次性的链接定位：移动播放头的同时选中对应片段
-      setSelectedClipId(unitClip.id);
-    } else if (seekRequest.seconds !== null) {
+    if (seekRequest.seconds !== null) {
       seek(seekRequest.seconds);
       const location = locate(plan, seekRequest.seconds);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- 一次性的链接定位：移动播放头的同时选中对应片段
       if (location) setSelectedClipId(plan.segments[location.index].clipId);
     }
     onSeekHandled();
-  }, [seekRequest, seek, plan, readout, onSeekHandled, setSelectedClipId]);
+  }, [seekRequest, seek, plan, onSeekHandled, setSelectedClipId]);
 
   const trimIgnored = useMemo(() => issueClipIds(readout, "trim_ignored"), [readout]);
   const unused = useMemo(() => unusedUnitIds(readout), [readout]);
