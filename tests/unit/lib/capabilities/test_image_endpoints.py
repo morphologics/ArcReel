@@ -109,7 +109,7 @@ def test_soft_default_image_endpoints_allow_relaxing_override(endpoint_key: str,
 def test_unimplemented_image_slots_are_rejected_and_excluded_from_editable():
     gen_only = get_endpoint_spec("openai-images-generations")
     snapshot = custom_image_snapshot(endpoint=gen_only.key, model_id="unrecorded-image", endpoint_spec=gen_only)
-    assert snapshot.editable == frozenset({"text_to_image"})
+    assert snapshot.editable == frozenset({"text_to_image", "sizes"})  # sizes: YouReel fixed-size models
     assert bucket_fit("image", snapshot) == {"i2i": ("image_to_image",)}
     with pytest.raises(InvalidOverrides) as exc:
         snapshot.validate_overrides({"image_to_image": True})
@@ -120,7 +120,7 @@ def test_unimplemented_image_slots_are_rejected_and_excluded_from_editable():
 
     edit_only = get_endpoint_spec("openai-images-edits")
     edit_snapshot = custom_image_snapshot(endpoint=edit_only.key, model_id="unrecorded-image", endpoint_spec=edit_only)
-    assert edit_snapshot.editable == frozenset({"image_to_image", "max_reference_images"})
+    assert edit_snapshot.editable == frozenset({"image_to_image", "max_reference_images", "sizes"})
     assert bucket_fit("image", edit_snapshot) == {"t2i": ("text_to_image",)}
     with pytest.raises(InvalidOverrides) as edit_exc:
         edit_snapshot.validate_overrides({"text_to_image": True})

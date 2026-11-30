@@ -8,7 +8,7 @@ Sources, each the owner of its part:
 - the usage ledger (``api_calls``, by ``task_id``): every provider attempt the task made, with the prompt actually
   sent, the options as sent, reference paths, cost and duration. Empty when the attempt was refused or cancelled
   before reaching a provider;
-- the task result (``version``, ``file_path``) and the version record of that version in ``versions/versions.json``:
+- the task result (``version``, ``file_path``) and the version record of that version in the version history:
   the version's own snapshot file (immutable, unlike the current file) and whether the record names this task
   (``linked``: the exact link written since G16, or the video checkpoint's ``execution_task_id``).
 
@@ -23,7 +23,7 @@ builds on ``request.references`` (resource + version + digest) and the exact ver
   快照出现之前入队的任务按载荷拼出简化的请求（``schema`` 0：请求提示词与声明的选项，没有可编辑提示词与参考）；
 - 用量账本（``api_calls``，按 ``task_id``）：任务发起的每次供应商尝试，带实际发出的提示词、发出时的选项、参考路径、费用与
   耗时。尝试在到达供应商之前被拒绝或取消时为空；
-- 任务结果（``version``、``file_path``）与 ``versions/versions.json`` 里该版本的记录：版本自己的快照文件（不可变，不同于
+- 任务结果（``version``、``file_path``）与版本历史里该版本的记录：版本自己的快照文件（不可变，不同于
   current 文件），以及记录是否点名了本任务（``linked``：G16 起写入的精确关联，或视频检查点的 ``execution_task_id``）。
 
 模型保持通用：没有审阅、批准或轮次语义。血缘（哪个结果喂给了哪次生成，G17）建立在 ``request.references``（资源 + 版本 +
@@ -32,9 +32,7 @@ builds on ``request.references`` (resource + version + digest) and the exact ver
 
 from __future__ import annotations
 
-import json
-import threading
-from collections import OrderedDict
+import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -42,7 +40,7 @@ from urllib.parse import quote
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from lib.artifacts.version_manager import GENERATION_TASK_VERSION_FIELD
+from lib.artifacts.version_manager import GENERATION_TASK_VERSION_FIELD, VersionManager
 from lib.generation.request_snapshot import (
     episode_of_script_file,
     generation_resource_type,
@@ -280,49 +278,15 @@ def _result_version(task: Mapping[str, Any]) -> tuple[str | None, int] | None:
     return (resource_type if isinstance(resource_type, str) else None), version
 
 
-#: Parsed ``versions.json`` per project, keyed by the file's (mtime_ns, size): the file is rewritten atomically on
-#: every version change, so a changed stat means a new parse. Parsing dominates the list's cost (≈ 50 ms for a
-#: project with a few hundred versions); a few entries cover the projects a client pages through.
-#: 按项目缓存解析后的 ``versions.json``，以文件的 (mtime_ns, size) 为键：每次版本变化都原子重写该文件，stat 变了就重新解析。
-#: 解析占列表开销的大头（几百个版本的项目约 50 ms）；几条缓存足够覆盖客户端翻页涉及的项目。
-_VERSIONS_CACHE_SIZE = 8
-_versions_cache: OrderedDict[Path, tuple[tuple[int, int], Mapping[str, Any]]] = OrderedDict()
-_versions_cache_lock = threading.Lock()
-
-
-def _versions_data(project_path: Path) -> Mapping[str, Any]:
-    """The project's version history (read-only; shared between callers, never mutate). / 项目的版本历史（只读，勿改）。"""
-    versions_file = project_path / "versions" / "versions.json"
-    try:
-        stat = versions_file.stat()
-    except FileNotFoundError:
-        return {}
-    key = (stat.st_mtime_ns, stat.st_size)
-    with _versions_cache_lock:
-        cached = _versions_cache.get(versions_file)
-        if cached is not None and cached[0] == key:
-            _versions_cache.move_to_end(versions_file)
-            return cached[1]
-    data = json.loads(versions_file.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        return {}
-    with _versions_cache_lock:
-        _versions_cache[versions_file] = (key, data)
-        _versions_cache.move_to_end(versions_file)
-        while len(_versions_cache) > _VERSIONS_CACHE_SIZE:
-            _versions_cache.popitem(last=False)
-    return data
-
-
 def load_result_versions(
     tasks: Sequence[Mapping[str, Any]], project_path_of: Any
 ) -> dict[tuple[str, str, int], Mapping[str, Any]]:
-    """Version records of the tasks' result versions, keyed ``(project, task_id, version)``: at most one
-    ``versions.json`` parse per project on the page, none when the file is unchanged since the last read (sync; run in
-    a worker thread). Unreadable projects are skipped.
+    """Version records of the tasks' result versions, keyed ``(project, task_id, version)``: one read of the version
+    history per project on the page, for just the resources the tasks name (sync; run in a worker thread). Unreadable
+    projects are skipped.
 
-    各任务结果版本的版本记录，键为 ``(项目, task_id, 版本)``：本页每个项目至多解析一次 ``versions.json``，文件自上次读取后
-    未变则不解析（同步；放进工作线程）。读不了的项目跳过。"""
+    各任务结果版本的版本记录，键为 ``(项目, task_id, 版本)``：本页每个项目读一次版本历史，只取任务涉及的资源（同步；放进工作线程）。
+    读不了的项目跳过。"""
     wanted: dict[str, list[tuple[Mapping[str, Any], str, int]]] = {}
     for task in tasks:
         found = _result_version(task)
@@ -333,8 +297,11 @@ def load_result_versions(
     records: dict[tuple[str, str, int], Mapping[str, Any]] = {}
     for project_name, items in wanted.items():
         try:
-            versions = _versions_data(Path(project_path_of(project_name)))
-        except (OSError, ValueError):
+            # one read per project for just these resources, from the version history (SQLite in v0.38.0)
+            versions = VersionManager(Path(project_path_of(project_name))).resource_records(
+                {(resource_type, task["resource_id"]) for task, resource_type, _version in items}
+            )
+        except (OSError, ValueError, sqlite3.Error):
             continue
         for task, resource_type, version in items:
             bucket = versions.get(resource_type)

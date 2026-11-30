@@ -17,6 +17,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.staticfiles import NotModifiedResponse
 
+# YouReel: Python 3.12's built-in table has no .webp (3.13 has), and the slim image has no /etc/mime.types, so the
+# thumbnails (always WebP) were served as application/octet-stream
+mimetypes.add_type("image/webp", ".webp")
+
 IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
 REVALIDATE_CACHE_CONTROL = "no-cache"
 

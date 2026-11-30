@@ -264,6 +264,11 @@ class CustomVideoBackend:
         backend._video_capabilities = projected_video_capabilities(snapshot)
         return backend
 
+    @property
+    def snapshot(self) -> CapabilitySnapshot | None:
+        # as on CustomImageBackend: a backend built without a resolver target (lib/director_hook) carries its own
+        return self._snapshot
+
     def with_video_capabilities(
         self,
         capabilities: VideoCapabilities,

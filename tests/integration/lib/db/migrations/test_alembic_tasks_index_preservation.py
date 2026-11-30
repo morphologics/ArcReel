@@ -88,8 +88,16 @@ def test_full_chain_downgrade_only_drops_intentional_indexes(alembic_cfg):
     assert DEDUPE_INDEX in before
 
     for revision in (s.revision for s in script.walk_revisions("base", "heads")):
-        down_revision = script.get_revision(revision).down_revision or "base"
-        command.downgrade(cfg, str(down_revision))
+        down_revision = script.get_revision(revision).down_revision
+        if down_revision is None:
+            target = "base"
+        elif isinstance(down_revision, tuple):
+            # YouReel: a merge revision (no schema change) goes down to one of its parents, leaving both branches
+            target = down_revision[0]
+        else:
+            # exactly this revision, also while the merged branches are both applied (walk order is topological)
+            target = f"{revision}@-1"
+        command.downgrade(cfg, target)
         after = _tasks_indexes(db_path)
         if after is None:
             assert revision == INITIAL_SCHEMA_REVISION

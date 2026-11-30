@@ -45,6 +45,7 @@ class TestOverrideFieldSchema:
             "reference_route_has_audio_track",
             "audio_track",
             "reference_route_audio_track",
+            "sizes",  # YouReel: a fixed-size image model's accepted sizes
         } == CAPABILITY_OVERRIDE_ALLOWLIST
 
 

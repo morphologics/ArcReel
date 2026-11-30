@@ -318,3 +318,19 @@ async def test_agent_video_capabilities_resolves_r2v_once_in_single_session(db_f
     assert settings_queries == 1
     assert payload["reference_unit_durations"]["with_references_endpoint_fixed"] is True
     assert payload["reference_unit_durations"]["without_references_endpoint_fixed"] is True
+
+
+async def test_a_model_chosen_for_one_request_wins_and_goes_through_the_gate(db_factory):
+    """YouReel ("Regenerate with …", Director's studio video model): payload ``video_model_override`` replaces the
+    configured layers, and the bucket's capability gate still applies, at the read and at execution (chosen)."""
+    pair = await seed_endpoint_fixed_video_model(db_factory)
+    provider, model = pair.split("/")
+    runtime = VideoRuntime(ConfigResolver(db_factory))
+    project = {"video_provider_i2v": "custom-999/missing", "video_backend": "custom-999/missing"}
+    read = await runtime.read_bucket(project, "i2v", payload={"video_model_override": pair})
+    assert (read.snapshot.provider_id, read.snapshot.model_id) == (provider, model)
+    assert (await runtime.chosen(ProviderModel(provider, model), "i2v")).snapshot.model_id == model
+    with pytest.raises(VideoBucketCapabilityError):
+        await runtime.read_bucket(None, "r2v", payload={"video_model_override": pair})
+    with pytest.raises(VideoBucketCapabilityError):
+        await runtime.chosen(ProviderModel(provider, model), "r2v")

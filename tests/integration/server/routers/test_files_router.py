@@ -1122,7 +1122,8 @@ class TestFilesRouter:
 
     @pytest.mark.parametrize("locale", ["zh", "en", "vi", "ru"])
     def test_style_image_without_a_default_text_model(self, tmp_path, monkeypatch, file_db_factory, locale):
-        from lib.i18n import MESSAGES
+        """YouReel (owner 2026-11-28, upstream's 400 rejected): with the real resolver and no default text model the
+        new picture is set and its analysis waits (it runs when the episode prompts are written)."""
         from lib.video_runtime.text import resolve_and_assemble_text
 
         client, pm = _client(monkeypatch, tmp_path)
@@ -1134,7 +1135,6 @@ class TestFilesRouter:
         pm.update_project(
             "demo", lambda project: project.update(style_image="style_reference.png", style_description="Original")
         )
-        before = pm.load_project("demo")
 
         with client:
             response = client.post(
@@ -1143,13 +1143,12 @@ class TestFilesRouter:
                 files={"file": ("style.png", _img_bytes("PNG"), "image/png")},
             )
 
-        assert response.status_code == 400, response.text
-        assert response.json() == {
-            "detail": MESSAGES[locale]["text_default_model_not_set"],
-            "diagnostic": {"code": "text_default_model_not_set"},
-        }
-        assert pm.load_project("demo") == before
-        assert (project_dir / "style_reference.png").read_bytes() == original_image
+        assert response.status_code == 200, response.text
+        assert response.json()["style_analysis"] == "pending"
+        after = pm.load_project("demo")
+        assert after["style_image"] == response.json()["style_image"]
+        assert after["style_description"] == ""
+        assert (project_dir / after["style_image"]).read_bytes() != original_image
 
     def test_security_and_error_paths(self, tmp_path, monkeypatch):
         client, _ = _client(monkeypatch, tmp_path)

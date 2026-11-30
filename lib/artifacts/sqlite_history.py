@@ -312,6 +312,14 @@ class SQLiteHistory:
             ):
                 yield kind, name, current, json.loads(payload)
 
+    def current_versions(self) -> dict[str, dict[str, int]]:
+        """Every resource's current version in one read: ``{kind: {name: n}}`` (YouReel, VersionManager.current_versions)."""
+        result: dict[str, dict[str, int]] = {}
+        with self._read_connection() as db:
+            for kind, name, current in db.execute("SELECT kind,name,current_version FROM resource"):
+                result.setdefault(kind, {})[name] = int(current or 0)
+        return result
+
     def lookup(self, *, file: str | None = None, content_id: str | None = None) -> list[Identity]:
         field, value = ("file", file) if file is not None else ("content_id", content_id)
         with self._read_connection() as db:

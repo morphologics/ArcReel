@@ -25,8 +25,4 @@ MESSAGES = {
     "event_label_episode": "Серия (id={episode})",
     "event_label_script_plan": "План сценария серии (id={episode})",
     # our fork's own messages (upstream's Russian wins where both have a key)
-    "event_label_draft_normalized_script": "Нормализованный сценарий эпизода (id={episode})",
-    "event_label_draft_segment_splitting": "Разбивка на сегменты эпизода (id={episode})",
-    "event_label_draft_script_plan": "Черновик плана сценария эпизода (id={episode})",
-    "event_label_draft_prompt_authoring": "Черновик составления промптов эпизода (id={episode})",
 }

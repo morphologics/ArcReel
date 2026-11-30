@@ -121,7 +121,7 @@ def load_episode_script_units(projects: ProjectManager, project_name: str, episo
 def _current_file(
     project_path: Path, current: dict[str, dict[str, int]], resource_type: str, unit_id: str
 ) -> tuple[int, Path] | None:
-    # YouReel (2026-11-22): from one read of versions.json for the whole episode (``VersionManager.current_versions``)
+    # YouReel (2026-11-22): from one read of the version history for the whole episode (``VersionManager.current_versions``)
     # YouReel（2026-11-22）：取自整集一次读取的 versions.json（``VersionManager.current_versions``）
     version = current.get(resource_type, {}).get(unit_id, 0)
     path = project_path / resource_relative_path(resource_type, unit_id)

@@ -13,6 +13,7 @@ the digest cache's racy window make the state uncacheable for that moment.
 
 from __future__ import annotations
 
+import sqlite3
 import threading
 import time
 from collections import OrderedDict
@@ -22,6 +23,7 @@ from typing import TypeVar
 
 from lib.artifacts.artifact_manifest import MANIFEST_FILENAME
 from lib.artifacts.rendered_artifact import RENDERS_DIRNAME
+from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.edit_timeline.store import EDIT_TIMELINES_DIRNAME
 from lib.infra.content_digest import FILE_DIGEST_RACY_WINDOW_NS, file_identity
 
@@ -57,6 +59,14 @@ def project_state_identity(project_dir: Path) -> tuple[Hashable, ...] | None:
         if now - stat.st_mtime_ns < FILE_DIGEST_RACY_WINDOW_NS:
             return None
         parts.append((str(path), file_identity(stat)))
+    # v0.38.0 keeps the version history in SQLite: its revision changes on every history write (a WAL write need not
+    # touch the database file's stat)
+    history = SQLiteHistory(project_dir)
+    if history.is_enabled():
+        try:
+            parts.append(("history", history.revision()))
+        except sqlite3.Error:
+            return None
     return tuple(parts)
 
 

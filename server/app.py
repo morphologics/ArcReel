@@ -113,7 +113,7 @@ from server.routers import (
     products,
     project_events,
     project_migration,
-    project_reads,
+    project_reads as project_reads_router,  # not server.dependencies.project_reads (v0.38)
     project_trash,
     projects,
     prompt_authoring,
@@ -818,7 +818,7 @@ app.include_router(
     project_events.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["项目变更流"]
 )
 app.include_router(
-    project_reads.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Projects"]
+    project_reads_router.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Projects"]
 )
 app.include_router(tasks.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Task queue"])
 app.include_router(
