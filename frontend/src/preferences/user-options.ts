@@ -22,7 +22,7 @@ import type { StudioUserOptions } from "@/types";
 
 export type UserOptionStorage = "studio" | "device";
 /** Panel heading an option is listed under, in this order. */
-export const USER_OPTION_GROUPS = ["workflow", "openreel"] as const;
+export const USER_OPTION_GROUPS = ["display", "workflow", "openreel"] as const;
 export type UserOptionGroup = (typeof USER_OPTION_GROUPS)[number];
 /** Something the studio must serve for an option (or one of its values) to be offered. */
 export type UserOptionRequirement = "openreel";
@@ -167,10 +167,26 @@ export const CLIP_DRAG_STORAGE_KEY = "youreel.timeline.clipDrag";
 export const CONFIRM_DELETE_TRACK_STORAGE_KEY = "youreel.confirm.deleteTrack";
 /** Off is stored as "off"; on (the default) as the key absent. */
 export const EDITOR_OWN_TAB_STORAGE_KEY = "youreel.editor.ownTab";
+/** YouReel (owner 2026-11-23): thumbnail sharpness on this device; "fast" (the default) is stored as the key absent. */
+export const THUMBNAIL_QUALITY_STORAGE_KEY = "youreel.thumbnails.quality";
 
 // ---------- registry ----------
 
 export const USER_OPTIONS = {
+  // YouReel (owner 2026-11-23: "switch the thumbnail resolution in their Options panel"): how sharp the storyboard
+  // images load. Per device, as the connection is. fast: the shot card's 640px copy; crisp: 640 / 1280px by the screen
+  // (useThumbnailWidths).
+  thumbnail_quality: deviceOption({
+    group: "display",
+    labelKey: "dashboard:options_thumbnail_quality",
+    descriptionKey: "dashboard:options_thumbnail_quality_desc",
+    choices: [
+      { value: "fast", labelKey: "dashboard:options_thumbnail_quality_fast" },
+      { value: "crisp", labelKey: "dashboard:options_thumbnail_quality_crisp" },
+    ],
+    default: "fast",
+    device: localStorageChoice(THUMBNAIL_QUALITY_STORAGE_KEY, ["fast", "crisp"], "fast"),
+  }),
   mode: studioOption("mode", {
     group: "workflow",
     labelKey: "dashboard:options_mode",
@@ -355,4 +371,13 @@ export function useDefaultEditor(): { editor: UserOptionValue<"default_editor">;
   const loaded = status === "ready" || status === "failed";
   const editor = chosen === "openreel" && openreel ? "openreel" : "arcreel";
   return { editor, ready: loaded && (chosen !== "openreel" || openreel !== null) };
+}
+
+/**
+ * YouReel (owner 2026-11-23): the image widths the thumbnail quality option asks for: `card` the shot card's copies
+ * (one for fast; for crisp both steps, the browser picking by the screen).
+ */
+export function useThumbnailWidths(): { card: readonly (640 | 1280)[] } {
+  const [quality] = useUserOption("thumbnail_quality");
+  return quality === "crisp" ? { card: [640, 1280] } : { card: [640] };
 }

@@ -21,6 +21,7 @@ import { useItemPositionLabel } from "@/components/shared/episode-item/useEpisod
 import { ImageEditButton } from "./ImageEditButton";
 import { VersionTimeMachine } from "./VersionTimeMachine";
 import type { PreviewAspect } from "@/utils/preview-aspect";
+import { useThumbnailWidths } from "@/preferences/user-options";
 
 type MediaKind = "storyboard" | "video";
 
@@ -91,10 +92,17 @@ export function MediaCard({
   );
   const playbackStart = usePlaybackStart("videos", segmentId);
   const assetUrl = assetPath ? API.getFileUrl(projectName, assetPath, assetFp) : null;
+  // YouReel (owner 2026-11-23): the Thumbnails option: fast = the 640px copy alone; crisp = 640 / 1280px, the browser
+  // picking by the screen (v0.38's own behaviour)
+  const thumbnailWidths = useThumbnailWidths();
   const storyboardSrcSet =
-    assetPath && kind === "storyboard"
-      ? `${API.getFileUrl(projectName, assetPath, assetFp, { width: 640 })} 640w, ${API.getFileUrl(projectName, assetPath, assetFp, { width: 1280 })} 1280w`
+    assetPath && kind === "storyboard" && thumbnailWidths.card.length > 1
+      ? thumbnailWidths.card.map((width) => `${API.getFileUrl(projectName, assetPath, assetFp, { width })} ${width}w`).join(", ")
       : undefined;
+  const storyboardCardUrl =
+    assetPath && kind === "storyboard" && thumbnailWidths.card.length === 1
+      ? API.getFileUrl(projectName, assetPath, assetFp, { width: thumbnailWidths.card[0] })
+      : null;
 
   const Icon = kind === "storyboard" ? ImageIcon : Film;
   const title =
@@ -159,9 +167,9 @@ export function MediaCard({
           <PreviewableImageFrame src={assetUrl} alt={`${itemLabel} ${title}`}>
             <AspectFrame ratio={aspectRatio}>
               <img
-                src={assetUrl}
+                src={storyboardCardUrl ?? assetUrl}
                 srcSet={storyboardSrcSet}
-                sizes="(min-width: 1280px) 720px, 640px"
+                sizes={storyboardSrcSet ? "(min-width: 1280px) 720px, 640px" : undefined}
                 alt={`${itemLabel} ${title}`}
                 loading="lazy"
                 decoding="async"
