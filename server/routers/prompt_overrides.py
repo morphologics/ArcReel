@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,15 @@ router = APIRouter(prefix="/prompt-overrides")
 
 # strings the code writes into prompts or matches (TEMPLATES_EN.md): an edit that drops one is reported
 CODE_MARKERS = ("【待编写】", "图N", "@图片", "@音频", "竖屏构图", "横屏构图", "｛｝")
+# Chinese left in a file (owner 2026-11-30: a "contains Chinese" filter in the editor): CJK ideographs on a line once the
+# strings the code writes or matches are taken out, since those stay Chinese in the English set on purpose
+_CODE_STRINGS = re.compile(r"【待编写】|@图片N?\d*|@音频N?\d*|图N|图\d+|竖屏构图|横屏构图|｛｝")
+_CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+
+
+def chinese_lines(text: str) -> int:
+    """How many lines hold Chinese beyond the code-matched strings."""
+    return sum(1 for line in text.split("\n") if _CJK.search(_CODE_STRINGS.sub("", line)))
 MAX_SOURCE = 200_000
 
 
@@ -119,7 +129,8 @@ def _check(body: OverrideIn) -> tuple[str, Path, str | None, list[str]]:
 
 @router.get("/files")
 async def list_files(language: str = Query("zh"), project: str | None = Query(None)) -> dict:
-    """Every template and partial file of a language: whether it is protected, its id, and the overrides on it."""
+    """Every template and partial file of a language: whether it is protected, its id, the overrides on it, and how many
+    lines of the text in force still hold Chinese (code-matched strings aside)."""
     language = _language(language)
 
     def run() -> list[dict]:
@@ -138,6 +149,7 @@ async def list_files(language: str = Query("zh"), project: str | None = Query(No
                 "protected": front.get("protected") is True, "base_sha": source_sha(text),
                 "common_sha": source_sha(common) if common is not None else None,
                 "project_sha": source_sha(mine) if mine is not None else None,
+                "chinese_lines": chinese_lines(mine if mine is not None else common if common is not None else text),
             })
         return out
 
