@@ -281,3 +281,36 @@ async def test_a_restarted_audition_video_is_not_resumed():
         await execute_resume_video_task(
             {"task_type": "audition_video", "project_name": "demo", "resource_id": "v1", "task_id": "t1"}, job_id="j"
         )
+
+
+async def test_an_edit_passes_the_clip_and_references_without_frames(monkeypatch, tmp_path):
+    from tests.unit.lib.director_hook.test_director_hook import _video_call
+
+    project_path, generator, lanes = _video_setup(monkeypatch, tmp_path, provider="director")
+    Image.new("RGB", (4, 4)).save(project_path / "auditions" / "look.png")
+    clip = "3f2a9c1e-5b7d-4e8f-9a01-23456789abcd"
+    result = await audition_tasks.execute_audition_video_task(
+        "demo",
+        "e1",
+        {"prompt": "make it snow", "input_video": clip, "reference_images": ["auditions/look.png"],
+         "director_call": _video_call()},
+        claimed_provider_id="director",
+    )
+    (call,) = generator.calls
+    assert call["input_video"] == clip and [p.name for p in call["reference_images"]] == ["look.png"]
+    assert call["start_image"] is None and call["end_image"] is None
+    assert lanes == ["r2v"]
+    assert result["file_path"] == "auditions/e1.mp4" and "warnings" not in result
+
+
+async def test_a_plain_video_sends_no_clip_or_references(monkeypatch, tmp_path):
+    _path, generator, _lanes = _video_setup(monkeypatch, tmp_path)
+    await audition_tasks.execute_audition_video_task("demo", "v1", {"prompt": "x"})
+    assert "input_video" not in generator.calls[0] and "reference_images" not in generator.calls[0]
+
+
+async def test_a_bad_clip_never_generates(monkeypatch, tmp_path):
+    _path, generator, _lanes = _video_setup(monkeypatch, tmp_path)
+    with pytest.raises(ValueError, match="input_video"):
+        await audition_tasks.execute_audition_video_task("demo", "v1", {"prompt": "x", "input_video": "a.mp4"})
+    assert generator.calls == []

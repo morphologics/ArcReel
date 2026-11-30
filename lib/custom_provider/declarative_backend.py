@@ -455,6 +455,12 @@ class DeclarativeJobEngine[StateT: JobState]:
                 raise VideoCapabilityError("video_first_frame_unsupported", provider=self._provider, model=self._model)
             if assets.get("end_image") is not None and "end_image" not in declared_sources:
                 raise VideoCapabilityError("video_last_frame_unsupported", provider=self._provider, model=self._model)
+            if assets.get("input_video") is not None and "input_video" not in declared_sources:
+                # a video edit sent to a definition with no clip field would come back as a fresh text-to-video clip
+                raise DeclarativeRuntimeError(
+                    "declarative_template_render_failed",
+                    detail="the endpoint definition takes no input video (no input with source input_video)",
+                )
         try:
             references = assets.get("reference_images")
             paths = references if isinstance(references, list) else []
@@ -471,7 +477,10 @@ class DeclarativeJobEngine[StateT: JobState]:
                 )
             loaded = {}
             for name, value in assets.items():
-                if name == "reference_audio_files":
+                if name == "input_video":
+                    # a provider-side media reference, not a file: passed on as is (encoding "raw")
+                    loaded[name] = value if isinstance(value, str) and value else None
+                elif name == "reference_audio_files":
                     loaded[name] = self._audio_assets(value if isinstance(value, list) else [])
                 elif isinstance(value, list):
                     loaded[name] = [
@@ -895,6 +904,7 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
                 "end_image": request.end_image,
                 "reference_images": request.reference_images,
                 "reference_audio_files": request.reference_audio_files,
+                "input_video": request.input_video,
             },
             submitted_base_url=request.submitted_base_url,
             require_declared_inputs=require_declared_inputs,

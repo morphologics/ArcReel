@@ -245,6 +245,13 @@ class GenerateAuditionVideoRequest(BaseModel):
     # project-relative pictures (e.g. "storyboards/scene_E1S01.png", "auditions/a1.png"); an end image needs a start
     start_image: str | None = Field(default=None, max_length=500)
     end_image: str | None = Field(default=None, max_length=500)
+    # project-relative pictures for a model that takes reference pictures (also edits: e.g. a look to apply), most
+    # important first; the model's limit trims the rest
+    reference_images: list[str] = Field(default_factory=list, max_length=16)
+    # a video EDIT (e.g. Runware PixVerse Modify): a provider-side media reference for the clip to edit (Runware media
+    # UUID or https URL), passed to the model as is; never a project path. With it the frames are optional and the
+    # length may be None (the output has the input's length). Director mode only.
+    input_video: str | None = Field(default=None, max_length=500)
     # None: the model's default length (8 s; in Director mode the nearest of the call's params.durations)
     duration_seconds: int | None = Field(default=None, ge=1, le=60)
     # None: the project's video aspect ratio
@@ -1325,7 +1332,13 @@ async def generate_audition_video(
 
     The video is ``auditions/{audition_id}.mp4`` (a new version each time); the shot's video, the script and the
     manifest are untouched."""
-    from server.services.tasks.audition_tasks import AUDITION_ID, AUDITION_VIDEO_TASK_TYPE, resolve_audition_frame
+    from server.services.tasks.audition_tasks import (
+        AUDITION_ID,
+        AUDITION_VIDEO_TASK_TYPE,
+        is_input_video_reference,
+        resolve_audition_frame,
+        resolve_audition_references,
+    )
 
     if not AUDITION_ID.match(audition_id):
         raise BadRequestError("audition_id_invalid", id=audition_id)
@@ -1334,6 +1347,13 @@ async def generate_audition_video(
         raise BadRequestError("audition_prompt_required")
     if req.end_image and not req.start_image:
         raise BadRequestError("audition_reference_invalid", detail="an end image needs a start image")
+    input_video = (req.input_video or "").strip() or None
+    if input_video is not None:
+        if not is_input_video_reference(input_video):
+            raise BadRequestError("audition_reference_invalid", detail="input_video must be a media UUID or an https URL")
+        if req.director_call is None:
+            # only a Director call's declarative definition can carry the clip; a studio model would silently ignore it
+            raise BadRequestError("audition_reference_invalid", detail="input_video needs a director_call")
 
     def _sync() -> dict:
         pm_local = get_project_manager()
@@ -1342,6 +1362,7 @@ async def generate_audition_video(
         try:
             resolve_audition_frame(project_path, req.start_image, "start image")
             resolve_audition_frame(project_path, req.end_image, "end image")
+            resolve_audition_references(project_path, req.reference_images)
         except ValueError as exc:
             raise BadRequestError("audition_reference_invalid", detail=str(exc)) from exc
         return project
@@ -1352,6 +1373,10 @@ async def generate_audition_video(
         value = getattr(req, key)
         if value is not None and value != "":
             payload[key] = value
+    if req.reference_images:
+        payload["reference_images"] = list(req.reference_images)
+    if input_video is not None:
+        payload["input_video"] = input_video
     provider_id: str | None = None
     if req.director_call is not None:
         from lib.director_hook import DIRECTOR_PROVIDER, DirectorCallError, parse_call
@@ -1364,7 +1389,11 @@ async def generate_audition_video(
         provider_id = DIRECTOR_PROVIDER   # queued under its own lane; the worker builds the backend from the call
     elif req.video_model:
         payload.update(
-            await _chosen_video_model_payload(project, "i2v" if req.start_image else None, req.video_model)
+            await _chosen_video_model_payload(
+                project,
+                "i2v" if req.start_image else ("r2v" if req.reference_images else None),
+                req.video_model,
+            )
         )
     result = await get_generation_queue().enqueue_task(
         project_name=project_name,

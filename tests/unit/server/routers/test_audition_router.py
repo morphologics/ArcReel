@@ -279,3 +279,54 @@ def test_a_video_director_call_is_queued_under_the_director_lane(tmp_path, monke
     assert "video_model_override" not in call["payload"] and buckets == []   # the studio's models aren't consulted
     assert image_call.status_code == 400 and image_call.json()["code"] == "director_call_invalid"
     assert "media" in image_call.json()["detail"] or "media" in image_call.text
+
+
+# ---- video edits: input_video (a provider-side media reference) and reference pictures ----
+
+_CLIP = "3f2a9c1e-5b7d-4e8f-9a01-23456789abcd"
+
+
+def test_an_edit_needs_no_frames_and_carries_the_clip_and_references(tmp_path, monkeypatch):
+    from tests.unit.lib.director_hook.test_director_hook import _video_call
+
+    queue = _FakeQueue()
+    client, _ = _video_client(monkeypatch, tmp_path, queue)
+    url = "/api/v1/projects/demo/generate/audition-video/"
+    with client:
+        uuid_clip = client.post(url + "e1", json={"prompt": "make it snow", "input_video": _CLIP,
+                                                  "reference_images": ["characters/Alice.png"],
+                                                  "director_call": _video_call()})
+        url_clip = client.post(url + "e2", json={"prompt": "x", "input_video": "https://media.example/c.mp4",
+                                                 "director_call": _video_call()})
+    assert uuid_clip.status_code == 200 and url_clip.status_code == 200, uuid_clip.text
+    first, second = (call["payload"] for call in queue.calls)
+    assert first["input_video"] == _CLIP and first["reference_images"] == ["characters/Alice.png"]
+    assert "start_image" not in first and "duration_seconds" not in first
+    assert second["input_video"] == "https://media.example/c.mp4" and "reference_images" not in second
+
+
+def test_bad_clips_and_references_are_refused_before_queueing(tmp_path, monkeypatch):
+    from tests.unit.lib.director_hook.test_director_hook import _video_call
+
+    queue = _FakeQueue()
+    client, _ = _video_client(monkeypatch, tmp_path, queue)
+    url = "/api/v1/projects/demo/generate/audition-video/v1"
+    call = _video_call()
+    with client:
+        refused = [
+            client.post(url, json={"prompt": "x", "input_video": value, "director_call": call})
+            for value in ("auditions/a.mp4", "http://media.example/c.mp4", "data:video/mp4;base64,AAAA",
+                          "3f2a9c1e5b7d4e8f9a0123456789abcd", "https:// x")
+        ]
+        no_director = client.post(url, json={"prompt": "x", "input_video": _CLIP})
+        bad_ref = client.post(url, json={"prompt": "x", "reference_images": ["../../etc/passwd"]})
+        not_picture = client.post(url, json={"prompt": "x", "reference_images": ["notes.txt"]})
+        too_many = client.post(url, json={"prompt": "x", "reference_images": ["characters/Alice.png"] * 17})
+    for resp in refused:
+        assert resp.status_code == 400 and resp.json()["code"] == "audition_reference_invalid", resp.text
+        assert "input_video must be a media UUID or an https URL" in resp.text
+    assert no_director.status_code == 400 and "director_call" in no_director.text
+    for resp in (bad_ref, not_picture):
+        assert resp.status_code == 400 and resp.json()["code"] == "audition_reference_invalid", resp.text
+    assert too_many.status_code == 422
+    assert queue.calls == []

@@ -347,6 +347,9 @@ class VideoGenerationRequest:
     # callers that were not filled in by the orchestration layer (such as hand-written tests). Reference audio and reference images derive their order
     # independently, so positional alignment is not a contract, and the orchestration layer (the reference_video render pipeline) must provide it explicitly.
     reference_audio_targets: list[int] | None = None
+    # A video edit's clip (YouReel): a provider-side media reference (media UUID or https URL), never a local file. It
+    # is passed as is; only declarative definitions with an ``input_video`` input source send it.
+    input_video: str | None = None
     generate_audio: bool = True
     poll_timeout_seconds: int = DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS
 

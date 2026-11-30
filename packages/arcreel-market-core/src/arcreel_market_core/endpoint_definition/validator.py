@@ -54,7 +54,7 @@ from arcreel_market_core.video_backend_contract import (
 from .jsonpath_subset import JsonPathSubsetError, parse_json_path
 from .kinds import COMFYUI_KIND, DECLARATIVE_KIND
 from .media_type import definition_media_type
-from .template_engine import enum_map_key
+from .template_engine import RAW_ENCODING, enum_map_key
 
 SCHEMA_PATH = Path(__file__).parent / "schema.json"
 
@@ -125,12 +125,18 @@ class MediaTypeRules:
     required_capabilities: tuple[str, ...]
 
 
+# YouReel: the one value source, a video edit's clip as a provider-side media reference (media UUID or https URL). It
+# is not file content: it takes encoding "raw" (the string as is), which no file source may take.
+VALUE_INPUT_SOURCE = "input_video"
+
 MEDIA_TYPE_RULES: Mapping[str, MediaTypeRules] = {
     "video": MediaTypeRules(
         variables=BASE_VARIABLES,
         enum_map_variables=ENUM_MAP_VARIABLES,
         default_value_types=DEFAULT_VALUE_TYPES,
-        input_sources=frozenset({"start_image", "end_image", "reference_images", "reference_audio_files"}),
+        input_sources=frozenset(
+            {"start_image", "end_image", "reference_images", "reference_audio_files", VALUE_INPUT_SOURCE}
+        ),
         capabilities=VIDEO_CAPABILITY_FIELDS,
         artifact_keys=("video_url",),
         usage_extract=True,
@@ -158,7 +164,7 @@ _ALL_ARTIFACT_KEYS = frozenset().union(*(rules.artifact_keys for rules in MEDIA_
 # List-type asset sources: they can only be expanded via `$each`; interpolating them directly would stringify the whole list into the request.
 LIST_INPUT_SOURCES = frozenset({"reference_images", "reference_audio_files"})
 
-# Image-type asset sources (everything in the `inputs.*.source` enum except reference audio). A
+# Image-type asset sources (everything in the `inputs.*.source` enum except reference audio and input_video). A
 # required image input means the request shape must carry an image, and `capabilities.text_to_video`
 # is derived from this set. The validator and the synthesis in
 # :mod:`lib.custom_provider.capabilities` share the same set; the two must not keep separate copies,
@@ -614,6 +620,14 @@ class _SemanticChecker:
             source = str(declaration.get("source"))
             if source not in self._rules.input_sources:
                 self.errors.append(self._media_type_mismatch(join_path(join_path("inputs", name), "source"), source))
+            # a value source takes "raw" only, and "raw" fits no file source (it would send no file content)
+            encoding = str(declaration.get("encoding"))
+            if (source == VALUE_INPUT_SOURCE) != (encoding == RAW_ENCODING):
+                self._error(
+                    join_path(join_path("inputs", name), "encoding"),
+                    DefinitionErrorCode.UNKNOWN_ASSET_ENCODING,
+                    encoding=encoding,
+                )
 
     def _check_artifact_extract(self) -> None:
         """The section that holds the artifact must contain at least one artifact extraction key for this media type.

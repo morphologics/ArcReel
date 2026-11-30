@@ -26,6 +26,8 @@ from .media_type import DEFAULT_DECLARATIVE_MEDIA_TYPE
 _PLACEHOLDER = re.compile(r"{{\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\s*}}")
 _WHOLE_PLACEHOLDER = re.compile(r"^\s*{{\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\s*}}\s*$")
 _DROP = object()
+#: the encoding of a value source (YouReel ``input_video``): the string as is; file assets cannot take it
+RAW_ENCODING = "raw"
 
 # Media type -> short-side pixel table of resolution tiers: images and videos each have their own set of tier names and pixels.
 _TIER_SHORT_EDGE_BY_MEDIA_TYPE: Mapping[str, dict[str, int]] = {
@@ -65,14 +67,21 @@ class RenderedRequest:
 
 def encode_inputs(
     declarations: Mapping[str, Mapping[str, str]],
-    assets: Mapping[str, AssetData | Sequence[AssetData] | None],
+    assets: Mapping[str, AssetData | Sequence[AssetData] | str | None],
 ) -> dict[str, str | list[str] | None]:
-    """Encode an asset as a data URI or bare base64 according to the inputs declaration."""
+    """Encode an asset as a data URI or bare base64 according to the inputs declaration.
+
+    A source whose value is a string (YouReel: ``input_video``, a provider-side media reference) is not file content:
+    it takes ``encoding: "raw"`` and is passed on as is."""
     encoded: dict[str, str | list[str] | None] = {}
     for name, declaration in declarations.items():
         raw = assets.get(declaration["source"])
         if raw is None:
             encoded[name] = None
+        elif isinstance(raw, str):
+            if declaration["encoding"] != RAW_ENCODING:
+                raise TemplateRenderError(DefinitionErrorCode.UNKNOWN_ASSET_ENCODING, encoding=declaration["encoding"])
+            encoded[name] = raw or None
         elif isinstance(raw, AssetData):
             encoded[name] = _encode_asset(raw, declaration["encoding"])
         elif declaration.get("take") == "first":

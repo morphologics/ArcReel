@@ -1049,6 +1049,7 @@ class MediaGenerator:
         warnings: list[dict[str, Any]] | None = None,
         reference_sources: Mapping[str, Path] | None = None,
         billed_audio: bool | None = None,
+        input_video: str | None = None,
         **version_metadata,
     ) -> tuple[Path, int, Any, str | None]:
         """
@@ -1076,6 +1077,8 @@ class MediaGenerator:
             warnings: 调用方持有的 warning 收集器；backend 执行期产生的提示就地追加进去，
                 随后由调用方落进任务 ``result.warnings``
             reference_sources: 暂存素材路径到来源路径的映射，用于使用记录与错误提示
+            input_video: a video edit's clip as a provider-side media reference (media UUID or https URL), passed to
+                the backend as is (only declarative definitions declaring the ``input_video`` source use it)
             **version_metadata: 额外元数据
 
         Returns:
@@ -1314,6 +1317,7 @@ class MediaGenerator:
                     # Array reference image compression preserves order (count unchanged, no reordering), so targets computed by the caller
                     # from indexes of the uncompressed reference_images are equally valid for the compressed ref_arg.
                     reference_audio_targets=reference_audio_targets,
+                    input_video=input_video,
                     generate_audio=effective_generate_audio,
                     poll_timeout_seconds=poll_timeout_seconds,
                     project_name=self.project_name,

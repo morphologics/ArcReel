@@ -39,6 +39,21 @@ AUDITION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 #: the most reference images a request may name; the model's own limit trims further at generation
 MAX_AUDITION_REFERENCES = 16
 _IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp"})
+#: a provider-side media UUID (8-4-4-4-12 hex), e.g. a clip uploaded to Runware's media storage
+_MEDIA_UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+def is_input_video_reference(value: str) -> bool:
+    """Whether ``value`` can be an audition video's ``input_video``: a media UUID or an https URL (with a host and no
+    whitespace). It is passed to the model as is, so a project path or a data URI is refused."""
+    from urllib.parse import urlsplit
+
+    if _MEDIA_UUID.match(value):
+        return True
+    if any(ch.isspace() for ch in value):
+        return False
+    parts = urlsplit(value)
+    return parts.scheme == "https" and bool(parts.hostname)
 
 
 def resolve_audition_references(project_path: Path, paths: list[str]) -> list[Path]:
@@ -180,16 +195,22 @@ async def execute_audition_video_task(
     if not prompt:
         raise ValueError("an audition needs a prompt")
 
-    def _load() -> tuple[dict[str, Any], Path, Path | None, Path | None]:
+    # a video edit: the clip as a provider-side media reference, passed to the model's definition as is
+    input_video = str(payload.get("input_video") or "").strip() or None
+    if input_video is not None and not is_input_video_reference(input_video):
+        raise ValueError("input_video must be a media UUID or an https URL")
+
+    def _load() -> tuple[dict[str, Any], Path, Path | None, Path | None, list[Path]]:
         pm = get_project_manager()
         _project = pm.load_project(project_name)
         _project_path = Path(pm.get_project_path(project_name))
         # checked again here: a picture may have been deleted since the request was queued
         _start = resolve_audition_frame(_project_path, payload.get("start_image"), "start image")
         _end = resolve_audition_frame(_project_path, payload.get("end_image"), "end image")
-        return _project, _project_path, _start, _end
+        _refs = resolve_audition_references(_project_path, list(payload.get("reference_images") or []))
+        return _project, _project_path, _start, _end, _refs
 
-    project, project_path, start_image, end_image = await asyncio.to_thread(_load)
+    project, project_path, start_image, end_image, references = await asyncio.to_thread(_load)
     if end_image is not None and start_image is None:
         raise ValueError("an end image needs a start image")
     context = await resolve_generation_context(
@@ -198,8 +219,11 @@ async def execute_audition_video_task(
         project=project,
         project_path=project_path,
         user_id=user_id,
-        # i2v with a start picture; without one no bucket (text-to-video is checked by the generator's capability gate)
-        video=VideoLaneRequest(generation_type="i2v" if start_image is not None else None),
+        # i2v with a start picture, r2v with reference pictures only; without either no bucket (text-to-video and
+        # edits are checked by the generator's capability gate)
+        video=VideoLaneRequest(
+            generation_type="i2v" if start_image is not None else ("r2v" if references else None)
+        ),
     )
     ensure_dispatch_provider(claimed_provider_id, context.video.provider_model.provider_id)
 
@@ -224,6 +248,11 @@ async def execute_audition_video_task(
             # the model has no end-frame slot: the try still runs from the start picture
             warnings.append({"code": "audition_end_image_dropped", "params": {}})
             end_image = None
+        limit = call.max_reference_images
+        if references and limit and len(references) > limit:
+            # the model takes fewer: the most important ones (the request lists them first)
+            warnings.append({"code": "audition_references_trimmed", "params": {"sent": limit, "given": len(references)}})
+            references = references[:limit]
     duration = duration or DEFAULT_PLANNED_DURATION_SECONDS
 
     aspect_ratio = str(payload.get("aspect_ratio") or "") or resolve_video_aspect_ratio(project, "videos")
@@ -231,6 +260,10 @@ async def execute_audition_video_task(
     extra: dict[str, Any] = {}
     if payload.get("generate_audio") is not None:
         extra["generate_audio"] = bool(payload["generate_audio"])
+    if references:
+        extra["reference_images"] = references
+    if input_video is not None:
+        extra["input_video"] = input_video
     output_path, version, _video_ref, _video_uri = await context.generator.generate_video_async(
         prompt=prompt,
         resource_type=AUDITION_VIDEO_RESOURCE_TYPE,
