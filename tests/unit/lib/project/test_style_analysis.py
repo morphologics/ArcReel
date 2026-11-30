@@ -48,33 +48,7 @@ def test_style_analysis_pending(project, pending):
     assert style_analysis.style_analysis_pending(project) is pending
 
 
-async def test_enqueue_check_refuses_a_pending_picture_without_a_text_model(tmp_path, monkeypatch):
-    pm = _Projects(tmp_path, {"style_image": "style_reference.png", "style_description": ""})
-
-    async def no_text_model(project_name):
-        raise BadRequestError("style_image_needs_text_provider")
-
-    monkeypatch.setattr(style_analysis, "_style_generator", no_text_model)
-    with pytest.raises(BadRequestError) as exc_info:
-        await style_analysis.assert_style_analysis_possible("demo", pm)
-    assert exc_info.value.key == "style_image_needs_text_provider"
-
-
-async def test_enqueue_check_ignores_projects_without_a_pending_picture(tmp_path, monkeypatch):
-    calls = []
-
-    async def generator(project_name):
-        calls.append(project_name)
-
-    monkeypatch.setattr(style_analysis, "_style_generator", generator)
-    await style_analysis.assert_style_analysis_possible(
-        "demo", _Projects(tmp_path, {"style_image": "s.png", "style_description": "done"})
-    )
-    await style_analysis.assert_style_analysis_possible("missing", _Projects(tmp_path, {}))
-    assert calls == []
-
-
-async def test_worker_step_writes_the_description_once(tmp_path, monkeypatch):
+async def test_the_description_is_written_once(tmp_path, monkeypatch):
     pm = _Projects(tmp_path, {"style_image": "style_reference.png", "style_description": ""})
     monkeypatch.setattr("lib.project.project_manager.get_project_manager", lambda: pm)
     analysed = []
@@ -93,7 +67,7 @@ async def test_worker_step_writes_the_description_once(tmp_path, monkeypatch):
     assert len(analysed) == 1
 
 
-async def test_worker_step_does_not_describe_a_replaced_picture(tmp_path, monkeypatch):
+async def test_a_replaced_picture_is_not_described(tmp_path, monkeypatch):
     pm = _Projects(tmp_path, {"style_image": "style_reference.png", "style_description": ""})
     monkeypatch.setattr("lib.project.project_manager.get_project_manager", lambda: pm)
 
@@ -106,7 +80,7 @@ async def test_worker_step_does_not_describe_a_replaced_picture(tmp_path, monkey
     assert pm.project["style_description"] == ""
 
 
-async def test_worker_step_fails_with_the_reason_when_no_text_model(tmp_path, monkeypatch):
+async def test_the_step_fails_with_the_reason_when_no_text_model(tmp_path, monkeypatch):
     pm = _Projects(tmp_path, {"style_image": "style_reference.png", "style_description": ""})
     monkeypatch.setattr("lib.project.project_manager.get_project_manager", lambda: pm)
 

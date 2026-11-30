@@ -2,10 +2,10 @@
 
 Generation never sends the style picture itself to a model: it reads the text ``style_description`` that a text model
 writes from the picture. Setting the picture must not depend on a text provider, so a picture can be stored with the
-analysis still to do ("pending": ``style_image`` set, ``style_description`` empty). Before any generation runs the
-analysis has to happen: the queue refuses new tasks while no usable text provider exists
-(:func:`assert_style_analysis_possible`), and the worker runs the analysis before the first task of the project
-(:func:`ensure_style_description`).
+analysis still to do ("pending": ``style_image`` set, ``style_description`` empty), for smooth onboarding. The analysis
+runs when the episode and storyboard prompts are written (:func:`ensure_style_description` from
+``ScriptGenerator.create``): a text provider is configured by that stage. Generation (pictures, videos, Director's
+auditions) does not check it (owner 2026-11-30).
 """
 
 from __future__ import annotations
@@ -48,15 +48,6 @@ async def _style_generator(project_name: str):
         ) from exc
 
 
-async def text_model_for_style_available(project_name: str) -> bool:
-    """Whether the style analysis could run now (a text provider with a vision-capable model is configured)."""
-    try:
-        await _style_generator(project_name)
-    except BadRequestError:
-        return False
-    return True
-
-
 async def analyse_style_picture(project_name: str, image_path: Path) -> str:
     """Run the text model over the style picture and return the style description (usage is recorded as usual)."""
     from lib.backends.text_backends.base import ImageInput, TextGenerationRequest
@@ -83,18 +74,10 @@ def _load_project(project_name: str, project_manager=None) -> dict | None:
         return None
 
 
-async def assert_style_analysis_possible(project_name: str, project_manager=None) -> None:
-    """Refuse a new generation while the style picture still needs its analysis and no usable text model exists."""
-    project = await asyncio.to_thread(_load_project, project_name, project_manager)
-    if project is None or not style_analysis_pending(project):
-        return
-    await _style_generator(project_name)
-
-
 async def ensure_style_description(project_name: str | None) -> None:
     """Write the style description from the style picture if it is still pending; no-op otherwise.
 
-    Runs before a task of the project executes. The description is saved only if the same picture is still set and still
+    Runs before the episode and storyboard prompts are written. The description is saved only if the same picture is still set and still
     pending when the analysis returns, so a picture replaced or cleared meanwhile is not described with the old one.
     """
     if not project_name:

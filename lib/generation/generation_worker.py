@@ -30,7 +30,6 @@ from typing import TYPE_CHECKING, Any, Protocol
 from sqlalchemy import update
 
 from lib.billing.call_client import call_client_scope
-from lib.project.style_analysis import ensure_style_description
 from lib.billing.ledger import Ledger
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelNotInCatalogError
@@ -888,10 +887,6 @@ class GenerationWorker:
             # audition_video: YouReel Director's audition videos (server/services/tasks/audition_tasks.py)
             if task_type in ("video", "reference_video", "audition_video"):
                 task["video_poll_timeout_seconds"] = await read_video_poll_timeout_seconds()
-            # A style picture still waiting for its text analysis gets it now, before anything is generated from
-            # the project's style (lib/project/style_analysis.py); without a usable text model the task fails with
-            # that reason.
-            await ensure_style_description(task.get("project_name"))
             result = await self._executor(task, claimed_provider_id=provider_id)
         except asyncio.CancelledError:
             await run_noninterruptible_async(self.queue.mark_task_interrupted(task_id))

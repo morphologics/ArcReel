@@ -22,7 +22,6 @@ from lib.db.base import DEFAULT_USER_ID
 from lib.db.repositories.task_repo import TaskNotCancellableError, TaskRepository
 from lib.generation.asset_admission import asset_admission_locks, asset_task_target, require_asset_idle
 from lib.generation.generation_admission import generation_admission_lock
-from lib.project.style_analysis import assert_style_analysis_possible
 from lib.generation.generation_batch import (
     GenerationBatchBlockedItem,
     GenerationBatchCancelResult,
@@ -462,10 +461,6 @@ class GenerationQueue:
         batch_unit_ids: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         await self.assert_project_migration_ok(project_name)
-        # A style picture whose text analysis is still pending needs a usable text model before anything is
-        # generated: refused here once, like the migration check, so every entry gets the same message
-        # (lib/project/style_analysis.py).
-        await assert_style_analysis_possible(project_name, self._project_manager)
 
         script_file = _normalized_script_file(script_file)
 

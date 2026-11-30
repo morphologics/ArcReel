@@ -374,6 +374,12 @@ class ScriptGenerator:
         """异步工厂方法，自动从 DB 加载供应商配置创建 TextGenerator。"""
         project_name = Path(project_path).name
         generator = await TextGenerator.create(TextTaskType.SCRIPT, project_name, purpose=CallPurpose.SCRIPT_GENERATION)
+        # Episode and storyboard prompts are written from the project's style: a style picture still waiting for its
+        # text analysis gets it now (a text provider is configured by this stage; without a vision-capable model the
+        # step fails with that reason). Generation itself does not check (lib/project/style_analysis.py).
+        from lib.project.style_analysis import ensure_style_description
+
+        await ensure_style_description(project_name)
         return await asyncio.to_thread(
             cls,
             project_path,
