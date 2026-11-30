@@ -42,8 +42,8 @@ def warn_if_truncated(
         return False
     if finish_reason in truncation_values:
         _logger.warning(
-            "%s/%s 输出被截断（finish_reason=%s, output_tokens=%s）：已达模型输出上限。"
-            "考虑切换到更大输出上限的模型，或减少请求规模。",
+            "%s/%s output truncated (finish_reason=%s, output_tokens=%s): the model output limit was reached. "
+            "Consider switching to a model with a larger output limit, or reducing the request size.",
             provider,
             model,
             finish_reason,
@@ -84,9 +84,10 @@ class TextOutputTruncatedError(NonRetryableError):
         self.output_tokens = output_tokens
         self.provider_id = provider_id
         self.custom_model = custom_model
-        detail = f"在 output_tokens={output_tokens} 处" if output_tokens is not None else ""
+        detail = f" at output_tokens={output_tokens}" if output_tokens is not None else ""
         super().__init__(
-            f"{provider}/{model} 的输出{detail}被模型输出上限截断，内容不完整。请改用输出能力更高的文本模型。"
+            f"The output of {provider}/{model} was cut off{detail} by the model's output limit and is incomplete. "
+            "Use a text model with a larger output capacity."
         )
 
 
@@ -97,7 +98,10 @@ class StructuredOutputExhaustedError(NonRetryableError):
         self.provider = provider
         self.model = model
         self.reason = reason
-        super().__init__(f"{provider}/{model} 的结构化输出能力不足：{reason}。请更换文本模型或供应商后重试。")
+        super().__init__(
+            f"{provider}/{model} could not produce valid structured output: {reason}. "
+            "Switch to another text model or provider and retry."
+        )
 
 
 _THINK_OPEN = "<think>"
@@ -425,7 +429,7 @@ def resolve_schema(schema: dict | type[BaseModel]) -> dict:
             if "$ref" in obj:
                 ref_name = obj["$ref"].split("/")[-1]
                 if ref_name in visited_refs:
-                    raise ValueError(f"检测到 schema 中的循环引用: {ref_name}")
+                    raise ValueError(f"Circular reference detected in schema: {ref_name}")
                 resolved = _inline(defs[ref_name], visited_refs | {ref_name})
                 extra = {k: v for k, v in obj.items() if k != "$ref"}
                 return {**resolved, **extra} if extra else resolved

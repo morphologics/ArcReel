@@ -9,6 +9,7 @@ import pytest
 
 from lib.catalog import query as catalog
 from lib.catalog.english_display_names import english_display_name, with_english_display_names
+from lib.catalog.query import factory_snapshot as real_factory_snapshot  # imported before the test catalog replaces it
 
 _CJK = re.compile(r"[　-〿一-鿿＀-￯]")
 
@@ -38,7 +39,9 @@ def test_unchanged_data_is_returned_as_is():
     assert with_english_display_names(once) is once
 
 
-def test_served_catalog_has_no_chinese_display_names():
+def test_served_catalog_has_no_chinese_display_names(monkeypatch):
+    # the real factory snapshot (the root conftest serves the test catalog), as test_factory_snapshot.py does
+    monkeypatch.setattr(catalog, "factory_snapshot", real_factory_snapshot)
     catalog.reset_for_tests()
     leftovers = [entry.display_name for entry in catalog.catalog_data().entries if _CJK.search(entry.display_name)]
     assert leftovers == []

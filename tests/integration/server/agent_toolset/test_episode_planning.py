@@ -134,12 +134,12 @@ async def test_plan_episodes_reports_each_planned_episode_for_boundary_review(fa
     )
 
     for fragment in (
-        "《古玉藏诀》（第 1 个，id=1）",
+        'episode "古玉藏诀" (No. 1, id=1)',
         "剑诀来历成谜",
         "812",
-        "《城门遇袭》（第 2 个，id=2）",
-        "首句：第一章 山村少年。",
-        "尾句：城门口他撞见了被追杀的少女。",
+        'episode "城门遇袭" (No. 2, id=2)',
+        "First sentence: 第一章 山村少年。",
+        "Last sentence: 城门口他撞见了被追杀的少女。",
     ):
         assert fragment in value.message
     assert [episode["title"] for episode in value.episodes] == ["古玉藏诀", "城门遇袭"]
@@ -222,8 +222,8 @@ async def test_plan_episodes_attaches_global_volume_review_when_the_source_is_ex
 
     for fragment in (
         "Total episodes so far: 30",
-        "《第30回》（第 30 个，id=30）（约 57）",
-        "《第12回》（第 12 个，id=12）（约 640）",
+        'episode "第30回" (No. 30, id=30) (about 57)',
+        'episode "第12回" (No. 12, id=12) (about 640)',
         "Median size across the ledger: about 812",
         "Per-episode target size setting: about 800",
         "tell the user clearly about any deviation",
@@ -376,7 +376,7 @@ async def test_reset_episode_planning_partial_reset_reports_the_new_starting_poi
         await run_declared_tool(RESET_EPISODE_PLANNING, fake_ctx, {"episode_id": 2}, resetter=_fake_reset(result))
     )
 
-    for fragment in ("Partially reset", "从 《下山》（第 2 个，id=2） 起的 2 个切出集退回未规划", "cleared IDs are not reused"):
+    for fragment in ("Partially reset", '2 cut episode(s) from episode "下山" (No. 2, id=2) on returned to unplanned', "cleared IDs are not reused"):
         assert fragment in value.message
     assert "Fully reset" not in value.message
 

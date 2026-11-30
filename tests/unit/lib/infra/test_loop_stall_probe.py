@@ -168,7 +168,7 @@ async def test_repeated_stalls_on_the_same_stack_are_merged_into_a_count(
     full, summary = (record.getMessage() for record in stall_log.records)
     stack_id = re.search(r"call stack ([0-9a-f]{8})", full)
     assert stack_id is not None
-    assert f"调用栈 {stack_id.group(1)} 上停滞了 2 次" in summary
+    assert f"call stack {stack_id.group(1)}, 2 more time(s)" in summary
 
 
 async def test_capturing_the_stack_while_other_threads_are_busy_does_not_crash(

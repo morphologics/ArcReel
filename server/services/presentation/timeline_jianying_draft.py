@@ -88,7 +88,9 @@ def draft_folder_name(
     if base is None:
         raw_title = project.get("title")
         base = raw_title if isinstance(raw_title, str) and raw_title.strip() else project_name
-    name = f"{base}_{timeline_name}" + ("jianying_draft_with_narration_suffix" if narration == WITH_NARRATION else "")
+    name = f"{base}_{timeline_name}" + (
+        translate("jianying_draft_with_narration_suffix") if narration == WITH_NARRATION else ""
+    )
     safe = name.translate(_WINDOWS_UNSAFE_NAME_CHARACTERS).replace("..", "_").strip().rstrip(".")
     return safe or project_name
 

@@ -147,7 +147,7 @@ class VideoPrompt(_VideoPromptCore):
 def _require_no_dialogue(value: list[Dialogue]) -> list[Dialogue]:
     if value:
         raise PydanticCustomError(
-            "narration_dialogue_forbidden", "Value error, 旁白/解说片段不写台词：角色说的话由旁白在正文里转述"
+            "narration_dialogue_forbidden", "Value error, Narration segments carry no dialogue: what characters say is retold by the narrator in the text"
         )
     return value
 
@@ -433,10 +433,10 @@ class Utterance(BaseModel):
         if self.kind == "dialogue":
             if not self.speaker:
                 raise PydanticCustomError(
-                    "dialogue_speaker_required", "Value error, dialogue utterance 必须带非空 speaker"
+                    "dialogue_speaker_required", "Value error, dialogue utterance must have a non-empty speaker"
                 )
         elif self.speaker is not None:
-            raise PydanticCustomError("voiceover_speaker_forbidden", "Value error, voiceover utterance 不得带 speaker")
+            raise PydanticCustomError("voiceover_speaker_forbidden", "Value error, voiceover utterance must not have a speaker")
         return self
 
 
@@ -808,11 +808,11 @@ class ReferenceVideoUnit(BaseModel):
             if not self.needs_replan or self.duration_seconds != 0:
                 raise PydanticCustomError(
                     "empty_video_unit_replan",
-                    "Value error, 空 video unit 仅允许 needs_replan=true 且 duration_seconds=0",
+                    "Value error, An empty video unit is only allowed with needs_replan=true and duration_seconds=0",
                 )
         elif self.duration_seconds < REFERENCE_UNIT_DURATION_RANGE[0]:
             raise PydanticCustomError(
-                "non_empty_video_unit_duration", "Value error, 非空 video unit 的 duration_seconds 必须为正整数"
+                "non_empty_video_unit_duration", "Value error, duration_seconds of a non-empty video unit must be a positive integer"
             )
         return self
 

@@ -62,13 +62,13 @@ async def test_assembled_backend_posts_to_the_plan_tts_url_with_the_plan_key(tmp
 
 
 def test_missing_api_key_fails_at_construction():
-    with pytest.raises(ValueError, match="Agent Plan API Key"):
+    with pytest.raises(ValueError, match="Agent Plan API key"):
         _backend({})
 
 
 @pytest.mark.parametrize("key", ["plan-key\nsecret", "plan-key\rsecret", "plan-key\x00secret", "plan-key秘密"])
 def test_invalid_header_key_fails_without_echoing_credentials(key):
-    with pytest.raises(ValueError, match="有效") as caught:
+    with pytest.raises(ValueError, match="valid") as caught:
         _backend({"api_key": key})
     assert "plan-key" not in str(caught.value)
     assert "plan-key" not in "".join(traceback.format_exception(caught.value))

@@ -20,13 +20,14 @@ from server.tool_runtime import (
 def _script_patch_summary(result: ScriptPatchResult) -> str:
     if result.success:
         lines = [
-            f"✅ patch_episode_script 已原子提交；revision={result.revision}；"
+            f"✅ patch_episode_script committed atomically; revision={result.revision}; "
             f"affected_ids={', '.join(result.affected_ids) or 'none'}",
             *(f"⚠️ {line}" for line in render_storyboard_mention_warnings(result.warnings, translate)),
         ]
         if result.regeneration_required_ids:
             lines.append(
-                f"⚠️ 改了 prompt 的分镜（{', '.join(result.regeneration_required_ids)}）须紧接着重新生成对应图/视频。"
+                f"⚠️ Shots whose prompt changed ({', '.join(result.regeneration_required_ids)}) "
+                "must have their images/videos regenerated next."
             )
         return "\n".join(lines)
     problem = result.problems[0]
@@ -34,7 +35,7 @@ def _script_patch_summary(result: ScriptPatchResult) -> str:
         ".".join(str(part) for part in location.path) for location in problem.locations if location.path
     )
     return (
-        f"patch_episode_script 失败: code={problem.code}, operation_index={problem.operation_index}, "
+        f"patch_episode_script failed: code={problem.code}, operation_index={problem.operation_index}, "
         f"unit_id={problem.unit_id}, location={locations or None}, next_action={problem.next_action}"
     )
 
@@ -75,9 +76,9 @@ def _plan_patch_summary(result: ScriptPlanPatchResult) -> str:
             f"next_action={problem.next_action}。{problem.reason}"
         )
     return (
-        f"patch_script_plan 已原子提交。revision={result.revision}，"
-        f"affected_ids={', '.join(result.affected_ids) or 'none'}，"
-        f"确认阻断项 {len(result.blocking_issues)} 条，软违约 {len(result.soft_violations)} 条。"
+        f"patch_script_plan committed atomically. revision={result.revision}, "
+        f"affected_ids={', '.join(result.affected_ids) or 'none'}, "
+        f"{len(result.blocking_issues)} blocking issue(s) to confirm, {len(result.soft_violations)} soft violation(s)."
     )
 
 

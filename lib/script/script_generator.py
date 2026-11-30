@@ -1629,7 +1629,7 @@ class ScriptGenerator:
         round_targets = targets
         reason = ""
         conflict = "formal_revision_conflict: the final script changed, write-back stopped"
-        caps_changed = "the video model configuration changed, write-back stopped; start the authoring again"
+        caps_changed = "The video model configuration has changed; write-back stopped, start the authoring again"
 
         def require_current_capabilities(project: dict[str, Any]) -> None:
             if plan_capability_inputs(project) != capability_inputs:
@@ -1793,7 +1793,7 @@ class ScriptGenerator:
                 if tiers is not None:
                     allowed_tiers = sorted(set(tiers))
                     raise DraftViolation(
-                        f"{label} 时长不在当前生效档位 {allowed_tiers} 内",
+                        f"{label} duration is not among the currently available durations {allowed_tiers}",
                         code="duration_off_tier",
                         label=label,
                         params={"label": label, "duration": unit["duration_seconds"], "tiers": allowed_tiers},

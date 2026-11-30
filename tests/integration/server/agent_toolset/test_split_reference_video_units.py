@@ -576,8 +576,8 @@ async def test_split_reference_video_units_names_units_without_scene_reference(
 
     assert out.problem is None, out
     text = said(out)
-    assert "unit E1U3：" in text
-    assert "unit E1U2：" not in text
+    assert "unit E1U3: " in text
+    assert "unit E1U2: " not in text
     assert "未引用场景" in text
 
 
@@ -600,8 +600,8 @@ async def test_split_reference_video_units_counts_this_episodes_new_scenes_as_sc
 
     assert out.problem is None, out
     text = said(out)
-    assert "unit E1U3：" in text
-    assert "unit E1U2：" not in text
+    assert "unit E1U3: " in text
+    assert "unit E1U2: " not in text
 
 
 async def test_split_reference_video_units_reports_soft_violations_alongside_the_violation_report(
@@ -620,7 +620,7 @@ async def test_split_reference_video_units_reports_soft_violations_alongside_the
     assert "unregistered asset names" in text
     assert "Degradation notes" in text
     assert "未引用场景" in text
-    assert f"unit {out.value.blocking_issues[0]['item_id']}：" in text
+    assert f"unit {out.value.blocking_issues[0]['item_id']} " in text
     assert rv_script_plan_path(fake_ctx).exists()
 
 

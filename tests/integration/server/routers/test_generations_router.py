@@ -122,9 +122,13 @@ async def _set_times(session_factory, task_id: str, *, queued: datetime, updated
 
 
 def _write_versions(projects: ProjectManager, records: dict[str, Any]) -> None:
-    versions = projects.get_project_path(PROJECT) / "versions"
-    versions.mkdir(exist_ok=True)
-    (versions / "versions.json").write_text(json.dumps(records), encoding="utf-8")
+    """The project's version history becomes ``records`` (v0.38.0: SQLite, created with the project)."""
+    from lib.artifacts.sqlite_history import SQLiteHistory
+
+    history = SQLiteHistory(projects.get_project_path(PROJECT))
+    for suffix in ("", "-wal", "-shm"):
+        Path(f"{history.path}{suffix}").unlink(missing_ok=True)
+    history.create(records)
 
 
 async def test_snapshot_is_taken_at_enqueue_and_a_cancelled_attempt_keeps_its_inputs(

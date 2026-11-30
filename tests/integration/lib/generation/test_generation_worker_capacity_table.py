@@ -509,7 +509,7 @@ async def test_worker_start_keeps_env_capacity_and_warns_when_db_unavailable(mon
     try:
         assert worker._capacity._limits == expected
         assert worker._capacity.get("openai", "image") == 7
-        assert "保持当前配置" in caplog.text
+        assert "keeping current config" in caplog.text
         assert "database unavailable" in caplog.text
     finally:
         await worker.stop()
@@ -611,7 +611,7 @@ async def test_reload_limits_failure_keeps_capacity_and_allows_next_reload(monke
         await worker.reload_limits()
 
     assert capacity.get("openai", "image") == 7
-    assert "保持当前配置" in caplog.text
+    assert "keeping current config" in caplog.text
     assert "database unavailable" in caplog.text
 
     await worker.reload_limits()

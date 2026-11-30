@@ -675,7 +675,7 @@ async def test_prompt_authoring_only_retries_a_speaker_limit_when_another_bucket
     _write_formal_units(reference_project, [{**SCRIPT_PLAN_UNIT, "text": text}])
     generator = _fake_prompt_authoring_generator(text)
     gen = ScriptGenerator(reference_project, generator=generator)
-    with pytest.raises(ValueError, match="speakers not registered"):
+    with pytest.raises(ValueError, match="speakers"):
         await gen.generate(episode=1)
     assert generator.generate.await_count == i2v_limit
     assert _formal_units(reference_project)["E1U01"]["text"] == text

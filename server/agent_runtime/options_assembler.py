@@ -566,11 +566,11 @@ class OptionsAssembler:
                             "hookEventName": "PreToolUse",
                             "permissionDecision": "deny",
                             "permissionDecisionReason": (
-                                "操作被阻止：new_string 包含弯引号"
-                                "（“ 或 ”），"
-                                "这会破坏 JSON 格式。"
-                                "请将所有弯引号替换为标准 ASCII "
-                                "双引号 (U+0022) 后重试。"
+                                "Operation blocked: new_string contains curly quotes "
+                                "(“ or ”), "
+                                "which would break the JSON format. "
+                                "Replace all curly quotes with standard ASCII "
+                                "double quotes (U+0022) and retry."
                             ),
                         },
                     }
@@ -637,10 +637,10 @@ class OptionsAssembler:
                         "hookEventName": "PreToolUse",
                         "permissionDecision": "deny",
                         "permissionDecisionReason": (
-                            f"操作被阻止：此次 {tool_name} 会导致 {file_path} "
-                            f"变成无效 JSON。错误：{exc}。"
-                            "请检查你的输入内容中是否包含未转义的双引号或其他"
-                            "JSON 语法问题，修正后重试。"
+                            f"Operation blocked: this {tool_name} would turn {file_path} "
+                            f"into invalid JSON. Error: {exc}. "
+                            "Check your input for unescaped double quotes or other "
+                            "JSON syntax problems, fix them and retry."
                         ),
                     },
                 }
@@ -734,16 +734,16 @@ class OptionsAssembler:
 
                 if restored:
                     ctx = (
-                        f"⚠ JSON 损坏已检测并回滚：{tool_name} 导致 "
-                        f"{file_path} 变成无效 JSON（{exc}）。"
-                        "文件已恢复到编辑前状态，请修正后重试。"
+                        f"⚠ JSON corruption detected and rolled back: {tool_name} turned "
+                        f"{file_path} into invalid JSON ({exc}). "
+                        "The file was restored to its pre-edit state; fix the edit and retry."
                     )
                 else:
                     ctx = (
-                        f"⚠ JSON 损坏已检测但无法恢复：{tool_name} 导致 "
-                        f"{file_path} 变成无效 JSON（{exc}）。"
-                        "文件当前仍为损坏状态（无可用备份或恢复写入失败），"
-                        "请先读取文件确认内容，再手动修正为合法 JSON。"
+                        f"⚠ JSON corruption detected but could not be restored: {tool_name} turned "
+                        f"{file_path} into invalid JSON ({exc}). "
+                        "The file is still corrupted (no usable backup, or writing the restore failed); "
+                        "read the file to check its content first, then fix it by hand into valid JSON."
                     )
 
                 return {

@@ -120,7 +120,7 @@ def test_validator_rejects_non_string_unit_text(tmp_path: Path):
     v = DataValidator()
     result = v.validate_project_tree(tmp_path)
     assert not result.valid
-    assert any("text must be a string" in e for e in result.errors)
+    assert any("text 必须是字符串" in e for e in result.errors)
 
 
 def test_validator_rejects_invalid_unit_duration(tmp_path: Path):

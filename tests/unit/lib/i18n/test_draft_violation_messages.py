@@ -188,11 +188,11 @@ def test_speech_diagnostic_params_are_produced_at_the_validation_boundary():
     items = violation_items(caught.value)
     assert items[0].code == "mixed_speech"
     assert items[0].params == {"label": "unit E1U01", "location": "text:2, text:3"}
-    assert "定位：text line 1, text line 2" in str(items[0])
+    assert "at: text line 1, text line 2" in str(items[0])
 
 
 def test_rewritten_voiceover_keeps_script_syntax_in_web_params():
     with pytest.raises(DraftViolation) as caught:
         assert_dialogue_preserved("unit E1U01", "门开了\n{旧旁白}", "门开了\n@[张三]{新台词}")
     assert caught.value.params == {"label": "unit E1U01", "index": 1, "before": "{旧旁白}", "after": "@[张三]{新台词}"}
-    assert "原：画外音「旧旁白」" in str(caught.value)
+    assert "was: voiceover '旧旁白'" in str(caught.value)

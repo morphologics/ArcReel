@@ -28,7 +28,7 @@ def test_registered_draft_violation_is_localized_without_changing_agent_message(
     """Web renders structured diagnostics; the Agent exception retains its exact report."""
     with pytest.raises(DraftViolation) as caught:
         validate_source_text_anchor("unit E1U01", "", "Original text")
-    original = "unit E1U01 的 source_text 为空：每个 unit 必须摘录其所依据的原文片段作为追溯锚"
+    original = "unit E1U01 has an empty source_text: every unit must quote the source passage it is based on as a traceability anchor"
     assert str(caught.value) == original
     view = {"violations": violation_entries([caught.value])}
     localized = router_mod.localize_draft_view(
@@ -113,7 +113,8 @@ def test_cross_type_name_collision_names_the_colliding_asset_type():
         [{"type": "character", "name": "Hall", "description": "A hero", "reason": "First", "decision": "register"}],
     )
     assert (
-        str(items[0]) == "new_assets[0]：「Hall」已是场景的名字；请改正该项的 decision / target，或改用 register / skip"
+        str(items[0])
+        == "new_assets[0]: 'Hall' is already the name of a scene; fix this item's decision / target, or use register / skip instead"
     )
     result = router_mod.localize_draft_view(
         {"violations": violation_entries(items)},

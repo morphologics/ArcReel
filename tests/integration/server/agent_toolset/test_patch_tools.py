@@ -1334,7 +1334,7 @@ class TestPatchProjectSettings:
         await run_declared_tool(PATCH_PROJECT, ctx, {"settings": {"episode_target_units": 800}})
         out = await run_declared_tool(PATCH_PROJECT, ctx, {"settings": {"episode_target_units": 800}})
         assert out.problem is None
-        assert "no changes" in _said(out)
+        assert "unchanged" in _said(out)
 
     async def test_non_whitelist_field_rejected(self, ctx: ToolHarness) -> None:
         out = await run_declared_tool(PATCH_PROJECT, ctx, {"settings": {"arbitrary_field": 1}})
@@ -1568,7 +1568,7 @@ class TestPatchProjectOverview:
         await run_declared_tool(PATCH_PROJECT, ctx, {"overview": {"synopsis": "同值"}})
         out = await run_declared_tool(PATCH_PROJECT, ctx, {"overview": {"synopsis": "同值"}})
         assert out.problem is None
-        assert "no changes" in _said(out)
+        assert "unchanged" in _said(out)
 
     async def test_overview_with_settings_rejected(self, ctx: ToolHarness) -> None:
         out = await run_declared_tool(
@@ -1728,7 +1728,7 @@ class TestMergeAssetTool:
 
         assert out.problem is None
         assert "Preview" in _said(out)
-        assert "《标题》（第 1 个，id=1）：正式脚本" in _said(out)
+        assert 'episode "标题" (No. 1, id=1): final script' in _said(out)
         assert "角色A" in merge_ctx.pm.load_project("demo")["characters"]
         assert _load(merge_ctx)["segments"][0]["characters_in_segment"] == ["角色A"]
 

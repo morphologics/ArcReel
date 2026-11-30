@@ -889,4 +889,9 @@ MESSAGES = {
     "image_model_unavailable": "Модель изображений {model} нельзя использовать для этого кадра",
     "edit_timeline_revision_conflict": "Монтажная лента изменилась после ревизии {base_revision} (теперь ревизия {latest_revision}): прочитайте её заново и повторите",
     "edit_timeline_operation_invalid": "Это изменение нельзя применить к монтажной ленте",
+    "jianying_draft_with_narration_suffix": "_s_zakadrovym_tekstom",
+    "generation_refused": "Поставщик модели отклонил этот запрос; измените входные данные или настройки и повторите попытку",
+    "generation_task_failed": "Задача генерации завершилась ошибкой; повторите попытку",
+    "internal_error": "При выполнении задачи произошла внутренняя ошибка; повторите попытку",
+    "invalid_request": "Некорректный запрос; проверьте входные данные и повторите попытку",
 }

@@ -736,7 +736,7 @@ def test_every_generation_entry_point_has_a_product_language_label() -> None:
         builder.succeed("E1S01", task_id="t1", artifact_path="videos/E1S01.mp4")
         text = render_generation_result(builder.build())
 
-        assert text.startswith(f"{label}：")
+        assert text.startswith(f"{label}: ")
         assert operation not in text
 
 

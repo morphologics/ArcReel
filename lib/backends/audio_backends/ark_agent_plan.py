@@ -158,7 +158,7 @@ def _rejection(response: httpx.Response) -> BadGatewayError:
 
 def _timeout_cause(exc: BaseException | None) -> httpx.TimeoutException | None:
     """替换掉原异常的因果链：只保留「是超时」这一事实供使用记录分类为 ``timeout``，不带底层异常原文。"""
-    return httpx.TimeoutException("speech synthesis request timed out") if isinstance(exc, httpx.TimeoutException) else None
+    return httpx.TimeoutException("speech synthesis request: time limit reached") if isinstance(exc, httpx.TimeoutException) else None
 
 
 def _not_sent(exc: httpx.RequestError) -> BadGatewayError:

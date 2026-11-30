@@ -582,7 +582,7 @@ async def test_generate_episode_script_without_pending_entries_says_how_to_rewri
     assert problem.code == "operation_not_admitted"
     assert problem.params == {"operation": "author_prompts", "reason": "no_pending_authoring"}
     message = said(out)
-    assert "has no entries waiting to be written" in message
+    assert "没有待编写的条目" in message
     assert "entry_ids" in message
     assert redo_hint in message
 
@@ -1378,7 +1378,7 @@ async def test_normalize_drama_script_rejects_an_empty_explicit_source(fake_ctx:
     out = await run_declared_tool("generate_script_plan", fake_ctx, {"episode_id": 1, "source": "", "dry_run": True})
 
     assert out.problem is not None
-    assert "本集规范集原文路径" in problem_of(out).detail
+    assert "canonical source path of this episode" in problem_of(out).detail
 
 
 async def test_normalize_drama_script_treats_a_default_source_symlink_escape_as_no_episode_source(
@@ -1412,7 +1412,7 @@ async def test_normalize_drama_script_refuses_when_the_episode_derived_source_is
     assert out.problem is not None
     detail = problem_of(out).detail
     assert "source/episode_1.txt" in detail
-    assert "恢复本集原文" in detail
+    assert "restore the episode source text" in detail
 
 
 async def test_normalize_drama_script_injects_instructions(fake_ctx: ToolHarness, video_request_facts) -> None:
