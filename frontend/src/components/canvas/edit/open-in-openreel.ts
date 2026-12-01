@@ -19,7 +19,7 @@ function openReelAvailable(): Promise<boolean> {
       if (!response.ok) return false;
       const html = await response.text();
       // the editor's page names itself "YouReel Editor" (owner 2026-11-19: the check on our own brand; "YouReel" alone
-      // would also match the studio's own page, "YouReel Studio"). "OpenReel": editor builds published before that.
+      // would also match the studio's own page, "YouReel"). "OpenReel": editor builds published before that.
       if (!html.includes("YouReel Editor") && !html.includes("OpenReel")) return false;
       build = /assets\/index-([\w-]+)\.js/.exec(html)?.[1] ?? null;
       return true;

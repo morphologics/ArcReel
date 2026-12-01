@@ -70,7 +70,7 @@ describe("useOpenReelHref", () => {
   });
 
   it("offers nothing where the studio doesn't serve OpenReel", async () => {
-    const fetchMock = vi.fn(async () => new Response("<!doctype html><title>YouReel Studio</title>", { status: 200 }));
+    const fetchMock = vi.fn(async () => new Response("<!doctype html><title>YouReel</title>", { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const { result } = renderHook(() => useOpenReelHref("demo", "tl-1"));
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());

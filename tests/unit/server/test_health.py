@@ -26,7 +26,7 @@ def test_health_commit_is_null_when_run_from_source(app_client, monkeypatch):
     resp = app_client.get("/health")
 
     assert resp.status_code == 200
-    assert resp.json() == {"status": "ok", "message": "YouReel Studio is running", "commit": None}
+    assert resp.json() == {"status": "ok", "message": "YouReel is running", "commit": None}
 
 
 def test_health_commit_is_null_when_image_built_without_commit(app_client, monkeypatch):

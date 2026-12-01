@@ -73,7 +73,7 @@ logger = logging.getLogger(__name__)
 
 # YouReel: the group members see in their provider account carries our name (the ArcReel name is not licensed)
 ASSET_GROUP_NAME = "YouReel"
-_ASSET_GROUP_DESCRIPTION = "Image assets uploaded by YouReel Studio"
+_ASSET_GROUP_DESCRIPTION = "Image assets uploaded by YouReel"
 
 CHECK_INITIAL_DELAY = timedelta(seconds=5)
 CHECK_MAX_INTERVAL = timedelta(minutes=5)

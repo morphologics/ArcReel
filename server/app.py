@@ -672,7 +672,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
 
 
 app = FastAPI(
-    title="YouReel Studio",
+    title="YouReel",
     description="Web workspace for AI video production",
     version="1.0.0",
     lifespan=lifespan,
@@ -1019,7 +1019,7 @@ async def health_check():
     """Health check; commit is the commit sha injected when the image is built, null when run from source."""
     return {
         "status": "ok",
-        "message": "YouReel Studio is running",
+        "message": "YouReel is running",
         "commit": os.environ.get("ARCREEL_BUILD_COMMIT") or None,
     }
 

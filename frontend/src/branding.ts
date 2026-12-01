@@ -4,7 +4,7 @@
 //
 // Source code references BRAND.name (or the [[brand]] placeholder in i18n
 // resources) so the displayed product name is not hardcoded across files.
-// Upstream defaults to "ArcReel"; this fork defaults to YouReel Studio (the ArcReel name and logo are not
+// Upstream defaults to "ArcReel"; this fork defaults to YouReel (owner 2026-12-01: "just YouReel"; the ArcReel name and logo are not
 // licensed under AGPL-3.0, see NOTICE). The "Powered by ArcReel" credit is separate and must stay.
 
 const env = import.meta.env as Record<string, string | undefined>;
@@ -25,7 +25,7 @@ function normalizeBaseUrl(value: string | undefined, defaultValue: string): stri
 }
 
 export const BRAND = {
-  name: fallback(env.VITE_BRAND_NAME, "YouReel Studio"),
+  name: fallback(env.VITE_BRAND_NAME, "YouReel"),
   tagline: fallback(env.VITE_BRAND_TAGLINE, "AI video creation studio"),
   description: fallback(
     env.VITE_BRAND_DESCRIPTION,
