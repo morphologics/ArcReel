@@ -7,11 +7,11 @@ describe("branding docs URL", () => {
     vi.resetModules();
   });
 
-  it("defaults BRAND.docsUrl to https://docs.arc-reel.com", async () => {
+  it("defaults BRAND.docsUrl to https://youreel.net/help", async () => {
     vi.stubEnv("VITE_BRAND_DOCS_URL", undefined);
     vi.resetModules();
     const { BRAND } = await import("@/branding");
-    expect(BRAND.docsUrl).toBe("https://docs.arc-reel.com");
+    expect(BRAND.docsUrl).toBe("https://youreel.net/help");
   });
 
   it.each(["zh", "zh-CN", "zh-Hans", "ZH-tw", "zh_CN"])(
@@ -31,8 +31,8 @@ describe("branding docs URL", () => {
   it("normalizes trailing slashes and falls back on blank base URLs", () => {
     expect(getDocsUrl("zh", "https://docs.example.com///")).toBe("https://docs.example.com/");
     expect(getDocsUrl("en", "https://docs.example.com/")).toBe("https://docs.example.com/en/");
-    expect(getDocsUrl("zh", "   ")).toBe("https://docs.arc-reel.com/");
-    expect(getDocsUrl("en", "///")).toBe("https://docs.arc-reel.com/en/");
+    expect(getDocsUrl("zh", "   ")).toBe("https://youreel.net/help/");
+    expect(getDocsUrl("en", "///")).toBe("https://youreel.net/help/en/");
   });
 
   it("supports VITE_BRAND_DOCS_URL override and falls back when empty", async () => {
@@ -46,6 +46,6 @@ describe("branding docs URL", () => {
     vi.stubEnv("VITE_BRAND_DOCS_URL", "   ");
     vi.resetModules();
     const fallbackMod = await import("@/branding");
-    expect(fallbackMod.BRAND.docsUrl).toBe("https://docs.arc-reel.com");
+    expect(fallbackMod.BRAND.docsUrl).toBe("https://youreel.net/help");
   });
 });

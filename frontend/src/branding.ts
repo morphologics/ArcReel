@@ -9,7 +9,9 @@
 
 const env = import.meta.env as Record<string, string | undefined>;
 
-const DEFAULT_DOCS_URL = "https://docs.arc-reel.com";
+// the Docs links (lobby, workspace top bar, Settings → About; upstream 0.38) open YouReel's help, not ArcReel's docs
+// site (owner 2026-12-01; members see YouReel); English opens /help/en/, Chinese /help/ (getDocsUrl)
+const DEFAULT_DOCS_URL = "https://youreel.net/help";
 
 function fallback(value: string | undefined, defaultValue: string): string {
   if (typeof value !== "string") return defaultValue;
