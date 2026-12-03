@@ -1,4 +1,4 @@
-"""Director mode (lib/director_hook): a director_call is checked, and the image backend built from the call's endpoint
+"""YouReel calls (lib/youreel_call): a youreel_call is checked, and the image backend built from the call's endpoint
 definition and limits, with the call ticket in the key's place and the relay as the base URL."""
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from lib.director_hook import DirectorCallError, allowed_durations, build_image_backend, build_video_backend, parse_call
+from lib.youreel_call import YoureelCallError, allowed_durations, build_image_backend, build_video_backend, parse_call
 
 DEFINITION = json.loads((Path(__file__).parent / "image_definition.json").read_text(encoding="utf-8"))
 
@@ -36,13 +36,13 @@ def test_a_good_call_is_accepted():
     ({"endpoint": {"kind": "declarative"}}, "endpoint"),
 ])
 def test_bad_calls_are_refused(over, words):
-    with pytest.raises(DirectorCallError, match=words):
+    with pytest.raises(YoureelCallError, match=words):
         parse_call(_call(**over), media="image")
 
 
 def test_turned_off(monkeypatch):
-    monkeypatch.setenv("DIRECTOR_CALLS", "0")
-    with pytest.raises(DirectorCallError, match="turned off"):
+    monkeypatch.setenv("YOUREEL_CALLS", "0")
+    with pytest.raises(YoureelCallError, match="turned off"):
         parse_call(_call(), media="image")
 
 
@@ -80,7 +80,7 @@ def test_directors_video_definitions_build_a_video_backend(definition):
 
     backend = build_video_backend(parse_call(_video_call(endpoint=definition), media="video"))
     assert isinstance(backend, CustomVideoBackend)
-    assert backend.model == "minimax:4@1" and backend.name == "director"
+    assert backend.model == "minimax:4@1" and backend.name == "youreel:runware"
     assert backend.endpoint_guard is None   # never resumed
 
 
@@ -94,12 +94,12 @@ def test_the_calls_capabilities_override_the_definitions():
 
 
 def test_a_video_call_is_refused_where_an_image_is_expected_and_vice_versa():
-    with pytest.raises(DirectorCallError, match="media"):
+    with pytest.raises(YoureelCallError, match="media"):
         parse_call(_video_call(), media="image")
-    with pytest.raises(DirectorCallError, match="media"):
+    with pytest.raises(YoureelCallError, match="media"):
         parse_call(_call(), media="video")
     # an image endpoint inside a call that says video
-    with pytest.raises(DirectorCallError, match="not an video endpoint"):
+    with pytest.raises(YoureelCallError, match="not an video endpoint"):
         parse_call(_video_call(endpoint=DEFINITION), media="video")
 
 
@@ -120,7 +120,7 @@ def test_the_calls_reference_count_is_not_trimmed_to_the_definitions():
 
 def test_an_input_the_call_claims_is_open_even_when_the_definition_lacks_it(caplog):
     # video.json takes no reference pictures; the call says 3: the studio takes the call's word and logs the gap
-    with caplog.at_level("WARNING", logger="lib.director_hook"):
+    with caplog.at_level("WARNING", logger="lib.youreel_call"):
         backend = build_video_backend(parse_call(_video_call(capabilities={"first_frame": True, "last_frame": True,
                                                                            "max_reference_images": 3}), media="video"))
     assert backend.snapshot.reference_images.clamp_bound() == 3
@@ -137,3 +137,16 @@ def test_a_video_call_with_fixed_sizes_sends_one_of_them():
     backend = build_video_backend(parse_call(_video_call(params={"sizes": ["832x480", "480x832"]}), media="video"))
     assert backend._delegate.fixed_sizes == ((832, 480), (480, 832))
     assert build_video_backend(parse_call(_video_call(), media="video"))._delegate.fixed_sizes is None
+
+
+def test_an_engine_call_failure_names_the_calls_provider():
+    # an engine call's backend is not one of this engine's providers: its failures say "Runware/<model>", not
+    # "Deleted provider/<model>"; usage records keep the plain "youreel" (the task's provider id)
+    from lib.i18n.display_names import DisplayNames
+
+    names = DisplayNames({}, {}, "Deleted provider")
+    assert names.provider("youreel:runware") == "Runware"
+    assert names.provider("youreel") == "Deleted provider"
+    assert build_image_backend(parse_call(_call(provider="runware"), media="image")).name == "youreel:runware"
+    assert build_image_backend(parse_call(_call(provider="bad name!"), media="image")).name == "youreel"
+    assert build_image_backend(parse_call(_call(), media="image")).name == "youreel"

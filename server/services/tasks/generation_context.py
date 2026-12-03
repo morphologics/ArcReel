@@ -345,21 +345,21 @@ async def resolve_generation_context(
     video_backend: Any = None
     audio_backend: Any = None
 
-    # Director mode (lib/director_hook): the backend of the lane named by the call's media comes from the request's
-    # director_call, not from this studio's model setup; its calls go to the caller's relay, which holds the key.
+    # YouReel calls (lib/youreel_call): the backend of the lane named by the call's media comes from the request's
+    # youreel_call, not from this studio's model setup; its calls go to the caller's relay, which holds the key.
     # An image call only ever feeds the image lane and a video call the video lane; a call whose media matches no
     # declared lane is refused (parse_call names the media it expected).
-    director_call = (payload or {}).get("director_call") if (image is not None or video is not None) else None
-    if director_call is not None:
+    youreel_call = (payload or {}).get("youreel_call") if (image is not None or video is not None) else None
+    if youreel_call is not None:
         from lib.config.resolver import ProviderModel as _ProviderModel
-        from lib.director_hook import DIRECTOR_PROVIDER, build_image_backend, build_video_backend, parse_call
+        from lib.youreel_call import YOUREEL_PROVIDER, build_image_backend, build_video_backend, parse_call
 
-        call_media = director_call.get("media") if isinstance(director_call, dict) else None
+        call_media = youreel_call.get("media") if isinstance(youreel_call, dict) else None
         if video is not None and (call_media == "video" or image is None):
-            call = parse_call(director_call, media="video")
+            call = parse_call(youreel_call, media="video")
             video_backend = build_video_backend(call)
             video_result = VideoLaneResult(
-                provider_model=_ProviderModel(DIRECTOR_PROVIDER, call.model_id),
+                provider_model=_ProviderModel(YOUREEL_PROVIDER, call.model_id),
                 backend_name=video_backend.name,
                 backend_model=video_backend.model,
                 resolution=str(call.params.get("resolution") or "") or None,
@@ -368,9 +368,9 @@ async def resolve_generation_context(
             )
             video = None   # nothing left for the resolver to do on the video lane
         else:
-            call = parse_call(director_call, media="image")
+            call = parse_call(youreel_call, media="image")
             image_backend = build_image_backend(call)
-            image_provider_model = _ProviderModel(DIRECTOR_PROVIDER, call.model_id)
+            image_provider_model = _ProviderModel(YOUREEL_PROVIDER, call.model_id)
             image_resolution = str(call.params.get("resolution") or "") or None
             image = None   # nothing left for the resolver to do on the image lane
 
@@ -465,7 +465,7 @@ async def resolve_generation_context(
                 voices=tuple(audio_backend.list_voices()),
             )
 
-    # a Director call has no image target: its snapshot rides on the backend (lib/director_hook)
+    # a YouReel call has no image target: its snapshot rides on the backend (lib/youreel_call)
     image_snapshot = image_target.snapshot if image_target is not None else getattr(image_backend, "snapshot", None)
     if image_snapshot is not None and image_provider_model is not None:
         # The reference image limit may require querying the provider's model catalog (e.g. OpenRouter), so it is done
@@ -485,7 +485,7 @@ async def resolve_generation_context(
         image_backend=image_backend,
         image_snapshot=image_snapshot,
         video_backend=video_backend,
-        # a Director video call has no target: its snapshot rides on the backend (lib/director_hook)
+        # a YouReel video call has no target: its snapshot rides on the backend (lib/youreel_call)
         video_snapshot=target.snapshot if target else getattr(video_backend, "snapshot", None),
         video_limits=video_limits,
         audio_backend=audio_backend,

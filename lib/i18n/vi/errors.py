@@ -683,7 +683,7 @@ MESSAGES = {
     "audition_id_invalid": "ID ảnh thử không hợp lệ: {id}",
     "audition_prompt_required": "Ảnh thử cần có prompt",
     "audition_reference_invalid": "Không dùng được ảnh tham chiếu: {detail}",
-    "director_call_invalid": "Không dùng được lệnh gọi director: {detail}",
+    "youreel_call_invalid": "Không dùng được lệnh gọi director: {detail}",
     "video_model_unavailable": "Không dùng được mô hình video {model} cho video thử này",
     "image_edit_instruction_required": "Chỉ dẫn chỉnh sửa không được để trống",
     "image_edit_script_file_required": "Cần cung cấp script_file khi chỉnh sửa ảnh phân cảnh",

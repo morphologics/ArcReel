@@ -26,6 +26,11 @@ def is_agent_provider(provider_id: str) -> bool:
     return provider_id.startswith(AGENT_PROVIDER_PREFIX) and provider_id[len(AGENT_PROVIDER_PREFIX) :].isdecimal()
 
 
+#: Provider ID prefix of engine calls' backends (lib.youreel_call.backend_provider_id): ``youreel:<provider>``. Not a
+#: provider of this engine, so it is named after the provider the call went to, not as a deleted one.
+ENGINE_CALL_PROVIDER_PREFIX = "youreel:"
+
+
 def agent_provider_id(credential_id: int) -> str:
     return f"{AGENT_PROVIDER_PREFIX}{credential_id}"
 
@@ -61,6 +66,8 @@ class DisplayNames:
         name = self.providers.get(provider_id)
         if name is not None:
             return name
+        if provider_id.startswith(ENGINE_CALL_PROVIDER_PREFIX) and len(provider_id) > len(ENGINE_CALL_PROVIDER_PREFIX):
+            return provider_id[len(ENGINE_CALL_PROVIDER_PREFIX) :].replace("-", " ").replace("_", " ").title()
         if self.deleted_agent_provider is not None and is_agent_provider(provider_id):
             return self.deleted_agent_provider
         return self.deleted_provider

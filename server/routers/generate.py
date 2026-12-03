@@ -232,8 +232,8 @@ class GenerateAuditionRequest(BaseModel):
     image_size: str | None = Field(default=None, max_length=16)
     # project-relative paths, most important first; the model's limit trims the rest
     reference_images: list[str] = Field(default_factory=list, max_length=16)
-    # Director mode (lib/director_hook): the model, endpoint and key come with the request; image_model is then ignored
-    director_call: dict | None = None
+    # YouReel calls (lib/youreel_call): the model, endpoint and key come with the request; image_model is then ignored
+    youreel_call: dict | None = None
 
 
 class GenerateAuditionVideoRequest(BaseModel):
@@ -250,21 +250,21 @@ class GenerateAuditionVideoRequest(BaseModel):
     reference_images: list[str] = Field(default_factory=list, max_length=16)
     # a video EDIT (e.g. Runware PixVerse Modify): a provider-side media reference for the clip to edit (Runware media
     # UUID or https URL), passed to the model as is; never a project path. With it the frames are optional and the
-    # length may be None (the output has the input's length). Director mode only.
+    # length may be None (the output has the input's length). YouReel calls only.
     input_video: str | None = Field(default=None, max_length=500)
-    # None: the model's default length (8 s; in Director mode the nearest of the call's params.durations)
+    # None: the model's default length (8 s; in YouReel calls the nearest of the call's params.durations)
     duration_seconds: int | None = Field(default=None, ge=1, le=60)
     # None: the project's video aspect ratio
     aspect_ratio: str | None = Field(default=None, max_length=16)
-    # None: the project's setting for the model (Director mode: the call's params.resolution)
+    # None: the project's setting for the model (YouReel calls: the call's params.resolution)
     resolution: str | None = Field(default=None, max_length=16)
     # None: the project's audio setting
     generate_audio: bool | None = None
     # "provider/model" for this video; None uses the project's configured video model
     video_model: str | None = Field(default=None, pattern=r"^[^/\s]+/\S.*$", max_length=200)
-    # Director mode (lib/director_hook, media "video"): model, endpoint and key come with the request; video_model is
+    # YouReel calls (lib/youreel_call, media "video"): model, endpoint and key come with the request; video_model is
     # then ignored
-    director_call: dict | None = None
+    youreel_call: dict | None = None
 
 
 class EditImageRequest(BaseModel):
@@ -1268,15 +1268,15 @@ async def generate_audition(
     if req.image_size:
         payload["image_size"] = req.image_size
     provider_id: str | None = None
-    if req.director_call is not None:
-        from lib.director_hook import DIRECTOR_PROVIDER, DirectorCallError, parse_call
+    if req.youreel_call is not None:
+        from lib.youreel_call import YOUREEL_PROVIDER, YoureelCallError, parse_call
 
         try:
-            parse_call(req.director_call, media="image")
-        except DirectorCallError as exc:
-            raise BadRequestError("director_call_invalid", detail=str(exc)) from exc
-        payload["director_call"] = req.director_call
-        provider_id = DIRECTOR_PROVIDER   # queued under its own lane; the worker builds the backend from the call
+            parse_call(req.youreel_call, media="image")
+        except YoureelCallError as exc:
+            raise BadRequestError("youreel_call_invalid", detail=str(exc)) from exc
+        payload["youreel_call"] = req.youreel_call
+        provider_id = YOUREEL_PROVIDER   # queued under its own lane; the worker builds the backend from the call
     elif req.image_model:
         payload.update(
             await _chosen_image_model_payload(project, "i2i" if req.reference_images else "t2i", req.image_model)
@@ -1351,9 +1351,9 @@ async def generate_audition_video(
     if input_video is not None:
         if not is_input_video_reference(input_video):
             raise BadRequestError("audition_reference_invalid", detail="input_video must be a media UUID or an https URL")
-        if req.director_call is None:
-            # only a Director call's declarative definition can carry the clip; a studio model would silently ignore it
-            raise BadRequestError("audition_reference_invalid", detail="input_video needs a director_call")
+        if req.youreel_call is None:
+            # only a YouReel call's declarative definition can carry the clip; a studio model would silently ignore it
+            raise BadRequestError("audition_reference_invalid", detail="input_video needs a youreel_call")
 
     def _sync() -> dict:
         pm_local = get_project_manager()
@@ -1378,15 +1378,15 @@ async def generate_audition_video(
     if input_video is not None:
         payload["input_video"] = input_video
     provider_id: str | None = None
-    if req.director_call is not None:
-        from lib.director_hook import DIRECTOR_PROVIDER, DirectorCallError, parse_call
+    if req.youreel_call is not None:
+        from lib.youreel_call import YOUREEL_PROVIDER, YoureelCallError, parse_call
 
         try:
-            parse_call(req.director_call, media="video")
-        except DirectorCallError as exc:
-            raise BadRequestError("director_call_invalid", detail=str(exc)) from exc
-        payload["director_call"] = req.director_call
-        provider_id = DIRECTOR_PROVIDER   # queued under its own lane; the worker builds the backend from the call
+            parse_call(req.youreel_call, media="video")
+        except YoureelCallError as exc:
+            raise BadRequestError("youreel_call_invalid", detail=str(exc)) from exc
+        payload["youreel_call"] = req.youreel_call
+        provider_id = YOUREEL_PROVIDER   # queued under its own lane; the worker builds the backend from the call
     elif req.video_model:
         payload.update(
             await _chosen_video_model_payload(

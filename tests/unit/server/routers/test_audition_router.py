@@ -142,21 +142,21 @@ def test_bad_ids_and_references_are_refused_before_queueing(tmp_path, monkeypatc
     assert queue.calls == []
 
 
-def test_a_director_call_is_queued_under_the_director_lane(tmp_path, monkeypatch):
-    from tests.unit.lib.director_hook.test_director_hook import _call
+def test_a_youreel_call_is_queued_under_the_youreel_lane(tmp_path, monkeypatch):
+    from tests.unit.lib.youreel_call.test_youreel_call import _call
 
     queue = _FakeQueue()
     client, lanes = _client(monkeypatch, tmp_path, queue)
     with client:
         resp = client.post("/api/v1/projects/demo/generate/audition/j12-b3-3",
-                           json={"prompt": "a red-haired girl", "image_model": "runware/flux-dev", "director_call": _call()})
+                           json={"prompt": "a red-haired girl", "image_model": "runware/flux-dev", "youreel_call": _call()})
         bad = client.post("/api/v1/projects/demo/generate/audition/j12-b3-4",
-                          json={"prompt": "a red-haired girl", "director_call": _call(version=9)})
+                          json={"prompt": "a red-haired girl", "youreel_call": _call(version=9)})
     assert resp.status_code == 200, resp.text
     (call,) = queue.calls
-    assert call["provider_id"] == "director" and call["payload"]["director_call"]["model_id"] == "bfl:3@1"
+    assert call["provider_id"] == "youreel" and call["payload"]["youreel_call"]["model_id"] == "bfl:3@1"
     assert "image_provider" not in call["payload"] and lanes == []   # the studio's own models aren't consulted
-    assert bad.status_code == 400 and bad.json()["code"] == "director_call_invalid"
+    assert bad.status_code == 400 and bad.json()["code"] == "youreel_call_invalid"
 
 
 # ---- audition videos (YouReel Director): POST /projects/{name}/generate/audition-video/{id} ----
@@ -262,8 +262,8 @@ def test_bad_audition_video_requests_are_refused_before_queueing(tmp_path, monke
     assert queue.calls == []
 
 
-def test_a_video_director_call_is_queued_under_the_director_lane(tmp_path, monkeypatch):
-    from tests.unit.lib.director_hook.test_director_hook import _call, _video_call
+def test_a_video_youreel_call_is_queued_under_the_youreel_lane(tmp_path, monkeypatch):
+    from tests.unit.lib.youreel_call.test_youreel_call import _call, _video_call
 
     queue = _FakeQueue()
     client, buckets = _video_client(monkeypatch, tmp_path, queue)
@@ -271,13 +271,13 @@ def test_a_video_director_call_is_queued_under_the_director_lane(tmp_path, monke
     with client:
         resp = client.post(url + "v1", json={"prompt": "x", "video_model": "runware/minimax:4@1",
                                              "start_image": "storyboards/scene_E1S01.png",
-                                             "director_call": _video_call()})
-        image_call = client.post(url + "v2", json={"prompt": "x", "director_call": _call()})
+                                             "youreel_call": _video_call()})
+        image_call = client.post(url + "v2", json={"prompt": "x", "youreel_call": _call()})
     assert resp.status_code == 200, resp.text
     (call,) = queue.calls
-    assert call["provider_id"] == "director" and call["payload"]["director_call"]["model_id"] == "minimax:4@1"
+    assert call["provider_id"] == "youreel" and call["payload"]["youreel_call"]["model_id"] == "minimax:4@1"
     assert "video_model_override" not in call["payload"] and buckets == []   # the studio's models aren't consulted
-    assert image_call.status_code == 400 and image_call.json()["code"] == "director_call_invalid"
+    assert image_call.status_code == 400 and image_call.json()["code"] == "youreel_call_invalid"
     assert "media" in image_call.json()["detail"] or "media" in image_call.text
 
 
@@ -287,7 +287,7 @@ _CLIP = "3f2a9c1e-5b7d-4e8f-9a01-23456789abcd"
 
 
 def test_an_edit_needs_no_frames_and_carries_the_clip_and_references(tmp_path, monkeypatch):
-    from tests.unit.lib.director_hook.test_director_hook import _video_call
+    from tests.unit.lib.youreel_call.test_youreel_call import _video_call
 
     queue = _FakeQueue()
     client, _ = _video_client(monkeypatch, tmp_path, queue)
@@ -295,9 +295,9 @@ def test_an_edit_needs_no_frames_and_carries_the_clip_and_references(tmp_path, m
     with client:
         uuid_clip = client.post(url + "e1", json={"prompt": "make it snow", "input_video": _CLIP,
                                                   "reference_images": ["characters/Alice.png"],
-                                                  "director_call": _video_call()})
+                                                  "youreel_call": _video_call()})
         url_clip = client.post(url + "e2", json={"prompt": "x", "input_video": "https://media.example/c.mp4",
-                                                 "director_call": _video_call()})
+                                                 "youreel_call": _video_call()})
     assert uuid_clip.status_code == 200 and url_clip.status_code == 200, uuid_clip.text
     first, second = (call["payload"] for call in queue.calls)
     assert first["input_video"] == _CLIP and first["reference_images"] == ["characters/Alice.png"]
@@ -306,7 +306,7 @@ def test_an_edit_needs_no_frames_and_carries_the_clip_and_references(tmp_path, m
 
 
 def test_bad_clips_and_references_are_refused_before_queueing(tmp_path, monkeypatch):
-    from tests.unit.lib.director_hook.test_director_hook import _video_call
+    from tests.unit.lib.youreel_call.test_youreel_call import _video_call
 
     queue = _FakeQueue()
     client, _ = _video_client(monkeypatch, tmp_path, queue)
@@ -314,7 +314,7 @@ def test_bad_clips_and_references_are_refused_before_queueing(tmp_path, monkeypa
     call = _video_call()
     with client:
         refused = [
-            client.post(url, json={"prompt": "x", "input_video": value, "director_call": call})
+            client.post(url, json={"prompt": "x", "input_video": value, "youreel_call": call})
             for value in ("auditions/a.mp4", "http://media.example/c.mp4", "data:video/mp4;base64,AAAA",
                           "3f2a9c1e5b7d4e8f9a0123456789abcd", "https:// x")
         ]
@@ -325,7 +325,7 @@ def test_bad_clips_and_references_are_refused_before_queueing(tmp_path, monkeypa
     for resp in refused:
         assert resp.status_code == 400 and resp.json()["code"] == "audition_reference_invalid", resp.text
         assert "input_video must be a media UUID or an https URL" in resp.text
-    assert no_director.status_code == 400 and "director_call" in no_director.text
+    assert no_director.status_code == 400 and "youreel_call" in no_director.text
     for resp in (bad_ref, not_picture):
         assert resp.status_code == 400 and resp.json()["code"] == "audition_reference_invalid", resp.text
     assert too_many.status_code == 422
