@@ -193,7 +193,7 @@ MESSAGES = {
     "arch_zip_symlink_entry": "ZIP содержит запись символической ссылки: {name}",
     "arch_zip_unparsable_member": "Не удалось разобрать {label}: {path}",
     "arch_multiple_manifests": (
-        "ZIP содержит несколько файлов arcreel-export.json; не удаётся определить корень проекта"
+        "ZIP содержит несколько файлов reel-export.json; не удаётся определить корень проекта"
     ),
     "arch_manifest_missing_project_json": "В официальном пакете экспорта отсутствует project.json",
     "arch_no_project_json": "В ZIP не найден project.json",

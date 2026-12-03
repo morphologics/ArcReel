@@ -32,7 +32,7 @@ def test_import_then_export_snapshot(tmp_path):
     with zipfile.ZipFile(SOURCE) as zin, zipfile.ZipFile(stripped, "w", zipfile.ZIP_STORED) as zout:
         for info in zin.infolist():
             data = zin.read(info.filename)
-            if info.filename.endswith("/arcreel-export.json"):
+            if info.filename.rsplit("/", 1)[-1] in ("reel-export.json", "arcreel-export.json"):
                 payload = json.loads(data)
                 payload.pop("artifact_manifest", None)
                 data = json.dumps(payload).encode()
@@ -70,7 +70,7 @@ def test_import_then_export_snapshot(tmp_path):
     archive_path, _ = service.export_project(name, scope="full")
     with zipfile.ZipFile(archive_path) as z:
         root = name + "/"
-        packed = json.loads(z.read(root + "arcreel-export.json"))["artifact_manifest"]["entries"]
+        packed = json.loads(z.read(root + "reel-export.json"))["artifact_manifest"]["entries"]
         mismatched = []
         for wire, entry in packed.items():
             data = z.read(root + entry["artifact_path"]) if (root + entry["artifact_path"]) in z.namelist() else None

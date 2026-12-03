@@ -244,7 +244,7 @@ def _with_manifest(archive: bytes, edit) -> bytes:
     with source, zipfile.ZipFile(output, "w") as package:
         for info in source.infolist():
             data = source.read(info)
-            if info.filename == "demo/arcreel-export.json":
+            if info.filename == "demo/reel-export.json":
                 manifest = json.loads(data)
                 edit(manifest)
                 data = json.dumps(manifest).encode()
@@ -305,7 +305,7 @@ async def test_archive_carries_remote_content_and_imports_into_target_storage(
         )
         packed = json.loads(members["demo/versions/versions.json"])["characters"]["Alice"]["versions"]
         assert all("storage" not in record for record in packed)
-        carried = json.loads(members["demo/arcreel-export.json"])["provider_asset_links"]
+        carried = json.loads(members["demo/reel-export.json"])["provider_asset_links"]
         assert [link["provider_asset_id"] for link in carried] == (
             ["asset-a", "asset-b"] if scope == "full" else ["asset-b"]
         )

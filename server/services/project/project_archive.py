@@ -187,7 +187,11 @@ def import_recommendations_on(
 
 logger = logging.getLogger(__name__)
 
-ARCHIVE_MANIFEST_NAME = "arcreel-export.json"
+# YouReel (owner 2026-12-03, "reel-export.json"): the export's manifest is named for YouReel, so a member who opens the ZIP sees no
+# engine name. Imports still accept the upstream name (older exports, and exports from an upstream ArcReel).
+ARCHIVE_MANIFEST_NAME = "reel-export.json"
+LEGACY_ARCHIVE_MANIFEST_NAMES = ("arcreel-export.json",)
+ARCHIVE_MANIFEST_NAMES = (ARCHIVE_MANIFEST_NAME, *LEGACY_ARCHIVE_MANIFEST_NAMES)
 ARCHIVED_LINKS_KEY = "provider_asset_links"
 ARCHIVE_FORMAT_VERSION = 2
 ARCHIVE_SCRIPT_SCHEMA_VERSION = 2
@@ -966,7 +970,7 @@ class ProjectArchiveService:
         scope: str,
     ) -> tuple[tempfile.TemporaryDirectory[str], Path, dict[str, Any], ArchiveDiagnostics]:
         source_dir = self.project_manager.get_project_path(project_name)
-        temp_dir = tempfile.TemporaryDirectory(prefix="arcreel-export-")
+        temp_dir = tempfile.TemporaryDirectory(prefix="reel-export-")
         try:
             snapshot_dir = Path(temp_dir.name) / project_name
             source_manifest_entries = self._capture_stable_visible_tree(source_dir, snapshot_dir)
@@ -2602,7 +2606,7 @@ class ProjectArchiveService:
     ) -> tuple[tuple[str, ...], dict[str, Any] | None]:
         visible_members = [member for member in members if not self._is_hidden_member(member.parts)]
 
-        manifest_members = [member for member in visible_members if member.parts[-1] == ARCHIVE_MANIFEST_NAME]
+        manifest_members = [member for member in visible_members if member.parts[-1] in ARCHIVE_MANIFEST_NAMES]
         if manifest_members:
             root_candidates = {member.parts[:-1] for member in manifest_members}
             if len(root_candidates) != 1:
@@ -2621,7 +2625,7 @@ class ProjectArchiveService:
             manifest = self._load_member_json(
                 archive,
                 manifest_members[0],
-                ARCHIVE_MANIFEST_NAME,
+                manifest_members[0].parts[-1],
             )
             return root_parts, manifest
 
@@ -2658,7 +2662,7 @@ class ProjectArchiveService:
             relative_parts = member.parts[root_length:]
             if not relative_parts:
                 continue
-            if relative_parts == (ARCHIVE_MANIFEST_NAME,):
+            if len(relative_parts) == 1 and relative_parts[0] in ARCHIVE_MANIFEST_NAMES:
                 continue
             if (
                 relative_parts[:-1] == ("versions",) and is_history_database_name(relative_parts[-1])

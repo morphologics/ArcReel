@@ -160,7 +160,7 @@ MESSAGES = {
     "arch_zip_traversal_entry": "ZIP 包含路径穿越条目：{name}",
     "arch_zip_symlink_entry": "ZIP 包含符号链接条目：{name}",
     "arch_zip_unparsable_member": "无法解析 {label}: {path}",
-    "arch_multiple_manifests": "ZIP 中包含多个 arcreel-export.json，无法确定项目根目录",
+    "arch_multiple_manifests": "ZIP 中包含多个 reel-export.json，无法确定项目根目录",
     "arch_manifest_missing_project_json": "官方导出包缺少 project.json",
     "arch_no_project_json": "ZIP 中未找到 project.json",
     "arch_multiple_project_json": "ZIP 中包含多个 project.json，无法确定项目根目录",
