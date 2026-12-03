@@ -232,8 +232,8 @@ class GenerateAuditionRequest(BaseModel):
     image_size: str | None = Field(default=None, max_length=16)
     # project-relative paths, most important first; the model's limit trims the rest
     reference_images: list[str] = Field(default_factory=list, max_length=16)
-    # YouReel calls (lib/youreel_call): the model, endpoint and key come with the request; image_model is then ignored
-    youreel_call: dict | None = None
+    # YouReel calls (lib/reel_call): the model, endpoint and key come with the request; image_model is then ignored
+    reel_call: dict | None = None
 
 
 class GenerateAuditionVideoRequest(BaseModel):
@@ -262,9 +262,9 @@ class GenerateAuditionVideoRequest(BaseModel):
     generate_audio: bool | None = None
     # "provider/model" for this video; None uses the project's configured video model
     video_model: str | None = Field(default=None, pattern=r"^[^/\s]+/\S.*$", max_length=200)
-    # YouReel calls (lib/youreel_call, media "video"): model, endpoint and key come with the request; video_model is
+    # YouReel calls (lib/reel_call, media "video"): model, endpoint and key come with the request; video_model is
     # then ignored
-    youreel_call: dict | None = None
+    reel_call: dict | None = None
 
 
 class EditImageRequest(BaseModel):
@@ -1268,14 +1268,14 @@ async def generate_audition(
     if req.image_size:
         payload["image_size"] = req.image_size
     provider_id: str | None = None
-    if req.youreel_call is not None:
-        from lib.youreel_call import YOUREEL_PROVIDER, YoureelCallError, parse_call
+    if req.reel_call is not None:
+        from lib.reel_call import YOUREEL_PROVIDER, ReelCallError, parse_call
 
         try:
-            parse_call(req.youreel_call, media="image")
-        except YoureelCallError as exc:
-            raise BadRequestError("youreel_call_invalid", detail=str(exc)) from exc
-        payload["youreel_call"] = req.youreel_call
+            parse_call(req.reel_call, media="image")
+        except ReelCallError as exc:
+            raise BadRequestError("reel_call_invalid", detail=str(exc)) from exc
+        payload["reel_call"] = req.reel_call
         provider_id = YOUREEL_PROVIDER   # queued under its own lane; the worker builds the backend from the call
     elif req.image_model:
         payload.update(
@@ -1351,9 +1351,9 @@ async def generate_audition_video(
     if input_video is not None:
         if not is_input_video_reference(input_video):
             raise BadRequestError("audition_reference_invalid", detail="input_video must be a media UUID or an https URL")
-        if req.youreel_call is None:
+        if req.reel_call is None:
             # only a YouReel call's declarative definition can carry the clip; a studio model would silently ignore it
-            raise BadRequestError("audition_reference_invalid", detail="input_video needs a youreel_call")
+            raise BadRequestError("audition_reference_invalid", detail="input_video needs a reel_call")
 
     def _sync() -> dict:
         pm_local = get_project_manager()
@@ -1378,14 +1378,14 @@ async def generate_audition_video(
     if input_video is not None:
         payload["input_video"] = input_video
     provider_id: str | None = None
-    if req.youreel_call is not None:
-        from lib.youreel_call import YOUREEL_PROVIDER, YoureelCallError, parse_call
+    if req.reel_call is not None:
+        from lib.reel_call import YOUREEL_PROVIDER, ReelCallError, parse_call
 
         try:
-            parse_call(req.youreel_call, media="video")
-        except YoureelCallError as exc:
-            raise BadRequestError("youreel_call_invalid", detail=str(exc)) from exc
-        payload["youreel_call"] = req.youreel_call
+            parse_call(req.reel_call, media="video")
+        except ReelCallError as exc:
+            raise BadRequestError("reel_call_invalid", detail=str(exc)) from exc
+        payload["reel_call"] = req.reel_call
         provider_id = YOUREEL_PROVIDER   # queued under its own lane; the worker builds the backend from the call
     elif req.video_model:
         payload.update(

@@ -1417,16 +1417,16 @@ async def test_unlisted_model_keeps_frozen_entry_through_video_submission(
         catalog.install_user_added_models(())
 
 
-class TestYoureelCalls:
-    """YouReel calls (lib/youreel_call): the lane named by the call's media takes its backend from the call; the
+class TestReelCalls:
+    """YouReel calls (lib/reel_call): the lane named by the call's media takes its backend from the call; the
     other lane never sees it."""
 
     async def test_a_video_call_builds_the_video_lane(self, patched_session_factory, project_env):
-        from tests.unit.lib.youreel_call.test_youreel_call import _video_call
+        from tests.unit.lib.reel_call.test_reel_call import _video_call
 
         call = _video_call(params={"resolution": "720p", "durations": [5, 10]})
         ctx = await resolve_generation_context(
-            "demo", {"youreel_call": call}, project={"name": "demo"}, video=VideoLaneRequest(generation_type="i2v")
+            "demo", {"reel_call": call}, project={"name": "demo"}, video=VideoLaneRequest(generation_type="i2v")
         )
         lane = ctx.video
         assert lane.provider_model == ProviderModel("youreel", "minimax:4@1")
@@ -1435,14 +1435,14 @@ class TestYoureelCalls:
         assert ctx.image_lane is None
 
     async def test_calls_never_feed_the_other_lane(self, patched_session_factory, project_env):
-        from lib.youreel_call import YoureelCallError
-        from tests.unit.lib.youreel_call.test_youreel_call import _call, _video_call
+        from lib.reel_call import ReelCallError
+        from tests.unit.lib.reel_call.test_reel_call import _call, _video_call
 
-        with pytest.raises(YoureelCallError, match="media"):
+        with pytest.raises(ReelCallError, match="media"):
             await resolve_generation_context(
-                "demo", {"youreel_call": _call()}, project={"name": "demo"}, video=VideoLaneRequest()
+                "demo", {"reel_call": _call()}, project={"name": "demo"}, video=VideoLaneRequest()
             )
-        with pytest.raises(YoureelCallError, match="media"):
+        with pytest.raises(ReelCallError, match="media"):
             await resolve_generation_context(
-                "demo", {"youreel_call": _video_call()}, project={"name": "demo"}, image=ImageLaneRequest()
+                "demo", {"reel_call": _video_call()}, project={"name": "demo"}, image=ImageLaneRequest()
             )

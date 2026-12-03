@@ -662,7 +662,7 @@ MESSAGES = {
     "audition_id_invalid": "Недопустимый id пробного изображения: {id}",
     "audition_prompt_required": "Для пробного изображения нужен промпт",
     "audition_reference_invalid": "Референсное изображение нельзя использовать: {detail}",
-    "youreel_call_invalid": "Вызов director нельзя использовать: {detail}",
+    "reel_call_invalid": "Вызов director нельзя использовать: {detail}",
     "video_model_unavailable": "Видеомодель {model} нельзя использовать для этого пробного видео",
     "image_edit_no_current_image": "У «{id}» нет текущего изображения для редактирования; сначала сгенерируйте или загрузите его",
     "image_edit_i2i_unavailable": "Не настроен ни один провайдер изображений с поддержкой image-to-image (i2i); сначала настройте его в разделе «Настройки → Провайдеры»",

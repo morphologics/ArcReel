@@ -1,4 +1,4 @@
-"""YouReel calls (lib/youreel_call): a youreel_call is checked, and the image backend built from the call's endpoint
+"""YouReel calls (lib/reel_call): a reel_call is checked, and the image backend built from the call's endpoint
 definition and limits, with the call ticket in the key's place and the relay as the base URL."""
 
 from __future__ import annotations
@@ -8,14 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from lib.youreel_call import YoureelCallError, allowed_durations, build_image_backend, build_video_backend, parse_call
+from lib.reel_call import ReelCallError, allowed_durations, build_image_backend, build_video_backend, parse_call
 
 DEFINITION = json.loads((Path(__file__).parent / "image_definition.json").read_text(encoding="utf-8"))
 
 
 def _call(**over):
     raw = {"version": 1, "media": "image", "model_id": "bfl:3@1",
-           "base_url": "https://studio.example/director-hook/v1/relay/runware", "endpoint": DEFINITION, "key_ticket": "t" * 40,
+           "base_url": "https://studio.example/reel_hook/v1/relay/runware", "endpoint": DEFINITION, "key_ticket": "t" * 40,
            "capabilities": {"text_to_image": True, "image_to_image": True, "max_reference_images": 4},
            "params": {"resolution": "2K", "sizes": ["1408x768", "1024x1024"]}}
     raw.update(over)
@@ -36,13 +36,13 @@ def test_a_good_call_is_accepted():
     ({"endpoint": {"kind": "declarative"}}, "endpoint"),
 ])
 def test_bad_calls_are_refused(over, words):
-    with pytest.raises(YoureelCallError, match=words):
+    with pytest.raises(ReelCallError, match=words):
         parse_call(_call(**over), media="image")
 
 
 def test_turned_off(monkeypatch):
-    monkeypatch.setenv("YOUREEL_CALLS", "0")
-    with pytest.raises(YoureelCallError, match="turned off"):
+    monkeypatch.setenv("REEL_CALLS", "0")
+    with pytest.raises(ReelCallError, match="turned off"):
         parse_call(_call(), media="image")
 
 
@@ -66,7 +66,7 @@ VIDEO_PRESET_DEFINITION = json.loads(
 
 def _video_call(**over):
     raw = {"version": 1, "media": "video", "provider": "runware", "model_id": "minimax:4@1",
-           "base_url": "https://studio.example/director-hook/v1/relay/runware", "endpoint": VIDEO_DEFINITION,
+           "base_url": "https://studio.example/reel_hook/v1/relay/runware", "endpoint": VIDEO_DEFINITION,
            "key_ticket": "t" * 40,
            "capabilities": {"first_frame": True, "last_frame": False, "text_to_video": True, "max_reference_images": 0},
            "params": {"durations": [6, 10]}, "director_ref": {"node": "n1"}}
@@ -94,12 +94,12 @@ def test_the_calls_capabilities_override_the_definitions():
 
 
 def test_a_video_call_is_refused_where_an_image_is_expected_and_vice_versa():
-    with pytest.raises(YoureelCallError, match="media"):
+    with pytest.raises(ReelCallError, match="media"):
         parse_call(_video_call(), media="image")
-    with pytest.raises(YoureelCallError, match="media"):
+    with pytest.raises(ReelCallError, match="media"):
         parse_call(_call(), media="video")
     # an image endpoint inside a call that says video
-    with pytest.raises(YoureelCallError, match="not an video endpoint"):
+    with pytest.raises(ReelCallError, match="not an video endpoint"):
         parse_call(_video_call(endpoint=DEFINITION), media="video")
 
 
@@ -120,7 +120,7 @@ def test_the_calls_reference_count_is_not_trimmed_to_the_definitions():
 
 def test_an_input_the_call_claims_is_open_even_when_the_definition_lacks_it(caplog):
     # video.json takes no reference pictures; the call says 3: the studio takes the call's word and logs the gap
-    with caplog.at_level("WARNING", logger="lib.youreel_call"):
+    with caplog.at_level("WARNING", logger="lib.reel_call"):
         backend = build_video_backend(parse_call(_video_call(capabilities={"first_frame": True, "last_frame": True,
                                                                            "max_reference_images": 3}), media="video"))
     assert backend.snapshot.reference_images.clamp_bound() == 3

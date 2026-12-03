@@ -270,7 +270,7 @@ class CustomVideoBackend:
 
     @property
     def snapshot(self) -> CapabilitySnapshot | None:
-        # as on CustomImageBackend: a backend built without a resolver target (lib/youreel_call) carries its own
+        # as on CustomImageBackend: a backend built without a resolver target (lib/reel_call) carries its own
         return self._snapshot
 
     def with_video_capabilities(

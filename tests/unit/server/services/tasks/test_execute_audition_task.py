@@ -201,8 +201,8 @@ async def test_video_defaults_come_from_the_project_and_the_model(monkeypatch, t
     assert result["duration_seconds"] == 8
 
 
-async def test_a_youreel_call_snaps_the_length_and_drops_an_end_frame_it_cant_take(monkeypatch, tmp_path):
-    from tests.unit.lib.youreel_call.test_youreel_call import _video_call
+async def test_a_reel_call_snaps_the_length_and_drops_an_end_frame_it_cant_take(monkeypatch, tmp_path):
+    from tests.unit.lib.reel_call.test_reel_call import _video_call
 
     _path, generator, _lanes = _video_setup(monkeypatch, tmp_path, provider="youreel")
     result = await audition_tasks.execute_audition_video_task(
@@ -213,7 +213,7 @@ async def test_a_youreel_call_snaps_the_length_and_drops_an_end_frame_it_cant_ta
             "start_image": "storyboards/scene_E1S01.png",
             "end_image": "auditions/end.png",
             "duration_seconds": 7,
-            "youreel_call": _video_call(),   # durations [6, 10], last_frame false
+            "reel_call": _video_call(),   # durations [6, 10], last_frame false
         },
         claimed_provider_id="youreel",
     )
@@ -284,7 +284,7 @@ async def test_a_restarted_audition_video_is_not_resumed():
 
 
 async def test_an_edit_passes_the_clip_and_references_without_frames(monkeypatch, tmp_path):
-    from tests.unit.lib.youreel_call.test_youreel_call import _video_call
+    from tests.unit.lib.reel_call.test_reel_call import _video_call
 
     project_path, generator, lanes = _video_setup(monkeypatch, tmp_path, provider="youreel")
     Image.new("RGB", (4, 4)).save(project_path / "auditions" / "look.png")
@@ -293,7 +293,7 @@ async def test_an_edit_passes_the_clip_and_references_without_frames(monkeypatch
         "demo",
         "e1",
         {"prompt": "make it snow", "input_video": clip, "reference_images": ["auditions/look.png"],
-         "youreel_call": _video_call()},
+         "reel_call": _video_call()},
         claimed_provider_id="youreel",
     )
     (call,) = generator.calls

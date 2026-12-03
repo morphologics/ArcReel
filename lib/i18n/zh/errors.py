@@ -617,7 +617,7 @@ MESSAGES = {
     "audition_id_invalid": "试镜图 ID 无效：{id}",
     "audition_prompt_required": "试镜图需要提示词",
     "audition_reference_invalid": "参考图无法使用：{detail}",
-    "youreel_call_invalid": "director 调用无法使用：{detail}",
+    "reel_call_invalid": "director 调用无法使用：{detail}",
     "video_model_unavailable": "视频模型 {model} 无法用于这条试镜视频",
     "image_edit_instruction_required": "编辑指令不能为空",
     "image_edit_script_file_required": "编辑分镜图需要提供 script_file",

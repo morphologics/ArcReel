@@ -229,11 +229,11 @@ async def execute_audition_video_task(
 
     warnings: list[dict[str, Any]] = []
     duration = int(payload.get("duration_seconds") or 0) or None
-    youreel_call = payload.get("youreel_call")
-    if youreel_call is not None:
-        from lib.youreel_call import allowed_durations, parse_call
+    reel_call = payload.get("reel_call")
+    if reel_call is not None:
+        from lib.reel_call import allowed_durations, parse_call
 
-        call = parse_call(youreel_call, media="video")
+        call = parse_call(reel_call, media="video")
         allowed = allowed_durations(call)
         wanted = duration or DEFAULT_PLANNED_DURATION_SECONDS
         if allowed and wanted not in allowed:

@@ -26,7 +26,7 @@ def is_agent_provider(provider_id: str) -> bool:
     return provider_id.startswith(AGENT_PROVIDER_PREFIX) and provider_id[len(AGENT_PROVIDER_PREFIX) :].isdecimal()
 
 
-#: Provider ID prefix of engine calls' backends (lib.youreel_call.backend_provider_id): ``youreel:<provider>``. Not a
+#: Provider ID prefix of engine calls' backends (lib.reel_call.backend_provider_id): ``youreel:<provider>``. Not a
 #: provider of this engine, so it is named after the provider the call went to, not as a deleted one.
 ENGINE_CALL_PROVIDER_PREFIX = "youreel:"
 

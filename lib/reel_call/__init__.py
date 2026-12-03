@@ -1,13 +1,13 @@
 """YouReel calls: a generation whose model, endpoint and key come with the request instead of this studio's model setup.
 
-A caller (YouReel Studio) queues a generation with ``youreel_call``: the model id at the provider, a declarative
+A caller (YouReel Studio) queues a generation with ``reel_call``: the model id at the provider, a declarative
 endpoint definition, the model's limits, a base URL and a call ticket. The base URL is the caller's relay, and the
 ticket goes where a provider key would (the definition's ``{{ api_key }}``): the relay checks it, adds the real key
 and forwards the request to the provider, so this studio never holds a provider key. The task is queued under
 provider ``youreel`` and runs through the usual declarative engine. Nothing is read from, or written to, this
 studio's providers, model rows, endpoints or catalogue; the studio's own models are untouched.
 
-Turned off with ``YOUREEL_CALLS=0`` in the environment.
+Turned off with ``REEL_CALLS=0`` in the environment.
 """
 
 from __future__ import annotations
@@ -27,25 +27,25 @@ YOUREEL_PROVIDER = "youreel"
 CALL_VERSION = 1
 
 
-class YoureelCallError(ValueError):
-    """A ``youreel_call`` that can't be used (malformed, wrong media, invalid definition)."""
+class ReelCallError(ValueError):
+    """A ``reel_call`` that can't be used (malformed, wrong media, invalid definition)."""
 
 
-def youreel_calls_enabled() -> bool:
-    return os.environ.get("YOUREEL_CALLS", "1").strip().lower() not in ("0", "false", "no", "off")
+def reel_calls_enabled() -> bool:
+    return os.environ.get("REEL_CALLS", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
 def _https_url(value: object, name: str) -> str:
     text = str(value or "").strip()
     parts = urlsplit(text)
     if parts.scheme != "https" or not parts.hostname:
-        raise YoureelCallError(f"youreel_call.{name} must be an https URL")
+        raise ReelCallError(f"reel_call.{name} must be an https URL")
     return text
 
 
 @dataclass(frozen=True)
-class YoureelCall:
-    """A checked ``youreel_call``."""
+class ReelCall:
+    """A checked ``reel_call``."""
 
     media: str
     model_id: str
@@ -64,36 +64,36 @@ class YoureelCall:
         return int(value or 0)
 
 
-def parse_call(raw: object, *, media: str) -> YoureelCall:
-    """Check a ``youreel_call`` (at enqueue and again in the worker). Raises YoureelCallError."""
-    if not youreel_calls_enabled():
-        raise YoureelCallError("YouReel calls are turned off in this studio (YOUREEL_CALLS=0)")
+def parse_call(raw: object, *, media: str) -> ReelCall:
+    """Check a ``reel_call`` (at enqueue and again in the worker). Raises ReelCallError."""
+    if not reel_calls_enabled():
+        raise ReelCallError("YouReel calls are turned off in this studio (REEL_CALLS=0)")
     if not isinstance(raw, dict):
-        raise YoureelCallError("youreel_call must be an object")
+        raise ReelCallError("reel_call must be an object")
     if raw.get("version") != CALL_VERSION:
-        raise YoureelCallError(f"youreel_call.version must be {CALL_VERSION}")
+        raise ReelCallError(f"reel_call.version must be {CALL_VERSION}")
     if raw.get("media") != media:
-        raise YoureelCallError(f"youreel_call.media must be {media!r} here")
+        raise ReelCallError(f"reel_call.media must be {media!r} here")
     model_id = str(raw.get("model_id") or "").strip()
     if not model_id or len(model_id) > 200:
-        raise YoureelCallError("youreel_call.model_id is required (at most 200 characters)")
+        raise ReelCallError("reel_call.model_id is required (at most 200 characters)")
     endpoint = raw.get("endpoint")
     if not isinstance(endpoint, dict):
-        raise YoureelCallError("youreel_call.endpoint must be an endpoint definition (object)")
+        raise ReelCallError("reel_call.endpoint must be an endpoint definition (object)")
     diagnostics = validate_definition(endpoint)
     if diagnostics.errors:
         first = diagnostics.errors[0]
-        raise YoureelCallError(f"youreel_call.endpoint is not a valid definition: {getattr(first, 'code', first)}")
+        raise ReelCallError(f"reel_call.endpoint is not a valid definition: {getattr(first, 'code', first)}")
     if definition_media_type(endpoint) != media:
-        raise YoureelCallError(f"youreel_call.endpoint is not an {media} endpoint")
+        raise ReelCallError(f"reel_call.endpoint is not an {media} endpoint")
     ticket = str(raw.get("key_ticket") or "").strip()
     if not ticket or len(ticket) > 600:
-        raise YoureelCallError("youreel_call.key_ticket is required")
+        raise ReelCallError("reel_call.key_ticket is required")
     caps = raw.get("capabilities") or {}
     params = raw.get("params") or {}
     if not isinstance(caps, dict) or not isinstance(params, dict):
-        raise YoureelCallError("youreel_call.capabilities and .params must be objects")
-    return YoureelCall(media=media, model_id=model_id, base_url=_https_url(raw.get("base_url"), "base_url"),
+        raise ReelCallError("reel_call.capabilities and .params must be objects")
+    return ReelCall(media=media, model_id=model_id, base_url=_https_url(raw.get("base_url"), "base_url"),
                         endpoint=endpoint, key_ticket=ticket, capabilities=caps, params=params, raw=raw)
 
 
@@ -102,7 +102,7 @@ _IMAGE_FLAGS = {"text_to_image": "text_to_image", "image_to_image": "image_to_im
 _VIDEO_FLAGS = {"text_to_video": "text_to_video", "first_frame": "first_frame", "last_frame": "last_frame"}
 
 
-def _call_endpoint(call: YoureelCall, endpoint, flags: dict[str, str], wanted: dict[str, bool]):
+def _call_endpoint(call: ReelCall, endpoint, flags: dict[str, str], wanted: dict[str, bool]):
     """The definition's endpoint description with the call's capabilities as the authority (owner 2026-11-30: Director's
     model tables decide what a model can do; the definition only shapes the request). The inputs the call names are
     opened and the ones it turns off are closed; the definition's limits no longer cap the call's numbers. A call that
@@ -126,7 +126,7 @@ def _call_endpoint(call: YoureelCall, endpoint, flags: dict[str, str], wanted: d
     return replace(endpoint, slots=frozenset(slots), limits={})
 
 
-def build_image_backend(call: YoureelCall):
+def build_image_backend(call: ReelCall):
     """A CustomImageBackend for the call: the definition through the declarative engine (the ticket in the key's
     place, the relay as the base URL), with a capability snapshot from the call's own capabilities and limits (nothing
     is read from this studio's models or catalogue, and the call's values are not trimmed to the definition's)."""
@@ -162,7 +162,7 @@ def build_image_backend(call: YoureelCall):
     return backend.with_snapshot(snapshot)
 
 
-def build_video_backend(call: YoureelCall):
+def build_video_backend(call: ReelCall):
     """A CustomVideoBackend for the call: the definition through the declarative engine (the ticket in the key's
     place, the relay as the base URL), with a capability snapshot from the call's own capabilities (first_frame,
     last_frame, text_to_video, max_reference_images, ...) and ``params.durations``: the call is the authority, the
@@ -179,7 +179,7 @@ def build_video_backend(call: YoureelCall):
     connection = ProviderConnectionSnapshot(None, backend_provider_id(call), call.base_url, call.key_ticket)
     backend = spec.build_backend(connection, call.model_id, NO_PATH_OVERRIDES)
     if not isinstance(backend, CustomVideoBackend):
-        raise YoureelCallError("youreel_call.endpoint does not build a video backend")
+        raise ReelCallError("reel_call.endpoint does not build a video backend")
     endpoint = spec.video_description(call.model_id, None)
     # an unset flag keeps what the definition says
     wanted = {key: bool(call.capabilities.get(key, slot in endpoint.slots)) for key, slot in _VIDEO_FLAGS.items()}
@@ -207,14 +207,14 @@ def build_video_backend(call: YoureelCall):
     return backend.with_snapshot(snapshot)
 
 
-def call_sizes(call: YoureelCall) -> tuple[tuple[int, int], ...]:
+def call_sizes(call: ReelCall) -> tuple[tuple[int, int], ...]:
     """The sizes the call's model accepts (``params.sizes``: ["WxH", ...]), in order; empty = any size."""
     from lib.capabilities.override_schema import sizes_value
 
     return sizes_value(call.params.get("sizes") or []) or ()
 
 
-def backend_provider_id(call: YoureelCall) -> str:
+def backend_provider_id(call: ReelCall) -> str:
     """The provider name an engine call's backend carries: ``youreel:<provider>`` (e.g. ``youreel:runware``) when the
     call names its provider, so a failure message can say "Runware/<model>" (lib.i18n.display_names); else
     ``youreel``. Usage records and dispatch keep the plain ``youreel`` (the task's provider id)."""
@@ -222,7 +222,7 @@ def backend_provider_id(call: YoureelCall) -> str:
     return f"{YOUREEL_PROVIDER}:{provider}" if re.fullmatch(r"[a-z0-9_-]{1,40}", provider) else YOUREEL_PROVIDER
 
 
-def allowed_durations(call: YoureelCall) -> tuple[int, ...]:
+def allowed_durations(call: ReelCall) -> tuple[int, ...]:
     """The clip lengths (seconds) the call allows (``params.durations``), positive integers in order; empty = no list."""
     raw = call.params.get("durations") or []
     if not isinstance(raw, (list, tuple)):
