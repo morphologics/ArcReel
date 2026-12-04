@@ -45,19 +45,6 @@ from server.tool_runtime import CallerContext, ProjectScope, Services
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
-@pytest.fixture
-def bound_db_factory(db_factory, monkeypatch: pytest.MonkeyPatch):
-    """Bind the in-memory ``db_factory`` as the runtime default session factory.
-
-    YouReel fork: upstream has this fixture in the root conftest (from its test-infrastructure rework ba6a32387, not
-    taken); defined here on our existing fixtures instead.
-    """
-    from tests.fakes import bind_session_factory
-
-    bind_session_factory(monkeypatch, db_factory)
-    return db_factory
-
-
 def _png_bytes(color: tuple[int, int, int] = (20, 120, 220)) -> bytes:
     buf = BytesIO()
     Image.new("RGB", (64, 64), color).save(buf, format="PNG")

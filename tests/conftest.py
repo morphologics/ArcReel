@@ -731,6 +731,22 @@ async def db_factory(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]
 
 
 @pytest.fixture
+def bound_db_factory(
+    db_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> async_sessionmaker[AsyncSession]:
+    """Bind the in-memory SQLite ``db_factory`` as the runtime default session factory (does not inject ``uses_db``).
+
+    YouReel fork: upstream added this fixture in its test-infrastructure rework ba6a32387 (not taken); here it rests on
+    :func:`tests.fakes.bind_session_factory`, which rebinds every place the code reads the session factory.
+    """
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, db_factory)
+    return db_factory
+
+
+@pytest.fixture
 async def custom_providers_app_session_factory(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     """The session factory bound by ``custom_providers_app``; tests also use it directly to preset endpoint and model rows."""
     return async_sessionmaker(db_engine, expire_on_commit=False)

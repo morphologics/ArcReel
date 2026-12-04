@@ -458,7 +458,7 @@ class TestGenerateRouter:
                 json={"script_file": "episode_1.json", "duration_seconds": 5, "prompt": "跑"},
             )
             assert response.status_code == 409
-            assert "第 1 集 · S01" in str(response.json()["detail"])
+            assert "未命名集 · S01" in str(response.json()["detail"])
             assert fake_queue.calls == []
 
     def test_video_enqueue_success(self, tmp_path, monkeypatch):

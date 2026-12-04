@@ -594,7 +594,7 @@ async def test_video_batch_blocks_pending_authoring_even_when_video_prompt_is_no
     assert plan.admission.decision is BatchAdmissionDecision.BLOCKED
     refused = {unit.unit_id: [problem.code for problem in unit.problems] for unit in plan.admission.tickets}
     assert refused["E1S02"] == ["script_prompt_pending"]
-    with pytest.raises(ValueError, match="整批准入未通过"):
+    with pytest.raises(ValueError, match="did not pass whole-batch admission"):
         await submit_storyboard_video_batch(
             plan, project_name=PROJECT, queue=board_queue, source="webui", user_id=DEFAULT_USER_ID
         )

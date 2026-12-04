@@ -11,6 +11,7 @@ import inspect
 import itertools
 import json
 import sqlite3
+import sys
 import tempfile
 import threading
 from collections.abc import AsyncIterator, Callable, Generator, Mapping, Sequence
@@ -1259,12 +1260,37 @@ def use_text_backend_sessions(monkeypatch, factory) -> None:
 
 
 def bind_session_factory(monkeypatch, factory) -> None:
-    """Point ``lib.db.async_session_factory`` at the given session factory (usually conftest's ``db_factory``).
+    """Bind the runtime database to *factory* (usually conftest's ``db_factory``) everywhere the code reads it.
 
-    Only effective for production code that imports ``from lib.db import async_session_factory`` late inside a function;
-    modules that bind the name at module top must be replaced separately.
+    YouReel fork: a test-side stand-in for upstream's ``set_runtime_database`` (test-infrastructure rework ba6a32387,
+    not taken; it changed ``lib.db.engine``). Three layers, all restored by *monkeypatch* on teardown:
+
+    1. ``lib.db.engine.async_session_factory``: ``safe_session_factory`` and ``get_async_session`` look this module
+       global up at call time, so they (and every module that imported them, e.g. ``GenerationQueue`` via
+       ``safe_session_factory``) follow without being replaced themselves;
+    2. ``lib.db.async_session_factory``: late ``from lib.db import async_session_factory`` inside functions;
+    3. every already-imported module attribute still holding the original factory object (modules that bound
+       ``from lib.db import async_session_factory`` at module top: routers, services, the generation worker ...).
+
+    Modules imported only after this call bind the test factory directly (they read ``lib.db`` at import time).
+    A module a test already pointed at another double (``use_projects_session_factory`` etc.) holds that double, not
+    the original, and is left alone.
     """
-    monkeypatch.setattr("lib.db.async_session_factory", factory)
+    import lib.db
+    import lib.db.engine
+
+    originals = {id(lib.db.engine.async_session_factory), id(lib.db.async_session_factory)}
+    for module_name, module in list(sys.modules.items()):
+        if module is None or module_name == "lib.db.engine":
+            continue
+        try:
+            namespace = vars(module)
+        except TypeError:
+            continue
+        for attr, value in list(namespace.items()):
+            if id(value) in originals and value is not factory:
+                monkeypatch.setattr(module, attr, factory)
+    monkeypatch.setattr(lib.db.engine, "async_session_factory", factory)
 
 
 def use_projects_session_factory(monkeypatch, factory) -> None:
