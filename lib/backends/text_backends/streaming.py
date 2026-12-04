@@ -100,7 +100,7 @@ _SCHEMA_ERROR_RE = re.compile(
 
 
 def extract_protocol_error_info(exc: Exception) -> tuple[str, str, str]:
-    """从各家 SDK 协议异常提取归一化的 (param, code, text)。"""
+    """Extract a normalised (param, code, text) from each vendor SDK's protocol exception."""
     raw_param = getattr(exc, "param", None)
     param = raw_param.strip().lower() if isinstance(raw_param, str) else ""
 
@@ -142,7 +142,7 @@ def extract_protocol_error_info(exc: Exception) -> tuple[str, str, str]:
 
 
 def is_reasoning_param_rejection(exc: Exception) -> bool:
-    """判断协议错误是否由上游拒绝推理强度/思考参数触发。"""
+    """Tell whether a protocol error was caused by the upstream rejecting the reasoning-effort / thinking parameters."""
     param, _, text = extract_protocol_error_info(exc)
     if param.startswith(_REASONING_PARAM_PREFIXES):
         return True
@@ -154,10 +154,10 @@ def is_reasoning_param_rejection(exc: Exception) -> bool:
 
 
 def is_native_schema_rejection(exc: Exception, *, has_reasoning_effort: bool, allow_coded_generic: bool = True) -> bool:
-    """判断 400/422 或 INVALID_ARGUMENT 是否属于原生结构化 schema 不兼容（可安全降级到 prompt JSON）。
+    """Tell whether a 400/422 or INVALID_ARGUMENT is a native structured-schema incompatibility (safe to fall back to prompt JSON).
 
-    当本次请求显式下发了推理强度时，对无明确字段指向的错误必须看到 schema/format 证据才降级，
-    避免把上游拒绝 ``effort`` / ``thinking`` 误判为 schema 不兼容并静默掩盖。
+    When this request sent an explicit reasoning effort, an error that names no specific field falls back only on schema/format
+    evidence, so an upstream rejection of ``effort`` / ``thinking`` is not mistaken for a schema incompatibility and silently masked.
     """
     param, code, text = extract_protocol_error_info(exc)
     if code == "invalid_json_schema":

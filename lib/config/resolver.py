@@ -383,7 +383,7 @@ _VALID_REASONING_EFFORTS: frozenset[str] = frozenset(REASONING_EFFORTS)
 
 
 def normalize_global_text_reasoning_effort(raw: object) -> str:
-    """规范化全局文本推理强度配置：空串/None/default 归一为 ``""``（默认不传参），其余须为规范档位。"""
+    """Normalise the global text reasoning-effort setting: empty string / None / default become ``""`` (default, nothing sent); anything else must be a canonical level."""
     if raw is None:
         return ""
     if not isinstance(raw, str):
@@ -397,7 +397,7 @@ def normalize_global_text_reasoning_effort(raw: object) -> str:
 
 
 def normalize_project_text_reasoning_effort(raw: object) -> str | None:
-    """规范化项目文本推理强度配置：空串/None 为 ``None``（继承全局），``"default"`` 为显式不传参，其余须为规范档位。"""
+    """Normalise the project text reasoning-effort setting: empty string / None is ``None`` (inherit global), ``"default"`` means explicitly send nothing; anything else must be a canonical level."""
     if raw is None:
         return None
     if not isinstance(raw, str):
@@ -415,7 +415,7 @@ def resolve_text_reasoning_effort_value(
     settings: Mapping[str, str],
     tier: TextTierKey,
 ) -> ReasoningEffort | None:
-    """按项目档位 > 全局档位解析文本推理强度；项目显式 ``"default"`` 取消全局设置并返回 ``None``。"""
+    """Resolve the text reasoning effort as project level > global level; an explicit project ``"default"`` cancels the global setting and returns ``None``."""
     key = TEXT_REASONING_EFFORT_SETTING_KEYS[tier]
     if project is not None and key in project:
         project_val = normalize_project_text_reasoning_effort(project.get(key))

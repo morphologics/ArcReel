@@ -9,9 +9,9 @@
 - ``kling_bearer_headers`` — bearer 模式旁路 JWT、用静态 api_key 的鉴权头。
 - 异步任务响应解析：``code`` 信封错误、``data.task_id``、``data.task_status``
   （submitted/processing/succeed/failed）、``data.task_result.{videos,images}[].url``。
-- 新版 API（模型名写在路径里，只收 API Key）：``KLING_MODEL_PATH_BASE_URL`` 不带 ``/v1``；提交响应取 ``data.id``，
-  ``GET /tasks?task_ids=`` 的 ``data[]`` 里取 ``status``（submitted/processing/succeeded/failed）、
-  ``outputs[type=video|image].url`` 与计费时长 ``usage.output_duration``。
+- New API (model name in the path, API Key only): ``KLING_MODEL_PATH_BASE_URL`` without ``/v1``; the submit response gives ``data.id``,
+    ``data[]`` of ``GET /tasks?task_ids=`` gives ``status`` (submitted/processing/succeeded/failed),
+    ``outputs[type=video|image].url`` and the billed duration ``usage.output_duration``.
 """
 
 from __future__ import annotations
@@ -335,7 +335,7 @@ def extract_kling_model_path_video_url(payload: dict) -> str:
 
 
 def kling_model_path_image_urls(payload: dict) -> list[str]:
-    """从新版 API 查询响应的 ``outputs[]`` 按序提取全部 ``type=image`` 的无水印 ``url``。"""
+    """Extract, in order, every watermark-free ``url`` of ``type=image`` from ``outputs[]`` of a new-API query response."""
     outputs = kling_model_path_task(payload).get("outputs")
     urls: list[str] = []
     if isinstance(outputs, list):

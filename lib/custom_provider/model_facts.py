@@ -160,7 +160,7 @@ def text_capability_snapshot(
     pending: CatalogEntry | None = None,
     base_facts: Mapping[str, object] | None = None,
 ) -> CapabilitySnapshot:
-    """经纯能力内核求值文本模型的能力快照：端点协议边界 × 模型事实 ⊕ 能力覆盖。"""
+    """Evaluate a text model's capability snapshot through the pure capability kernel: endpoint protocol boundary × model facts ⊕ capability overrides."""
     if base_facts is not None:
         facts: Mapping[str, object] = base_facts
     else:
@@ -186,7 +186,7 @@ def builtin_text_snapshot_from_view(
     official: bool | None = None,
     base_model: catalog.CatalogModel | None = None,
 ) -> CapabilitySnapshot:
-    """内置文本模型的能力快照：按挂接端点协议边界 × 目录条目事实 ⊕ 能力覆盖求值。"""
+    """Capability snapshot of a built-in text model: evaluated as attached endpoint protocol boundary × catalog entry facts ⊕ capability overrides."""
     entry = view.entry if view is not None else None
     fallback = (view.base_model or view.model) if view is not None else base_model
     base_facts: dict[str, object] | None = None
@@ -244,7 +244,7 @@ def text_model_facts(
     endpoint: str | Endpoint | None = None,
     entry_binding: str | None = None,
 ) -> TextModelFacts:
-    """文本供应商模型的生效模型事实：经纯能力内核求值（端点协议边界 × 对应条目 ⊕ 能力覆盖）。"""
+    """Effective model facts of a text provider model: evaluated through the pure capability kernel (endpoint protocol boundary × matching entry ⊕ capability overrides)."""
     if isinstance(overrides, Mapping):
         text_keys = MODEL_FACT_OVERRIDE_KEYS["text"]
         for key, value in overrides.items():

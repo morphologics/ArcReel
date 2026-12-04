@@ -88,7 +88,7 @@ class TextTarget:
 
 @dataclass(frozen=True)
 class TextModelCapabilities:
-    """文本模型生效能力视图，供设置页、保存校验与试跑共用。"""
+    """Effective capability view of a text model, shared by the settings page, save validation and test runs."""
 
     provider_id: str
     model_id: str
@@ -101,7 +101,7 @@ class TextModelCapabilities:
 
 @dataclass(frozen=True)
 class TextModelTestOutcome:
-    """文本模型试跑结果。"""
+    """Result of a text-model test run."""
 
     provider_id: str
     model_id: str
@@ -164,7 +164,7 @@ async def resolve_text_spec_for_model(
     task_type: TextTaskType | None = None,
     allow_default_fallback: bool = True,
 ) -> TextAssemblySpec:
-    """按选定 ``provider/model`` 解析文本装配规格（正式生成与文本试跑共用）。"""
+    """Resolve the text assembly spec for the selected ``provider/model`` (shared by real generation and text test runs)."""
     async with resolver.session() as bound:
         return await _resolve_text_spec_bound(
             bound, selected, task_type=task_type, allow_default_fallback=allow_default_fallback
@@ -177,7 +177,7 @@ async def inspect_text_model_capabilities(
     *,
     allow_default_fallback: bool = False,
 ) -> TextModelCapabilities:
-    """求值文本模型的端点协议与生效推理强度能力（不加载凭据，设置页、保存校验与试跑同源）。"""
+    """Evaluate a text model's endpoint protocol and effective reasoning-effort capability (loads no credentials; settings page, save validation and test runs share the source)."""
     if selected is None or is_custom_provider(selected.provider_id):
         async with resolver.session() as bound, bound._open_session() as (session, _):
             spec = (
@@ -211,7 +211,7 @@ async def run_text_model_test(
     *,
     reasoning_effort: str | None = None,
 ) -> TextModelTestOutcome:
-    """使用正式文本请求路径与能力求值对所选模型和推理强度执行一次短文本试跑（绝不修改已保存配置）。"""
+    """Run one short text test of the selected model and reasoning effort through the real text request path and capability evaluation (never changes the saved configuration)."""
     spec = await resolve_text_spec_for_model(resolver, selected, allow_default_fallback=False)
     validated_effort = validate_reasoning_effort(
         reasoning_effort,

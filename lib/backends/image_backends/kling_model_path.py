@@ -1,16 +1,16 @@
-"""KlingModelPathImageBackend — 可灵新版 API 的普通单图调用通道（端点 ``kling-image-model-path``）。
+"""KlingModelPathImageBackend — the plain single-image channel of Kling's new API (endpoint ``kling-image-model-path``).
 
-新版图像 API 把模型名写在路径里，只收 API Key（Bearer），出处见 ``docs/api-docs/endpoints/kling-image-model-path.md``：
+The new image API puts the model name in the path and accepts only an API Key (Bearer); source: ``docs/api-docs/endpoints/kling-image-model-path.md``:
 
-- 创建任务 ``POST /image-generation/<模型名>``：``contents[]`` 放提示词（``prompt``）与可选的 1–10 张参考图
-  （``refer_image``，纯 base64，附任务内唯一 ``id``）；``settings`` 固定 ``result_type="single"``、``n=1``，
-  带 ``resolution``（``2k`` / ``4k`` / ``8k``，默认 ``2k``）与 ``aspect_ratio``。
-- 提交响应取 ``data.id``；``GET /tasks?task_ids=<id>`` 轮询到 ``status=succeeded``，取 ``outputs[type=image].url``
-  的无水印版本并立即下载本地。
-- 计费按输入参考图张数（``input_images``）与输出张数（``output_images=1``，维度 ``resolution`` 为大写档位
-  ``2K`` / ``4K`` / ``8K``）表达；预估与结算共用同一套分辨率与比例校验规则。
+- Create a task ``POST /image-generation/<model name>``: ``contents[]`` holds the prompt (``prompt``) and 1–10 optional reference images
+    (``refer_image``, plain base64, with an ``id`` unique within the task); ``settings`` fixes ``result_type="single"``, ``n=1``,
+    with ``resolution`` (``2k`` / ``4k`` / ``8k``, default ``2k``) and ``aspect_ratio``.
+- The submit response gives ``data.id``; ``GET /tasks?task_ids=<id>`` is polled until ``status=succeeded``, then the
+    watermark-free version of ``outputs[type=image].url`` is downloaded locally right away.
+- Billing is expressed by the number of input reference images (``input_images``) and output images (``output_images=1``,
+    dimension ``resolution`` in upper-case levels ``2K`` / ``4K`` / ``8K``); estimate and settlement share the same resolution and ratio checks.
 
-本通道只支持普通单图生成（一次 1 张）；多张独立图、关联组图、自动决定输出张数与长图接口不在本通道范围内。
+This channel supports only plain single-image generation (1 image per call); multiple independent images, linked image sets, an automatic output count and the long-image API are out of its scope.
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ _POLL_MAX_WAIT_SECONDS = 600.0
 
 
 def _resolve_resolution(image_size: str | None, model: str) -> str:
-    """规范化并校验输出分辨率：缺省取 2K，仅接受 2K / 4K / 8K（大小写不敏感）。"""
+    """Normalise and validate the output resolution: 2K by default, only 2K / 4K / 8K accepted (case-insensitive)."""
     raw = (image_size or "").strip()
     if not raw:
         return _DEFAULT_RESOLUTION
@@ -88,7 +88,7 @@ def _resolve_resolution(image_size: str | None, model: str) -> str:
 
 
 def _resolve_aspect_ratio(aspect_ratio: str | None, model: str) -> str:
-    """规范化并校验画面比例：缺省取 auto，仅接受官方枚举。"""
+    """Normalise and validate the aspect ratio: auto by default, only the official enum accepted."""
     raw = (aspect_ratio or "").strip()
     if not raw:
         return _DEFAULT_ASPECT_RATIO
@@ -104,7 +104,7 @@ def _resolve_aspect_ratio(aspect_ratio: str | None, model: str) -> str:
 
 
 class KlingModelPathImageBackend(KlingBackendBase):
-    """可灵新版 API 普通单图后端（Bearer API Key，异步轮询）。"""
+    """Plain single-image backend for Kling's new API (Bearer API Key, async polling)."""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
     CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = _MAX_REFERENCE_IMAGES
@@ -163,7 +163,7 @@ class KlingModelPathImageBackend(KlingBackendBase):
         return kling_model_path_failure_reason(payload)
 
     def _build_payload(self, request: ImageGenerationRequest) -> tuple[str, dict]:
-        """返回 (提交路径, 请求体)；超出官方分辨率、比例或参考图约束时在提交前拒绝。"""
+        """Return (submit path, request body); refuses before submitting when outside the official resolution, ratio or reference-image limits."""
         resolution = _resolve_resolution(request.image_size, self._model)
         aspect_ratio = _resolve_aspect_ratio(request.aspect_ratio, self._model)
         refs = request.reference_images
@@ -195,7 +195,7 @@ class KlingModelPathImageBackend(KlingBackendBase):
 
     @staticmethod
     def _safe_log_view(path: str, payload: dict) -> dict:
-        """预脱敏标量视图：参考图 base64 与提示词正文一律不展开。"""
+        """Pre-redacted scalar view: reference-image base64 and the prompt body are never expanded."""
         raw_settings = payload.get("settings")
         settings: dict = raw_settings if isinstance(raw_settings, dict) else {}
         raw_contents = payload.get("contents")
@@ -214,7 +214,7 @@ class KlingModelPathImageBackend(KlingBackendBase):
 
     @staticmethod
     def estimate_usage(facts: ImageRequestFacts) -> Usage:
-        """按实际发送的分辨率与参考图数预估用量；不支持的分辨率或比例保持未定价，不静默回落默认档。"""
+        """Estimate usage from the resolution and reference-image count actually sent; an unsupported resolution or ratio stays unpriced, never silently falls back to the default level."""
         raw_size = (facts.image_size or "").strip()
         try:
             resolution = _resolve_resolution(facts.image_size, facts.model)

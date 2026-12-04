@@ -781,7 +781,7 @@ async def get_text_model_capabilities(
     backend: str,
     session: AsyncSession = Depends(get_async_session),
 ) -> TextModelCapabilitiesResponse:
-    """所选文本模型（``provider/model``）的调用端点协议边界与生效推理强度能力快照。"""
+    """Snapshot of the selected text model's (``provider/model``) call-endpoint protocol boundary and effective reasoning-effort capability."""
     cleaned = backend.strip()
     validate_backend_value(cleaned, "default_text_backend")
     provider_id, model_id = cleaned.split("/", 1)
@@ -825,7 +825,7 @@ async def run_text_model_connection_test(
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
 ) -> TextModelTestResponse:
-    """以所选文本模型、调用端点与推理强度发起一次真实短文本试跑（绝不修改已保存配置）。"""
+    """Start one real short text test run with the selected text model, call endpoint and reasoning effort (never changes the saved configuration)."""
     cleaned = body.backend.strip()
     validate_backend_value(cleaned, "default_text_backend")
     provider_id, model_id = cleaned.split("/", 1)

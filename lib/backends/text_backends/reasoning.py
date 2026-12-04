@@ -1,4 +1,4 @@
-"""文本调用端点的推理强度协议边界与出站线格式编码（ADR 0104）。"""
+"""Reasoning-effort protocol boundaries of text call endpoints and their outbound wire-format encoding (ADR 0104)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from lib.infra.retry import NonRetryableError
 
 
 class UnsupportedReasoningEffortError(NonRetryableError):
-    """请求的推理强度不被当前调用端点或生效模型能力支持。"""
+    """The requested reasoning effort is not supported by the current call endpoint or the effective model capability."""
 
     def __init__(
         self,
@@ -45,7 +45,7 @@ class UnsupportedReasoningEffortError(NonRetryableError):
 
 @dataclass(frozen=True)
 class TextEndpointProtocol:
-    """文本调用端点的协议方言与可表达推理强度集合。"""
+    """A text call endpoint's protocol dialect and the set of reasoning efforts it can express."""
 
     endpoint: str
     expressible_efforts: tuple[ReasoningEffort, ...]
@@ -97,7 +97,7 @@ def text_endpoint_protocol(endpoint: str) -> TextEndpointProtocol:
 
 
 def text_endpoint(endpoint: str) -> Endpoint:
-    """按端点协议方言构造文本能力内核 Endpoint 描述。"""
+    """Build the text capability kernel's Endpoint description from the endpoint protocol dialect."""
     protocol = text_endpoint_protocol(endpoint)
     return Endpoint("text", reasoning_efforts=protocol.expressible_efforts)
 
@@ -110,7 +110,7 @@ def validate_reasoning_effort(
     provider: str | None = None,
     model: str | None = None,
 ) -> ReasoningEffort | None:
-    """校验显式推理强度是否在端点协议边界与模型生效能力范围内；未指定时返回 None。"""
+    """Check that an explicit reasoning effort is within the endpoint protocol boundary and the effective model capability; returns None when unset."""
     if effort is None:
         return None
     protocol = text_endpoint_protocol(endpoint)
@@ -138,7 +138,7 @@ def validate_reasoning_effort(
 
 
 def encode_openai_chat_reasoning(endpoint: str, effort: ReasoningEffort) -> tuple[str | None, dict[str, Any]]:
-    """按 Chat Completions 方言编码推理强度，返回 (reasoning_effort, extra_body)。"""
+    """Encode the reasoning effort in the Chat Completions dialect; returns (reasoning_effort, extra_body)."""
     protocol = text_endpoint_protocol(endpoint)
     if effort not in protocol.expressible_efforts:
         raise UnsupportedReasoningEffortError(effort=effort, endpoint=endpoint, supported=protocol.expressible_efforts)
@@ -160,7 +160,7 @@ def encode_openai_chat_reasoning(endpoint: str, effort: ReasoningEffort) -> tupl
 
 
 def encode_openai_responses_reasoning(effort: ReasoningEffort) -> dict[str, str]:
-    """编码 OpenAI Responses API 的 ``reasoning`` 对象。"""
+    """Encode the ``reasoning`` object of the OpenAI Responses API."""
     protocol = text_endpoint_protocol("openai-responses")
     if effort not in protocol.expressible_efforts:
         raise UnsupportedReasoningEffortError(
@@ -179,7 +179,7 @@ _GEMINI_LEVELS: Final[Mapping[str, str]] = MappingProxyType(
 
 
 def encode_gemini_thinking_config(effort: ReasoningEffort) -> dict[str, str | int]:
-    """编码 Gemini ``generationConfig.thinkingConfig``。"""
+    """Encode Gemini ``generationConfig.thinkingConfig``."""
     if effort == "off":
         return {"thinking_budget": 0}
     level = _GEMINI_LEVELS.get(effort)
@@ -192,7 +192,7 @@ def encode_gemini_thinking_config(effort: ReasoningEffort) -> dict[str, str | in
 
 
 def encode_anthropic_reasoning(effort: ReasoningEffort) -> tuple[dict[str, str] | None, str | None]:
-    """编码 Anthropic Messages 推理强度，返回 (thinking, output_config.effort)。"""
+    """Encode the Anthropic Messages reasoning effort; returns (thinking, output_config.effort)."""
     protocol = text_endpoint_protocol("anthropic-messages")
     if effort not in protocol.expressible_efforts:
         raise UnsupportedReasoningEffortError(
@@ -215,7 +215,7 @@ _GROK_EFFORTS: Final[Mapping[str, str]] = MappingProxyType(
 
 
 def encode_grok_reasoning_effort(effort: ReasoningEffort) -> str:
-    """编码 xAI Grok gRPC ``reasoning_effort``（proto 无 max，拒绝映射为 high/xhigh）。"""
+    """Encode xAI Grok gRPC ``reasoning_effort`` (the proto has no max; refuses to map it to high/xhigh)."""
     mapped = _GROK_EFFORTS.get(effort)
     if mapped is None:
         protocol = text_endpoint_protocol("grok-chat")

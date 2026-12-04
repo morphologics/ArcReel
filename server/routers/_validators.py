@@ -170,7 +170,7 @@ async def validate_text_tier_reasoning_efforts(
     project: Mapping[str, object] | None = None,
     tiers: tuple[TextTierKey, ...] = ("simple", "complex"),
 ) -> None:
-    """按统一能力求值校验全局/项目文本任务档位的生效推理强度；已知不支持或端点不可表达时 422 拒收。"""
+    """Validate the effective reasoning effort of global / project text-task levels by the unified capability evaluation; refused with 422 when known unsupported or not expressible by the endpoint."""
     from lib.db import async_session_factory
     from lib.video_runtime.text import inspect_text_model_capabilities
 

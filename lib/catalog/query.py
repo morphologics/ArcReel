@@ -156,7 +156,7 @@ def _effective_provider_resolutions(
 
 
 def _narrow_price_table(price: PriceTable, resolutions: tuple[str, ...]) -> PriceTable:
-    """按供应商模型收窄后的分辨率裁剪价目表中未开放档位的报价行，避免未确认渠道按共享条目费率定价。"""
+    """Trim price-table rows for levels not offered, using the resolutions narrowed by the provider model, so an unconfirmed channel is not priced at the shared entry's rate."""
     allowed_cf = {res.casefold() for res in resolutions}
     narrowed_meters = []
     changed = False
