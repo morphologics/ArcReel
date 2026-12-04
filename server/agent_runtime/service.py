@@ -55,6 +55,7 @@ from server.agent_runtime.event_log import (
 )
 from server.agent_runtime.keyed_locks import KeyedLocks
 from server.agent_runtime.models import (
+    ContextUsageSnapshot,
     Heartbeat,
     LiveMessage,
     SessionMeta,
@@ -1096,6 +1097,22 @@ class AssistantService:
             status: SessionStatus = await self.session_manager.get_status(session_id) or meta.status
             yield self._sse_event("status", self._build_status_event_payload(status=status, session_id=session_id))
 
+            sessions_map = getattr(self.session_manager, "sessions", None)
+            usage_getter = getattr(self.session_manager, "get_context_usage_snapshot", None)
+            raw_initial_usage = (
+                usage_getter(session_id)
+                if callable(usage_getter) and isinstance(sessions_map, dict) and session_id in sessions_map
+                else meta.context_usage
+            )
+            if isinstance(raw_initial_usage, ContextUsageSnapshot):
+                yield self._sse_event(
+                    "context_usage",
+                    {
+                        "session_id": session_id,
+                        "context_usage": raw_initial_usage.model_dump(mode="json"),
+                    },
+                )
+
             # A result only means one turn ended and does not push a status: the session leaves running when the CLI
             # reports idle, and the inbox sends runtime_status after all of this turn's entries are broadcast.
             async for stream_event in stream:
@@ -1167,6 +1184,10 @@ class AssistantService:
 
                 if msg_type == "session_config":
                     yield self._sse_event("session_config", {k: v for k, v in message.items() if k != "type"})
+                    continue
+
+                if msg_type == "context_usage":
+                    yield self._sse_event("context_usage", {k: v for k, v in message.items() if k != "type"})
                     continue
 
                 if msg_type == "runtime_status":
