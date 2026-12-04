@@ -49,6 +49,10 @@ CREATE INDEX by_position ON version_record(resource, position);
 """
 
 
+def _has_table(db: sqlite3.Connection, name: str) -> bool:
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
 class ResourceBatch(dict):
     """Only identities participating in this mutation, with their original values."""
 
@@ -188,11 +192,11 @@ class SQLiteHistory:
         os.close(fd)
         try:
             with closing(sqlite3.connect(temp)) as db:
-                db.execute("PRAGMA journal_mode=WAL")
+                db.execute("PRAGMA journal_mode=DELETE")
                 db.execute("PRAGMA synchronous=FULL")
                 db.execute("PRAGMA foreign_keys=ON")
                 with db:
-                    db.executescript(_SCHEMA)
+                    db.executescript("BEGIN;\n" + _SCHEMA)
                     for kind, bucket in records.items():
                         db.execute("INSERT INTO history_bucket VALUES (?)", (kind,))
                         for name, history in bucket.items():
@@ -208,9 +212,19 @@ class SQLiteHistory:
                             self._fetch_resource(db, (kind, name)) != expected[name] for name in names
                         ):
                             raise ValueError(f"SQLite version history did not round-trip: {kind}")
+                if db.execute("PRAGMA journal_mode=WAL").fetchone() != ("wal",):
+                    raise sqlite3.OperationalError("could not enable WAL for history database")
+                if Path(temp + "-wal").exists():
+                    busy, frames, checkpointed = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                    if busy or frames != checkpointed:
+                        raise sqlite3.OperationalError("incomplete history database checkpoint")
+            with closing(sqlite3.connect(Path(temp).as_uri() + "?immutable=1", uri=True)) as main:
+                if not _has_table(main, "undo_file") or main.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                    raise sqlite3.DatabaseError("invalid standalone history database")
             os.link(temp, self.path)
         finally:
-            Path(temp).unlink(missing_ok=True)  # hard-delete: temp -- unpublished database candidate
+            for suffix in ("-wal", "-shm", "-journal", ""):
+                Path(temp + suffix).unlink(missing_ok=True)  # hard-delete: temp -- private database candidate files
 
     @staticmethod
     def _kinds(db: sqlite3.Connection) -> Iterator[str]:

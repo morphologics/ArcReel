@@ -10,6 +10,7 @@ import asyncio
 import inspect
 import itertools
 import json
+import sqlite3
 import tempfile
 import threading
 from collections.abc import AsyncIterator, Callable, Generator, Mapping, Sequence
@@ -21,6 +22,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import portalocker
 
 if TYPE_CHECKING:
+    import pytest
+
     from lib.artifacts.version_manager import PaidVersionCommit
     from lib.generation.media_generator import MediaGenerator
 
@@ -34,6 +37,10 @@ _STREAM_EOF = object()
 #: mismatch.
 MP4_BYTES = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00mp4-bytes"
 PNG_BYTES = b"\x89PNG\r\n\x1a\npng-bytes"
+
+
+def intercept_sqlite_connect(monkeypatch: pytest.MonkeyPatch, replacement: Callable[..., sqlite3.Connection]) -> None:
+    monkeypatch.setattr(sqlite3, "connect", replacement)
 
 
 @contextmanager
