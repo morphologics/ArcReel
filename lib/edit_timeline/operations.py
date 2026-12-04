@@ -144,7 +144,7 @@ _BGM_CLIP = Field(min_length=1, description="BGM 片段 ID，如 b2")
 
 class InsertBgm(_Operation):
     op: Literal["insert_bgm"]
-    bgm_id: str = Field(min_length=1, description="BGM ID（如 bgm-3f9a0c21），取自 list_bgm")
+    bgm_id: str = Field(min_length=1, description="BGM ID（如 bgm-3f9a0c21），取自 get_timeline(view=bgm)")
     start: FiniteFloat = Field(description="在剪辑时间线上的绝对起点，秒，须在时间线内")
     source_in: FiniteFloat = Field(default=0.0, description="从 BGM 的第几秒开始用，秒；省略时从头开始")
     source_out: FiniteFloat | None = Field(
@@ -509,7 +509,7 @@ class _Batch:
                 f"BGM {bgm_id} is not in the project (or its file is gone)",
                 clip_id=clip_id,
                 field="bgm_id",
-                allowed="a BGM ID listed by list_bgm",
+                allowed="a BGM ID listed by get_timeline(view='bgm')",
             )
         return media.duration_us
 

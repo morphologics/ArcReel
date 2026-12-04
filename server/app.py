@@ -589,6 +589,9 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     logger.info("Starting GenerationWorker...")
     worker = create_generation_worker()
     app.state.generation_worker = worker
+    from server.services.tasks.worker_runtime import register_active_generation_worker
+
+    register_active_generation_worker(worker)
     shutdown.on_shutdown(worker.stop_admission)
     shutdown.on_shutdown(session_manager.stop_streams)
     await worker.start()
@@ -655,6 +658,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
             worker.stop(),
             return_exceptions=True,
         )
+        register_active_generation_worker(None)
 
         # Test-connection runs cannot resume: dying with the event loop would leave the ledger's pending rows forever, so
         # settle them via the cancel path before shutdown.

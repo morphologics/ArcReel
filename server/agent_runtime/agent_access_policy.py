@@ -957,9 +957,8 @@ AgentAccessPolicy.PROTECTED_WRITE_RULES = (
         deny_message=(
             "Access denied: edit timelines under edit_timelines/ cannot be written directly; every edit must "
             "append a revision through the edit timeline tools; "
-            "create and copy with mcp__arcreel__create_timeline, view with mcp__arcreel__read_timeline, "
-            "edit with mcp__arcreel__edit_timeline, rename with mcp__arcreel__rename_timeline, "
-            "roll back with mcp__arcreel__restore_revision."
+            "view with mcp__arcreel__get_timeline, create / rename / roll back with mcp__arcreel__manage_timeline, "
+            "edit with mcp__arcreel__edit_timeline."
         ),
         sandbox_subpaths=("edit_timelines",),
     ),
@@ -1003,7 +1002,8 @@ AgentAccessPolicy.PROTECTED_WRITE_RULES = (
         deny_message=(
             "Access denied: versions/ is the version history and cannot be written, overwritten or deleted "
             "directly; version records and snapshots are only maintained by version management. "
-            "Switch video versions with mcp__arcreel__select_video_version."
+            "List versions with mcp__arcreel__list_resource_versions, switch versions with "
+            "mcp__arcreel__restore_resource_version."
         ),
         sandbox_subpaths=("versions",),
     ),
