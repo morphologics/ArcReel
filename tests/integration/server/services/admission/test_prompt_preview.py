@@ -523,7 +523,7 @@ class TestPromptPreviewTool:
         pm = _pm_for("narration", project_path)
         _patch_execution(monkeypatch, pm, FakeGenerator())
 
-        with pytest.raises(ValidationError, match="纯文件名"):
+        with pytest.raises(ValidationError, match="bare file name"):
             await self._call(pm, project_path, script="../other/episode_1.json")
 
     def test_registered_in_the_tool_catalogue(self):

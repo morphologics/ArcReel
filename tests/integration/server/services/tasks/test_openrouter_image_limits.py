@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import base64
 import io
-from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.backends.image_errors import ImageCapabilityError
 from lib.catalog import query as catalog
@@ -173,15 +173,23 @@ async def test_openrouter_remote_probe_outside_db_without_catalog_reread_and_app
 
     active_sessions = 0
 
-    @asynccontextmanager
-    async def tracked_session():
-        nonlocal active_sessions
-        active_sessions += 1
-        try:
-            async with db_factory() as session:
-                yield session
-        finally:
-            active_sessions -= 1
+    # YouReel fork: a real session factory (not an asynccontextmanager function), since bind_session_factory also
+    # routes safe_session_factory (the billing ledger) through it, and that wraps whatever the factory returns as a
+    # session. Sessions count as active between __aenter__ and __aexit__, as the context-manager version did.
+    class _TrackedSession(AsyncSession):
+        async def __aenter__(self):
+            nonlocal active_sessions
+            active_sessions += 1
+            return await super().__aenter__()
+
+        async def __aexit__(self, *exc_info):
+            nonlocal active_sessions
+            try:
+                return await super().__aexit__(*exc_info)
+            finally:
+                active_sessions -= 1
+
+    tracked_session = async_sessionmaker(db_factory.kw["bind"], class_=_TrackedSession, expire_on_commit=False)
 
     bind_session_factory(monkeypatch, tracked_session)
     project_path, project = _init_project(tmp_path, monkeypatch, provider_id, model_id)
