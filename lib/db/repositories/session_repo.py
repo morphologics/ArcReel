@@ -114,11 +114,11 @@ class SessionRepository(BaseRepository):
         clear_context_usage: bool = False,
         commit: bool = True,
     ) -> bool:
-        """持久化会话的凭证、主对话模型与推理强度。
+        """Persist the session's credential, main-conversation model and reasoning effort.
 
-        ``only_if_uninitialized=True`` 仅在三列均为 ``NULL`` 时一次性写入（历史老会话首次恢复初始化），
-        且不改动 ``updated_at`` 以免打乱历史排序。``clear_context_usage=True`` 在模型或凭证切换时
-        原子清空旧上下文快照，避免旧分子与新窗口错配。
+        ``only_if_uninitialized=True`` writes once, only while all three columns are ``NULL`` (first-resume initialisation of old sessions),
+        and leaves ``updated_at`` alone so the history order is not disturbed. ``clear_context_usage=True`` atomically clears the old
+        context snapshot on a model or credential switch, so an old numerator is not paired with a new window.
         """
         stmt = update(AgentSession).where(AgentSession.sdk_session_id == session_id)
         values: dict[str, Any] = {
@@ -143,7 +143,7 @@ class SessionRepository(BaseRepository):
         return rowcount(result) > 0
 
     async def update_context_usage(self, session_id: str, context_usage_json: str | None) -> bool:
-        """原子写入或清空会话的上下文窗口快照 JSON（不刷新 ``updated_at`` 以保持会话列表顺序）。"""
+        """Atomically write or clear the session's context-window snapshot JSON (``updated_at`` is not refreshed, keeping the session list order)."""
         result = await self.session.execute(
             update(AgentSession)
             .where(AgentSession.sdk_session_id == session_id)

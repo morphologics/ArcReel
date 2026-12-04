@@ -1,15 +1,15 @@
-"""Agent 会话上下文窗口单一原子口径采集（Spec #4245 / Issue #4250）。
+"""Collection of an Agent session's context window under one atomic measure (Spec #4245 / Issue #4250).
 
-严禁混拼两套口径的分子与分母：
-1. ``sdk_context_usage``：会话空闲时整组取自 SDK ``get_context_usage()`` 返回的
-   ``totalTokens / maxTokens / percentage``；任一必需字段缺失或非法即整组放弃。
-2. ``main_turn_fallback``：运行中或 SDK 无返回时整组回退为：
-   - 分子：最近一次主对话 API 调用输入（``input_tokens + cache_read_input_tokens +
-     cache_creation_input_tokens``，严格排除带 ``parent_tool_use_id`` 的子智能体调用，
-     并按 ``message_id`` 合并分帧取各项最大值）；
-   - 分母：同一模型的上下文窗口（优先取 SDK ``model_usage`` 中的 ``contextWindow``，
-     兜底取模型目录条目的 ``context_length``）；未知上限时 ``max_tokens`` 与 ``percentage``
-     均为 ``None``，绝不伪造默认窗口。
+Never mix the numerator and denominator of the two measures:
+1. ``sdk_context_usage``: while the session is idle, the whole set is taken from the
+      ``totalTokens / maxTokens / percentage`` returned by the SDK's ``get_context_usage()``; if any required field is missing or invalid the whole set is dropped.
+2. ``main_turn_fallback``: while running, or when the SDK returns nothing, the whole set falls back to:
+   - numerator: the input of the latest main-conversation API call (``input_tokens + cache_read_input_tokens +
+          cache_creation_input_tokens``, strictly excluding sub-agent calls that carry ``parent_tool_use_id``,
+          merging frames by ``message_id`` and taking the maximum of each term);
+   - denominator: the same model's context window (``contextWindow`` from the SDK's ``model_usage`` first,
+          falling back to the catalog entry's ``context_length``); with an unknown limit ``max_tokens`` and ``percentage``
+          are both ``None``; a default window is never invented.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ def snapshot_from_sdk_context_usage(
     *,
     fallback_model: str | None = None,
 ) -> ContextUsageSnapshot | None:
-    """将 SDK ``get_context_usage()`` 响应原子转为快照；字段不完整或非法时整组返回 ``None``。"""
+    """Atomically turn an SDK ``get_context_usage()`` response into a snapshot; returns ``None`` for the whole set when fields are incomplete or invalid."""
     if not isinstance(raw, Mapping):
         return None
     used_tokens = _non_negative_int(raw.get("totalTokens"))
@@ -76,7 +76,7 @@ def snapshot_from_sdk_context_usage(
 
 
 def snapshot_same_metrics(a: ContextUsageSnapshot | None, b: ContextUsageSnapshot | None) -> bool:
-    """比较两份快照的业务字段（忽略 ``updated_at``），用于避免重复落库与广播。"""
+    """Compare the business fields of two snapshots (ignoring ``updated_at``), to avoid duplicate writes and broadcasts."""
     if a is b:
         return True
     if a is None or b is None:
@@ -91,10 +91,10 @@ def snapshot_same_metrics(a: ContextUsageSnapshot | None, b: ContextUsageSnapsho
 
 
 class ContextUsageTracker:
-    """单个活跃会话连接的回退口径追踪器。
+    """Fallback-measure tracker for one live session connection.
 
-    仅追踪主对话（``parent_tool_use_id is None``）的最近一次 API 调用输入，
-    与同一模型的 SDK ``contextWindow`` / 目录 ``context_length`` 配对。
+    Tracks only the input of the main conversation's (``parent_tool_use_id is None``) latest API call,
+    paired with the same model's SDK ``contextWindow`` / catalog ``context_length``.
     """
 
     def __init__(self, *, pricing: AgentPricing | None = None) -> None:
@@ -105,13 +105,13 @@ class ContextUsageTracker:
         self._model_keys: dict[str, object] = {}
 
     def reset(self) -> None:
-        """清空旧分子与缓存窗口（模型/凭证切换或会话重置时调用）。"""
+        """Clear the old numerator and the cached window (called on a model / credential switch or a session reset)."""
         self._main_requests.clear()
         self._latest_main_message_id = None
         self._sdk_context_windows.clear()
 
     def observe_message(self, msg: Mapping[str, Any]) -> bool:
-        """读入一条序列化后的 SDK 消息；主对话最近请求输入有变化或会话重置时返回 ``True``。"""
+        """Read one serialised SDK message; returns ``True`` when the main conversation's latest request input changed or the session was reset."""
         msg_type = msg.get("type")
         if msg_type == "conversation_reset":
             self.reset()
@@ -143,7 +143,7 @@ class ContextUsageTracker:
         return self._latest_main_message_id == message_id and merged.total_input != previous[1].total_input
 
     def observe_result_model_usage(self, model_usage: object) -> bool:
-        """记录 ``ResultMessage.model_usage`` 中各模型报告的 SDK ``contextWindow``。"""
+        """Record the SDK ``contextWindow`` each model reports in ``ResultMessage.model_usage``."""
         if not isinstance(model_usage, Mapping):
             return False
         updated = False
@@ -166,7 +166,7 @@ class ContextUsageTracker:
         return updated
 
     def build_fallback_snapshot(self) -> ContextUsageSnapshot | None:
-        """按回退口径原子生成当前快照；尚无主对话调用输入时返回 ``None``。"""
+        """Atomically build the current snapshot under the fallback measure; returns ``None`` while there is no main-conversation call input yet."""
         if self._latest_main_message_id is None:
             return None
         record = self._main_requests.get(self._latest_main_message_id)

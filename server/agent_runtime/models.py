@@ -13,12 +13,12 @@ ContextUsageSource = Literal["sdk_context_usage", "main_turn_fallback"]
 
 
 class ContextUsageSnapshot(BaseModel):
-    """单一原子口径采集的会话上下文窗口用量快照。
+    """Snapshot of a session's context-window usage, collected under one atomic measure.
 
-    - ``sdk_context_usage``：会话空闲时整组取自 SDK ``get_context_usage()``。
-    - ``main_turn_fallback``：运行中或 SDK 无返回时整组取自最近一次主对话 API 调用输入
-      与同一模型上下文窗口（SDK ``contextWindow`` 优先，兜底目录条目 ``context_length``）。
-      上限未知时 ``max_tokens`` 与 ``percentage`` 均为 ``None``，绝不伪造默认窗口。
+    - ``sdk_context_usage``: while the session is idle, the whole set comes from the SDK's ``get_context_usage()``.
+    - ``main_turn_fallback``: while running, or when the SDK returns nothing, the whole set comes from the latest main-conversation
+        API call input and the same model's context window (SDK ``contextWindow`` first, falling back to the catalog entry's ``context_length``).
+        With an unknown limit ``max_tokens`` and ``percentage`` are both ``None``; a default window is never invented.
     """
 
     source: ContextUsageSource
@@ -125,20 +125,20 @@ class SessionMeta(BaseModel):
     fork_anchor_uuid: str | None = None
     """分叉锚点在 transcript 域的 entry uuid，与 fork_parent_session_id 同时写入。"""
     credential_id: int | None = None
-    """会话绑定的 Agent 凭证 ID；为空表示尚未初始化的旧会话或无保存凭证回退。"""
+    """The Agent credential ID bound to the session; empty means an old session not yet initialised, or the no-saved-credential fallback."""
     model: str | None = None
-    """会话当前主对话模型；为空表示沿用所绑凭证默认模型（或 CLI 默认）。"""
+    """The session's current main-conversation model; empty means the bound credential's default model (or the CLI default)."""
     reasoning_effort: ReasoningEffort | None = None
-    """会话当前推理强度；为空表示默认（不传参）。"""
+    """The session's current reasoning effort; empty means the default (nothing sent)."""
     credential_missing: bool = False
-    """所引 ``credential_id`` 已从凭证表删除时为真，界面据此阻止发送并引导重选。"""
+    """True when the referenced ``credential_id`` has been deleted from the credential table; the UI then blocks sending and asks for a new choice."""
     reasoning_efforts_known: bool = False
-    """当前会话主对话模型的推理强度支持集合在目录中是否已知。"""
+    """Whether the catalog knows the set of reasoning efforts supported by the session's current main-conversation model."""
     allowed_reasoning_efforts: list[ReasoningEffort] = Field(default_factory=lambda: list(REASONING_EFFORTS))
-    """当前模型允许选择的显式推理强度档位；未知模型返回全部 6 档，明确不支持时为空。"""
+    """The explicit reasoning-effort levels the current model allows; an unknown model returns all 6 levels, an explicitly unsupported one an empty list."""
     hide_reasoning_effort: bool = False
-    """已知模型明确不支持显式推理强度（空集合）时为真，对话栏隐藏选择器。"""
+    """True when a known model explicitly supports no explicit reasoning effort (empty set); the chat bar hides the selector."""
     context_usage: ContextUsageSnapshot | None = None
-    """会话最近一次采集并持久化的上下文窗口用量快照；未采集或切换/重置/分叉后为空。"""
+    """The session's latest collected and persisted context-window usage snapshot; empty when not collected or after a switch / reset / fork."""
     created_at: datetime
     updated_at: datetime

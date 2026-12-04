@@ -242,7 +242,7 @@ async def update_session_config(
     request: Request,
     _t: Translator,
 ):
-    """空闲串行切换会话的凭证、主对话模型或推理强度，并同步更新新会话默认配置。"""
+    """Switch the session's credential, main-conversation model or reasoning effort while idle and serialised, and update the new-session default configuration."""
     try:
         service = get_assistant_service()
         return await service.update_session_config(

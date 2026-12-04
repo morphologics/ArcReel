@@ -263,7 +263,7 @@ class SessionActor:
 
     @staticmethod
     async def _set_model(client: Any, cmd: SessionCommand) -> None:
-        """热切主对话模型失败只回报给调用方：消息流仍在，旧状态保持不变。"""
+        """A failed hot switch of the main-conversation model is reported only to the caller: the message stream stays and the old state is unchanged."""
         try:
             await client.set_model(cmd.model)
         except Exception as exc:
@@ -271,7 +271,7 @@ class SessionActor:
 
     @staticmethod
     async def _get_context_usage(client: Any, cmd: SessionCommand) -> None:
-        """查询 SDK 上下文窗口用量失败或超时只回报给调用方：不影响消息流与会话存活。"""
+        """A failed or timed-out query of the SDK context-window usage is reported only to the caller: the message stream and the session stay alive."""
         if cmd.done.is_set():
             return
         getter: Any = getattr(client, "get_context_usage", None)

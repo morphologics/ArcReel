@@ -189,7 +189,7 @@ class AssistantService:
         return getattr(self.meta_store, "_session_factory", None)
 
     async def _ensure_session_config_initialized(self, meta: SessionMeta) -> SessionMeta:
-        """缺少配置字段的历史老会话首次恢复时按当前可解析默认初始化一次，不回写新会话默认。"""
+        """An old session without the configuration fields is initialised once, on its first resume, from the currently resolvable defaults; the new-session defaults are not written back."""
         if meta.credential_id is not None or meta.model is not None or meta.reasoning_effort is not None:
             return meta
         factory = self._db_session_factory()
@@ -240,7 +240,7 @@ class AssistantService:
         )
 
     async def _require_session_credential_exists(self, meta: SessionMeta) -> None:
-        """若会话绑定了凭证但凭证已被删除，立即阻断发送并引导用户重选。"""
+        """If the session is bound to a credential that has been deleted, block sending at once and ask the user to choose again."""
         if meta.credential_id is None:
             return
         factory = self._db_session_factory()
@@ -958,7 +958,7 @@ class AssistantService:
         reasoning_effort: str | None = None,
         locale: str = DEFAULT_LOCALE,
     ) -> dict[str, Any]:
-        """空闲串行切换会话的凭证、主对话模型与推理强度，并同步更新后续新会话默认配置。"""
+        """Switch the session's credential, main-conversation model and reasoning effort while idle and serialised, and update the default configuration for later new sessions."""
         await asyncio.to_thread(self.pm.get_project_path, project_name)
         async with self._admission_locks.lock_for(session_id):
             meta = await self.meta_store.get(session_id)
@@ -1121,15 +1121,15 @@ class AssistantService:
         request: Request | None = None,
         after_seq: int = -1,
     ) -> AsyncIterator[ServerSentEvent]:
-        """SSE entry 流：事件 ``id`` 即 seq，断线重连按 cursor 续传、不整帧重算。
+        """SSE entry stream: the event ``id`` is the seq; a reconnect resumes from the cursor instead of recomputing whole frames.
 
-        生命周期跟随会话面板：开场依次下发 ``entry``×N（cursor 之后的存量）、
-        ``draft``（流式累积态 + rev 过滤门槛）、``queue``（排队消息快照）、``question``×N
-        （未决问题）、当前 ``status``、``session_config`` 与 ``context_usage``，之后直播
-        entry / delta / 排队消息变化（``queue_upsert`` / ``queue_remove``，立即发送重排托盘时
-        再发一次 ``queue``）/ question / status / session_config / context_usage。``status`` 只更新
-        状态、不关流；客户端离开、订阅队列溢出或服务停机时结束。
-        会话不常驻时同样建流等待，之后由发送复活的会话照常推送。
+        The lifetime follows the session panel: it opens by sending, in order, ``entry``×N (the backlog after the cursor),
+        ``draft`` (the accumulated streaming state + the rev filter threshold), ``queue`` (a snapshot of queued messages), ``question``×N
+        (open questions), the current ``status``, ``session_config`` and ``context_usage``; after that it streams live
+        entry / delta / queued-message changes (``queue_upsert`` / ``queue_remove``, plus one more ``queue`` when a send-now
+        reorders the tray) / question / status / session_config / context_usage. ``status`` only updates
+        the state and does not close the stream; it ends when the client leaves, the subscription queue overflows or the service stops.
+        When the session is not resident the stream is opened and waits all the same; a session revived by a send then pushes as usual.
         """
         stopped = self.session_manager.streams_stopped
         if stopped.is_set():

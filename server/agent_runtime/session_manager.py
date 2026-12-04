@@ -93,10 +93,10 @@ _INBOX_BACKLOG_RESET_THRESHOLD = 50
 
 
 def _is_ambiguous_hot_switch_error(exc: BaseException, *, actor_exited: bool) -> bool:
-    """判断热切 set_model 失败后 CLI 实际模型状态是否可能已漂移。
+    """Tell whether the CLI's actual model state may have drifted after a failed hot set_model switch.
 
-    claude-agent-sdk 将控制请求超时包装为 `Exception("Control request timeout: ...") from TimeoutError`，
-    传输/子进程异常则抛出 claude_agent_sdk 异常或 OSError；仅当 CLI 健康且明确拒绝时保留原 actor。
+    claude-agent-sdk wraps a control-request timeout as `Exception("Control request timeout: ...") from TimeoutError`;
+    transport / subprocess failures raise claude_agent_sdk exceptions or OSError; the original actor is kept only when the CLI is healthy and explicitly refused.
     """
     if actor_exited:
         return True
@@ -155,11 +155,11 @@ class QueuedMessageWithdrawalPendingError(Exception):
 
 
 class SessionBusyError(RuntimeError):
-    """会话正在运行、有排队消息或有待回答问题，当前不允许切换模型/凭证/推理强度。"""
+    """The session is running, has queued messages or an open question; switching model / credential / reasoning effort is not allowed now."""
 
 
 class SessionConfigSwitchError(RuntimeError):
-    """会话配置切换（如热切模型）失败，已保留原状态。"""
+    """A session configuration switch (e.g. a hot model switch) failed; the original state was kept."""
 
 
 SwitchMode = Literal["hot", "reconnect", "noop"]
@@ -1547,7 +1547,7 @@ class SessionManager:
         return managed
 
     async def find_accepted_message(self, session_id: str, client_key: str) -> dict[str, Any] | None:
-        """按幂等键查询会话内已受理的消息（排队中或已入日志），不触发连接或投递。"""
+        """Look up a message already accepted in the session (queued or logged) by idempotency key, without triggering a connection or delivery."""
         managed = self.sessions.get(session_id)
         if managed is not None:
             async with managed.send_lock:
@@ -2017,11 +2017,11 @@ class SessionManager:
         extra_broadcast: dict[str, Any] | None = None,
         defaults: AgentSessionConfig | None = None,
     ) -> SwitchMode:
-        """空闲串行切换会话凭证、主对话模型或推理强度。
+        """Switch the session's credential, main-conversation model or reasoning effort while idle and serialised.
 
-        - 同凭证且生效推理强度不变时：常驻会话经 SDK ``set_model()`` 热切；失败保留旧状态。
-        - 推理强度变更、跨凭证切换或冷会话配置变更：断开旧子进程（若有）并立即经 ``resume``
-          重连；重连失败保留旧持久化状态与上下文快照，不写入新配置。
+        - Same credential and unchanged effective reasoning effort: a resident session switches hot via the SDK's ``set_model()``; a failure keeps the old state.
+        - A reasoning-effort change, a cross-credential switch or a configuration change of a cold session: disconnect the old subprocess (if any) and
+            reconnect at once via ``resume``; a failed reconnect keeps the old persisted state and context snapshot and does not write the new configuration.
         """
         managed = self._assert_idle_for_config_switch(session_id, meta)
 
@@ -2316,7 +2316,7 @@ class SessionManager:
         managed: ManagedSession,
         snapshot: ContextUsageSnapshot | None,
     ) -> None:
-        """原子更新、持久化并广播会话的上下文窗口快照；指标未变时跳过冗余写入。"""
+        """Atomically update, persist and broadcast the session's context-window snapshot; redundant writes are skipped when the figures did not change."""
         if self.sessions.get(managed.session_id) is not managed:
             return
         if (
@@ -2354,7 +2354,7 @@ class SessionManager:
     context_usage_timeout: float = 3.0
 
     async def _refresh_idle_context_usage(self, managed: ManagedSession, epoch: int) -> None:
-        """会话空闲时优先整组采用 SDK ``get_context_usage()``；不可用时保留既有回退快照。"""
+        """While the session is idle, prefer the whole set from the SDK's ``get_context_usage()``; when unavailable, keep the existing fallback snapshot."""
         if (
             managed.actor.task is None
             or managed.actor_exited
@@ -2936,7 +2936,7 @@ class SessionManager:
         return [queued.to_payload() for queued in managed.queued_messages]
 
     def get_context_usage_snapshot(self, session_id: str) -> ContextUsageSnapshot | None:
-        """返回常驻会话内存中最新的上下文窗口快照；非常驻时返回 None。"""
+        """Return the latest context-window snapshot held in memory by a resident session; returns None when not resident."""
         managed = self.sessions.get(session_id)
         if managed is None:
             return None

@@ -396,7 +396,7 @@ class ActivateResponse(BaseModel):
 
 
 def raise_unsupported_agent_effort(exc: UnsupportedAgentReasoningEffortError) -> NoReturn:
-    """将已知模型不支持指定推理强度的领域异常统一转为 422 翻译错误。"""
+    """Turn the domain error "known model does not support this reasoning effort" into a translated 422 error."""
     if exc.allowed:
         raise UnprocessableError(
             "agent_reasoning_effort_unsupported_with_allowed",

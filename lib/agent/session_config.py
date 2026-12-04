@@ -1,9 +1,10 @@
-"""ArcReel Agent 会话级配置、能力求值与新会话默认值解析。
+"""ArcReel Agent per-session configuration, capability evaluation and resolution of new-session defaults.
 
-会话元数据持久化 ``credential_id``、主对话 ``model`` 与单一 ``reasoning_effort``。
-模型推理强度能力经既有凭证条目绑定与 ADR 0105 名称匹配按目录三态事实求值：
-``None`` / 未识别模型视为未知（全展示全部 6 档，默认不传参且不做本地拦截），
-空集合视为明确不支持（隐藏选择器），非空集合按声明展示。
+Session metadata persists ``credential_id``, the main-conversation ``model`` and a single ``reasoning_effort``.
+The model's reasoning-effort capability is evaluated from the catalog's three-state facts, via the existing credential
+entry binding and ADR 0105 name matching:
+``None`` / an unrecognised model counts as unknown (all 6 levels shown, nothing sent by default, no local blocking),
+an empty set counts as explicitly unsupported (selector hidden), a non-empty set is shown as declared.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ AgentEffortArg = Literal["low", "medium", "high", "xhigh", "max"]
 
 
 class MissingAgentCredentialError(RuntimeError):
-    """会话引用的 Agent 凭证已被删除，无法装配或发送。"""
+    """The Agent credential the session refers to has been deleted; the session cannot be assembled or send."""
 
     def __init__(self, credential_id: int) -> None:
         self.credential_id = credential_id
@@ -37,11 +38,11 @@ class MissingAgentCredentialError(RuntimeError):
 
 
 class InvalidAgentCredentialSelectionError(ValueError):
-    """在已存在 Agent 凭证时试图解除会话凭证绑定。"""
+    """An attempt to unbind the session's credential while Agent credentials exist."""
 
 
 class InvalidAgentReasoningEffortError(ValueError):
-    """推理强度取值不在规范档位集合内。"""
+    """The reasoning-effort value is not one of the canonical levels."""
 
     def __init__(self, value: str) -> None:
         self.value = value
@@ -49,7 +50,7 @@ class InvalidAgentReasoningEffortError(ValueError):
 
 
 class UnsupportedAgentReasoningEffortError(ValueError):
-    """已知模型不支持所请求的显式推理强度。"""
+    """A known model does not support the requested explicit reasoning effort."""
 
     def __init__(self, *, effort: str, model: str, allowed: tuple[ReasoningEffort, ...]) -> None:
         self.effort = effort
@@ -60,7 +61,7 @@ class UnsupportedAgentReasoningEffortError(ValueError):
 
 @dataclass(frozen=True)
 class AgentModelCapability:
-    """Agent 主对话模型的推理强度能力求值结果。"""
+    """Result of evaluating the reasoning-effort capability of the Agent's main-conversation model."""
 
     effective_model: str | None
     entry_display_name: str | None
@@ -74,7 +75,7 @@ class AgentModelCapability:
 
 @dataclass(frozen=True)
 class AgentSessionConfig:
-    """单个 Agent 会话的运行时配置三元组。"""
+    """The runtime configuration triple of one Agent session."""
 
     credential_id: int | None = None
     model: str | None = None
@@ -87,7 +88,7 @@ class AgentSessionConfig:
 
 @dataclass(frozen=True)
 class ResolvedAgentSwitch:
-    """一次配置切换校验与归一后的目标配置。"""
+    """The target configuration of one configuration switch, after validation and normalisation."""
 
     config: AgentSessionConfig
     capability: AgentModelCapability
@@ -97,7 +98,7 @@ class ResolvedAgentSwitch:
 
 
 def normalize_agent_reasoning_effort(raw: str | None) -> ReasoningEffort | None:
-    """把输入推理强度规范化为 ``None``（默认不传参）或 6 档之一；非法值抛错。"""
+    """Normalise an input reasoning effort to ``None`` (default, nothing sent) or one of the 6 levels; invalid values raise."""
     if raw is None:
         return None
     cleaned = raw.strip()
@@ -111,11 +112,11 @@ def normalize_agent_reasoning_effort(raw: str | None) -> ReasoningEffort | None:
 def sdk_reasoning_options(
     effort: ReasoningEffort | None,
 ) -> tuple[dict[str, str] | None, AgentEffortArg | None]:
-    """将规范推理强度映射为 ``ClaudeAgentOptions`` 的 ``(thinking, effort)``。
+    """Map a canonical reasoning effort to ``ClaudeAgentOptions`` ``(thinking, effort)``.
 
-    - ``None``：默认（不传参），两项均为 ``None``，不向 SDK 设置 ``--thinking`` / ``--effort``
-    - ``"off"``：``thinking={"type": "disabled"}``，``effort=None``
-    - 其余 5 档：``thinking=None``，``effort=<value>``
+    - ``None``: default (nothing sent), both are ``None``, no ``--thinking`` / ``--effort`` set on the SDK
+    - ``"off"``: ``thinking={"type": "disabled"}``, ``effort=None``
+    - the other 5 levels: ``thinking=None``, ``effort=<value>``
     """
     if effort is None:
         return None, None
@@ -129,7 +130,7 @@ def effective_main_model(
     model: str | None,
     settings: Mapping[str, str],
 ) -> str | None:
-    """解析主对话实际生效模型名：会话显式模型优先，其次凭证默认模型，最后系统设置兜底。"""
+    """Resolve the effective main-conversation model name: the session's explicit model first, then the credential's default model, finally the system setting."""
     explicit = (model or "").strip()
     if explicit:
         return explicit
@@ -143,7 +144,7 @@ def evaluate_agent_model_capability(
     model: str | None,
     settings: Mapping[str, str],
 ) -> AgentModelCapability:
-    """按凭证条目绑定与 ADR 0105 名称匹配求值 Agent 主对话模型的推理强度能力。"""
+    """Evaluate the reasoning-effort capability of the Agent's main-conversation model via credential entry binding and ADR 0105 name matching."""
     effective = effective_main_model(credential, model, settings)
     if not effective:
         return AgentModelCapability(
@@ -198,7 +199,7 @@ def _safe_reasoning_effort(raw: str) -> ReasoningEffort | None:
 async def resolve_agent_session_defaults(
     session: AsyncSession,
 ) -> tuple[AgentSessionConfig, AgentModelCapability, AgentAnthropicCredential | None]:
-    """解析新会话默认配置：优先读取上次成功显式切换的默认，否则回退当前活跃凭证。"""
+    """Resolve the new-session default configuration: the default from the last successful explicit switch first, else the current active credential."""
     settings = await SystemSettingRepository(session).get_all()
     cred_repo = AgentCredentialRepository(session)
 
@@ -237,7 +238,7 @@ async def resolve_agent_session_defaults(
 
 
 async def save_agent_session_defaults(session: AsyncSession, config: AgentSessionConfig) -> None:
-    """保存后续新会话默认配置；绝不修改实例级活跃凭证（is_active）。"""
+    """Save the default configuration for later new sessions; never changes the instance-level active credential (is_active)."""
     repo = SystemSettingRepository(session)
     await repo.upsert(
         DEFAULT_CREDENTIAL_SETTING_KEY,
@@ -248,7 +249,7 @@ async def save_agent_session_defaults(session: AsyncSession, config: AgentSessio
 
 
 async def clear_agent_session_defaults(session: AsyncSession) -> None:
-    """清除显式保存的新会话默认覆盖，使后续新会话跟随当前活跃凭证。"""
+    """Clear the explicitly saved new-session default override, so later new sessions follow the current active credential."""
     repo = SystemSettingRepository(session)
     await repo.upsert(DEFAULT_CREDENTIAL_SETTING_KEY, "")
     await repo.upsert(DEFAULT_MODEL_SETTING_KEY, "")
@@ -266,7 +267,7 @@ async def resolve_switch_target(
     reasoning_effort_provided: bool = False,
     reasoning_effort: str | None = None,
 ) -> ResolvedAgentSwitch:
-    """根据当前会话配置与增量变更解析并校验目标配置，处理已知不兼容档位自动重置。"""
+    """Resolve and validate the target configuration from the current session configuration and the incremental change; known incompatible levels are reset automatically."""
     settings = await SystemSettingRepository(session).get_all()
     cred_repo = AgentCredentialRepository(session)
 
