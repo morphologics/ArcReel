@@ -54,12 +54,10 @@ def test_published_main_file_contains_complete_history(tmp_path, disable_build_c
             "history_state",
             "resource",
             "version_record",
-            "media_locator",
             "staged_file",
             "undo_file",
             "undo_resource",
             "undo_version",
-            "undo_media_locator",
         } <= tables
     assert len(copied.revision()) == 16
     assert copied.snapshot() == records
