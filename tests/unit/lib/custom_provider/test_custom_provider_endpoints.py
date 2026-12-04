@@ -56,6 +56,7 @@ class TestRegistry:
     def test_endpoint_count(self):
         assert set(ENDPOINT_REGISTRY.keys()) == {
             "openai-chat",
+            "dashscope-chat",
             "openai-responses",
             "gemini-generate",
             "anthropic-messages",
@@ -366,7 +367,13 @@ class TestRegistry:
             "gemini-tts",
             "elevenlabs-tts",
         }
-        assert text_keys == {"openai-chat", "openai-responses", "gemini-generate", "anthropic-messages"}
+        assert text_keys == {
+            "openai-chat",
+            "dashscope-chat",
+            "openai-responses",
+            "gemini-generate",
+            "anthropic-messages",
+        }
         assert image_keys == {
             "openai-images",
             "openai-images-generations",
@@ -447,7 +454,13 @@ class TestHelpers:
 
     def test_list_endpoints_by_media_type(self):
         text = list_endpoints_by_media_type("text")
-        assert {s.key for s in text} == {"openai-chat", "openai-responses", "gemini-generate", "anthropic-messages"}
+        assert {s.key for s in text} == {
+            "openai-chat",
+            "dashscope-chat",
+            "openai-responses",
+            "gemini-generate",
+            "anthropic-messages",
+        }
 
     @pytest.mark.parametrize(
         ("definition", "required"),

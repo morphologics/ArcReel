@@ -14,6 +14,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, ValidationError
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaMode, JsonSchemaValue
 
+from arcreel_catalog_core import ReasoningEffort
 from lib.billing.metering import RequestTokens as RequestTokens
 from lib.capabilities.kernel import CapabilitySnapshot
 from lib.infra.retry import NonRetryableError
@@ -301,13 +302,14 @@ class TextProgress:
 
 @dataclass
 class TextGenerationRequest:
-    """Generic text generation request. Each backend ignores fields it does not support."""
+    """Generic text generation request."""
 
     prompt: str
     response_schema: dict | type | None = None
     images: list[ImageInput] | None = None
     system_prompt: str | None = None
     max_output_tokens: int | None = None
+    reasoning_effort: ReasoningEffort | None = None
     snapshot: CapabilitySnapshot | None = field(default=None, repr=False)
     on_usage: Callable[[RequestTokens], None] | None = field(default=None, repr=False)
     on_progress: Callable[[TextProgress], None] | None = field(default=None, repr=False)

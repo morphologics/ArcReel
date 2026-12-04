@@ -44,6 +44,7 @@ from .vocabulary import (
     DIMENSIONS,
     MEDIA_TYPES,
     METERS,
+    REASONING_EFFORTS,
     MediaType,
     is_valid_dimension_value,
 )
@@ -96,7 +97,7 @@ _ENTRY_FIELDS = frozenset(
     }
 )
 _FACT_FIELDS: Mapping[MediaType, frozenset[str]] = {
-    "text": frozenset({"image_input", "structured_output", "max_output_tokens"}),
+    "text": frozenset({"image_input", "structured_output", "max_output_tokens", "reasoning_efforts"}),
     "image": frozenset(
         {
             "text_to_image",
@@ -262,6 +263,16 @@ class CatalogReader:
                 self.reject(f"{path}[{index}]", "invalid_text", "should be a non-empty string")
         return tuple(result)
 
+    def optional_reasoning_efforts(self, raw: Mapping[str, object], key: str, path: str) -> tuple[str, ...] | None:
+        if raw.get(key) is None:
+            return None
+        field_path = _at(path, key)
+        values = self.texts(raw[key], field_path)
+        for index, value in enumerate(values):
+            if value not in REASONING_EFFORTS:
+                self.flag(f"{field_path}[{index}]", "unknown_reasoning_effort", "unknown reasoning effort level")
+        return values
+
     def durations(self, value: object, path: str) -> tuple[int, ...]:
         result: list[int] = []
         for index, item in enumerate(self.items(value, path)):
@@ -357,6 +368,7 @@ class CatalogReader:
                     image_input=self.flag_value(data, "image_input", path),
                     structured_output=self.flag_value(data, "structured_output", path),
                     max_output_tokens=self.positive_int(data, "max_output_tokens", path),
+                    reasoning_efforts=self.optional_reasoning_efforts(data, "reasoning_efforts", path),
                 )
             case "image":
                 output_token_bases = self.output_token_bases(
