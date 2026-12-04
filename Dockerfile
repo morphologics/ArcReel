@@ -42,17 +42,19 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.8@sha256:5cc1805e2426484abca4ad46ea783bab2
 
 WORKDIR /app
 
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:$PATH"
 
 ENV TZ=Asia/Shanghai
 
 # 先复制依赖和包元数据文件，利用缓存；workspace 子包作为依赖随这一步安装，源码须先就位
 COPY pyproject.toml uv.lock README.md ./
 COPY packages/ packages/
-RUN uv sync --no-dev --no-install-project
+RUN uv sync --frozen --no-dev --no-install-project
 
 COPY lib/ lib/
 COPY server/ server/
+RUN uv sync --frozen --no-dev
 COPY alembic/ alembic/
 COPY alembic.ini ./
 COPY scripts/ scripts/
@@ -73,10 +75,9 @@ HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
     CMD curl -f http://localhost:1241/health || exit 1
 
 # Start the backend directly rather than through `uv run`: that stayed up as the backend's parent in every container
-# (~57 MB each, seen 2026-11-16) and checks / syncs the environment on every start. Its environment is set here: the
-# virtualenv first on PATH (any `python` the backend or the agent's shell starts is the app's), VIRTUAL_ENV, and /app
+# (~57 MB each, seen 2026-11-16) and checks / syncs the environment on every start. Its environment: the virtualenv
+# first on PATH (set above, any `python` the backend or the agent's shell starts is the app's), VIRTUAL_ENV, and /app
 # importable from anywhere (as the installed project made it).
 ENV VIRTUAL_ENV=/app/.venv \
-    PATH="/app/.venv/bin:$PATH" \
     PYTHONPATH=/app
 CMD ["uvicorn", "server.app:app", "--host", "0.0.0.0", "--port", "1241", "--timeout-graceful-shutdown", "10"]
