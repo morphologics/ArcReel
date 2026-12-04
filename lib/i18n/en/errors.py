@@ -691,6 +691,7 @@ MESSAGES = {
     "image_edit_task_submitted": "Image edit task for '{id}' submitted",
     # Video Capability
     "video_duration_invalid": "Video duration {duration} is not a valid integer number of seconds",
+    "video_kling_api_key_required": "Model {model} only supports API Key authentication (not Access Key / Secret Key JWT); enter your Kling API Key in system settings and try again",
     "video_duration_not_supported": "Video duration {duration}s is not within the durations supported by this model ({supported})",
     "video_end_frame_durations_incompatible": "No end-frame video duration is available with the current settings. Change the video settings or remove the end frame.",
     "video_duration_end_frame_not_supported": "Video duration {duration}s is unavailable with an end frame; allowed: {supported}. Change the duration or remove the end frame.",

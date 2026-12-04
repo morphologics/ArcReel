@@ -670,6 +670,7 @@ MESSAGES = {
     "image_edit_task_submitted": "Задача редактирования изображения для «{id}» отправлена",
     # Video Capability
     "video_duration_invalid": "Длительность видео {duration} не является целым числом секунд",
+    "video_kling_api_key_required": "Модель {model} поддерживает только аутентификацию по API-ключу (без Access Key / Secret Key JWT); укажите API-ключ Kling на странице системных настроек и повторите попытку",
     "video_duration_not_supported": "Длительность видео {duration} с не входит в поддерживаемые этой моделью ({supported})",
     "video_end_frame_durations_incompatible": "При текущих настройках нет доступной длительности видео с конечным кадром. Измените настройки видео или уберите конечный кадр.",
     "video_duration_end_frame_not_supported": "Длительность {duration} с недоступна с конечным кадром; доступно: {supported}. Измените длительность или уберите конечный кадр.",
