@@ -1,4 +1,4 @@
-"""生成批次、活跃任务、单任务控制与项目费用工具的声明。"""
+"""Declarations of the generation batch, active task, single-task control and project cost tools."""
 
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ LIST_ACTIVE_TASKS = ToolDeclaration(
     name="list_active_tasks",
     description="查询当前项目所有排队中与执行中的活跃任务快照（含在途文本流进度与集/分镜位置）。只读。",
     request_model=NoArguments,
-    migration=Exempt("只读：活跃任务存于任务队列而非项目产物，迁移失败时仍须可排查在途任务。"),
+    migration=Exempt("Read-only: active tasks live in the task queue, not in project artifacts; in-flight tasks must still be inspectable when migration fails."),
     domain_key="active_tasks",
     handler=list_active_tasks,
     summary=list_active_tasks_summary,
@@ -75,7 +75,7 @@ CANCEL_TASK = ToolDeclaration(
         "沿用既有可取消状态约束，运行中任务不可取消。"
     ),
     request_model=CancelTaskRequest,
-    migration=Exempt("只撤销排队中的任务，不写项目产物；迁移失败时仍须能止损取消排队任务。"),
+    migration=Exempt("Only withdraws queued tasks and writes no project artifacts; queued tasks must still be cancellable to limit losses when migration fails."),
     domain_key="task_cancellation",
     handler=cancel_task,
     summary=cancel_task_summary,
@@ -88,7 +88,7 @@ GET_PROJECT_COST = ToolDeclaration(
         "view=usage 分页返回当前项目 API 调用与计费明细（支持 usage_view / provider / model / media_type / status / since / until / cursor 筛选）。只读。"
     ),
     request_model=ProjectCostRequest,
-    migration=Exempt("只读：查询费用估算与计费记录，不写项目产物、不签发写入凭据。"),
+    migration=Exempt("Read-only: queries cost estimates and billing records; writes no project artifacts and issues no write credentials."),
     domain_key="project_cost",
     handler=get_project_cost,
     summary=get_project_cost_summary,

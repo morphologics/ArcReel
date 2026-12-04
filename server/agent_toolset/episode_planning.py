@@ -1,4 +1,4 @@
-"""分集规划与集生命周期工具的声明：分集规划、重置账本与集增删调序/空白脚本。"""
+"""Declarations of the episode planning and episode lifecycle tools: episode planning, resetting the ledger, and adding / deleting / reordering episodes / blank scripts."""
 
 from __future__ import annotations
 

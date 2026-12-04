@@ -1,4 +1,4 @@
-"""项目资产与角色衍生管理工具的声明：删除资产/衍生、列举与重命名角色衍生。"""
+"""Declarations of the project asset and character derivative management tools: delete assets / derivatives, list and rename character derivatives."""
 
 from __future__ import annotations
 

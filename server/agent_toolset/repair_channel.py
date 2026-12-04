@@ -1,4 +1,4 @@
-"""修复通道工具的声明：项目数据升级失败时仍可用的受控写入，以及重跑升级链。"""
+"""Declarations of the repair channel tools: controlled writes that stay available when the project data upgrade failed, and re-running the upgrade chain."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""定向工具的声明：制作计划、模型能力与统一提示词预览。"""
+"""Declarations of the orientation tools: the production plan, model capabilities and the unified prompt preview."""
 
 from __future__ import annotations
 

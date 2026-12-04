@@ -693,7 +693,7 @@ async def list_grids(
     _caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[ListGridsResult]:
-    """列出项目下宫格联合图明细（支持按 episode / script / grid_id 筛选）。"""
+    """List the project's grid combined-image records (filterable by episode / script / grid_id)."""
     value = request.value
     try:
         project_path = await asyncio.to_thread(services.projects.get_project_path, scope.project_name)
@@ -730,15 +730,15 @@ async def list_grids(
             grids.append(item)
         return ToolOutcome(value=ListGridsResult(grids=grids, total=len(grids)))
     except FileNotFoundError as exc:
-        return tool_problem(f"项目未找到: {exc}", code="project_not_found")
+        return tool_problem(f"Project not found: {exc}", code="project_not_found")
     except Exception as exc:
         return tool_error("list_grids", exc)
 
 
 def list_grids_summary(result: ListGridsResult) -> str:
     if not result.grids:
-        return "当前筛选范围内没有宫格联合图记录。"
-    return f"共 {result.total} 条宫格联合图记录。"
+        return "No grid combined-image records in the current filter."
+    return f"{result.total} grid combined-image records."
 
 
 class RegenerateGridRequest(BaseModel):
@@ -807,7 +807,7 @@ def _collect_regenerate_result(
                 artifact_status=status,
                 provider_checkpoint=checkpoint,
             )
-        log.append(f"宫格 {grid.id}（{'、'.join(grid.scene_ids)}）重绘失败：{problem.detail}")
+        log.append(f"Grid {grid.id} ({', '.join(grid.scene_ids)}) redraw failed: {problem.detail}")
     elif successes:
         success = successes[0]
         status, _ = observe_artifact_status(resolver=resolver, key=key, artifact_path=path)
@@ -823,8 +823,8 @@ def _collect_regenerate_result(
                 warnings=grid_warnings,
             )
         awaiting_split.append(grid.id)
-        log.append(f"宫格 {grid.id}（{'、'.join(grid.scene_ids)}）重绘联合图已就绪、未切分")
-        log.append(_SPLIT_CONSENT_HINT + "：" + grid.id)
+        log.append(f"Grid {grid.id} ({', '.join(grid.scene_ids)}) redrawn combined image ready, not split")
+        log.append(_SPLIT_CONSENT_HINT + ": " + grid.id)
     return generation_result_outcome(
         builder.build(),
         log,
@@ -839,7 +839,7 @@ async def regenerate_grid(
     caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[GenerationToolValue]:
-    """重绘单张已存在的宫格联合图（付费；不自动切分落格，完成后经用户审阅再调 split_grids）。"""
+    """Redraw one existing grid combined image (paid; not split automatically: after it is done the user reviews it, then split_grids is called)."""
     from lib.backends.image_errors import ImageCapabilityError
     from lib.script.grid.layout import grid_aspect_ratio_for, video_aspect_ratio_of
     from lib.script.grid.models import build_grid_task_payload
@@ -884,7 +884,7 @@ async def regenerate_grid(
             except ApiError as exc:
                 return _gate_problem(exc)
             except FileNotFoundError as exc:
-                return tool_problem(f"剧本未找到: {exc}", code="script_not_found")
+                return tool_problem(f"Script not found: {exc}", code="script_not_found")
 
             if await grid_is_in_flight(
                 grid,

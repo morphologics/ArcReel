@@ -1,4 +1,4 @@
-"""项目入口工具的声明：列出、创建项目，上传与编辑源文。"""
+"""Declarations of the project entry tools: list and create projects, upload and edit source text."""
 
 from __future__ import annotations
 

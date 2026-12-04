@@ -1,4 +1,4 @@
-"""供应商素材库工具的声明：查询关联/素材库、上传、导入选择与解除关联（ADR 0114）。"""
+"""Declarations of the provider asset library tools: query links / the library, upload, import a selection and unlink (ADR 0114)."""
 
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ RELEASE_PROVIDER_ASSET_LINK = ToolDeclaration(
     name="release_provider_asset_link",
     description="解除一条供应商素材库关联（不删本地图片也不删供应商远端素材，仅在用户同意后调用）。",
     request_model=ReleaseProviderAssetLinkRequest,
-    migration=Exempt("只改数据库里的关联记录，不写项目文件；迁移失败时仍须能解除失效关联。"),
+    migration=Exempt("Only changes link records in the database and writes no project files; stale links must still be removable when migration fails."),
     domain_key="provider_asset_link",
     handler=release_provider_asset_link,
 )

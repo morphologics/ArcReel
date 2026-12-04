@@ -414,7 +414,7 @@ def timeline_manage_summary(result: TimelineManageResult) -> str:
         return timeline_renamed_summary(result.payload)
     if result.action == "delete":
         assert isinstance(result.payload, TimelineDeleteResult)
-        return f"✅ 已删除剪辑时间线 {result.payload.timeline_id} 及其渲染产物并移入项目回收站"
+        return f"✅ Deleted edit timeline {result.payload.timeline_id} and its render output, moved to the project trash"
     assert isinstance(result.payload, EditTimelineWriteResult)
     return timeline_write_summary(result.payload)
 

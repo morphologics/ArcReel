@@ -1,4 +1,4 @@
-"""角色声音样例两步工具的声明：生成候选（Step 1）与确认采用（Step 2）严格分离。"""
+"""Declarations of the two-step character voice sample tools: generating a candidate (Step 1) and confirming it (Step 2) are strictly separate."""
 
 from __future__ import annotations
 

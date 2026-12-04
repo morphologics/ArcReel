@@ -1,4 +1,4 @@
-"""媒体生成与全项目资产图状态工具的声明。"""
+"""Declarations of the media generation and whole-project asset-sheet state tools."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def generation_tool(
     projection: Callable[[Any], dict[str, Any]] = generation_structured,
     is_error: Callable[[Any], bool] = generation_is_error,
 ) -> ToolDeclaration[Any, Any]:
-    """生成类长任务的声明：入口阻断迁移失败的项目，结果缺省按生成结果钩子投影。"""
+    """Declaration of a long generation task: the entry blocks projects whose migration failed; results are projected by the generation-result hook by default."""
     return ToolDeclaration(
         name=name,
         description=description,

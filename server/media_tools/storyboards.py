@@ -225,9 +225,9 @@ class ManageEndFrameRequest(BaseModel):
     def _validate_action(self) -> Self:
         if self.action == "select":
             if not self.source_path or not self.source_path.strip():
-                raise ValueError("action='select' 时必须提供非空 source_path")
+                raise ValueError("action='select' requires a non-empty source_path")
         elif self.source_path is not None:
-            raise ValueError("action='remove' 不接受 source_path")
+            raise ValueError("action='remove' does not accept source_path")
         return self
 
 
@@ -244,7 +244,7 @@ async def manage_end_frame(
     caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[ManageEndFrameResult]:
-    """选择或移除分镜尾帧（快照复制 / 移入回收站，与 Web 共享同一服务与剧本锁）。"""
+    """Select or remove a shot's end frame (snapshot copy / move to trash; shares the service and the script lock with the Web)."""
     from lib.i18n import DEFAULT_LOCALE
     from lib.i18n import _ as translate
     from server.services.project.end_frame import (
@@ -291,15 +291,15 @@ async def manage_end_frame(
     except EndFrameError as exc:
         return tool_problem(translate(exc.key, DEFAULT_LOCALE, **exc.params), code=exc.key, params=exc.params or None)
     except FileNotFoundError as exc:
-        return tool_problem(f"剧本未找到: {exc}", code="script_not_found")
+        return tool_problem(f"Script not found: {exc}", code="script_not_found")
     except Exception as exc:
         return tool_error("manage_end_frame", exc)
 
 
 def manage_end_frame_summary(result: ManageEndFrameResult) -> str:
     if result.action == "select":
-        return f"✅ 已为分镜 {result.shot_id} 选定尾帧快照 {result.end_frame_image}"
-    return f"✅ 已移除分镜 {result.shot_id} 的尾帧（原快照已移入回收站）"
+        return f"✅ Selected end-frame snapshot {result.end_frame_image} for shot {result.shot_id}"
+    return f"✅ Removed the end frame of shot {result.shot_id} (the old snapshot was moved to the trash)"
 
 
 __all__ = [

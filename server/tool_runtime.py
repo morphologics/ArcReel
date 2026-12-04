@@ -529,7 +529,7 @@ class RetryTaskDownloadResult(BaseModel):
 
 
 def _is_retry_download_eligible(task: Mapping[str, Any]) -> bool:
-    """与 TaskRepository.retry_artifact_download 同口径的资格预检。"""
+    """Eligibility pre-check using the same rules as TaskRepository.retry_artifact_download."""
     if str(task.get("status") or "") != "failed":
         return False
     parsed = parse_failure(str(task.get("error_message") or ""))
@@ -546,14 +546,14 @@ def _retry_download_ineligible_problem(task: Mapping[str, Any], task_id: str) ->
     if status == "succeeded":
         return ToolProblem(
             "task_retry_download_unavailable",
-            f"任务「{task_id}」已完成，无需接续下载；请调用 get_workflow_plan 刷新最新产物状态",
+            f"Task '{task_id}' has already completed; no download resume is needed. Call get_workflow_plan to refresh the latest artifact state",
             action="refresh_workflow_plan",
             params={"task_id": task_id, "status": status},
         )
     if status in {"queued", "running"}:
         return ToolProblem(
             "task_retry_download_unavailable",
-            f"任务「{task_id}」当前为 {status}，正在排队或执行中；请等待完成后刷新状态，勿重复触发",
+            f"Task '{task_id}' is currently {status}, queued or running; wait for it to finish and then refresh the state, do not trigger it again",
             action="wait_for_task",
             params={"task_id": task_id, "status": status},
         )
@@ -562,9 +562,9 @@ def _retry_download_ineligible_problem(task: Mapping[str, Any], task_id: str) ->
     return ToolProblem(
         "task_retry_download_unavailable",
         (
-            f"任务「{task_id}」不满足接续下载条件（当前 status={status}、failure_code={failure_code or '无'}；"
-            "仅支持 failed 且失败码为 artifact_download_failed 并保留供应商远端句柄的任务）。"
-            "本工具严禁新建付费生成，请先核对失败原因再决定是否重新发起生成"
+            f"Task '{task_id}' does not qualify for a download resume (current status={status}, failure_code={failure_code or 'none'}; "
+            "only failed tasks with failure code artifact_download_failed that keep the provider's remote handle are supported). "
+            "This tool must never start a new paid generation; check the failure reason first, then decide whether to start a new generation"
         ),
         action="inspect_task_failure",
         params={"task_id": task_id, "status": status, "failure_code": failure_code},
@@ -577,7 +577,7 @@ async def retry_task_download(
     _caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[RetryTaskDownloadResult]:
-    """接续下载供应商侧已完成但未落盘的任务产物；严禁新建付费生成，严格校验任务归属当前项目。"""
+    """Resume downloading a task's output that finished on the provider side but was not saved; never starts a new paid generation, strictly checks that the task belongs to the current project."""
     task_id = request.value.task_id
     try:
         task = await services.queue.get_task(task_id)
@@ -585,8 +585,8 @@ async def retry_task_download(
             return ToolOutcome(
                 problem=ToolProblem(
                     "task_not_found",
-                    f"任务「{task_id}」不存在或不属于当前项目「{scope.project_name}」；"
-                    "请先从 get_workflow_plan 或 get_generation_batch 核对 task_id",
+                    f"Task '{task_id}' does not exist or does not belong to the current project '{scope.project_name}'; "
+                    "check the task_id with get_workflow_plan or get_generation_batch first",
                     action="check_task_id",
                     params={"task_id": task_id},
                 )
@@ -598,7 +598,7 @@ async def retry_task_download(
             return ToolOutcome(
                 problem=ToolProblem(
                     "task_retry_download_unavailable",
-                    "后台下载服务未运行，当前无法接续下载；请确认服务端生成 worker 已启动后重试",
+                    "The background download service is not running, so the download cannot be resumed now; make sure the server's generation worker has started, then try again",
                     action="check_worker_status",
                     params={"task_id": task_id},
                 )
@@ -609,7 +609,7 @@ async def retry_task_download(
             return ToolOutcome(
                 problem=ToolProblem(
                     "task_retry_download_server_stopping",
-                    "服务端正在关停，暂不可接续下载；服务重启后可重试本工具",
+                    "The server is shutting down, so the download cannot be resumed now; retry this tool after the service restarts",
                     action="retry_after_restart",
                     params={"task_id": task_id},
                 )
@@ -631,7 +631,7 @@ async def retry_task_download(
             )
         )
     except Exception as exc:
-        return ToolOutcome(problem=ToolProblem("internal_error", f"retry_task_download 失败: {exc}"))
+        return ToolOutcome(problem=ToolProblem("internal_error", f"retry_task_download failed: {exc}"))
 
 
 def retry_task_download_summary(result: RetryTaskDownloadResult) -> str:
@@ -641,7 +641,7 @@ def retry_task_download_summary(result: RetryTaskDownloadResult) -> str:
         else result.task_id
     )
     return (
-        f"✅ 已提交任务 {result.task_id}（{target}）接续下载（未新建付费生成）；请稍后刷新 get_workflow_plan 确认落盘"
+        f"✅ Submitted a download resume for task {result.task_id} ({target}) (no new paid generation); refresh get_workflow_plan later to confirm it was saved"
     )
 
 
@@ -660,7 +660,7 @@ class CancelTaskRequest(BaseModel):
     def _strip_task_id(cls, value: str) -> str:
         cleaned = value.strip()
         if not cleaned:
-            raise ValueError("task_id 不能为空")
+            raise ValueError("task_id must not be empty")
         return cleaned
 
 
@@ -719,7 +719,7 @@ class ProjectCostRequest(BaseModel):
                 self.cursor,
             )
         ):
-            raise ValueError("view='estimate' 不接受 usage 筛选参数")
+            raise ValueError("view='estimate' does not accept the usage filter parameters")
         return self
 
 
@@ -740,7 +740,7 @@ async def _localize_project_tasks(tasks: list[dict[str, Any]], services: Service
         async with services.sessions() as session:
             names = await load_display_names_or_builtin(session, DEFAULT_LOCALE)
     except Exception:
-        logging.getLogger(__name__).warning("加载任务显示名目录失败，回退至内置名称", exc_info=True)
+        logging.getLogger(__name__).warning("Failed to load the task display-name catalog, falling back to the built-in names", exc_info=True)
         names = build_display_names(DEFAULT_LOCALE, custom_providers={}, custom_models={})
     localized = [localize_task(task, _zh, names) for task in tasks]
     return await asyncio.to_thread(
@@ -759,7 +759,7 @@ async def list_active_tasks(
     _caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[ActiveTasksResult]:
-    """查询当前项目排队与执行中的活跃任务。"""
+    """Query the current project's queued and running active tasks."""
     try:
         worker = services.generation_worker()
         worker_queue = getattr(worker, "queue", None) if worker is not None else None
@@ -773,16 +773,16 @@ async def list_active_tasks(
         localized = await _localize_project_tasks(items, services)
         return ToolOutcome(value=ActiveTasksResult(items=localized, truncated=truncated))
     except Exception as exc:
-        return ToolOutcome(problem=ToolProblem("internal_error", f"list_active_tasks 失败: {exc}"))
+        return ToolOutcome(problem=ToolProblem("internal_error", f"list_active_tasks failed: {exc}"))
 
 
 def list_active_tasks_summary(result: ActiveTasksResult) -> str:
     if not result.items:
-        return "当前项目没有活跃任务。"
+        return "The current project has no active tasks."
     running = sum(1 for item in result.items if item.get("status") == "running")
     queued = sum(1 for item in result.items if item.get("status") == "queued")
-    suffix = "（列表已截断）" if result.truncated else ""
-    return f"当前项目共 {len(result.items)} 条活跃任务（执行中 {running}、排队中 {queued}）{suffix}。"
+    suffix = " (list truncated)" if result.truncated else ""
+    return f"The current project has {len(result.items)} active tasks ({running} running, {queued} queued){suffix}."
 
 
 async def cancel_task(
@@ -791,7 +791,7 @@ async def cancel_task(
     _caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[CancelTaskResult]:
-    """取消归属当前项目的单个排队任务；拒绝跨项目任务 ID 与运行中任务。"""
+    """Cancel one queued task belonging to the current project; refuses task IDs from other projects and running tasks."""
     from lib.db.repositories.task_repo import TaskNotCancellableError
 
     task_id = request.value.task_id
@@ -801,8 +801,8 @@ async def cancel_task(
             return ToolOutcome(
                 problem=ToolProblem(
                     "task_not_found",
-                    f"任务「{task_id}」不存在或不属于当前项目「{scope.project_name}」；"
-                    "请先用 list_active_tasks 或 get_generation_batch 核对 task_id",
+                    f"Task '{task_id}' does not exist or does not belong to the current project '{scope.project_name}'; "
+                    "check the task_id with list_active_tasks or get_generation_batch first",
                     action="check_task_id",
                     params={"task_id": task_id},
                 )
@@ -822,7 +822,7 @@ async def cancel_task(
             return ToolOutcome(
                 problem=ToolProblem(
                     "task_not_found",
-                    f"任务「{task_id}」不存在或已不可取消",
+                    f"Task '{task_id}' does not exist or can no longer be cancelled",
                     action="check_task_id",
                     params={"task_id": task_id},
                 )
@@ -837,11 +837,11 @@ async def cancel_task(
             )
         )
     except Exception as exc:
-        return ToolOutcome(problem=ToolProblem("internal_error", f"cancel_task 失败: {exc}"))
+        return ToolOutcome(problem=ToolProblem("internal_error", f"cancel_task failed: {exc}"))
 
 
 def cancel_task_summary(result: CancelTaskResult) -> str:
-    return f"已取消 {len(result.cancelled)} 条排队任务，跳过已终结 {len(result.skipped_terminal)} 条。"
+    return f"Cancelled {len(result.cancelled)} queued tasks, skipped {len(result.skipped_terminal)} already finished."
 
 
 def _parse_iso_datetime(value: str | None) -> Any:
@@ -857,7 +857,7 @@ def _parse_iso_datetime(value: str | None) -> Any:
     try:
         return datetime.fromisoformat(cleaned)
     except ValueError as exc:
-        raise ValueError(f"时间格式无效（需 ISO 8601）：{value!r}") from exc
+        raise ValueError(f"Invalid time format (ISO 8601 required): {value!r}") from exc
 
 
 async def get_project_cost(
@@ -866,7 +866,7 @@ async def get_project_cost(
     _caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[ProjectCostResult]:
-    """查询当前项目费用估算与使用记录（只读，严格限定在当前项目内）。"""
+    """Query the current project's cost estimate and usage records (read-only, strictly limited to the current project)."""
     from lib.db.repositories.usage_repo import UsageCursor, UsageCursorError, UsageFilters, UsageRepository
     from server.routers.usage import multi, utc_instant
     from server.services.admission.cost_estimation import CostEstimationService
@@ -943,21 +943,21 @@ async def get_project_cost(
             )
         )
     except FileNotFoundError as exc:
-        return ToolOutcome(problem=ToolProblem("project_not_found", f"项目未找到: {exc}"))
+        return ToolOutcome(problem=ToolProblem("project_not_found", f"Project not found: {exc}"))
     except (ValueError, ApiError) as exc:
         detail = _zh(exc.key, **exc.params) if isinstance(exc, ApiError) else str(exc)
         return ToolOutcome(problem=ToolProblem("invalid_request", detail))
     except Exception as exc:
-        return ToolOutcome(problem=ToolProblem("internal_error", f"get_project_cost 失败: {exc}"))
+        return ToolOutcome(problem=ToolProblem("internal_error", f"get_project_cost failed: {exc}"))
 
 
 def get_project_cost_summary(result: ProjectCostResult) -> str:
     if result.view == "estimate":
-        return "已获取当前项目费用估算与实际消费汇总。"
+        return "Fetched the current project's cost estimate and actual spending summary."
     usage = result.usage or {}
     items = usage.get("items", [])
     total = usage.get("total", len(items))
-    return f"已查询项目使用记录：本页 {len(items)} 条（共 {total} 条）。"
+    return f"Queried the project's usage records: {len(items)} on this page ({total} in total)."
 
 
 PatchEpisodeScriptOperation = Annotated[
@@ -1827,7 +1827,7 @@ PromptPreviewTargetType = Literal[
     "product",
     "character_derivative",
 ]
-"""统一提示词预览目标类型：分镜/参考视频单元、四类资产图与角色衍生图。"""
+"""Unified prompt preview target types: shot / reference video unit, the four asset image kinds and character derivative images."""
 
 
 class PromptPreviewRequest(BaseModel):
@@ -1860,22 +1860,22 @@ class PromptPreviewRequest(BaseModel):
     def _validate_target_fields(self) -> Self:
         if self.target_type == "script_item":
             if not self.script:
-                raise ValueError("target_type='script_item' 时必须提供 script（纯文件名，如 episode_1.json）")
+                raise ValueError("target_type='script_item' requires script (a bare file name, e.g. episode_1.json)")
             if "/" in self.script or "\\" in self.script or self.script in {".", ".."}:
-                raise ValueError("script 必须是纯文件名（不含路径分隔符），如 episode_1.json")
+                raise ValueError("script must be a bare file name (no path separators), e.g. episode_1.json")
             if self.description is not None:
-                raise ValueError("target_type='script_item' 不支持 description 参数")
+                raise ValueError("target_type='script_item' does not support the description parameter")
         elif self.script is not None:
-            raise ValueError("仅 target_type='script_item' 使用 script 参数")
+            raise ValueError("only target_type='script_item' uses the script parameter")
         return self
 
 
 @dataclass(frozen=True)
 class PromptPreviewResult:
-    """统一多态提示词预览返回契约。
+    """Return contract of the unified polymorphic prompt preview.
 
-    ``prompts`` 按生成侧键控（如 ``script_item`` 含 ``storyboard_image`` 与 ``video``，
-    下游资产/衍生图可放 ``asset_sheet``），每个值均为统一的 :class:`RenderedPrompt`。
+    ``prompts`` is keyed by generation side (e.g. ``script_item`` has ``storyboard_image`` and ``video``,
+    downstream asset / derivative images can use ``asset_sheet``); every value is a unified :class:`RenderedPrompt`.
     """
 
     target_type: str
@@ -1904,7 +1904,7 @@ async def _preview_script_item_prompts(
         return ToolOutcome(
             problem=ToolProblem(
                 "item_not_found",
-                f"剧本 {value.script} 中不存在条目 {value.target_id}；请先调用 get_episode_script 核对条目 ID",
+                f"Script {value.script} has no item {value.target_id}; call get_episode_script first to check the item ID",
                 action="check_episode_script",
                 params={"script": value.script, "target_id": value.target_id},
             )
@@ -1913,7 +1913,7 @@ async def _preview_script_item_prompts(
         return ToolOutcome(
             problem=ToolProblem(
                 "file_not_found",
-                f"{exc}；请先调用 list_project_files 确认 scripts/ 下的剧本文件名",
+                f"{exc}; call list_project_files first to check the script file names under scripts/",
                 action="list_project_files",
                 params={"script": value.script},
             )
@@ -1984,7 +1984,7 @@ async def _preview_asset_prompt(
         return ToolOutcome(
             problem=ToolProblem(
                 "invalid_request",
-                f"{value.target_type} 的 target_id 格式非法: {exc}",
+                f"Invalid target_id format for {value.target_type}: {exc}",
                 params={"target_type": value.target_type, "target_id": value.target_id},
             )
         )
@@ -1993,13 +1993,13 @@ async def _preview_asset_prompt(
         return ToolOutcome(
             problem=ToolProblem(
                 "asset_not_found",
-                f"资产 {value.target_type}/{value.target_id} 不存在；请先调用 {hint} 核对名称",
+                f"Asset {value.target_type}/{value.target_id} does not exist; call {hint} first to check the name",
                 action=hint,
                 params={"target_type": value.target_type, "target_id": value.target_id},
             )
         )
     except FileNotFoundError as exc:
-        return ToolOutcome(problem=ToolProblem("project_not_found", f"项目未找到或缺 project.json: {exc}"))
+        return ToolOutcome(problem=ToolProblem("project_not_found", f"Project not found or no project.json: {exc}"))
 
     rendered = await render_asset_prompt(
         scope.project_name,
@@ -2644,7 +2644,7 @@ async def get_workflow_plan(
 
 
 ModelCapabilitiesMediaType = Literal["image", "video", "grid", "audio"]
-"""模型能力查询的媒体类型：图像、视频、宫格与音频。"""
+"""Media types of the model capability query: image, video, grid and audio."""
 
 
 class ModelCapabilitiesRequest(BaseModel):
@@ -2670,9 +2670,9 @@ class ModelCapabilitiesRequest(BaseModel):
     @model_validator(mode="after")
     def _validate_grid_scope(self) -> Self:
         if (self.episode is None) != (self.script is None):
-            raise ValueError("episode 与 script 必须同时提供或同时省略")
+            raise ValueError("episode and script must be given together or both omitted")
         if self.episode is not None and self.media_type not in (None, "grid"):
-            raise ValueError("episode 与 script 仅在 media_type='grid' 或省略时可用")
+            raise ValueError("episode and script are only available with media_type='grid' or when it is omitted")
         return self
 
 
@@ -2765,7 +2765,7 @@ async def _resolve_grid_capabilities(
                 script = services.projects.load_script(project_name, script_file)
                 script_episode = resolve_artifact_episode(project=project, script=script, script_filename=script_file)
                 if script_episode != episode:
-                    raise ValueError(f"剧本 {script_file} 属于集 {script_episode}，与请求的集 {episode} 不一致")
+                    raise ValueError(f"Script {script_file} belongs to episode {script_episode}, not the requested episode {episode}")
                 items, field, *_ = get_storyboard_items(script)
                 inputs: list[dict[str, Any]] = []
                 for group in group_scenes_by_segment_break(items, field):
@@ -2791,11 +2791,11 @@ async def _resolve_grid_capabilities(
             payload["reference_inputs"] = await _run_sync_transaction(_assemble)
         return payload, None
     except FileNotFoundError as exc:
-        return None, ToolProblem("script_not_found", f"剧本未找到: {exc}")
+        return None, ToolProblem("script_not_found", f"Script not found: {exc}")
     except ValueError as exc:
         return None, ToolProblem("invalid_request", str(exc))
     except Exception as exc:
-        return None, ToolProblem("internal_error", f"get_model_capabilities(grid) 失败: {exc}")
+        return None, ToolProblem("internal_error", f"get_model_capabilities(grid) failed: {exc}")
 
 
 async def _resolve_audio_capabilities(
@@ -4274,30 +4274,30 @@ class ManageEpisodeRequest(BaseModel):
     def _validate_action_fields(self) -> Self:
         if self.action == "create":
             if self.episode_id is not None or self.revision is not None:
-                raise ValueError("action='create' 不接受 episode_id 或 revision")
+                raise ValueError("action='create' does not accept episode_id or revision")
         elif self.action == "delete":
             if self.episode_id is None:
-                raise ValueError("action='delete' 时必须提供 episode_id")
+                raise ValueError("action='delete' requires episode_id")
             if any(
                 field is not None for field in (self.after, self.title, self.hook, self.source_text, self.source_kind)
             ):
-                raise ValueError("action='delete' 仅接受 episode_id 与可选 revision")
+                raise ValueError("action='delete' accepts only episode_id and an optional revision")
         elif self.action == "move":
             if self.episode_id is None:
-                raise ValueError("action='move' 时必须提供 episode_id")
+                raise ValueError("action='move' requires episode_id")
             if any(
                 field is not None
                 for field in (self.title, self.hook, self.source_text, self.source_kind, self.revision)
             ):
-                raise ValueError("action='move' 仅接受 episode_id 与可选 after")
+                raise ValueError("action='move' accepts only episode_id and an optional after")
         elif self.action == "start_blank_script":
             if self.episode_id is None:
-                raise ValueError("action='start_blank_script' 时必须提供 episode_id")
+                raise ValueError("action='start_blank_script' requires episode_id")
             if any(
                 field is not None
                 for field in (self.after, self.title, self.hook, self.source_text, self.source_kind, self.revision)
             ):
-                raise ValueError("action='start_blank_script' 仅接受 episode_id")
+                raise ValueError("action='start_blank_script' accepts only episode_id")
         return self
 
 
@@ -4316,7 +4316,7 @@ async def manage_episode(
     _caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[ManageEpisodeResult]:
-    """集生命周期操作：新建集、删除集（两步确认移入回收站）、调序与建空白正式脚本。"""
+    """Episode lifecycle operations: create an episode, delete an episode (two-step confirmation, moved to the trash), reorder, and create a blank final script."""
     from lib.episode.episode_deletion import (
         EpisodeDeletionResult,
         render_episode_deletion_text,
@@ -4356,7 +4356,7 @@ async def manage_episode(
             script_file = f"episode_{episode}.json"
             return ToolOutcome(
                 value=ManageEpisodeResult(
-                    message=f"✅ 已新建集（id={episode}）",
+                    message=f"✅ Created episode (id={episode})",
                     action="create",
                     episode_id=episode,
                     status="created",
@@ -4378,10 +4378,10 @@ async def manage_episode(
                 ]
 
             order = await _run_sync_transaction(_move)
-            pos = "最前" if value.after is None else f"集 id={value.after} 之后"
+            pos = "the front" if value.after is None else f"after episode id={value.after}"
             return ToolOutcome(
                 value=ManageEpisodeResult(
-                    message=f"✅ 已将集（id={episode_id}）移到{pos}；当前播出顺序：{order}",
+                    message=f"✅ Moved episode (id={episode_id}) to {pos}; current airing order: {order}",
                     action="move",
                     episode_id=episode_id,
                     status="moved",
@@ -4398,8 +4398,8 @@ async def manage_episode(
             return ToolOutcome(
                 value=ManageEpisodeResult(
                     message=(
-                        f"✅ 已为集（id={episode_id}）创建空白正式脚本 scripts/{script_file}；"
-                        "可先调 get_episode_script 获取 base_revision，再用 patch_episode_script 逐条添加内容"
+                        f"✅ Created a blank final script scripts/{script_file} for episode (id={episode_id}); "
+                        "call get_episode_script for the base_revision, then add content item by item with patch_episode_script"
                     ),
                     action="start_blank_script",
                     episode_id=episode_id,
@@ -4439,7 +4439,7 @@ async def manage_episode(
         if status == "deleted":
             return ToolOutcome(
                 value=ManageEpisodeResult(
-                    message=f"✅ 已删除集（id={value.episode_id}）并移入项目回收站",
+                    message=f"✅ Deleted episode (id={value.episode_id}) and moved it to the project trash",
                     action="delete",
                     episode_id=value.episode_id,
                     status="deleted",
@@ -4449,9 +4449,9 @@ async def manage_episode(
         return ToolOutcome(
             value=ManageEpisodeResult(
                 message=(
-                    f"⚠️ 删除集（id={value.episode_id}）需要确认，尚未执行。\n"
+                    f"⚠️ Deleting episode (id={value.episode_id}) needs confirmation; nothing done yet.\n"
                     f"{impact.get('text', '')}\n"
-                    f"请如实告知用户以上影响；用户确认后带 revision={impact.get('revision')} 重新调用。"
+                    f"Tell the user this impact as is; after the user confirms, call again with revision={impact.get('revision')}."
                 ),
                 action="delete",
                 episode_id=value.episode_id,
@@ -4640,7 +4640,7 @@ async def patch_project(
             await reconcile_and_collect(scope.project_name, project_dir)
         except Exception:
             logging.getLogger(__name__).warning(
-                "清除风格参考图后回收正式对象失败 project=%s", scope.project_name, exc_info=True
+                "Failed to reclaim the final objects after clearing the style reference image project=%s", scope.project_name, exc_info=True
             )
     return outcome
 

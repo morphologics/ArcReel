@@ -1,4 +1,4 @@
-"""本地全局资产库复用工具（严格限定为本地跨项目复用，绝不触碰供应商素材库上传，ADR 0114）。"""
+"""Local global asset library reuse tools (strictly local cross-project reuse; never touches provider asset library uploads, ADR 0114)."""
 
 from __future__ import annotations
 
@@ -165,12 +165,12 @@ def apply_global_assets_summary(value: dict[str, Any]) -> str:
     succeeded = value.get("succeeded") or []
     skipped = value.get("skipped") or []
     failed = value.get("failed") or []
-    return f"本地全局资产应用完成：成功 {len(succeeded)}，跳过 {len(skipped)}，失败 {len(failed)}"
+    return f"Local global assets applied: {len(succeeded)} succeeded, {len(skipped)} skipped, {len(failed)} failed"
 
 
 def save_asset_to_global_library_summary(value: dict[str, Any]) -> str:
     asset = value.get("asset") or {}
-    return f"✅ 已将 {asset.get('type', '')}/{asset.get('name', '')} 保存到本地全局资产库（id={asset.get('id', '')}）"
+    return f"✅ Saved {asset.get('type', '')}/{asset.get('name', '')} to the local global asset library (id={asset.get('id', '')})"
 
 
 __all__ = [

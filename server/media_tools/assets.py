@@ -106,7 +106,7 @@ async def get_asset_sheet_status(
     caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[AssetSheetStatusResult]:
-    """查询全项目（或指定集）资产图状态，替代裸 HTTP /asset-sheets/status 与 list_pending_assets。"""
+    """Query the asset-sheet state of the whole project (or one episode); replaces the bare HTTP /asset-sheets/status and list_pending_assets."""
     try:
         problem = await migration_gate(scope, services)
         if problem is not None:

@@ -1,12 +1,12 @@
-"""统一多态资源版本查看与恢复工具（覆盖视频与全部 8 类非视频版本化媒体资源）。
+"""Unified polymorphic resource version listing and restore tools (covering video and all 8 kinds of non-video versioned media resources).
 
-支持资源类型：
-- ``video``：自动按项目生成模式映射到 ``videos`` / ``reference_videos``；
-- ``character`` / ``scene`` / ``prop`` / ``product``：四类项目资产图；
-- ``character_derivative``：角色衍生资产图（ID 为 ``角色名/衍生名``）；
-- ``storyboard``：分镜图（ID 为分镜 ID，如 ``E1S01``）；
-- ``grid``：多宫格联合图（ID 为 ``grid_id``）；
-- ``narration_audio``：旁白配音（ID 为分镜/单元 ID，自动走 typed restore 与在途 TTS 冲突检查）。
+Supported resource types:
+- ``video``: mapped automatically to ``videos`` / ``reference_videos`` by the project's generation mode;
+- ``character`` / ``scene`` / ``prop`` / ``product``: the four kinds of project asset images;
+- ``character_derivative``: character derivative asset images (ID is ``character name/derivative name``);
+- ``storyboard``: storyboard images (ID is the shot ID, e.g. ``E1S01``);
+- ``grid``: multi-grid combined images (ID is ``grid_id``);
+- ``narration_audio``: narration voice-over (ID is the shot / unit ID; goes through typed restore and the in-flight TTS conflict check automatically).
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ VersionedResourceType = Literal[
     "grid",
     "narration_audio",
 ]
-"""统一资源版本管理支持的全部 9 类版本化媒体资源。"""
+"""All 9 kinds of versioned media resources supported by unified resource version management."""
 
 _ASSET_TYPES = ("character", "scene", "prop", "product")
 
@@ -126,7 +126,7 @@ class ResourceVersionRestoreResult(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class ResourceVersionAdapter:
-    """单类版本化资源的查看与恢复适配器。"""
+    """Listing and restore adapter for one kind of versioned resource."""
 
     list_versions: Callable[[str, ProjectScope, Services], Awaitable[ToolOutcome[ResourceVersionListResult]]]
     restore_version: Callable[
@@ -148,7 +148,7 @@ def _script_item_ids(projects: ProjectManager, project_name: str, *, kind: str |
 
 
 def project_video_unit_ids(projects: ProjectManager, project_name: str, project: dict[str, Any]) -> set[str]:
-    """项目全部剧本里的视频单元 ID：分镜图生视频为分镜 ID，参考生视频为 unit_id。"""
+    """Video unit IDs across all the project's scripts: the shot ID for storyboard-to-video, unit_id for reference-to-video."""
     kind = "video_units" if is_reference_video_project(project) else None
     return _script_item_ids(projects, project_name, kind=kind)
 
@@ -406,7 +406,7 @@ async def _list_character_derivative_versions(
         owner_name, derivative_name = split_derivative_artifact_id(resource_id)
     except ValueError as exc:
         return tool_problem(
-            f"character_derivative 的 resource_id 须为「角色名/衍生名」: {exc}",
+            f"resource_id of character_derivative must be 'character name/derivative name': {exc}",
             code="invalid_request",
             params={"resource_type": "character_derivative", "resource_id": resource_id},
         )
@@ -452,7 +452,7 @@ async def _restore_character_derivative_version(
         owner_name, derivative_name = split_derivative_artifact_id(resource_id)
     except ValueError as exc:
         return tool_problem(
-            f"character_derivative 的 resource_id 须为「角色名/衍生名」: {exc}",
+            f"resource_id of character_derivative must be 'character name/derivative name': {exc}",
             code="invalid_request",
             params={"resource_type": "character_derivative", "resource_id": resource_id},
         )

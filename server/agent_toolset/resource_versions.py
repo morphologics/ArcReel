@@ -1,4 +1,4 @@
-"""统一资源版本查看与恢复工具的声明（取代仅限视频的 select_video_version）。"""
+"""Declarations of the unified resource version listing and restore tools (replacing the video-only select_video_version)."""
 
 from __future__ import annotations
 

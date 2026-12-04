@@ -1,4 +1,4 @@
-"""文本生成、内容确认与草稿工具的声明。"""
+"""Declarations of the text generation, content confirmation and draft tools."""
 
 from __future__ import annotations
 

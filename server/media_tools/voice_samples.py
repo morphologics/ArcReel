@@ -1,10 +1,10 @@
-"""角色声音样例两步工具：生成试听候选（Step 1）与确认采用为参考音频（Step 2）。
+"""Two-step character voice sample tools: generate a preview candidate (Step 1) and confirm it as the reference audio (Step 2).
 
-两步严格独立：
-- ``generate_character_voice_sample`` 只提交 ``voice_sample`` TTS 预览任务并返回 ``task_id``，
-  绝不改写 ``project.json`` 或绑定 ``reference_audio``；
-- ``confirm_character_voice_sample`` 仅凭已成功的同项目同角色 ``voice_sample`` 任务 ``task_id``，
-  经 ``idle_asset_write`` 将预览音频正式落盘为角色 ``reference_audio``。
+The two steps are strictly separate:
+- ``generate_character_voice_sample`` only submits a ``voice_sample`` TTS preview task and returns ``task_id``,
+    never rewrites ``project.json`` or binds ``reference_audio``;
+- ``confirm_character_voice_sample``, only with the ``task_id`` of a succeeded ``voice_sample`` task of the same project and character,
+    writes the preview audio through ``idle_asset_write`` as the character's ``reference_audio``.
 """
 
 from __future__ import annotations
@@ -89,16 +89,16 @@ async def generate_character_voice_sample(
     text = value.text.strip()
     voice = value.voice.strip()
     if not text:
-        return tool_problem("试听台词文本不能为空", code="prompt_text_empty")
+        return tool_problem("The preview line text must not be empty", code="prompt_text_empty")
     if len(text) > VOICE_SAMPLE_TEXT_MAX_LENGTH:
         return tool_problem(
-            f"试听台词文本过长（最多 {VOICE_SAMPLE_TEXT_MAX_LENGTH} 字符）",
+            f"The preview line text is too long (at most {VOICE_SAMPLE_TEXT_MAX_LENGTH} characters)",
             code="voice_sample_text_too_long",
             params={"max_length": VOICE_SAMPLE_TEXT_MAX_LENGTH},
         )
     if not voice:
         return tool_problem(
-            "音色 ID 不能为空；请先调用 get_model_capabilities(media_type='audio') 查询可用音色",
+            "The voice ID must not be empty; call get_model_capabilities(media_type='audio') first to see the available voices",
             code="voice_sample_voice_required",
             action="get_model_capabilities",
         )
@@ -114,16 +114,16 @@ async def generate_character_voice_sample(
     try:
         project, char_name = await asyncio.to_thread(_load)
     except ValueError:
-        return tool_problem(f"角色名不合法: {value.character_name!r}", code="asset_invalid_name")
+        return tool_problem(f"Invalid character name: {value.character_name!r}", code="asset_invalid_name")
     except KeyError:
         return tool_problem(
-            f"角色「{value.character_name}」不存在；请先调用 get_project_content 核对角色名",
+            f"Character '{value.character_name}' does not exist; call get_project_content first to check the character name",
             code="character_not_found",
             action="get_project_content",
             params={"character_name": value.character_name},
         )
     except FileNotFoundError as exc:
-        return tool_problem(f"项目未找到或缺 project.json: {exc}", code="project_not_found")
+        return tool_problem(f"Project not found or no project.json: {exc}", code="project_not_found")
     except Exception as exc:
         return tool_error("generate_character_voice_sample", exc)
 
@@ -134,12 +134,12 @@ async def generate_character_voice_sample(
         return ToolOutcome(problem=model_not_in_catalog_problem(exc))
     except NoAvailableProviderError:
         return tool_problem(
-            "未配置音频默认模型，无法生成角色声音样例；请在全局设置中配置音频供应商与默认模型",
+            "No default audio model is configured, so a character voice sample cannot be generated; configure an audio provider and default model in the global settings",
             code="audio_default_model_not_set",
         )
     except ValueError:
         return tool_problem(
-            "未配置可用的音频供应商，无法生成角色声音样例",
+            "No usable audio provider is configured, so a character voice sample cannot be generated",
             code="audio_provider_not_configured",
         )
     except Exception as exc:
@@ -166,7 +166,7 @@ async def generate_character_voice_sample(
         )
     except ActiveTaskRequestConflict as exc:
         return tool_problem(
-            f"角色「{char_name}」已有不同音色或台词的声音样例任务（{exc.existing_task_id}）在途，请等待其完成或取消后再试",
+            f"Character '{char_name}' already has a voice sample task with a different voice or line in progress ({exc.existing_task_id}); wait for it to finish or cancel it, then try again",
             code="active_task_request_conflict",
             action="wait_for_task",
             params={"character_name": char_name, "existing_task_id": exc.existing_task_id},
@@ -196,7 +196,7 @@ async def confirm_character_voice_sample(
     try:
         requested_name = validate_asset_name(value.character_name)
     except ValueError:
-        return tool_problem(f"角色名不合法: {value.character_name!r}", code="asset_invalid_name")
+        return tool_problem(f"Invalid character name: {value.character_name!r}", code="asset_invalid_name")
 
     def _resolve_char_name() -> str:
         project = services.projects.load_project(scope.project_name)
@@ -209,13 +209,13 @@ async def confirm_character_voice_sample(
         char_name = await asyncio.to_thread(_resolve_char_name)
     except KeyError:
         return tool_problem(
-            f"角色「{value.character_name}」不存在；请先调用 get_project_content 核对角色名",
+            f"Character '{value.character_name}' does not exist; call get_project_content first to check the character name",
             code="character_not_found",
             action="get_project_content",
             params={"character_name": value.character_name},
         )
     except FileNotFoundError as exc:
-        return tool_problem(f"项目未找到或缺 project.json: {exc}", code="project_not_found")
+        return tool_problem(f"Project not found or no project.json: {exc}", code="project_not_found")
     except Exception as exc:
         return tool_error("confirm_character_voice_sample", exc)
 
@@ -231,13 +231,13 @@ async def confirm_character_voice_sample(
         or task.get("resource_id") != char_name
     ):
         return tool_problem(
-            f"未找到属于当前项目角色「{char_name}」的声音样例任务 {value.task_id!r}",
+            f"No voice sample task {value.task_id!r} found for character '{char_name}' of the current project",
             code="task_not_found",
             params={"character_name": char_name, "task_id": value.task_id},
         )
     if task.get("status") != "succeeded":
         return tool_problem(
-            f"声音样例任务 {value.task_id!r} 当前状态为 {task.get('status')!r}，尚未生成完成，不能确认采用",
+            f"Voice sample task {value.task_id!r} is in state {task.get('status')!r} and has not finished generating; it cannot be confirmed",
             code="voice_sample_not_ready",
             params={"task_id": value.task_id, "status": task.get("status")},
         )
@@ -246,7 +246,7 @@ async def confirm_character_voice_sample(
     sample_rel = result.get("file_path")
     if not isinstance(sample_rel, str) or not sample_rel:
         return tool_problem(
-            f"声音样例任务 {value.task_id!r} 缺少生成产物路径，不能确认采用",
+            f"Voice sample task {value.task_id!r} has no output path; it cannot be confirmed",
             code="voice_sample_not_ready",
             params={"task_id": value.task_id},
         )
@@ -293,13 +293,13 @@ async def confirm_character_voice_sample(
             ref_audio_rel = await run_sync_transaction(_install)
     except FileNotFoundError:
         return tool_problem(
-            f"声音样例产物文件不存在（{sample_rel}），请重新生成候选样例",
+            f"The voice sample output file does not exist ({sample_rel}); generate a new candidate sample",
             code="voice_sample_file_missing",
             action="generate_character_voice_sample",
             params={"task_id": value.task_id},
         )
     except KeyError:
-        return tool_problem(f"角色「{char_name}」不存在", code="character_not_found")
+        return tool_problem(f"Character '{char_name}' does not exist", code="character_not_found")
     except AssetResourceBusy as exc:
         return tool_problem(i18n_message(exc.key), code=exc.key)
     except Exception as exc:
@@ -316,13 +316,13 @@ async def confirm_character_voice_sample(
 
 def generate_character_voice_sample_summary(value: GenerateCharacterVoiceSampleResult) -> str:
     return (
-        f"已提交角色「{value.character_name}」声音样例候选任务（task_id={value.task_id}，voice={value.voice}）；"
-        "尚未绑定角色参考音频，待试听确认后调用 confirm_character_voice_sample 采用。"
+        f"Submitted a voice sample candidate task for character '{value.character_name}' (task_id={value.task_id}, voice={value.voice}); "
+        "the character's reference audio is not bound yet; after the preview is approved, call confirm_character_voice_sample to adopt it."
     )
 
 
 def confirm_character_voice_sample_summary(value: ConfirmCharacterVoiceSampleResult) -> str:
-    return f"✅ 已将任务 {value.task_id} 的声音样例确认为角色「{value.character_name}」的参考音频（{value.reference_audio}）"
+    return f"✅ Confirmed the voice sample of task {value.task_id} as the reference audio of character '{value.character_name}' ({value.reference_audio})"
 
 
 __all__ = [

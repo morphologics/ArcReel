@@ -1,4 +1,4 @@
-"""正式剧本与未确认脚本规划编辑工具的声明。"""
+"""Declarations of the final script and unconfirmed script plan editing tools."""
 
 from __future__ import annotations
 

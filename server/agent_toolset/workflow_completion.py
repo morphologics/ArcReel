@@ -1,4 +1,4 @@
-"""待补全工具的声明：把制作计划要求的完成事实原子记入项目，让计划继续收敛。"""
+"""Declarations of the completion tools: atomically record the completion facts the production plan asks for in the project, so the plan keeps converging."""
 
 from __future__ import annotations
 

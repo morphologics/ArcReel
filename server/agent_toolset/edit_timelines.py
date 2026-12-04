@@ -1,4 +1,4 @@
-"""剪辑时间线工具的声明：查询（列表/详情/修订/BGM）、生命周期管理（新建/改名/回滚）与批量编辑。"""
+"""Declarations of the edit timeline tools: queries (list / detail / revisions / BGM), lifecycle management (create / rename / roll back) and batch editing."""
 
 from __future__ import annotations
 

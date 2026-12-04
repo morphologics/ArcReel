@@ -1,4 +1,4 @@
-"""宫格分镜工具的声明：查询明细列表、生成与单张重绘宫格联合图，经用户同意后切分落格。"""
+"""Declarations of the grid storyboard tools: list records, generate and redraw single grid combined images, split them into shots after the user agrees."""
 
 from __future__ import annotations
 
