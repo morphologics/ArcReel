@@ -7,6 +7,7 @@ Single-file fakes stay in their respective test modules.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import itertools
 import json
 import tempfile
@@ -505,7 +506,10 @@ class FakeSDKClient:
         if isinstance(source, Exception):
             raise source
         if callable(source):
-            return source()
+            result = source()
+            if inspect.isawaitable(result):
+                return await result
+            return result
         return source
 
     def push_frame(self, frame: ScriptedFrame) -> None:
