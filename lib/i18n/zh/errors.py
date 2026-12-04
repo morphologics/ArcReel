@@ -863,4 +863,7 @@ MESSAGES = {
     "provider_input_image_rejected": "供应商审核未通过这次请求的输入图片（{error_code}）。可以把相关资产图上传到供应商素材库，等入库可用后重新生成",
     "provider_input_image_rejected_at": "供应商审核未通过图片{index}（{name}）（{error_code}）。可以在资产卡片中把这张图片上传到供应商素材库，等入库可用后重新生成",
     "provider_input_asset_rejected_at": "供应商拒绝了以素材库素材发出的图片{index}（{name}）（{error_code}）。在供应商控制台检查该素材，或解除关联后改用其他图片",
+    "text_model_test_accepted": "该端点接受了本次请求",
+    "text_model_test_timeout": "试跑请求超时，请检查网络连通性、端点地址或上游响应速度后重试",
+    "text_model_test_failed": "试跑失败：{detail}",
 }

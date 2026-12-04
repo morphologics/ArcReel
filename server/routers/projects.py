@@ -42,6 +42,7 @@ from lib.config.resolver import (
     NoAvailableProviderError,
     VideoBucketCapabilityError,
     caps_generation_mode,
+    normalize_project_text_reasoning_effort,
     video_bucket_for_generation_mode,
 )
 from lib.db import async_session_factory
@@ -238,6 +239,29 @@ _PROJECT_BACKEND_FIELDS = (
     "default_text_backend",
 )
 
+_PROJECT_TEXT_REASONING_FIELDS = (
+    "text_reasoning_effort_simple",
+    "text_reasoning_effort_complex",
+)
+
+_PROJECT_TEXT_VALIDATION_FIELDS = frozenset(
+    {
+        "default_text_backend",
+        "text_backend_simple",
+        "text_backend_complex",
+        *_PROJECT_TEXT_REASONING_FIELDS,
+    }
+)
+
+
+async def _validate_project_text_reasoning(project: dict) -> None:
+    from lib.config.service import ConfigService
+    from server.routers._validators import validate_text_tier_reasoning_efforts
+
+    async with async_session_factory() as session:
+        settings = await ConfigService(session).get_all_settings()
+        await validate_text_tier_reasoning_efforts(session, settings=settings, project=project)
+
 
 def _reject_bool_speech_rate(value: object) -> object:
     """A boolean is not a speech rate: Pydantic non-strict mode folds JSON ``true`` into 1.0 and ``false`` into 0.0.
@@ -348,6 +372,8 @@ class CreateProjectRequest(BaseModel):
     text_backend_simple: str | None = None
     text_backend_complex: str | None = None
     default_text_backend: str | None = None
+    text_reasoning_effort_simple: str | None = None
+    text_reasoning_effort_complex: str | None = None
     model_settings: dict[str, dict[str, str | None]] | None = None
     # Narration delivery (docs/adr/0089): required project setting, defaults to post-production voiceover. When
     # choosing TTS voiceover, an omitted model, voice and voiceover speed are prefilled with the global defaults; once
@@ -407,6 +433,8 @@ class UpdateProjectRequest(BaseModel):
     text_backend_simple: str | None = None
     text_backend_complex: str | None = None
     default_text_backend: str | None = None
+    text_reasoning_effort_simple: str | None = None
+    text_reasoning_effort_complex: str | None = None
     style_template_id: str | None = None
     clear_style_image: bool | None = None
     episodes: list[EpisodePatch] | None = None
@@ -747,6 +775,25 @@ async def create_project(
         except NarrationConfigError as exc:
             raise UnprocessableError(exc.code) from exc
 
+        normalized_reasoning: dict[str, str] = {}
+        for field_name in _PROJECT_TEXT_REASONING_FIELDS:
+            if field_name in req.model_fields_set:
+                try:
+                    normalized = normalize_project_text_reasoning_effort(getattr(req, field_name))
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+                if normalized is not None:
+                    normalized_reasoning[field_name] = normalized
+
+        if req.model_fields_set & _PROJECT_TEXT_VALIDATION_FIELDS:
+            candidate_project: dict[str, object] = {
+                field: value
+                for field in ("default_text_backend", "text_backend_simple", "text_backend_complex")
+                if (value := getattr(req, field))
+            }
+            candidate_project.update(normalized_reasoning)
+            await _validate_project_text_reasoning(candidate_project)
+
         def _sync():
             manager = get_project_manager()
             title = (req.title or "").strip()
@@ -806,6 +853,7 @@ async def create_project(
             _validated_aspect_ratio(req.aspect_ratio, _t)
 
             extras = {field: value for field in _PROJECT_BACKEND_FIELDS if (value := getattr(req, field))}
+            extras.update(normalized_reasoning)
             if req.model_settings is not None:
                 extras["model_settings"] = req.model_settings
             # Generation mode and grid switch are merged into extras and written in one go, avoiding an extra RMW of
@@ -1281,6 +1329,20 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
                             project[field] = value
                         else:
                             project.pop(field, None)
+
+                for field in _PROJECT_TEXT_REASONING_FIELDS:
+                    if field in req.model_fields_set:
+                        try:
+                            normalized = normalize_project_text_reasoning_effort(getattr(req, field))
+                        except ValueError as exc:
+                            raise HTTPException(status_code=422, detail=str(exc)) from exc
+                        if normalized is None:
+                            project.pop(field, None)
+                        else:
+                            project[field] = normalized
+
+                if req.model_fields_set & _PROJECT_TEXT_VALIDATION_FIELDS:
+                    bridge.run(_validate_project_text_reasoning(project))
 
                 if "video_generate_audio" in req.model_fields_set:
                     if req.video_generate_audio is None:

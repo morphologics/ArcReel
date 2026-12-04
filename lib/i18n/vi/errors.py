@@ -933,4 +933,7 @@ MESSAGES = {
     "provider_input_image_rejected": "Nhà cung cấp không duyệt ảnh đầu vào của yêu cầu này ({error_code}). Bạn có thể tải các ảnh tư liệu liên quan lên thư viện tư liệu của nhà cung cấp rồi tạo lại khi tư liệu đã sẵn sàng",
     "provider_input_image_rejected_at": "Nhà cung cấp không duyệt ảnh {index} ({name}) ({error_code}). Bạn có thể tải ảnh này lên thư viện tư liệu của nhà cung cấp từ thẻ tư liệu rồi tạo lại khi tư liệu đã sẵn sàng",
     "provider_input_asset_rejected_at": "Nhà cung cấp từ chối ảnh {index} ({name}) được gửi dưới dạng tư liệu trong thư viện ({error_code}). Kiểm tra tư liệu trong bảng điều khiển của nhà cung cấp, hoặc gỡ liên kết và dùng ảnh khác",
+    "text_model_test_accepted": "Điểm cuối này đã chấp nhận yêu cầu",
+    "text_model_test_timeout": "Yêu cầu thử nghiệm đã hết thời gian chờ. Hãy kiểm tra kết nối mạng, địa chỉ điểm cuối hoặc độ trễ máy chủ rồi thử lại",
+    "text_model_test_failed": "Thử nghiệm thất bại: {detail}",
 }

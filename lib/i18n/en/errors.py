@@ -931,4 +931,7 @@ MESSAGES = {
     "provider_input_image_rejected": "The provider's review rejected an input image in this request ({error_code}). You can upload the asset images involved to the provider asset library and generate again once they are available",
     "provider_input_image_rejected_at": "The provider's review rejected image {index} ({name}) ({error_code}). You can upload this image to the provider asset library from its asset card and generate again once it is available",
     "provider_input_asset_rejected_at": "The provider rejected image {index} ({name}), which was sent as an asset library asset ({error_code}). Check the asset in the provider console, or unlink it and use another image",
+    "text_model_test_accepted": "This endpoint accepted the request",
+    "text_model_test_timeout": "The test request timed out. Check network connectivity, endpoint URL, or upstream latency and try again",
+    "text_model_test_failed": "Test request failed: {detail}",
 }
