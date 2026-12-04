@@ -162,6 +162,22 @@ class TaskNotCancellableError(Exception):
         self.task_id = task_id
 
 
+def _task_episode(task: Task) -> int | None:
+    payload = _json_loads(task.payload_json, {})
+    if isinstance(payload, dict):
+        episode = payload.get("episode")
+        if type(episode) is int and episode >= 1:
+            return episode
+    resource_id = task.resource_id or ""
+    if resource_id.startswith("episode-"):
+        suffix = resource_id.removeprefix("episode-")
+        if suffix.isascii() and suffix.isdigit():
+            parsed = int(suffix)
+            if parsed >= 1:
+                return parsed
+    return None
+
+
 class TaskRepository(BaseRepository):
     def __init__(self, session: AsyncSession):
         super().__init__(session)
@@ -176,12 +192,14 @@ class TaskRepository(BaseRepository):
         """Record ``task`` (just written with ``status``) for publishing after the commit.
 
         Calls with a non-terminal state are no-ops: the status guard catches future non-terminal call sites and avoids emitting events without a matching action.
-
-        记下刚写成 ``status`` 的 ``task``，供提交后发布。
-
-        非终态调用是空操作：状态守卫兜住未来新增的非终态调用点，避免发出无对应动作的事件。"""
+        The episode (from the payload or an ``episode-N`` resource id) rides along when known, so the frontend can refresh
+        that episode's status (upstream 7dca7f7f5)."""
         if status in TERMINAL_TASK_STATUSES:
-            self.terminal_events.append(task_event_record(task, status=status))
+            record = task_event_record(task, status=status)
+            episode = _task_episode(task)
+            if episode is not None:
+                record["episode"] = episode
+            self.terminal_events.append(record)
 
     async def _require_batch_units(
         self,

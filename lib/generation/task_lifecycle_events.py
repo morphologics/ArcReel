@@ -122,6 +122,9 @@ def build_task_change(event: Mapping[str, Any], action: str) -> dict[str, Any] |
         change["cancelled_by"] = event.get("cancelled_by")
     if event.get("requeued"):
         change["requeued"] = True
+    episode = event.get("episode")
+    if type(episode) is int and episode >= 1:
+        change["episode"] = episode
     return change
 
 
