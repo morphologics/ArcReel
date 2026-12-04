@@ -14,9 +14,6 @@ REPO = Path(__file__).resolve().parents[5]
 #: plus the skill that lists the field in the ``patch_project`` allowlist, and the two video-workflow skills that convert
 #: it into per-episode volume in the episode planning step.
 EPISODE_TARGET_DURATION_READERS = (
-    "agent_runtime_profile/.claude/agents/normalize-drama-script.md",
-    "agent_runtime_profile/.claude/agents/split-narration-segments.md",
-    "agent_runtime_profile/.claude/agents/split-reference-video-units.md",
     "agent_runtime_profile/.claude/skills/manage-project/SKILL.md",
     "agent_runtime_profile/.claude/skills/video-workflow/SKILL.narration.md",
     "agent_runtime_profile/.claude/skills/video-workflow/SKILL.drama.md",
