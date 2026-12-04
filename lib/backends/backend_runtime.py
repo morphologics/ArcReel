@@ -221,8 +221,10 @@ _NON_RETRYABLE_LOCAL_ERRORS: tuple[type[Exception], ...] = (
     httpx.UnsupportedProtocol,
 )
 
+_AMBIGUOUS_SUBMIT_HTTP_STATUS_CODES: frozenset[int] = frozenset({502, 504})
 
-def should_retry_submit(exc: Exception) -> bool:
+
+def should_retry_submit(exc: Exception, *, idempotent: bool = False) -> bool:
     """Retry predicate for the create/submit phase (non-idempotent "create + bill" POST).
 
     Key difference from ``should_retry_poll``: transport errors are only retried for the "request definitely not delivered"
@@ -230,10 +232,17 @@ def should_retry_submit(exc: Exception) -> bool:
     failure), so retries never create duplicate tasks or double bill. Ambiguous states (ReadTimeout etc., "the request may
     have been processed by the server") are wrapped by ``submit_post`` into a terminal ``AmbiguousSubmitError`` failure,
     for which (and for all business exceptions) this predicate returns False. HTTPStatusError is gated explicitly by
-    status_code: 5xx/408/425/429 are retried (the server explicitly says creation failed), 404 and deterministic 4xx fail fast.
+    status_code: 408/425/429 and transient codes such as 500/503 are retried, 404 and deterministic 4xx fail fast; a
+    non-idempotent submit that gets the ambiguous gateway codes 502/504 is not retried automatically either (same cause as
+    ReadTimeout: the upstream service may already have accepted and billed it; the user retries manually after checking).
+    A future submit endpoint that supports idempotency keys can pass ``idempotent=True`` to allow automatic retries on
+    502/504.
     """
     if isinstance(exc, httpx.HTTPStatusError):
-        return is_retryable_http_status(exc.response.status_code, retry_not_found=False)
+        status_code = exc.response.status_code
+        if not idempotent and status_code in _AMBIGUOUS_SUBMIT_HTTP_STATUS_CODES:
+            return False
+        return is_retryable_http_status(status_code, retry_not_found=False)
     return isinstance(exc, _NOT_SENT_TRANSPORT_ERRORS)
 
 
