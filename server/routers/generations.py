@@ -50,7 +50,7 @@ from lib.i18n.display_names import DisplayNames
 from lib.infra.api_errors import NotFoundError, UnprocessableError
 from lib.project.project_manager import get_project_manager
 from server.i18n import DisplayNamesCatalog, Translator
-from server.routers.tasks import _localize_task
+from server.routers.tasks import localize_task
 from server.routers.usage import utc_query_instant
 
 router = APIRouter()
@@ -71,7 +71,7 @@ def _error(task: Mapping[str, Any], translate: Callable[..., str], names: Displa
     任务失败的码、参数与请求语言的文本（与 ``GET /tasks`` 同一渲染）。"""
     if not task.get("error_message"):
         return {}
-    localized = _localize_task(
+    localized = localize_task(
         {"error_message": task["error_message"], "result": task.get("result") or {}}, translate, names
     )
     return {

@@ -1398,11 +1398,9 @@ class TestPatchProjectSettings:
         assert out.problem is not None
         assert "arbitrary_field" not in ctx.pm.load_project("demo")
 
-    @pytest.mark.parametrize(("field", "value"), [("generation_mode", "reference_video"), ("grid_storyboard", True)])
+    @pytest.mark.parametrize(("field", "value"), [("generation_mode", "reference_video")])
     async def test_route_fields_not_patchable_via_settings(self, ctx: ToolHarness, field: str, value: Any) -> None:
-        """generation_mode is immutable after creation, grid_storyboard can only be changed on the settings page: neither is in
-        the settings whitelist.
-        """
+        """generation_mode is immutable after creation and is not in the settings whitelist."""
         before = ctx.pm.load_project("demo").get(field)
         out = await run_declared_tool(PATCH_PROJECT, ctx, {"settings": {field: value}})
         assert out.problem is not None

@@ -54,7 +54,6 @@ from lib.episode.episode_source_commands import (
     set_episode_source_text,
 )
 from lib.episode.episode_target_duration import (
-    EPISODE_TARGET_DURATION_FIELD,
     MAX_EPISODE_TARGET_DURATION,
     MIN_EPISODE_TARGET_DURATION,
     is_valid_episode_target_duration,
@@ -86,10 +85,7 @@ from lib.script.blank_script import BlankScriptError, start_blank_script
 from lib.script.script_batch_edit import ScriptBatchEditCommand, ScriptBatchEditor, blank_item_after, script_revision
 from lib.script.script_editor import resolve_items
 from lib.script.script_references import annotate_derivative_references
-from lib.speech.character_voice import PROJECT_FIELD as CHARACTER_VOICE_BINDING_FIELD
-from lib.speech.character_voice import VALID_CHARACTER_VOICE_BINDINGS
 from lib.speech.narration_config import (
-    NARRATION_DELIVERY_FIELD,
     POST_PRODUCTION,
     TTS_BACKEND_FIELD,
     TTS_SPEED_FIELD,
@@ -126,7 +122,6 @@ from server.services.project.episode_display import present_episode_diagnostics,
 from server.services.project.episode_id_records import recorded_episode_ids_on
 from server.services.project.narration_settings import (
     NarrationSettingsInput,
-    apply_project_tts_patch,
     new_project_narration_fields,
 )
 from server.services.project.project_activity import project_last_activity_at
@@ -440,27 +435,6 @@ class UpdateProjectRequest(BaseModel):
     clear_style_image: bool | None = None
     episodes: list[EpisodePatch] | None = None
     model_settings: dict[str, dict[str, str | None]] | None = None
-
-
-def _apply_narration_patch(project: dict, req: UpdateProjectRequest, bridge: EventLoopBridge) -> None:
-    """在项目写锁内应用交付方式与整组配音覆盖。"""
-
-    fields = req.model_fields_set
-    try:
-        if "narration_delivery" in fields:
-            if req.narration_delivery is None:
-                raise NarrationConfigError("narration_delivery_required")
-            project[NARRATION_DELIVERY_FIELD] = req.narration_delivery
-        if req.audio_backend:
-            validate_backend_value(req.audio_backend, TTS_BACKEND_FIELD)
-        resolver = ConfigResolver(async_session_factory)
-        apply_project_tts_patch(
-            project,
-            req.model_dump(exclude_unset=True),
-            lambda provider, model: bridge.run(resolver.audio_model_profile(provider, model)),
-        )
-    except NarrationConfigError as exc:
-        raise UnprocessableError(exc.code) from exc
 
 
 def _cleanup_temp_file(path: str) -> None:
@@ -1308,174 +1282,24 @@ async def reset_agent_profile(name: str, _t: Translator):
 @router.patch("/projects/{name}")
 async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
     """更新项目元数据"""
-    bridge = EventLoopBridge.capture()
+    from server.services.project.project_settings_patch import patch_project_settings
+
     try:
-
-        def _sync():
-            manager = get_project_manager()
-
-            def _mutate(project: dict) -> None:
-                # The whole read-modify-write happens inside a single _project_lock, avoiding lost updates from
-                # concurrent PATCH / task write-backs
-                is_ad = project.get("content_mode") == "ad"
-                if req.title is not None:
-                    project["title"] = req.title
-                if req.style is not None:
-                    project["style"] = req.style
-                for field in _PROJECT_BACKEND_FIELDS:
-                    if field in req.model_fields_set:
-                        value = getattr(req, field)
-                        if value:
-                            validate_backend_value(value, field)
-                            project[field] = value
-                        else:
-                            project.pop(field, None)
-
-                for field in _PROJECT_TEXT_REASONING_FIELDS:
-                    if field in req.model_fields_set:
-                        try:
-                            normalized = normalize_project_text_reasoning_effort(getattr(req, field))
-                        except ValueError as exc:
-                            raise UnprocessableError("reasoning_effort_invalid", value=getattr(req, field)) from exc
-                        if normalized is None:
-                            project.pop(field, None)
-                        else:
-                            project[field] = normalized
-
-                if req.model_fields_set & _PROJECT_TEXT_VALIDATION_FIELDS:
-                    bridge.run(_validate_project_text_reasoning(project))
-
-                if "video_generate_audio" in req.model_fields_set:
-                    if req.video_generate_audio is None:
-                        project.pop("video_generate_audio", None)
-                    else:
-                        project["video_generate_audio"] = req.video_generate_audio
-                # How character voices are bound: enum; null / empty string = clear and fall back to the default
-                # (prompt soft constraint)
-                if "character_voice_binding" in req.model_fields_set:
-                    binding = (req.character_voice_binding or "").strip()
-                    if not binding:
-                        project.pop(CHARACTER_VOICE_BINDING_FIELD, None)
-                    elif binding in VALID_CHARACTER_VOICE_BINDINGS:
-                        project[CHARACTER_VOICE_BINDING_FIELD] = binding
-                    else:
-                        raise HTTPException(status_code=422, detail=_t("character_voice_binding_invalid"))
-                _apply_narration_patch(project, req, bridge)
-                # Speech rate estimate (reading units / second): loose hard range; null = clear and fall back to the
-                # language default
-                if "speech_rate_units_per_second" in req.model_fields_set:
-                    if req.speech_rate_units_per_second is None:
-                        project.pop(SPEECH_RATE_FIELD, None)
-                    else:
-                        project[SPEECH_RATE_FIELD] = _validated_speech_rate(req.speech_rate_units_per_second, _t)
-                if "aspect_ratio" in req.model_fields_set and req.aspect_ratio is not None:
-                    project["aspect_ratio"] = _validated_aspect_ratio(req.aspect_ratio, _t)
-                if "grid_storyboard" in req.model_fields_set:
-                    if is_ad and req.grid_storyboard:
-                        raise HTTPException(status_code=400, detail=_t("ad_grid_not_supported"))
-                    # null means the same as false: the grid-off state is written to disk as an explicit false, the
-                    # same form as the create path
-                    project["grid_storyboard"] = bool(req.grid_storyboard)
-                if "default_duration" in req.model_fields_set:
-                    # Ad projects reject the field's mere presence (including null): consistent with the create path's
-                    # "forbidden field" contract, so null does not take the delete branch and silently return 200
-                    if is_ad:
-                        raise HTTPException(status_code=400, detail=_t("ad_no_default_duration"))
-                    if req.default_duration is None:
-                        project.pop("default_duration", None)
-                    else:
-                        project["default_duration"] = req.default_duration
-                if "episode_target_duration" in req.model_fields_set:
-                    # Same convention as default_duration: ad projects reject the field's mere presence (including
-                    # null)
-                    if is_ad:
-                        raise HTTPException(status_code=400, detail=_t("ad_no_episode_target_duration"))
-                    if req.episode_target_duration is None:
-                        project.pop(EPISODE_TARGET_DURATION_FIELD, None)
-                    else:
-                        project[EPISODE_TARGET_DURATION_FIELD] = _validated_episode_target_duration(
-                            req.episode_target_duration, _t
-                        )
-                if "target_duration" in req.model_fields_set:
-                    if not is_ad:
-                        raise HTTPException(status_code=400, detail=_t("ad_only_field", field="target_duration"))
-                    if req.target_duration is None:
-                        raise HTTPException(status_code=400, detail=_t("ad_target_duration_required"))
-                    project["target_duration"] = req.target_duration
-                if "brief" in req.model_fields_set:
-                    if not is_ad:
-                        raise HTTPException(status_code=400, detail=_t("ad_only_field", field="brief"))
-                    project["brief"] = req.brief if req.brief is not None else ""
-
-                if "style_template_id" in req.model_fields_set:
-                    if req.style_template_id is None:
-                        # Deselect the template: also clear the expanded style prompt, so no orphan text is left
-                        project.pop("style_template_id", None)
-                        project["style"] = ""
-                    else:
-                        if not is_known_template(req.style_template_id):
-                            raise HTTPException(
-                                status_code=400,
-                                detail=_t("unknown_style_template", template_id=req.style_template_id),
-                            )
-                        project["style_template_id"] = req.style_template_id
-                        project["style"] = resolve_template_prompt(req.style_template_id)
-                        project.pop("style_image", None)
-                        project.pop("style_description", None)
-
-                if req.clear_style_image:
-                    project.pop("style_image", None)
-                    project.pop("style_description", None)
-
-                if "model_settings" in req.model_fields_set:
-                    if req.model_settings is None:
-                        project.pop("model_settings", None)
-                    else:
-                        project["model_settings"] = req.model_settings
-
-                if "episodes" in req.model_fields_set and req.episodes is not None:
-                    # Merge episodes: keep the full data of existing episodes and only update fields explicitly
-                    # provided in the request. Use model_fields_set (rather than exclude_none) to decide whether a
-                    # field appeared explicitly, so passing null can clear the field. Writable fields are defined by
-                    # EpisodePatch itself (extra="ignore"): per-episode statistics fields computed on read are not on
-                    # the model and cannot get in even if the request carries them. title is not writable either: its
-                    # single source of truth is the script's top-level title, synced one way into episodes[].title by
-                    # _apply_episode_sync, and written through the dedicated endpoint PATCH /episodes/{episode}.
-                    existing_list = project.get("episodes", [])
-                    patch_map: dict[int, EpisodePatch] = {}
-                    for ep in req.episodes:
-                        patch_map[ep.episode] = ep
-
-                    new_episodes: list[dict] = []
-                    for existing_ep in existing_list:
-                        ep_num = existing_ep.get("episode")
-                        patch = patch_map.pop(ep_num, None)
-                        if patch is None:
-                            new_episodes.append(existing_ep)
-                            continue
-                        updated = dict(existing_ep)
-                        for field_name in patch.model_fields_set - {"episode"}:
-                            value = getattr(patch, field_name)
-                            if value is None:
-                                updated.pop(field_name, None)
-                            else:
-                                updated[field_name] = value
-                        new_episodes.append(updated)
-
-                    for unknown_ep in patch_map:
-                        logger.warning("Skipping patch for unknown episode %s", unknown_ep)
-
-                    project["episodes"] = new_episodes
-
-            with project_change_source("webui"):
-                # Field update and the cleanup of Manifest claims affected by episode binding are done inside a single
-                # project lock; returns the upgraded fields, no second load_project needed.
-                project = manager.update_project_reconciling_episode_bindings(name, _mutate)
-                return {"success": True, "project": project}
-
-        return await run_sync_transaction(_sync)
+        patch = req.model_dump(exclude_unset=True, exclude={"episodes"})
+        episodes_patch = req.episodes if "episodes" in req.model_fields_set else None
+        result = await patch_project_settings(
+            manager=get_project_manager(),
+            project_name=name,
+            patch=patch,
+            episodes_patch=episodes_patch,
+            change_source="webui",
+            brief_null_as_empty=True,
+        )
+        return {"success": True, "project": result.project}
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
+    except (BadRequestError, UnprocessableError) as exc:
+        raise HTTPException(status_code=exc.status_code, detail=_t(exc.key, **exc.params)) from exc
     except (HTTPException, ApiError, ModelNotInCatalogError):
         raise
     except Exception as exc:

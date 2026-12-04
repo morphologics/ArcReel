@@ -152,7 +152,7 @@ _EARLIEST_INSTANT = datetime(1, 1, 2, tzinfo=UTC)
 _LATEST_INSTANT = datetime(9999, 12, 30, tzinfo=UTC)
 
 
-def _utc_instant(value: datetime | None) -> datetime | None:
+def utc_instant(value: datetime | None) -> datetime | None:
     """Convert the time parameter to UTC; moments outside the representable range get 422 rather than overflowing into
     a 500 during conversion or day folding.
     """
@@ -165,10 +165,10 @@ def _utc_instant(value: datetime | None) -> datetime | None:
 
 
 #: Public name for other routers' time query parameters (``updated_since`` on tasks and generation records).
-utc_query_instant = _utc_instant
+utc_query_instant = utc_instant
 
 
-def _multi(value: str | None) -> tuple[str, ...]:
+def multi(value: str | None) -> tuple[str, ...]:
     """Comma-separated multi-select parameter; empty strings and whitespace-only items are dropped, and an empty whole
     means this dimension is not filtered.
     """
@@ -213,20 +213,20 @@ async def list_usage_records(
         page = await UsageRepository(session).list_records(
             filters=UsageFilters(
                 project_name=project_name,
-                providers=_multi(provider),
-                models=_multi(model),
-                media_types=_multi(media_type),
-                since=_utc_instant(since),
-                until=_utc_instant(until),
+                providers=multi(provider),
+                models=multi(model),
+                media_types=multi(media_type),
+                since=utc_instant(since),
+                until=utc_instant(until),
                 agent=_view_filter(view),
-                task_ids=_multi(task_id),
+                task_ids=multi(task_id),
                 batch_id=batch_id or None,
                 episode=episode,
-                clients=_multi(client),
-                updated_since=_utc_instant(updated_since),
+                clients=multi(client),
+                updated_since=utc_instant(updated_since),
             ),
-            statuses=_multi(status),
-            segment_ids=_multi(segment_id),
+            statuses=multi(status),
+            segment_ids=multi(segment_id),
             limit=limit,
             cursor=decoded,
         )
@@ -374,10 +374,10 @@ async def list_usage_sessions(
         page = await UsageRepository(session).list_agent_sessions(
             filters=UsageFilters(
                 project_name=project_name,
-                providers=_multi(provider),
-                models=_multi(model),
-                since=_utc_instant(since),
-                until=_utc_instant(until),
+                providers=multi(provider),
+                models=multi(model),
+                since=utc_instant(since),
+                until=utc_instant(until),
             ),
             limit=limit,
             cursor=decoded,
@@ -553,8 +553,8 @@ async def get_usage_summary(
         zone = await asyncio.to_thread(ZoneInfo, tz)
     except (KeyError, ValueError, OSError) as exc:
         raise UnprocessableError("usage_timezone_invalid") from exc
-    since_utc = _utc_instant(since)
-    until_utc = _utc_instant(until)
+    since_utc = utc_instant(since)
+    until_utc = utc_instant(until)
     filters = UsageFilters(
         project_name=project_name,
         providers=(provider,) if provider else (),
@@ -562,10 +562,10 @@ async def get_usage_summary(
         media_types=(media_type,) if media_type else (),
         since=since_utc,
         until=until_utc,
-        task_ids=_multi(task_id),
+        task_ids=multi(task_id),
         batch_id=batch_id or None,
         episode=episode,
-        clients=_multi(client),
+        clients=multi(client),
     )
 
     async with async_session_factory() as session:

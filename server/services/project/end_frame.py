@@ -67,7 +67,7 @@ from lib.infra.json_io import domain_error_on_value_error
 from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.material.work_files import local_work_files
 from lib.project.media_trash import trash_end_frame
-from lib.project.project_change_hints import project_change_source
+from lib.project.project_change_hints import ProjectChangeSource, project_change_source
 from lib.project.project_manager import ProjectManager, get_project_manager, is_reference_video_project
 from lib.project.resource_paths import END_FRAME_RESOURCE_TYPE, resource_relative_path
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
@@ -108,7 +108,13 @@ class EndFrameError(Exception):
         self.params = params
 
 
-def _locate_shot(project_name: str, script_file: str, shot_id: str) -> Path:
+def _locate_shot(
+    project_name: str,
+    script_file: str,
+    shot_id: str,
+    *,
+    projects: ProjectManager | None = None,
+) -> Path:
     """Validate that this shot can have an end frame set and return the absolute project path; raise a domain error
     when it cannot.
 
@@ -118,7 +124,7 @@ def _locate_shot(project_name: str, script_file: str, shot_id: str) -> Path:
     the script would let the "ad + reference-to-video" combination through, letting the user set an end frame that
     generation never consumes. All content modes share this rule.
     """
-    manager = get_project_manager()
+    manager = projects or get_project_manager()
     try:
         project_path = manager.get_project_path(project_name)
     except FileNotFoundError as exc:
@@ -219,6 +225,9 @@ def _write_snapshot_and_field(
     target: Path,
     png_bytes: bytes,
     relative: str,
+    *,
+    projects: ProjectManager | None = None,
+    change_source: ProjectChangeSource = "webui",
 ) -> None:
     """Complete "write snapshot file + write field" within the script lock critical section, mutually exclusive with
     clearing.
@@ -230,13 +239,13 @@ def _write_snapshot_and_field(
     another concurrent write queued before this operation succeeded in saving first, the pre-read would be stale
     content older than "before the operation", and on failure it would overwrite that successful write.
     """
-    manager = get_project_manager()
+    manager = projects or get_project_manager()
     key = (project_name, ProjectManager.normalize_script_filename(script_file), shot_id)
     generation = 0
     old_bytes: bytes | None = None
     entered = False
     try:
-        with project_change_source("webui"), manager.locked_script(project_name, script_file) as script:
+        with project_change_source(change_source), manager.locked_script(project_name, script_file) as script:
             old_bytes = target.read_bytes() if target.exists() else None
             items, id_field, _, _, _ = get_storyboard_items(script)
             matched = find_storyboard_item(items, id_field, shot_id)
@@ -254,7 +263,15 @@ def _write_snapshot_and_field(
         raise
 
 
-def _clear_snapshot_and_field(project_name: str, script_file: str, shot_id: str, target: Path) -> None:
+def _clear_snapshot_and_field(
+    project_name: str,
+    script_file: str,
+    shot_id: str,
+    target: Path,
+    *,
+    projects: ProjectManager | None = None,
+    change_source: ProjectChangeSource = "webui",
+) -> None:
     """Complete "empty the field + move the snapshot file into the project trash" within the script lock critical
     section, mutually exclusive with setting.
 
@@ -263,7 +280,7 @@ def _clear_snapshot_and_field(project_name: str, script_file: str, shot_id: str,
     point to a missing file after rollback. Old bytes must be read after acquiring the script lock, for the same
     reason as `_write_snapshot_and_field`.
     """
-    manager = get_project_manager()
+    manager = projects or get_project_manager()
     key = (project_name, ProjectManager.normalize_script_filename(script_file), shot_id)
     generation = 0
     old_bytes: bytes | None = None
@@ -283,7 +300,7 @@ def _clear_snapshot_and_field(project_name: str, script_file: str, shot_id: str,
 
     try:
         with (
-            project_change_source("webui"),
+            project_change_source(change_source),
             manager.locked_script(project_name, script_file, prepare_on_commit=prepare_trash) as script,
         ):
             old_bytes = target.read_bytes() if target.exists() else None
@@ -340,6 +357,8 @@ async def _apply_snapshot(
     script_file: str,
     shot_id: str,
     content: bytes,
+    projects: ProjectManager | None = None,
+    change_source: ProjectChangeSource = "webui",
 ) -> str:
     """Shared landing point of the two setting channels: normalize to PNG -> write the fixed path -> write back the
     field; returns the relative path.
@@ -355,7 +374,16 @@ async def _apply_snapshot(
         raise EndFrameError("invalid_image_file") from exc
 
     await run_sync_transaction(
-        _write_snapshot_and_field, project_name, script_file, shot_id, target, png_bytes, relative
+        lambda: _write_snapshot_and_field(
+            project_name,
+            script_file,
+            shot_id,
+            target,
+            png_bytes,
+            relative,
+            projects=projects,
+            change_source=change_source,
+        )
     )
     return relative
 
@@ -366,15 +394,21 @@ async def set_end_frame_from_bytes(
     script_file: str,
     shot_id: str,
     content: bytes,
+    projects: ProjectManager | None = None,
+    change_source: ProjectChangeSource = "webui",
 ) -> str:
     """Upload channel: save the uploaded image bytes as this shot's end frame snapshot."""
-    project_path = await run_sync_transaction(_locate_shot, project_name, script_file, shot_id)
+    project_path = await run_sync_transaction(
+        lambda: _locate_shot(project_name, script_file, shot_id, projects=projects)
+    )
     return await _apply_snapshot(
         project_path=project_path,
         project_name=project_name,
         script_file=script_file,
         shot_id=shot_id,
         content=content,
+        projects=projects,
+        change_source=change_source,
     )
 
 
@@ -384,12 +418,16 @@ async def set_end_frame_from_project_image(
     script_file: str,
     shot_id: str,
     source_path: str,
+    projects: ProjectManager | None = None,
+    change_source: ProjectChangeSource = "webui",
 ) -> str:
     """项目内选图通道：读源图字节后走与上传完全相同的归一 + 快照落点。
 
     源图是缓存已清理的远端内容版本时，读取前先从对象存储取回并校验摘要；尾帧快照本身始终保存在本地。
     """
-    project_path = await run_sync_transaction(_locate_shot, project_name, script_file, shot_id)
+    project_path = await run_sync_transaction(
+        lambda: _locate_shot(project_name, script_file, shot_id, projects=projects)
+    )
     async with local_work_files(project_path, [source_path.strip().replace("\\", "/")]):
         content = await asyncio.to_thread(read_project_image, project_path, source_path)
     return await _apply_snapshot(
@@ -398,13 +436,33 @@ async def set_end_frame_from_project_image(
         script_file=script_file,
         shot_id=shot_id,
         content=content,
+        projects=projects,
+        change_source=change_source,
     )
 
 
-async def clear_end_frame(*, project_name: str, script_file: str, shot_id: str) -> None:
+async def clear_end_frame(
+    *,
+    project_name: str,
+    script_file: str,
+    shot_id: str,
+    projects: ProjectManager | None = None,
+    change_source: ProjectChangeSource = "webui",
+) -> None:
     """Clear a shot's end frame: within the same script lock critical section, empty the field and move the snapshot
     file into the project trash, mutually exclusive with setting.
     """
-    project_path = await run_sync_transaction(_locate_shot, project_name, script_file, shot_id)
+    project_path = await run_sync_transaction(
+        lambda: _locate_shot(project_name, script_file, shot_id, projects=projects)
+    )
     target, _ = _snapshot_target(project_path, shot_id)
-    await run_sync_transaction(_clear_snapshot_and_field, project_name, script_file, shot_id, target)
+    await run_sync_transaction(
+        lambda: _clear_snapshot_and_field(
+            project_name,
+            script_file,
+            shot_id,
+            target,
+            projects=projects,
+            change_source=change_source,
+        )
+    )
