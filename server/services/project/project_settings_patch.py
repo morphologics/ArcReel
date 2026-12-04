@@ -193,7 +193,12 @@ def coerce_project_setting_value(key: str, value: Any) -> Any:
             value = _coerce_numeric_string(value, float, f"{SPEECH_RATE_FIELD} must be a valid number or null, got {value!r}")
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError(f"{SPEECH_RATE_FIELD} must be a valid number or null, got {value!r}")
-        rate = float(value)
+        try:
+            rate = float(value)
+        except OverflowError:
+            raise UnprocessableError(
+                "speech_rate_out_of_range", min=MIN_SPEECH_RATE_UPS, max=MAX_SPEECH_RATE_UPS
+            ) from None
         if not is_valid_speech_rate(rate):
             raise UnprocessableError("speech_rate_out_of_range", min=MIN_SPEECH_RATE_UPS, max=MAX_SPEECH_RATE_UPS)
         return rate
@@ -204,9 +209,12 @@ def coerce_project_setting_value(key: str, value: Any) -> Any:
     if key == CHARACTER_VOICE_BINDING_FIELD:
         if value is None:
             return None
-        if not isinstance(value, str) or value not in VALID_CHARACTER_VOICE_BINDINGS:
+        if not isinstance(value, str):
             raise UnprocessableError("character_voice_binding_invalid")
-        return value
+        normalized_binding = value.strip()
+        if normalized_binding not in VALID_CHARACTER_VOICE_BINDINGS:
+            raise UnprocessableError("character_voice_binding_invalid")
+        return normalized_binding
     if key == NARRATION_DELIVERY_FIELD:
         if value not in ("post_production", "use_tts"):
             raise NarrationConfigError("narration_delivery_required")
@@ -235,6 +243,12 @@ async def _validate_project_text_reasoning(project: dict[str, Any]) -> None:
     async with async_session_factory() as session:
         settings = await ConfigService(session).get_all_settings()
         await validate_text_tier_reasoning_efforts(session, settings=settings, project=project)
+
+
+def _require_positive_int(field: str, value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise UnprocessableError("max_workers_must_be_positive_integer", field=field, value=value)
+    return value
 
 
 def _apply_episodes_patch(project: dict[str, Any], episodes_patch: Sequence[Any]) -> None:
@@ -401,7 +415,7 @@ def apply_project_settings_patch_sync(
             if patch["default_duration"] is None:
                 project.pop("default_duration", None)
             else:
-                project["default_duration"] = patch["default_duration"]
+                project["default_duration"] = _require_positive_int("default_duration", patch["default_duration"])
 
         if EPISODE_TARGET_DURATION_FIELD in fields:
             if is_ad:
@@ -423,7 +437,7 @@ def apply_project_settings_patch_sync(
                 raise BadRequestError("ad_only_field", field="target_duration")
             if patch["target_duration"] is None:
                 raise BadRequestError("ad_target_duration_required")
-            project["target_duration"] = patch["target_duration"]
+            project["target_duration"] = _require_positive_int("target_duration", patch["target_duration"])
 
         if "brief" in fields:
             if not is_ad:
@@ -437,7 +451,9 @@ def apply_project_settings_patch_sync(
             if patch[EPISODE_TARGET_UNITS_FIELD] is None:
                 project.pop(EPISODE_TARGET_UNITS_FIELD, None)
             else:
-                project[EPISODE_TARGET_UNITS_FIELD] = patch[EPISODE_TARGET_UNITS_FIELD]
+                project[EPISODE_TARGET_UNITS_FIELD] = _require_positive_int(
+                    EPISODE_TARGET_UNITS_FIELD, patch[EPISODE_TARGET_UNITS_FIELD]
+                )
 
         if "source_language" in fields:
             if patch["source_language"] is None:
@@ -449,8 +465,10 @@ def apply_project_settings_patch_sync(
             template_id = patch["style_template_id"]
             if template_id is None:
                 # Deselect the template: also clear the expanded style prompt, so no orphan text is left
-                project.pop("style_template_id", None)
-                project["style"] = ""
+                if "style_template_id" in project:
+                    del project["style_template_id"]
+                    if patch.get("style") is None:
+                        project["style"] = ""
             else:
                 if not is_known_template(template_id):
                     raise BadRequestError("unknown_style_template", template_id=template_id)
