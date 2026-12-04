@@ -324,7 +324,7 @@ class VideoCapabilities:
         return self.audio_track
 
 
-@dataclass
+@dataclass(kw_only=True)
 class VideoGenerationRequest:
     """Generic video generation request. Each backend ignores fields it does not support."""
 
