@@ -1,8 +1,8 @@
-"""进程内活跃 GenerationWorker 的运行期注册点。
+"""Runtime registration point of the in-process active GenerationWorker.
 
-FastAPI lifespan 在启动 worker 时登记、关停后清空；Agent 工具运行时经此访问当前活跃
-worker 的真实下载续传能力（``retry_artifact_download``），确保嵌入式与远程 MCP 双宿主
-共享同一运行期取件链路，不落成内存占位实现。
+The FastAPI lifespan registers it when starting the worker and clears it after shutdown; the Agent tool runtime reaches the active
+worker's real download-resume ability (``retry_artifact_download``) through it, so the embedded and the remote MCP hosts
+share the same runtime fetch path instead of an in-memory placeholder.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from typing import Any, Protocol
 
 
 class ArtifactDownloadRetrier(Protocol):
-    """运行期产物续传下载器协议（由 GenerationWorker 实现）。"""
+    """Protocol of the runtime artifact download-resume downloader (implemented by GenerationWorker)."""
 
     async def retry_artifact_download(self, task_id: str) -> dict[str, Any]: ...
 
@@ -20,13 +20,13 @@ _active_generation_worker: ArtifactDownloadRetrier | None = None
 
 
 def register_active_generation_worker(worker: ArtifactDownloadRetrier | None) -> None:
-    """登记或清空当前进程活跃的 GenerationWorker。"""
+    """Register or clear the current process's active GenerationWorker."""
     global _active_generation_worker
     _active_generation_worker = worker
 
 
 def get_active_generation_worker() -> ArtifactDownloadRetrier | None:
-    """返回当前进程活跃的 GenerationWorker；未启动或已关停时返回 None。"""
+    """Return the current process's active GenerationWorker; returns None when not started or already shut down."""
     return _active_generation_worker
 
 

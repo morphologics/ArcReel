@@ -80,7 +80,7 @@ def _render_request_facts(task_type: str, payload: dict[str, Any] | None) -> dic
 
 
 def _voice_sample_request_facts(task_type: str, payload: dict[str, Any] | None) -> dict[str, Any] | None:
-    """声音样例按音色与台词区分候选请求；不同参数不静默去重到在途旧候选。"""
+    """Voice samples tell candidate requests apart by voice and line; different parameters are not silently deduplicated onto an in-flight older candidate."""
     if task_type != "voice_sample":
         return None
     data = payload or {}

@@ -1,9 +1,9 @@
-"""项目创作配置写入的共享校验与事务落盘入口。
+"""Shared validation and transactional write entry point for project creative settings.
 
-Web ``PATCH /api/v1/projects/{name}`` 与 Agent ``patch_project(settings=...)`` 共用同一套
-字段校验、跨字段约束（如广告项目禁止 ``default_duration`` / ``grid_storyboard``）、后端与
-文本推理强度校验、TTS 整组覆盖、风格模板解析与旧风格参考图回收逻辑，并在
-``update_project_reconciling_episode_bindings`` 事务锁内原子提交。
+Web ``PATCH /api/v1/projects/{name}`` and the Agent's ``patch_project(settings=...)`` share the same
+field validation, cross-field constraints (e.g. ad projects forbid ``default_duration`` / ``grid_storyboard``), backend and
+text reasoning-effort validation, whole-group TTS overrides, style template resolution and reclaiming of old style reference images, and
+commit atomically inside the ``update_project_reconciling_episode_bindings`` transaction lock.
 """
 
 from __future__ import annotations
@@ -533,7 +533,7 @@ async def patch_project_settings(
     change_source: ProjectChangeSource | None = None,
     brief_null_as_empty: bool = False,
 ) -> ProjectSettingsPatchResult:
-    """异步执行共享项目设置事务写入，并在移除旧远端风格参考图后回收零引用对象。"""
+    """Run the shared project settings transactional write asynchronously, and reclaim zero-reference objects after removing old remote style reference images."""
     bridge = EventLoopBridge.capture()
     result = await run_sync_transaction(
         lambda: apply_project_settings_patch_sync(

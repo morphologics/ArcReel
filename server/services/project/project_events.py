@@ -157,11 +157,11 @@ def _file_stat(path: Path) -> FileIdentity | None:
 
 
 def project_input_stamp(pm: ProjectManager, project_name: str) -> ProjectInputStamp:
-    """:func:`read_project_state` 读取的全部输入文件的 stat 标识：``project.json``、产物清单、
-    ``scripts/*.json`` 与正式脚本规划。只做 stat，不读内容；项目目录不存在时抛 ``FileNotFoundError``。
+    """The stat stamp of every input file :func:`read_project_state` reads: ``project.json``, the artifact manifest,
+    ``scripts/*.json`` and the final script plans. Only stats, reads no content; raises ``FileNotFoundError`` when the project directory does not exist.
 
-    标识不变就说明输入没变，轮询据此跳过重新解析与重建。读盘入口新增输入文件时须同步纳入这里，
-    否则那类变更不会被轮询发现。
+    An unchanged stamp means unchanged inputs, so polling skips re-parsing and rebuilding. When the reading entry point gains an input
+    file it must be added here too, or polling will not notice changes to it.
     """
     project_path = pm.get_project_path(project_name)
     candidates = [

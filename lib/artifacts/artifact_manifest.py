@@ -873,10 +873,10 @@ class ProjectArtifactManifestAdapter:
 
     @contextlib.contextmanager
     def batch_inspect(self) -> Generator[None]:
-        """在单次只读快照内复用 POSIX ``O_NOFOLLOW`` 目录描述符，避免逐件产物重复打开父目录。
+        """Reuse POSIX ``O_NOFOLLOW`` directory descriptors within one read-only snapshot, so parent directories are not reopened per artifact.
 
-        每个目录描述符均从已核验身份的项目根以 ``O_NOFOLLOW | O_DIRECTORY`` 打开，
-        保持对项目根的约束；不支持 ``O_NOFOLLOW`` 或非 POSIX 平台自动回退为逐件路径。
+        Every directory descriptor is opened from the identity-verified project root with ``O_NOFOLLOW | O_DIRECTORY``,
+        keeping the confinement to the project root; without ``O_NOFOLLOW`` or on non-POSIX platforms it falls back to per-artifact paths.
         """
         if os.name != "posix" or not self._nofollow_flag or self._batch_dir_fds is not None:
             yield

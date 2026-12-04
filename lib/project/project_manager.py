@@ -3228,12 +3228,12 @@ class ProjectManager:
     def preview_asset_derivative_deletion(
         self, project_name: str, asset_type: str, entry_name: str, derivative_name: str
     ) -> AssetDeletionPreview:
-        """删除角色衍生前的引用预览（只读）：统计剧本与草稿中指向 ``本体名/衍生名`` 的引用数与受影响集。"""
+        """Reference preview before deleting a character derivative (read-only): counts the references to ``base name/derivative name`` in scripts and drafts and the episodes affected."""
         from lib.project.asset_derivatives import resolve_derivative_target
 
         spec = ASSET_SPECS[asset_type]
         if not self.project_exists(project_name):
-            raise FileNotFoundError(f"项目不存在: {project_name}")
+            raise FileNotFoundError(f"Project does not exist: {project_name}")
         with self._asset_cascade_locks(project_name) as (script_files, draft_files):
             project = self._read_project_raw_unlocked(project_name)
             target = resolve_derivative_target(project, entry_name, derivative_name)

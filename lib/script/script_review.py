@@ -59,10 +59,10 @@ def script_plan_spec_for_modes(
     content_mode: str | None,
     generation_mode: str | None,
 ) -> tuple[ScriptPlanKind | None, str | None]:
-    """按创作类型与生成模式两轴解析 script_plan 变体与正式文件名；无结构化 script_plan（如 ad）时返回 (None, None)。
+    """Resolve the script_plan variant and the final file name along two axes, content type and generation mode; returns (None, None) when there is no structured script_plan (e.g. ad).
 
-    工作流规则（``workflow_rules``）与内容确认闸门（``script_review``）共用本函数，保证规划器输出的
-    ``script_plan_kind`` / ``required_artifact`` 与闸门校验路径始终同源。
+    The workflow rules (``workflow_rules``) and the content-confirmation gate (``script_review``) share this function, so the planner's
+    ``script_plan_kind`` / ``required_artifact`` and the gate's check path always come from the same source.
     """
     if content_mode not in SCRIPT_PLAN_FILENAMES:
         return None, None

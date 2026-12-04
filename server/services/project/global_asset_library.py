@@ -1,7 +1,7 @@
-"""本地全局资产库服务：查询、从项目保存到全局库、从全局库应用到项目。
+"""Local global asset library service: query, save from a project to the global library, apply from the global library to a project.
 
-严格限定为本地跨项目复用（数据库 ``Asset`` / ``AssetDerivative`` 与本地全局资产池 / 已配置对象存储）：
-绝不发起或隐含任何供应商素材库上传请求（ADR 0114）。
+Strictly limited to local cross-project reuse (database ``Asset`` / ``AssetDerivative`` and the local global asset pool / configured object storage):
+never starts or implies any upload request to a provider asset library (ADR 0114).
 """
 
 from __future__ import annotations
@@ -76,7 +76,7 @@ logger = logging.getLogger(__name__)
 
 
 class GlobalAssetInvalidError(ValueError):
-    """全局资产库参数校验错误。"""
+    """Global asset library parameter validation error."""
 
     def __init__(self, code: str, message: str):
         super().__init__(message)
@@ -84,7 +84,7 @@ class GlobalAssetInvalidError(ValueError):
 
 
 class GlobalAssetNotFoundError(LookupError):
-    """来源项目或来源资产不存在。"""
+    """The source project or source asset does not exist."""
 
     def __init__(self, code: str, message: str):
         super().__init__(message)
@@ -92,7 +92,7 @@ class GlobalAssetNotFoundError(LookupError):
 
 
 class GlobalAssetConflictError(RuntimeError):
-    """全局资产库同名冲突或覆盖目标已变化。"""
+    """A name conflict in the global asset library, or the overwrite target has changed."""
 
     def __init__(self, code: str, message: str, *, existing: dict[str, Any] | None = None):
         super().__init__(message)
@@ -147,7 +147,7 @@ async def _forget_after_commit(holder: str, images: Iterable[GlobalImage | None]
     try:
         await forget_global_images(holder, images)
     except Exception:
-        logger.warning("撤下全局资产库条目的对象引用失败 holder=%s", holder, exc_info=True)
+        logger.warning("Failed to drop the object reference of a global asset library entry holder=%s", holder, exc_info=True)
 
 
 async def _discard(writer: GlobalImageWriter) -> None:
@@ -269,7 +269,7 @@ async def _delete_global_asset_files(project_manager: ProjectManager, rel_paths:
         for rel_path in paths:
             path = project_manager.data_root / rel_path
             try:
-                path.unlink()  # hard-delete: out-of-scope -- 全局资产库文件，不属于项目
+                path.unlink()  # hard-delete: out-of-scope -- global asset library file, not part of a project
             except FileNotFoundError:
                 continue
             except OSError:
@@ -286,7 +286,7 @@ async def _copy_links(
     resource_type: str,
     resource_id: str,
 ) -> None:
-    """仅复制本地数据库已有的可用关联记录，不调用供应商接口或上传素材。"""
+    """Copy only the usable link records already in the local database; calls no provider API and uploads nothing."""
     holder, saved = image
     target = _link_holder(saved, holder, resource_type, resource_id)
     if source.content is None or target is None:
@@ -305,7 +305,7 @@ async def list_global_assets_service(
     offset: int = 0,
 ) -> dict[str, Any]:
     if asset_type is not None and asset_type not in GLOBAL_LIBRARY_ASSET_TYPES:
-        raise GlobalAssetInvalidError("asset_invalid_type", f"不支持的全局资产类型: {asset_type}")
+        raise GlobalAssetInvalidError("asset_invalid_type", f"Unsupported global asset type: {asset_type}")
     async with session_factory() as session:
         repo = AssetRepository(session)
         items = await repo.list(type=asset_type, q=query, limit=limit, offset=offset)
@@ -331,14 +331,14 @@ async def save_project_asset_to_global_library_service(
     overwrite_asset_id: str | None = None,
 ) -> dict[str, Any]:
     if resource_type not in GLOBAL_LIBRARY_ASSET_TYPES:
-        raise GlobalAssetInvalidError("asset_invalid_type", f"不支持的全局资产类型: {resource_type}")
+        raise GlobalAssetInvalidError("asset_invalid_type", f"Unsupported global asset type: {resource_type}")
 
     target = AssetTarget(resource_type, resource_id, "image")
     async with idle_asset_write(project_name, target, session_factory=session_factory):
         try:
             project = await asyncio.to_thread(project_manager.load_project, project_name)
         except FileNotFoundError as exc:
-            raise GlobalAssetNotFoundError("project_not_found", f"项目 '{project_name}' 不存在") from exc
+            raise GlobalAssetNotFoundError("project_not_found", f"Project '{project_name}' does not exist") from exc
 
         bucket_key = BUCKET_KEY[resource_type]
         bucket = project.get(bucket_key) or {}
@@ -347,13 +347,13 @@ async def save_project_asset_to_global_library_service(
         if resource_key is None or not isinstance(resource, dict):
             raise GlobalAssetNotFoundError(
                 "asset_not_found",
-                f"项目 '{project_name}' 中不存在 {resource_type}/{resource_id}",
+                f"{resource_type}/{resource_id} does not exist in project '{project_name}'",
             )
 
         try:
             asset_name = validate_asset_name(resource_key if override_name is None else override_name)
         except ValueError as exc:
-            raise GlobalAssetInvalidError("asset_invalid_name", f"资产名不合法: {exc}") from exc
+            raise GlobalAssetInvalidError("asset_invalid_name", f"Invalid asset name: {exc}") from exc
 
         sheet_key = SHEET_KEY[resource_type]
         source_rels = [resource.get(sheet_key)]
@@ -391,7 +391,7 @@ async def save_project_asset_to_global_library_service(
                     except _LockExistingEntry as retry:
                         locked_id = retry.asset_id
             raise GlobalAssetConflictError(
-                "asset_overwrite_target_changed", f"本地全局资产库覆盖目标「{asset_name}」已变化，请重新查询后确认"
+                "asset_overwrite_target_changed", f"The overwrite target '{asset_name}' in the local global asset library has changed; query again, then confirm"
             )
 
 
@@ -425,13 +425,13 @@ async def _write_from_project(
     if existing is not None and not overwrite:
         raise GlobalAssetConflictError(
             "asset_already_exists",
-            f"本地全局资产库中已存在同名 {resource_type}「{asset_name}」；如需覆盖请传 overwrite=true",
+            f"The local global asset library already has a {resource_type} named '{asset_name}'; pass overwrite=true to overwrite it",
             existing=_serialize(existing, stale_derivatives),
         )
     if overwrite and overwrite_asset_id is not None and (existing is None or existing.id != overwrite_asset_id):
         raise GlobalAssetConflictError(
             "asset_overwrite_target_changed",
-            f"本地全局资产库覆盖目标「{asset_name}」已变化，请重新查询后确认",
+            f"The overwrite target '{asset_name}' in the local global asset library has changed; query again, then confirm",
             existing=_serialize(existing, stale_derivatives) if existing is not None else None,
         )
 
@@ -536,12 +536,12 @@ async def _write_from_project(
                                 raise _LockExistingEntry(concurrent.id) from exc
                             raise GlobalAssetConflictError(
                                 "asset_already_exists",
-                                f"本地全局资产库中已存在同名 {resource_type}「{asset_name}」",
+                                f"The local global asset library already has a {resource_type} named '{asset_name}'",
                                 existing=await _serialize_one(repo, concurrent),
                             ) from exc
                 raise GlobalAssetConflictError(
                     "asset_already_exists",
-                    f"本地全局资产库中已存在同名 {resource_type}「{asset_name}」",
+                    f"The local global asset library already has a {resource_type} named '{asset_name}'",
                 ) from exc
         finally:
             if not committed:
@@ -589,7 +589,7 @@ async def _discard_copied_links(session_factory: AsyncSessionFactory, link_ids: 
                     await session.delete(orphan)
             await session.commit()
     except Exception:
-        logger.warning("应用失败后未能删除复制的关联 %s", link_ids, exc_info=True)
+        logger.warning("Could not delete the copied links %s after the apply failed", link_ids, exc_info=True)
 
 
 async def apply_global_assets_to_project_service(
@@ -602,13 +602,13 @@ async def apply_global_assets_to_project_service(
     change_source: ProjectChangeSource = "worker",
 ) -> dict[str, Any]:
     if conflict_policy not in {"skip", "overwrite", "rename"}:
-        raise GlobalAssetInvalidError("asset_invalid_conflict_policy", f"不支持的冲突策略: {conflict_policy}")
+        raise GlobalAssetInvalidError("asset_invalid_conflict_policy", f"Unsupported conflict policy: {conflict_policy}")
     deduped_ids = list(dict.fromkeys(asset_ids))
 
     try:
         project = await asyncio.to_thread(project_manager.load_project, target_project)
     except FileNotFoundError as exc:
-        raise GlobalAssetNotFoundError("project_not_found", f"目标项目 '{target_project}' 不存在") from exc
+        raise GlobalAssetNotFoundError("project_not_found", f"Target project '{target_project}' does not exist") from exc
 
     succeeded: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []

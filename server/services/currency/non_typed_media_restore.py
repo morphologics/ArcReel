@@ -74,7 +74,7 @@ def _sync_grid_record(
     on_commit: Callable[[], None] | None = None,
     on_miss: Callable[[], None] | None = None,
 ) -> None:
-    """还原联合图后复位宫格记录：内容已换回历史版本，旧的落格结果不再对应当前图。"""
+    """Reset the grid record after restoring a combined image: the content is back to a historical version, so the old split result no longer matches the current image."""
     manager = GridManager(project_path)
     manager.update_formal(
         resource_id,
@@ -235,7 +235,7 @@ async def _locate_version_work_file(
     resource_id: str,
     version: int,
 ) -> tuple[Path, str | None]:
-    """定位待还原快照，调用方在取回与整个还原期间登记使用。"""
+    """Locate the snapshot to restore; the caller registers its use while fetching it and for the whole restore."""
 
     def _locate() -> tuple[Path, str | None]:
         project_path = project_manager.get_project_path(project_name)
@@ -259,7 +259,7 @@ async def restore_non_typed_media_resource(
     queue: GenerationQueue | None = None,
     user_id: str = DEFAULT_USER_ID,
 ) -> dict[str, Any]:
-    """把一个非 typed 媒体资源切回指定历史版本。"""
+    """Switch one non-typed media resource back to a given historical version."""
     if resource_type not in NON_TYPED_RESTORABLE_RESOURCE_TYPES:
         raise BadRequestError("unsupported_resource_type", resource_type=resource_type)
 
@@ -323,7 +323,7 @@ async def restore_non_typed_media_resource(
                         raise ConflictError("grid_generation_in_progress", grid_id=resource_id)
                     return await run_sync_transaction(_sync)
     except ValueError as exc:
-        logger.warning("版本还原请求非法: %s", exc)
+        logger.warning("Invalid version restore request: %s", exc)
         raise BadRequestError("request_invalid") from exc
 
 

@@ -78,7 +78,7 @@ SCRIPT_PLAN_PRODUCT_FILENAMES = tuple(
 
 
 def episode_drafts_relpath(episode: int) -> str:
-    """该集 script_plan 草稿目录相对项目根的路径 ``drafts/episode_N``。"""
+    """Path of the episode's script_plan draft directory relative to the project root: ``drafts/episode_N``."""
     return f"drafts/episode_{episode}"
 
 

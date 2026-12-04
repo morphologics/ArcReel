@@ -581,10 +581,10 @@ def collect_asset_sheet_statuses(
     episode_id: int | None = None,
     include_derivative_references: bool = False,
 ) -> tuple[list[AssetSheetUnit], list[dict[str, Any]]]:
-    """统一读取项目（或指定集/类型）资产图状态与可选衍生引用标记，供 Web 路由与 Agent 工具共用。
+    """Read the asset-sheet state of a project (or a given episode / type) and the optional derivative-reference flags, shared by the Web routes and the Agent tools.
 
-    产物清单不可读时（:class:`ArtifactManifestError`）不抛错，按契约将各资产报告为 ``blocked``；
-    ``include_derivative_references=True`` 时保留三态 ``referenced``（已引用 / 确认未引用 / 剧本未读全为 ``None``）。
+    When the artifact manifest is unreadable (:class:`ArtifactManifestError`) it does not raise; per the contract every asset is reported as ``blocked``;
+    with ``include_derivative_references=True`` the three-state ``referenced`` is kept (referenced / confirmed unreferenced / all ``None`` when scripts were not read).
     """
 
     project = projects.load_project(project_name)
