@@ -6,7 +6,8 @@ import asyncio
 import contextlib
 import logging
 import os
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 
 from sqlalchemy import event
@@ -26,6 +27,11 @@ logging.getLogger("sqlalchemy.pool.impl").setLevel(logging.CRITICAL)
 
 
 logger = logging.getLogger(__name__)
+
+#: A callable opening an ``AsyncSession`` context (an ``async_sessionmaker`` or a test factory). YouReel fork: upstream
+#: added this alias with its lazy-engine refactor (9d0b2f5ae, not taken); 0.39 code taken by the fork types its
+#: session factories with it, so only the alias is carried here.
+type AsyncSessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
 _SQLITE_SIDECAR_SUFFIXES = ("-wal", "-shm")
 _LEGACY_SQLITE_DB_NAME = ".arcreel.db"
