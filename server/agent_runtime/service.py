@@ -33,6 +33,16 @@ from fastapi.sse import ServerSentEvent
 from lib.agent.agent_profile import agent_profile_dir
 from lib.agent.profile_frontmatter import FrontmatterError, parse_profile_metadata
 from lib.agent.profile_manifest import VALID_CONTENT_MODES
+from lib.agent.session_config import (
+    AgentSessionConfig,
+    MissingAgentCredentialError,
+    evaluate_agent_model_capability,
+    resolve_agent_session_defaults,
+    resolve_switch_target,
+    save_agent_session_defaults,
+)
+from lib.config.repository import SystemSettingRepository
+from lib.db.repositories.agent_credential_repo import AgentCredentialRepository
 from lib.i18n import DEFAULT_LOCALE
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
@@ -59,7 +69,7 @@ from server.agent_runtime.session_branch import (
     SessionBranchError,
     SessionBranchService,
 )
-from server.agent_runtime.session_manager import SessionManager
+from server.agent_runtime.session_manager import SessionBusyError, SessionManager
 from server.agent_runtime.session_store import SessionMetaStore
 
 
@@ -175,6 +185,68 @@ class AssistantService:
                 interrupted_count,
             )
 
+    def _db_session_factory(self):
+        return getattr(self.meta_store, "_session_factory", None)
+
+    async def _ensure_session_config_initialized(self, meta: SessionMeta) -> SessionMeta:
+        """缺少配置字段的历史老会话首次恢复时按当前可解析默认初始化一次，不回写新会话默认。"""
+        if meta.credential_id is not None or meta.model is not None or meta.reasoning_effort is not None:
+            return meta
+        factory = self._db_session_factory()
+        if factory is None or not hasattr(self.meta_store, "update_config"):
+            return meta
+        async with factory() as db:
+            defaults, _cap, _cred = await resolve_agent_session_defaults(db)
+        if defaults.is_uninitialized:
+            return meta
+        await self.meta_store.update_config(
+            meta.id,
+            credential_id=defaults.credential_id,
+            model=defaults.model,
+            reasoning_effort=defaults.reasoning_effort,
+            only_if_uninitialized=True,
+        )
+        fresh = await self.meta_store.get(meta.id)
+        return fresh or meta
+
+    async def _require_session_credential_exists(self, meta: SessionMeta) -> None:
+        """若会话绑定了凭证但凭证已被删除，立即阻断发送并引导用户重选。"""
+        if meta.credential_id is None:
+            return
+        factory = self._db_session_factory()
+        if factory is None:
+            return
+        async with factory() as db:
+            cred = await AgentCredentialRepository(db).get(meta.credential_id)
+        if cred is None:
+            raise MissingAgentCredentialError(meta.credential_id)
+
+    async def _enrich_sessions(self, sessions: list[SessionMeta]) -> list[SessionMeta]:
+        if not sessions:
+            return sessions
+        factory = self._db_session_factory()
+        if factory is None:
+            return sessions
+        async with factory() as db:
+            creds = {c.id: c for c in await AgentCredentialRepository(db).list_for_user()}
+            settings = await SystemSettingRepository(db).get_all()
+        enriched: list[SessionMeta] = []
+        for meta in sessions:
+            cred = creds.get(meta.credential_id) if meta.credential_id is not None else None
+            missing = meta.credential_id is not None and cred is None
+            cap = evaluate_agent_model_capability(None if missing else cred, None if missing else meta.model, settings)
+            enriched.append(
+                meta.model_copy(
+                    update={
+                        "credential_missing": missing,
+                        "reasoning_efforts_known": False if missing else cap.reasoning_efforts_known,
+                        "allowed_reasoning_efforts": list(cap.allowed_reasoning_efforts),
+                        "hide_reasoning_effort": False if missing else cap.hide_reasoning_effort,
+                    }
+                )
+            )
+        return enriched
+
     async def list_sessions(
         self,
         project_name: str | None = None,
@@ -185,7 +257,7 @@ class AssistantService:
         """List sessions, injecting SDK summary as title when available."""
         sessions = await self.meta_store.list(project_name=project_name, status=status, limit=limit, offset=offset)
         if not sessions or not project_name:
-            return sessions
+            return await self._enrich_sessions(sessions)
 
         project_cwd = str(self.layout.projects_dir / project_name)
         sdk_sessions: list[Any] = []
@@ -198,7 +270,7 @@ class AssistantService:
                     "SDK list_sessions_from_store failed, titles will be empty",
                     exc_info=True,
                 )
-                return sessions
+                return await self._enrich_sessions(sessions)
         elif sdk_list_sessions is not None:
             try:
                 sdk_sessions = await asyncio.to_thread(
@@ -206,21 +278,25 @@ class AssistantService:
                 )
             except Exception:
                 logger.warning("SDK list_sessions failed, titles will be empty", exc_info=True)
-                return sessions
+                return await self._enrich_sessions(sessions)
         else:
-            return sessions
+            return await self._enrich_sessions(sessions)
 
         summary_map = {s.session_id: s.summary for s in sdk_sessions}
-        return [SessionMeta(**{**s.model_dump(), "title": summary_map.get(s.id, s.title)}) for s in sessions]
+        titled = [s.model_copy(update={"title": summary_map.get(s.id, s.title)}) for s in sessions]
+        return await self._enrich_sessions(titled)
 
     async def get_session(self, session_id: str) -> SessionMeta | None:
         """Get session by ID."""
         meta = await self.meta_store.get(session_id)
-        if meta and session_id in self.session_manager.sessions:
+        if meta is None:
+            return None
+        meta = await self._ensure_session_config_initialized(meta)
+        if session_id in self.session_manager.sessions:
             # Update status from live session
             managed = self.session_manager.sessions[session_id]
-            meta = SessionMeta(**{**meta.model_dump(), "status": managed.status})
-        return meta
+            meta = meta.model_copy(update={"status": managed.status})
+        return (await self._enrich_sessions([meta]))[0]
 
     async def delete_session(self, session_id: str) -> bool:
         """Delete session and cleanup."""
@@ -291,6 +367,12 @@ class AssistantService:
         images: list["ImageAttachment"] | None = None,
         locale: str = DEFAULT_LOCALE,
         client_key: str | None = None,
+        credential_id_provided: bool = False,
+        credential_id: int | None = None,
+        model_provided: bool = False,
+        model: str | None = None,
+        reasoning_effort_provided: bool = False,
+        reasoning_effort: str | None = None,
     ) -> dict[str, Any]:
         """Unified send: create new session or send to existing one.
 
@@ -317,6 +399,8 @@ class AssistantService:
                     raise SessionSupersededError(
                         f"session {session_id} has already been superseded by {meta.superseded_by}"
                     )
+                meta = await self._ensure_session_config_initialized(meta)
+                await self._require_session_credential_exists(meta)
                 prompt = self._prepare_content(content, images)
                 # Lazy generation of an old session comes first: ensures this message comes after the history rebuilt
                 # by replay.
@@ -334,7 +418,19 @@ class AssistantService:
             return self._accepted_response(session_id, accepted)
         # New session
         if not client_key:
-            return await self._create_new_session(project_name, content, images, locale, client_key)
+            return await self._create_new_session(
+                project_name,
+                content,
+                images,
+                locale,
+                client_key,
+                credential_id_provided=credential_id_provided,
+                credential_id=credential_id,
+                model_provided=model_provided,
+                model=model,
+                reasoning_effort_provided=reasoning_effort_provided,
+                reasoning_effort=reasoning_effort,
+            )
 
         existing = await self._find_accepted_new_session(client_key, project_name)
         if existing is not None:
@@ -349,7 +445,19 @@ class AssistantService:
             existing = await self._find_accepted_new_session(client_key, project_name)
             if existing is not None:
                 return existing
-            result = await self._create_new_session(project_name, content, images, locale, client_key)
+            result = await self._create_new_session(
+                project_name,
+                content,
+                images,
+                locale,
+                client_key,
+                credential_id_provided=credential_id_provided,
+                credential_id=credential_id,
+                model_provided=model_provided,
+                model=model,
+                reasoning_effort_provided=reasoning_effort_provided,
+                reasoning_effort=reasoning_effort,
+            )
             self._record_new_session_client_key(client_key, result["session_id"])
             return result
 
@@ -423,6 +531,35 @@ class AssistantService:
         while len(self._new_session_client_keys) > self._new_session_client_keys_max:
             self._new_session_client_keys.popitem(last=False)
 
+    async def _resolve_new_session_config(
+        self,
+        *,
+        credential_id_provided: bool,
+        credential_id: int | None,
+        model_provided: bool,
+        model: str | None,
+        reasoning_effort_provided: bool,
+        reasoning_effort: str | None,
+    ) -> AgentSessionConfig:
+        factory = self._db_session_factory()
+        if factory is None:
+            return AgentSessionConfig(credential_id=credential_id, model=model)
+        async with factory() as db:
+            defaults, _cap, _cred = await resolve_agent_session_defaults(db)
+            if not (credential_id_provided or model_provided or reasoning_effort_provided):
+                return defaults
+            resolved = await resolve_switch_target(
+                db,
+                defaults,
+                credential_id_provided=credential_id_provided,
+                credential_id=credential_id,
+                model_provided=model_provided,
+                model=model,
+                reasoning_effort_provided=reasoning_effort_provided,
+                reasoning_effort=reasoning_effort,
+            )
+            return resolved.config
+
     async def _create_new_session(
         self,
         project_name: str,
@@ -430,17 +567,35 @@ class AssistantService:
         images: list["ImageAttachment"] | None,
         locale: str,
         client_key: str | None,
+        *,
+        credential_id_provided: bool = False,
+        credential_id: int | None = None,
+        model_provided: bool = False,
+        model: str | None = None,
+        reasoning_effort_provided: bool = False,
+        reasoning_effort: str | None = None,
     ) -> dict[str, Any]:
         """Actually create the new session and deliver the first message, without the client_key idempotency mapping
         bookkeeping.
         """
         prompt = self._prepare_content(content, images)
+        config = await self._resolve_new_session_config(
+            credential_id_provided=credential_id_provided,
+            credential_id=credential_id,
+            model_provided=model_provided,
+            model=model,
+            reasoning_effort_provided=reasoning_effort_provided,
+            reasoning_effort=reasoning_effort,
+        )
         new_sdk_session_id = await self.session_manager.send_new_session(
             project_name,
             prompt,
             locale=locale,
             user_entry=self._build_user_log_entry(prompt),
             client_key=client_key,
+            credential_id=config.credential_id,
+            model=config.model,
+            reasoning_effort=config.reasoning_effort,
         )
         managed = self.session_manager.sessions.get(new_sdk_session_id)
         entry = managed.initial_user_log_entry if managed is not None else None
@@ -557,6 +712,8 @@ class AssistantService:
         # No new messages are accepted between the queue check and branch publication: an interrupt only stops the
         # current turn, queued messages would go on running, and the branch would not have them either
         async with self._admission_locks.lock_for(session_id):
+            meta = await self._ensure_session_config_initialized(meta)
+            await self._require_session_credential_exists(meta)
             if self.session_manager.get_queued_messages_snapshot(session_id):
                 raise QueuedMessagesPendingError(f"session {session_id} has queued messages")
 
@@ -731,8 +888,92 @@ class AssistantService:
             meta = await self.meta_store.get(session_id)
             if meta is None or meta.project_name != project_name:
                 raise FileNotFoundError(f"session not found: {session_id}")
+            meta = await self._ensure_session_config_initialized(meta)
+            await self._require_session_credential_exists(meta)
             queued = await self.session_manager.resend_queued_message(session_id, message_id, meta=meta, locale=locale)
         return {"session_id": session_id, "id": message_id, "queued_message": queued.to_payload()}
+
+    async def update_session_config(
+        self,
+        project_name: str,
+        session_id: str,
+        *,
+        credential_id_provided: bool = False,
+        credential_id: int | None = None,
+        model_provided: bool = False,
+        model: str | None = None,
+        reasoning_effort_provided: bool = False,
+        reasoning_effort: str | None = None,
+        locale: str = DEFAULT_LOCALE,
+    ) -> dict[str, Any]:
+        """空闲串行切换会话的凭证、主对话模型与推理强度，并同步更新后续新会话默认配置。"""
+        await asyncio.to_thread(self.pm.get_project_path, project_name)
+        async with self._admission_locks.lock_for(session_id):
+            meta = await self.meta_store.get(session_id)
+            if meta is None or meta.project_name != project_name:
+                raise FileNotFoundError(f"session not found: {session_id}")
+            if meta.superseded_by is not None:
+                raise SessionSupersededError(
+                    f"session {session_id} has already been superseded by {meta.superseded_by}"
+                )
+            live_status = await self.session_manager.get_status(session_id) or meta.status
+            if live_status == "running":
+                raise SessionBusyError(f"session {session_id} is running")
+            if self.session_manager.get_queued_messages_snapshot(session_id):
+                raise SessionBusyError(f"session {session_id} has queued messages")
+            if await self.session_manager.get_pending_questions_snapshot(session_id):
+                raise SessionBusyError(f"session {session_id} has pending questions")
+
+            meta = await self._ensure_session_config_initialized(meta)
+            factory = self._db_session_factory()
+            assert factory is not None
+            async with factory() as db:
+                resolved = await resolve_switch_target(
+                    db,
+                    AgentSessionConfig(
+                        credential_id=meta.credential_id,
+                        model=meta.model,
+                        reasoning_effort=meta.reasoning_effort,
+                    ),
+                    credential_id_provided=credential_id_provided,
+                    credential_id=credential_id,
+                    model_provided=model_provided,
+                    model=model,
+                    reasoning_effort_provided=reasoning_effort_provided,
+                    reasoning_effort=reasoning_effort,
+                )
+
+            extra_broadcast = {
+                "credential_missing": False,
+                "reasoning_efforts_known": resolved.capability.reasoning_efforts_known,
+                "allowed_reasoning_efforts": list(resolved.capability.allowed_reasoning_efforts),
+                "hide_reasoning_effort": resolved.capability.hide_reasoning_effort,
+            }
+            switch_mode = await self.session_manager.switch_session_config(
+                session_id,
+                meta,
+                target_credential_id=resolved.config.credential_id,
+                target_model=resolved.config.model,
+                target_reasoning_effort=resolved.config.reasoning_effort,
+                locale=locale,
+                extra_broadcast=extra_broadcast,
+            )
+
+            async with factory() as db:
+                await save_agent_session_defaults(db, resolved.config)
+                await db.commit()
+
+            updated = await self.get_session(session_id)
+            assert updated is not None
+            return {
+                "session": updated.model_dump(),
+                "switch_mode": switch_mode,
+                "reasoning_efforts_known": resolved.capability.reasoning_efforts_known,
+                "allowed_reasoning_efforts": list(resolved.capability.allowed_reasoning_efforts),
+                "hide_reasoning_effort": resolved.capability.hide_reasoning_effort,
+                "reasoning_effort_reset": resolved.reasoning_effort_reset,
+                "reasoning_effort_reset_from": resolved.reasoning_effort_reset_from,
+            }
 
     async def send_queued_message_now(self, project_name: str, session_id: str, message_id: str) -> dict[str, Any]:
         """Send a queued message immediately: the Agent interrupts the current turn and handles it first.
@@ -922,6 +1163,10 @@ class AssistantService:
                         "question",
                         await self._with_session_metadata(copy.deepcopy(message), session_id=session_id),
                     )
+                    continue
+
+                if msg_type == "session_config":
+                    yield self._sse_event("session_config", {k: v for k, v in message.items() if k != "type"})
                     continue
 
                 if msg_type == "runtime_status":

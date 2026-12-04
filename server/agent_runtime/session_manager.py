@@ -14,8 +14,10 @@ from pathlib import Path
 from typing import Any, ClassVar, Literal, Optional
 from uuid import uuid4
 
+from arcreel_catalog_core import ReasoningEffort
 from lib.agent.agent_memory_paths import project_memory_dir
 from lib.agent.credential_tiers import AgentPricing
+from lib.agent.session_config import MissingAgentCredentialError
 from lib.db.base import DEFAULT_USER_ID
 from lib.i18n import DEFAULT_LOCALE
 from lib.infra.data_root_layout import DataRootLayout
@@ -122,6 +124,17 @@ class QueuedMessageNotFoundError(Exception):
 
 class QueuedMessageWithdrawalPendingError(Exception):
     """A withdrawal of the same queued message is still waiting for the CLI's reply."""
+
+
+class SessionBusyError(RuntimeError):
+    """会话正在运行、有排队消息或有待回答问题，当前不允许切换模型/凭证/推理强度。"""
+
+
+class SessionConfigSwitchError(RuntimeError):
+    """会话配置切换（如热切模型）失败，已保留原状态。"""
+
+
+SwitchMode = Literal["hot", "reconnect", "noop"]
 
 
 WithdrawalOutcome = Literal["withdrawn", "accepted"]
@@ -353,6 +366,9 @@ class ManagedSession:
     # tier binding at that time: this connection's turns are priced by it (docs/adr/0017, 0102). When falling back to
     # system settings these are defaults (no credential, multiplier 1, no binding).
     agent_pricing: AgentPricing = field(default_factory=AgentPricing)
+    credential_id: int | None = None
+    model: str | None = None
+    reasoning_effort: ReasoningEffort | None = None
     # Usage metering for this connection: the diff baseline between in-stream requests and model_usage
     # (docs/adr/0102).
     usage_meter: TurnUsageMeter = field(default_factory=lambda: TurnUsageMeter(resumed=False))
@@ -388,6 +404,7 @@ class ManagedSession:
         "log_entry",
         "log_turn_complete",
         "queued_message",
+        "session_config",
     }
 
     def enter_running(self) -> bool:
@@ -564,6 +581,13 @@ class ManagedSession:
                 raise cmd.error
         finally:
             self._interrupting = False
+
+    async def send_set_model(self, model: str | None) -> None:
+        cmd = SessionCommand(type="set_model", model=model)
+        await self.actor.enqueue(cmd)
+        await cmd.done.wait()
+        if cmd.error is not None:
+            raise cmd.error
 
     async def send_disconnect(self) -> None:
         cmd = SessionCommand(type="disconnect", interrupt_first=self.status == "running")
@@ -770,6 +794,9 @@ class SessionManager:
         locale: str = DEFAULT_LOCALE,
         stderr: Callable[[str], None] | None = None,
         session_id: str | None = None,
+        credential_id: int | None = None,
+        model: str | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
     ) -> Any:
         """Delegates to ``OptionsAssembler.build`` -- SessionManager no longer builds options and hooks directly, it
         only calls the assembler; credential injection, prompt assembly and the hook factory are all owned by the
@@ -782,6 +809,9 @@ class SessionManager:
             locale=locale,
             stderr=stderr,
             session_id=session_id,
+            credential_id=credential_id,
+            model=model,
+            reasoning_effort=reasoning_effort,
         )
 
     def _build_session_store(self):
@@ -922,6 +952,9 @@ class SessionManager:
         locale: str = DEFAULT_LOCALE,
         user_entry: dict[str, Any] | None = None,
         client_key: str | None = None,
+        credential_id: int | None = None,
+        model: str | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
     ) -> str:
         """Create a new session via send-first: start actor, send query, wait for sdk_session_id.
 
@@ -952,7 +985,13 @@ class SessionManager:
                 can_use_tool=await self._build_can_use_tool_callback(temp_id, managed_ref),
                 locale=locale,
                 stderr=startup_stderr,
+                credential_id=credential_id,
+                model=model,
+                reasoning_effort=reasoning_effort,
             )
+        except MissingAgentCredentialError:
+            startup_stderr.stop()
+            raise
         except Exception as exc:
             sdk_stderr = startup_stderr.render()
             startup_stderr.stop()
@@ -968,12 +1007,17 @@ class SessionManager:
             on_command_lifecycle=self._make_command_lifecycle_callback(managed_ref),
         )
 
+        pricing = agent_pricing_of(options)
+        effective_credential_id = credential_id if credential_id is not None else pricing.credential_id
         managed = ManagedSession(
             session_id=temp_id,
             actor=actor,
             status="running",
             project_name=project_name,
-            agent_pricing=agent_pricing_of(options),
+            agent_pricing=pricing,
+            credential_id=effective_credential_id,
+            model=model,
+            reasoning_effort=reasoning_effort,
         )
         if user_entry is not None:
             managed.pending_initial_user_entry = {"entry": user_entry, "client_key": client_key}
@@ -1366,7 +1410,13 @@ class SessionManager:
                 locale=locale,
                 stderr=startup_stderr,
                 session_id=None if resumable else meta.id,
+                credential_id=meta.credential_id,
+                model=meta.model,
+                reasoning_effort=meta.reasoning_effort,
             )
+        except MissingAgentCredentialError:
+            startup_stderr.stop()
+            raise
         except Exception as exc:
             sdk_stderr = startup_stderr.render()
             startup_stderr.stop()
@@ -1385,12 +1435,17 @@ class SessionManager:
         resumed_status: SessionStatus = (
             meta.status if meta.status in ("idle", "running", "interrupted", "error", "closed") else "idle"
         )
+        pricing = agent_pricing_of(options)
+        effective_credential_id = meta.credential_id if meta.credential_id is not None else pricing.credential_id
         managed = ManagedSession(
             session_id=meta.id,
             actor=actor,
             status=resumed_status,
             project_name=meta.project_name,
-            agent_pricing=agent_pricing_of(options),
+            agent_pricing=pricing,
+            credential_id=effective_credential_id,
+            model=meta.model,
+            reasoning_effort=meta.reasoning_effort,
             # The CLI of a resumed session carries the earlier cumulative usage; the diff starts from the first result
             # after resuming
             usage_meter=TurnUsageMeter(resumed=resumable),
@@ -1815,6 +1870,155 @@ class SessionManager:
             queued.cli_uuid = str(uuid4())
             await self._deliver_queued_message(managed, queued, on_failure=_back_to_unsent)
         return queued
+
+    def _assert_idle_for_config_switch(self, session_id: str, meta: SessionMeta) -> ManagedSession | None:
+        managed = self.sessions.get(session_id)
+        status = managed.status if managed is not None else meta.status
+        if status == "running":
+            raise SessionBusyError(f"session {session_id} is running")
+        if managed is not None and (managed.queued_messages or managed.pending_questions):
+            raise SessionBusyError(f"session {session_id} has queued messages or pending questions")
+        return managed
+
+    def _broadcast_session_config(
+        self,
+        session_id: str,
+        *,
+        credential_id: int | None,
+        model: str | None,
+        reasoning_effort: ReasoningEffort | None,
+        switch_mode: SwitchMode,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        managed = self.sessions.get(session_id)
+        channel = managed.channel if managed is not None else self._channels.get(session_id)
+        if channel is None:
+            return
+        payload: dict[str, Any] = {
+            "type": "session_config",
+            "session_id": session_id,
+            "credential_id": credential_id,
+            "model": model,
+            "reasoning_effort": reasoning_effort,
+            "switch_mode": switch_mode,
+        }
+        if extra:
+            payload.update(extra)
+        channel.broadcast(payload)
+
+    async def switch_session_config(
+        self,
+        session_id: str,
+        meta: SessionMeta,
+        *,
+        target_credential_id: int | None,
+        target_model: str | None,
+        target_reasoning_effort: ReasoningEffort | None,
+        locale: str = DEFAULT_LOCALE,
+        extra_broadcast: dict[str, Any] | None = None,
+    ) -> SwitchMode:
+        """空闲串行切换会话凭证、主对话模型或推理强度。
+
+        - 同凭证且生效推理强度不变时：常驻会话经 SDK ``set_model()`` 热切；失败保留旧状态。
+        - 推理强度变更或跨凭证切换时：常驻会话断开旧子进程并经 ``resume`` 重连；重连失败
+          保留旧持久化状态，新子进程不会替换旧元数据。
+        - 冷会话（无活跃子进程）：直接持久化新配置，下轮发送前经 ``resume`` 按新配置连接。
+        """
+        managed = self._assert_idle_for_config_switch(session_id, meta)
+
+        if managed is not None and session_id not in self._disconnecting and not managed.actor_exited:
+            same_cred = target_credential_id == managed.credential_id
+            same_effort = target_reasoning_effort == managed.reasoning_effort
+            if same_cred and same_effort:
+                async with managed.send_lock:
+                    if managed.status == "running" or managed.queued_messages or managed.pending_questions:
+                        raise SessionBusyError(f"session {session_id} became busy before switch")
+                    if target_model != managed.model:
+                        try:
+                            await managed.send_set_model(target_model)
+                        except Exception as exc:
+                            raise SessionConfigSwitchError(redact_diagnostic_text(exc)) from exc
+                        managed.model = target_model
+                        mode: SwitchMode = "hot"
+                    else:
+                        mode = "noop"
+                await self.meta_store.update_config(
+                    session_id,
+                    credential_id=target_credential_id,
+                    model=target_model,
+                    reasoning_effort=target_reasoning_effort,
+                )
+                self._broadcast_session_config(
+                    session_id,
+                    credential_id=target_credential_id,
+                    model=target_model,
+                    reasoning_effort=target_reasoning_effort,
+                    switch_mode=mode,
+                    extra=extra_broadcast,
+                )
+                return mode
+
+            await self._evict_one(managed, reason="session config changed")
+            preview_meta = meta.model_copy(
+                update={
+                    "credential_id": target_credential_id,
+                    "model": target_model,
+                    "reasoning_effort": target_reasoning_effort,
+                }
+            )
+            while True:
+                lock = self._connect_locks.setdefault(session_id, asyncio.Lock())
+                async with lock:
+                    if self._connect_locks.get(session_id) is not lock:
+                        continue
+                    reconnected = await self._connect_resumed_session(
+                        session_id, meta=preview_meta, locale=locale, resumable=True
+                    )
+                    break
+            try:
+                await self.meta_store.update_config(
+                    session_id,
+                    credential_id=target_credential_id,
+                    model=target_model,
+                    reasoning_effort=target_reasoning_effort,
+                )
+            except BaseException:
+                await self._evict_one(reconnected, reason="session config persist failed")
+                raise
+            self._broadcast_session_config(
+                session_id,
+                credential_id=target_credential_id,
+                model=target_model,
+                reasoning_effort=target_reasoning_effort,
+                switch_mode="reconnect",
+                extra=extra_broadcast,
+            )
+            return "reconnect"
+
+        if managed is not None and managed.actor_exited:
+            await self._evict_one(managed)
+
+        changed = (
+            target_credential_id != meta.credential_id
+            or target_model != meta.model
+            or target_reasoning_effort != meta.reasoning_effort
+        )
+        await self.meta_store.update_config(
+            session_id,
+            credential_id=target_credential_id,
+            model=target_model,
+            reasoning_effort=target_reasoning_effort,
+        )
+        mode = "reconnect" if changed else "noop"
+        self._broadcast_session_config(
+            session_id,
+            credential_id=target_credential_id,
+            model=target_model,
+            reasoning_effort=target_reasoning_effort,
+            switch_mode=mode,
+            extra=extra_broadcast,
+        )
+        return mode
 
     async def interrupt_session(self, session_id: str) -> SessionStatus:
         """Interrupt a running session via the actor."""
@@ -2411,7 +2615,20 @@ class SessionManager:
             if registered:
                 self._channels[sdk_id] = managed.channel
             try:
-                await self.meta_store.create(managed.project_name, sdk_id)
+                if (
+                    managed.credential_id is not None
+                    or managed.model is not None
+                    or managed.reasoning_effort is not None
+                ):
+                    await self.meta_store.create(
+                        managed.project_name,
+                        sdk_id,
+                        credential_id=managed.credential_id,
+                        model=managed.model,
+                        reasoning_effort=managed.reasoning_effort,
+                    )
+                else:
+                    await self.meta_store.create(managed.project_name, sdk_id)
             except BaseException:
                 if registered and self._channels.get(sdk_id) is managed.channel:
                     del self._channels[sdk_id]
