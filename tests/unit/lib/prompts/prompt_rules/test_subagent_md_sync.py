@@ -15,25 +15,20 @@ REPO = Path(__file__).resolve().parents[5]
 #: it into per-episode volume in the episode planning step.
 EPISODE_TARGET_DURATION_READERS = (
     "agent_runtime_profile/.claude/skills/manage-project/SKILL.md",
-    "agent_runtime_profile/.claude/skills/video-workflow/SKILL.narration.md",
-    "agent_runtime_profile/.claude/skills/video-workflow/SKILL.drama.md",
+    "agent_runtime_profile/.claude/skills/video-workflow/SKILL.md",
 )
 
 #: The skill that checks the per-episode target volume before episode planning and writes the field via ``patch_project``.
 EPISODE_TARGET_UNITS_READERS = (
     "agent_runtime_profile/.claude/skills/manage-project/SKILL.md",
-    "agent_runtime_profile/.claude/skills/video-workflow/SKILL.narration.md",
-    "agent_runtime_profile/.claude/skills/video-workflow/SKILL.drama.md",
+    "agent_runtime_profile/.claude/skills/video-workflow/SKILL.md",
 )
 
 #: The episode planning fallback note must mention both fields on the same line, so it does not pass just because the field names appear elsewhere in the file.
 EPISODE_TARGET_FALLBACK_READERS = (
-    "agent_runtime_profile/.claude/references/generation-modes.md",
+    "agent_runtime_profile/.claude/skills/video-workflow/references/generation-modes.md",
     "agent_runtime_profile/.claude/skills/manage-project/SKILL.md",
-    "agent_runtime_profile/.claude/skills/video-workflow/SKILL.narration.md",
-    "agent_runtime_profile/.claude/skills/video-workflow/SKILL.drama.md",
-    "agent_runtime_profile/CLAUDE.narration.md",
-    "agent_runtime_profile/CLAUDE.drama.md",
+    "agent_runtime_profile/.claude/skills/video-workflow/SKILL.md",
 )
 
 
