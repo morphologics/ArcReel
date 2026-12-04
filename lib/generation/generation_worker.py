@@ -537,7 +537,6 @@ class GenerationWorker:
             capacity=self._capacity,
             slots=self._slots,
             stop_event=self._stop_event,
-            reload_limits=lambda: self.reload_limits(),
             provider_projection=provider_projection,
             resume=self._resume,
             # Startup settlement entry point (a public method of the accounting layer). By default uses the same persistence wiring as the queue.

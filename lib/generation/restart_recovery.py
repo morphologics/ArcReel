@@ -104,7 +104,6 @@ class RestartRecovery:
         capacity: CapacityTable,
         slots: SlotTable,
         stop_event: asyncio.Event,
-        reload_limits: Callable[[], Awaitable[None]],
         provider_projection: ProviderProjection,
         resume: VideoResumeRunner,
         settle_interrupted_calls: InterruptedCallSettler,
@@ -113,7 +112,6 @@ class RestartRecovery:
         self._capacity = capacity
         self._slots = slots
         self._stop_event = stop_event
-        self._reload_limits = reload_limits
         self._provider_projection = provider_projection
         self._resume = resume
         self._settle_interrupted_calls = settle_interrupted_calls
@@ -375,8 +373,7 @@ class RestartRecovery:
     ) -> None:
         """Run resume tasks concurrently within the same provider bucket, using phase flags pending/inflight for precise capacity and cancel tracking.
 
-        - ``cap <= 0``: fail-fast mark_failed[resume_unsupported], without entering a ``Semaphore(0)`` deadlock; reload once
-          as a fallback, to avoid misjudging due to capability jitter at startup.
+        - When the capacity for new submissions is 0, already-submitted tasks are resumed serially within this batch.
         - Sub-tasks are pre-registered synchronously by the parent coroutine as PENDING in the occupancy ledger -- avoiding the
           main loop's ``has_room`` seeing occupancy=0 and wrongly assuming capacity before the async ``create_task`` scheduling fires.
         - After a successful sem acquire, ``promote`` flips that occupancy to INFLIGHT (same sub-task, only the flag flips);
@@ -387,12 +384,6 @@ class RestartRecovery:
         remaining = dict(pre_acquired or {})
         try:
             cap = self._capacity.get(provider_id, "video")
-            if cap <= 0:
-                try:
-                    await self._reload_limits()
-                except Exception:
-                    logger.warning("reload_limits fallback failed", exc_info=True)
-                cap = self._capacity.get(provider_id, "video")
             sem = asyncio.Semaphore(max(cap, 1))
 
             async def _run_one(t: dict[str, Any]) -> None:
@@ -406,15 +397,6 @@ class RestartRecovery:
                     if await self._restore_committed(t):
                         return
                     if self._stop_event.is_set() and not accepted_retry:
-                        return
-                    if cap <= 0:
-                        await self._writes.failed(
-                            task_id, encode_failure("resume_unsupported_capacity_zero", provider_id=provider_id)
-                        )
-                        await self._resume.settle_unresumable_call(
-                            t, failure=f"resume unsupported: provider {provider_id} has no video capacity"
-                        )
-                        await cleanup_video_staging(t)
                         return
                     # The occupancy object is constant (the SlotTable reference is not rebuilt by reload), so promote flips PENDING->INFLIGHT directly
                     self._slots.promote(provider_id, "video", task_id)
