@@ -63,7 +63,7 @@ class ProviderModel:
 
     @property
     def pair_key(self) -> str:
-        """Composite key form ``"<provider>/<model>"``, the inverse of ``_split_pair``.
+        """Composite key form ``"<provider>/<model>"``, the inverse of ``split_provider_model_pair``.
 
         The provider fields of the config and payload layers and per-model storage keyed by execution model all use this
         form; writers always build it via this property, so the format is defined in this one place.
@@ -98,7 +98,7 @@ _REFERENCE_SINGLE_MAX_BYTES_KEY = "reference_single_max_bytes"
 VIDEO_MODEL_OVERRIDE_KEY = "video_model_override"
 
 
-def _split_pair(raw: object) -> tuple[str, str] | None:
+def split_provider_model_pair(raw: object) -> tuple[str, str] | None:
     """解析 ``"<provider>/<model>"`` → (provider, model)；不合法返回 None。
 
     provider 或 model 为空/纯空白（如 ``"openai/"`` / ``"/m"``）均视为不合法返回 None，
@@ -116,7 +116,7 @@ def _bare_provider(raw: object) -> str | None:
     """project.json provider 字段的裸供应商覆盖（裸 ``"provider"``，或带尾斜杠缺 model 的脏值如 ``"openai/"``）→ 供应商 id。
 
     完整的 ``"provider/model"``、非字符串与空值为 None。"""
-    if not isinstance(raw, str) or _split_pair(raw) is not None:
+    if not isinstance(raw, str) or split_provider_model_pair(raw) is not None:
         return None
     return raw.strip().rstrip("/").strip() or None
 
@@ -126,7 +126,7 @@ def _parse_project_provider(raw: object) -> tuple[str, str] | None:
 
     运行时不按目录推荐补全裸供应商（docs/adr/0099）：存量裸供应商由 v19→v20 项目迁移固化为
     ``provider/model``。供没有配置库会话的同步路径使用。"""
-    return _split_pair(raw)
+    return split_provider_model_pair(raw)
 
 
 def _reject_bare_builtin_provider(provider: str, media_type: str) -> None:
@@ -289,7 +289,7 @@ def payload_video_model_override(payload: dict | None) -> ProviderModel | None:
     (queue placement, quotes, validation, execution) uses it in place of the configured layers, through the same
     capability gate.
     """
-    pair = _split_pair((payload or {}).get(VIDEO_MODEL_OVERRIDE_KEY))
+    pair = split_provider_model_pair((payload or {}).get(VIDEO_MODEL_OVERRIDE_KEY))
     return ProviderModel(*pair) if pair else None
 
 
@@ -309,7 +309,7 @@ def payload_video_pinned_pair(
         (generation_type,) if generation_type is not None else get_args(VideoGenerationType)
     )
     for candidate in candidates:
-        pair = _split_pair(payload.get(f"video_provider_{candidate}"))
+        pair = split_provider_model_pair(payload.get(f"video_provider_{candidate}"))
         if pair is not None:
             return candidate, pair
     return None
@@ -972,22 +972,17 @@ class ConfigResolver:
                 raw = project.get(project_key)
                 provider = _bare_provider(raw)
                 if provider is None:
-                    pair = _split_pair(raw)
+                    pair = split_provider_model_pair(raw)
                     if pair is not None:
                         return pair
                     continue
                 _reject_bare_builtin_provider(provider, keys.media_type)
         settings = await svc.get_all_settings()
-        if keys.global_bucket_key is not None:
-            raw = settings.get(keys.global_bucket_key, "")
-            if "/" in raw:
-                provider_id, model_id = raw.split("/", 1)
-                return provider_id, model_id
-        if keys.global_default_key is not None:
-            raw = settings.get(keys.global_default_key, "")
-            if "/" in raw:
-                provider_id, model_id = raw.split("/", 1)
-                return provider_id, model_id
+        for key in (keys.global_bucket_key, keys.global_default_key):
+            if key is not None:
+                pair = split_provider_model_pair(settings.get(key))
+                if pair is not None:
+                    return pair
         if require_fallback_allowed:
             from lib.config.recommended_models import FROZEN_SETTING_KEY
 

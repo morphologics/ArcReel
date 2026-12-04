@@ -65,7 +65,9 @@ class _FakeTextBackend:
 
 
 async def _fake_create_backend(*args, **kwargs):
-    return _FakeTextBackend(), SimpleNamespace(provider_id="fake", max_output_tokens=None, is_custom=False)
+    return _FakeTextBackend(), SimpleNamespace(
+        provider_id="fake", max_output_tokens=None, is_custom=False, reasoning_effort=None
+    )
 
 
 def _img_bytes(fmt="JPEG", color=(255, 0, 0)):
@@ -2198,6 +2200,24 @@ class TestFilesUnexpectedErrorsMapTo500:
         after = pm.load_project("demo")
         assert after["style_image"].startswith("style_reference")
         assert after["style_description"] == ""
+
+    def test_upload_style_image_unsupported_reasoning_keeps_the_picture_pending(self, tmp_path, monkeypatch):
+        """A text model that rejects the configured reasoning effort does not block setting the picture (our design:
+        the analysis stays pending), adapted from upstream 58043b22f, which expects a 422 there."""
+        from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
+
+        async def reject_model(*args, **kwargs):
+            raise UnsupportedReasoningEffortError(effort="high", endpoint="openai-chat", supported=("low", "medium"))
+
+        client, _ = _client(monkeypatch, tmp_path)
+        monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", reject_model)
+        with client:
+            response = client.post(
+                "/api/v1/projects/demo/style-image",
+                files={"file": ("style.jpg", _img_bytes("JPEG"), "image/jpeg")},
+            )
+        assert response.status_code == 200, response.text
+        assert response.json()["style_analysis"] == "pending"
 
     def test_upload_style_image_without_text_provider_keeps_the_picture_pending(self, tmp_path, monkeypatch):
         """No text provider configured: the picture is set, the old style cleared, the analysis waits for generation."""

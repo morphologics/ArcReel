@@ -143,6 +143,8 @@ PROVIDER_ASSET_FAILURE_CODES: frozenset[str] = frozenset(
 # in the DB; the key resolves to zh/en/vi templates rendered at read time.
 FAILURE_CODE_KEYS: dict[str, str] = {
     "submit_gateway_ambiguous": "submit_gateway_ambiguous",
+    "reasoning_effort_unsupported_with_allowed": "reasoning_effort_unsupported_with_allowed",
+    "reasoning_effort_unsupported_none": "reasoning_effort_unsupported_none",
     "text_wait_timeout": "text_wait_timeout",
     "text_default_model_not_set": "text_default_model_not_set",
     "audio_default_model_not_set": "audio_default_model_not_set",

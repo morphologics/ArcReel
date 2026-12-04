@@ -27,6 +27,7 @@ from lib.agent.profile_manifest import ContentMode
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver, active_artifact_currency_resolver
 from lib.backends.http_status_errors import TextWaitTimeout
 from lib.backends.text_backends.base import TextOutputTruncatedError
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import (
     ConfigResolver,
@@ -636,6 +637,10 @@ def no_available_provider_problem(exc: NoAvailableProviderError) -> ToolProblem:
     )
 
 
+def unsupported_reasoning_effort_problem(exc: UnsupportedReasoningEffortError) -> ToolProblem:
+    return ToolProblem(exc.code, str(exc), action=GenerationAction.CONFIGURE_DEFAULT_MODEL, params=dict(exc.params))
+
+
 def model_not_in_catalog_problem(exc: ModelNotInCatalogError) -> ToolProblem:
     """The referenced built-in model is no longer in the provider's list: reuses the stable code and params of task
     failure; the way out is to reselect the model (go configure providers).
@@ -722,6 +727,8 @@ async def _run_text_generation(
         return ToolOutcome(problem=ToolProblem("generation_refused", str(exc)))
     except NoAvailableProviderError as exc:
         return ToolOutcome(problem=no_available_provider_problem(exc))
+    except UnsupportedReasoningEffortError as exc:
+        return ToolOutcome(problem=unsupported_reasoning_effort_problem(exc))
     except ModelNotInCatalogError as exc:
         return ToolOutcome(problem=model_not_in_catalog_problem(exc))
     except Exception as exc:
@@ -2798,6 +2805,8 @@ async def _execute_plan_episodes(
             outcome = ToolOutcome(problem=ToolProblem(exc.code, str(exc)))
         except NoAvailableProviderError as exc:
             outcome = ToolOutcome(problem=no_available_provider_problem(exc))
+        except UnsupportedReasoningEffortError as exc:
+            outcome = ToolOutcome(problem=unsupported_reasoning_effort_problem(exc))
         except ModelNotInCatalogError as exc:
             outcome = ToolOutcome(problem=model_not_in_catalog_problem(exc))
         except NoCutPointError as exc:
@@ -3114,6 +3123,8 @@ async def _draft_replan_window(
             outcome = ToolOutcome(problem=ToolProblem(exc.code, str(exc)))
         except NoAvailableProviderError as exc:
             outcome = ToolOutcome(problem=no_available_provider_problem(exc))
+        except UnsupportedReasoningEffortError as exc:
+            outcome = ToolOutcome(problem=unsupported_reasoning_effort_problem(exc))
         except ModelNotInCatalogError as exc:
             outcome = ToolOutcome(problem=model_not_in_catalog_problem(exc))
         except NoCutPointError as exc:

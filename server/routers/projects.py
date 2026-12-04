@@ -36,6 +36,7 @@ from lib.agent.agent_session_store import default_sdk_config_dir
 from lib.agent.profile_manifest import ContentMode
 from lib.backends.http_status_errors import TextWaitTimeout
 from lib.backends.text_backends.base import TextOutputTruncatedError
+from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import (
     ConfigResolver,
@@ -781,7 +782,7 @@ async def create_project(
                 try:
                     normalized = normalize_project_text_reasoning_effort(getattr(req, field_name))
                 except ValueError as exc:
-                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+                    raise UnprocessableError("reasoning_effort_invalid", value=getattr(req, field_name)) from exc
                 if normalized is not None:
                     normalized_reasoning[field_name] = normalized
 
@@ -1335,7 +1336,7 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
                         try:
                             normalized = normalize_project_text_reasoning_effort(getattr(req, field))
                         except ValueError as exc:
-                            raise HTTPException(status_code=422, detail=str(exc)) from exc
+                            raise UnprocessableError("reasoning_effort_invalid", value=getattr(req, field)) from exc
                         if normalized is None:
                             project.pop(field, None)
                         else:
@@ -2383,6 +2384,10 @@ async def set_project_source(
             except TextWaitTimeout as exc:
                 result["overview"] = None
                 result["overview_error"] = _t(exc.code)
+            except UnsupportedReasoningEffortError as ov_err:
+                logger.warning("overview generation after upload failed: reasoning effort unsupported (%s)", ov_err)
+                result["overview"] = None
+                result["overview_error"] = _t(ov_err.code, **ov_err.params)
             except ModelNotInCatalogError as ov_err:
                 # The text model is no longer in the provider's list: return "choose the model again" guidance rather
                 # than a generic generation failure
@@ -2451,6 +2456,7 @@ async def generate_overview(name: str, _t: Translator):
                     PydanticValidationError,
                     ModelNotInCatalogError,
                     NoAvailableProviderError,
+                    UnsupportedReasoningEffortError,
                 ),
             ),
         ):
@@ -2484,7 +2490,7 @@ async def generate_overview(name: str, _t: Translator):
         # misjudged as "no provider configured"
         logger.exception("Overview generation failed: project data corrupted name=%s", name)
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
-    except (HTTPException, ApiError, ModelNotInCatalogError):
+    except (HTTPException, ApiError, ModelNotInCatalogError, UnsupportedReasoningEffortError):
         # ModelNotInCatalogError: the text model referenced by the project is no longer in the provider's list; hand
         #                         to the app-level handler to return a 400 asking to choose the model again
         raise

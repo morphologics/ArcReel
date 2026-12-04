@@ -140,6 +140,8 @@ class GenerationAction(StrEnum):
 # again for the same rejection. The coverage test in
 # ``tests/unit/lib/generation/test_generation_result.py`` is the drift guard.
 _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
+    "reasoning_effort_unsupported_with_allowed": GenerationAction.CONFIGURE_DEFAULT_MODEL,
+    "reasoning_effort_unsupported_none": GenerationAction.CONFIGURE_DEFAULT_MODEL,
     "text_default_model_not_set": GenerationAction.CONFIGURE_DEFAULT_MODEL,
     "audio_default_model_not_set": GenerationAction.CONFIGURE_DEFAULT_MODEL,
     "image_default_model_not_set": GenerationAction.CONFIGURE_DEFAULT_MODEL,

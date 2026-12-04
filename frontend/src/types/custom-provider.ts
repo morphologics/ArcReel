@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from "./system";
 import type { VoiceConsistencyTier } from "./provider";
 
 export type EndpointKey = string;
@@ -109,6 +110,7 @@ export interface VideoChannelFactOverrides extends VideoCapabilityFlags {
 }
 
 export interface ModelFactOverrides {
+  reasoning_efforts: ReasoningEffort[];
   image_input: boolean;
   structured_output: boolean;
   max_output_tokens: number;
