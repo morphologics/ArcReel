@@ -1513,3 +1513,38 @@ video_units 必须是数组，当前为 	video_units must be an array, got 	1
 ｜钩子：	 | hook: 	1
 🔍 预览模式 - 不会修改任何文件\n	🔍 Preview mode - no files will be changed\n	1
 🚀 开始迁移...	🚀 Starting migration...	1
+action='create' 不接受 episode_id 或 revision	action='create' does not accept episode_id or revision	1
+action='delete' 仅接受 episode_id 与可选 revision	action='delete' accepts only episode_id and an optional revision	1
+action='delete' 时必须提供 episode_id	action='delete' requires episode_id	1
+action='move' 仅接受 episode_id 与可选 after	action='move' accepts only episode_id and an optional after	1
+action='move' 时必须提供 episode_id	action='move' requires episode_id	1
+action='select' 时必须提供非空 source_path	action='select' requires a non-empty source_path	1
+action='start_blank_script' 时必须提供 episode_id	action='start_blank_script' requires episode_id	1
+derivative_name 不能为空白	derivative_name must not be blank	1
+episode 与 script 仅在 media_type='grid' 或省略时可用	episode and script are only available with media_type='grid' or when it is omitted	1
+episode 与 script 必须同时提供或同时省略	episode and script must be given together or both omitted	1
+script 必须是纯文件名（不含路径分隔符），如 episode_1.json	script must be a bare file name (no path separators), e.g. episode_1.json	1
+target_type='script_item' 不支持 description 参数	target_type='script_item' does not support the description parameter	1
+target_type='script_item' 时必须提供 script（纯文件名，如 episode_1.json）	target_type='script_item' requires script (a bare file name, e.g. episode_1.json)	1
+task_id 不能为空	task_id must not be empty	1
+view='estimate' 不接受 usage 筛选参数	view='estimate' does not accept the usage filter parameters	1
+仅 target_type='script_item' 使用 script 参数	only target_type='script_item' uses the script parameter	1
+加载任务显示名目录失败，回退至内置名称	Failed to load the task display-name catalog, falling back to the built-in names	1
+只撤销排队中的任务，不写项目产物；迁移失败时仍须能止损取消排队任务。	Only withdraws queued tasks and writes no project artifacts; queued tasks must still be cancellable to limit losses when migration fails.	1
+只改数据库里的关联记录，不写项目文件；迁移失败时仍须能解除失效关联。	Only changes link records in the database and writes no project files; stale links must still be removable when migration fails.	1
+只读：查询费用估算与计费记录，不写项目产物、不签发写入凭据。	Read-only: queries cost estimates and billing records; writes no project artifacts and issues no write credentials.	1
+只读：活跃任务存于任务队列而非项目产物，迁移失败时仍须可排查在途任务。	Read-only: active tasks live in the task queue, not in project artifacts; in-flight tasks must still be inspectable when migration fails.	1
+后台下载服务未运行，当前无法接续下载；请确认服务端生成 worker 已启动后重试	The background download service is not running, so the download cannot be resumed now; make sure the server's generation worker has started, then try again	1
+已获取当前项目费用估算与实际消费汇总。	Fetched the current project's cost estimate and actual spending summary.	1
+应用失败后未能删除复制的关联 %s	Could not delete the copied links %s after the apply failed	1
+当前项目没有活跃任务。	The current project has no active tasks.	1
+撤下全局资产库条目的对象引用失败 holder=%s	Failed to drop the object reference of a global asset library entry holder=%s	1
+时间格式无效（需 ISO 8601）：	Invalid time format (ISO 8601 required): 	1
+服务端正在关停，暂不可接续下载；服务重启后可重试本工具	The server is shutting down, so the download cannot be resumed now; retry this tool after the service restarts	1
+未配置可用的音频供应商，无法生成角色声音样例	No usable audio provider is configured, so a character voice sample cannot be generated	1
+未配置音频默认模型，无法生成角色声音样例；请在全局设置中配置音频供应商与默认模型	No default audio model is configured, so a character voice sample cannot be generated; configure an audio provider and default model in the global settings	1
+清除风格参考图后回收正式对象失败 project=%s	Failed to reclaim the final objects after clearing the style reference image project=%s	1
+版本还原请求非法: %s	Invalid version restore request: %s	1
+试听台词文本不能为空	The preview line text must not be empty	1
+音色 ID 不能为空；请先调用 get_model_capabilities(media_type='audio') 查询可用音色	The voice ID must not be empty; call get_model_capabilities(media_type='audio') first to see the available voices	1
+（列表已截断）	 (list truncated)	1
