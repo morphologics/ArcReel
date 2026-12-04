@@ -32,6 +32,7 @@ from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.config.resolver import (
     VIDEO_MODEL_OVERRIDE_KEY,
     ConfigResolver,
+    ImageBucketCapabilityError,
     NoAvailableProviderError,
     video_bucket_for_generation_mode,
 )
@@ -1489,14 +1490,16 @@ async def _require_i2i_image_provider_configured(project: dict) -> str:
     from lib.video_runtime.image_resolution import ImageRuntime
 
     try:
-        resolved, _ = await ImageRuntime(ConfigResolver(async_session_factory)).read_identity(project, "i2i")
+        snapshot = await ImageRuntime(ConfigResolver(async_session_factory)).read_bucket(project, "i2i")
+    except ImageBucketCapabilityError as exc:
+        raise BadRequestError(exc.code, **exc.params) from exc
     except ModelNotInCatalogError:
         # The referenced model is not in the provider list: let the app-level handler return a 400 asking to choose
         # another model (a ValueError subclass, must be caught before it)
         raise
     except ValueError as exc:
         raise BadRequestError("image_edit_i2i_unavailable") from exc
-    return resolved.provider_id
+    return snapshot.provider_id
 
 
 @router.post("/projects/{project_name}/edit/image")
