@@ -180,6 +180,13 @@ def _narrow_price_table(price: PriceTable, resolutions: tuple[str, ...]) -> Pric
     return replace(price, meters=tuple(narrowed_meters)) if changed else price
 
 
+def _effective_price(entry: CatalogEntry | None, provider_resolutions: tuple[str, ...] | None) -> PriceTable | None:
+    price = entry.price if entry is not None else None
+    if price is not None and provider_resolutions is not None:
+        return _narrow_price_table(price, provider_resolutions)
+    return price
+
+
 def _to_catalog_model(
     entry: CatalogEntry,
     api_model_name: str,
@@ -641,7 +648,11 @@ def list_models(provider_id: str) -> dict[str, CatalogModel]:
 
 @dataclass(frozen=True)
 class ProviderModelView:
-    """One model in the provider model list: catalog info, the corresponding entry (``None`` if none), and whether it is officially listed or user-added."""
+    """One model in the provider model list: catalog info, the corresponding entry (``None`` if none), and whether it is officially listed or user-added.
+
+    ``price`` is this provider model's effective price table (narrowed the same way as :func:`provider_model_price`);
+    ``entry`` stays the full shared entry.
+    """
 
     model_id: str
     api_model_name: str
@@ -650,6 +661,7 @@ class ProviderModelView:
     official: bool
     #: Provider model multiplier: shipped with official data for officially listed models, filled in by the user for user-added ones.
     multiplier: float
+    price: PriceTable | None = None
     #: Catalog info without capability overrides: the entry's values, or the runtime fallback when no entry matches.
     base_model: CatalogModel | None = None
     #: Capability overrides of user-added models (invalid keys/values filtered out); officially listed models have none.
@@ -668,6 +680,7 @@ def _view(key: str, indexed: _IndexedModel, *, min_app_version_satisfied: bool =
         indexed.entry,
         indexed.official,
         indexed.multiplier,
+        price=_effective_price(indexed.entry, indexed.provider_resolutions),
         base_model=indexed.base_model or indexed.model,
         capability_overrides=indexed.capability_overrides,
         lifecycle=entry_lifecycle(indexed.entry),
@@ -828,9 +841,7 @@ def provider_model_price(provider_id: str, model_id: str, media_type: str) -> Mo
     if indexed is None:
         return None
     entry = indexed.entry
-    price = entry.price if entry is not None else None
-    if price is not None and indexed.provider_resolutions is not None:
-        price = _narrow_price_table(price, indexed.provider_resolutions)
+    price = _effective_price(entry, indexed.provider_resolutions)
     return ModelPrice(price=price, multiplier=indexed.multiplier, entry_found=entry is not None)
 
 
