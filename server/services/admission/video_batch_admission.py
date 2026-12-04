@@ -74,7 +74,7 @@ from lib.script.reference_video.request_projection import (
     project_reference_unit_request,
     resolve_reference_assets,
 )
-from lib.script.script_models import PENDING_AUTHORING_FIELD, get_generated_assets
+from lib.script.script_models import get_generated_assets, is_pending_authoring
 from lib.script.storyboard_sequence import StoryboardImageUnavailable
 from lib.speech.speech_composition import SpeechAdmission, SpeechAdmissionError, require_script_unit_admitted
 from lib.video_runtime.resolution import read_video_facts_pair, read_video_request_facts
@@ -425,12 +425,6 @@ class PromptPendingAuthoringError(ValueError):
     def __init__(self, unit_id: str) -> None:
         self.unit_id = unit_id
         super().__init__(f"The prompt of unit {unit_id} is pending authoring; write the prompt before generating")
-
-
-def is_pending_authoring(item: object) -> bool:
-    """Whether the entry is explicitly marked as pending authoring (missing or false counts as not pending, for older entries)."""
-
-    return isinstance(item, Mapping) and item.get(PENDING_AUTHORING_FIELD) is True
 
 
 def prompt_pending_problem(unit_id: str) -> GenerationProblem:

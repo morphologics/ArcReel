@@ -7,6 +7,7 @@ Defines the script data structures with Pydantic, used for:
 """
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal, get_args
@@ -208,6 +209,11 @@ PendingPrompt = SkipJsonSchema[None]
 
 #: Field name of the entry-level pending-authoring marker; see ``pending_authoring`` in each entry model.
 PENDING_AUTHORING_FIELD = "pending_authoring"
+
+
+def is_pending_authoring(item: object) -> bool:
+    """Whether the entry is explicitly marked as pending authoring (missing or false counts as not pending, for older entries)."""
+    return isinstance(item, Mapping) and item.get(PENDING_AUTHORING_FIELD) is True
 
 
 class GeneratedAssets(BaseModel):
