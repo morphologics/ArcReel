@@ -46,6 +46,14 @@ class ProviderRejectedError(httpx.HTTPStatusError):
         self.provider_reason = provider_reason
 
 
+class AmbiguousGatewaySubmitError(httpx.HTTPStatusError):
+    code = "submit_gateway_ambiguous"
+
+    def __init__(self, exc: httpx.HTTPStatusError) -> None:
+        self.params = {"status": exc.response.status_code}
+        super().__init__(_redacted_message(exc), request=exc.request, response=exc.response)
+
+
 class ArtifactDownloadError(RuntimeError):
     """The provider task succeeded and only the artifact download was exhausted; fetching can be retried by continuing the original task."""
 
